@@ -20,6 +20,11 @@ pub struct Now {
     pub volume: Option<u32>,
     pub muted: bool,
     pub online: bool,
+    /// Free room on the drive Windows is on, in bytes.
+    pub disk_free: u64,
+    /// Bytes a second, over every network of this PC.
+    pub down: u64,
+    pub up: u64,
 }
 
 /// Reads the PC every time it is asked. The processor's share is counted since the time before.
@@ -28,6 +33,8 @@ pub struct Meter {
     sound: Option<IAudioEndpointVolume>,
     net: Option<INetworkListManager>,
     looked: u32,
+    /// Bytes in and out so far, and when that was read.
+    traffic: (u64, u64, u64),
 }
 
 fn whole(t: FILETIME) -> u64 {
@@ -40,6 +47,27 @@ fn times() -> (u64, u64) {
     (whole(idle), whole(kernel) + whole(user))
 }
 
+/// Bytes received and sent since Windows started, over the real networks (not the ones a program makes up).
+fn traffic() -> (u64, u64) {
+    use windows::Win32::NetworkManagement::IpHelper::*;
+    let (mut down, mut up) = (0u64, 0u64);
+    unsafe {
+        let mut table = std::ptr::null_mut();
+        if GetIfTable2(&mut table).is_ok() && !table.is_null() {
+            let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+            for row in rows {
+                // 6: a cable, 71: Wi-Fi. Each also appears as filters and helpers, which would count twice.
+                if matches!(row.Type, 6 | 71) && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0 && row.InterfaceAndOperStatusFlags._bitfield & 2 == 0 {
+                    down += row.InOctets;
+                    up += row.OutOctets;
+                }
+            }
+            FreeMibTable(table as *const _);
+        }
+    }
+    (down, up)
+}
+
 fn sound() -> Option<IAudioEndpointVolume> {
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -50,7 +78,7 @@ fn sound() -> Option<IAudioEndpointVolume> {
 impl Meter {
     /// On a thread where COM was started.
     pub fn new() -> Meter {
-        Meter { before: times(), sound: None, net: unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok() }, looked: 0 }
+        Meter { before: times(), sound: None, net: unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok() }, looked: 0, traffic: (0, 0, 0) }
     }
 
     pub fn read(&mut self) -> Now {
@@ -79,6 +107,21 @@ impl Meter {
             if let Some(s) = &self.sound {
                 now.volume = s.GetMasterVolumeLevelScalar().ok().map(|v| (v * 100.).round() as u32);
                 now.muted = s.GetMute().is_ok_and(|m| m.as_bool());
+            }
+            let mut free = 0u64;
+            let drive = std::env::var("SystemDrive").unwrap_or("C:".into()) + "\\";
+            if windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&windows::core::HSTRING::from(drive), Some(&mut free), None, None).is_ok() {
+                now.disk_free = free;
+            }
+            let (down, up) = traffic();
+            let at = GetTickCount64();
+            let (was_down, was_up, was_at) = self.traffic;
+            if was_at != 0 && at > was_at + 500 {
+                now.down = down.saturating_sub(was_down) * 1000 / (at - was_at);
+                now.up = up.saturating_sub(was_up) * 1000 / (at - was_at);
+                self.traffic = (down, up, at);
+            } else if was_at == 0 {
+                self.traffic = (down, up, at);
             }
             now.online = self.net.as_ref().and_then(|n| n.IsConnectedToInternet().ok()).is_some_and(|c| c.as_bool());
         }

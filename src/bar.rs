@@ -3,7 +3,8 @@
 use crate::base::*;
 use crate::look::*;
 use crate::media::{self, Key, Song};
-use crate::settings::{LOOKS, Settings, folder};
+use crate::settings::{LOOKS, Settings, WORLD, folder};
+use crate::weather::{self, Weather};
 use crate::system::{Meter, Now};
 use crate::tasks::{self, Task};
 use crate::{taskbar, update};
@@ -36,6 +37,9 @@ const WM_LEAVE: u32 = WM_APP + 8;
 pub const WM_SET_TIMER: u32 = WM_APP + 9;
 /// A press in the panel that opens under the pill.
 pub const WM_PANEL: u32 = WM_APP + 10;
+/// The settings file was changed from outside the bar: read it again.
+pub const WM_READ: u32 = WM_APP + 11;
+const WM_WEATHER: u32 = WM_APP + 12;
 /// Marks the keys this program presses itself.
 const OURS: usize = 0x446F_636B;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -53,6 +57,7 @@ enum Act {
     Task(usize),
     Pill,
     Meters,
+    Widget(usize),
     Status,
     Clock,
 }
@@ -95,6 +100,8 @@ struct Bar {
     rested: u64,
     /// The cover the panel was given last.
     panel_cover: bool,
+    weather: Weather,
+    towns: Sender<String>,
 }
 
 thread_local! {
@@ -110,6 +117,39 @@ fn press(keys: &[VIRTUAL_KEY]) {
     let mut all: Vec<INPUT> = keys.iter().map(|&k| one(k, false)).collect();
     all.extend(keys.iter().rev().map(|&k| one(k, true)));
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
+}
+
+fn speed(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 20 => format!("{:.1} MB/s", b as f64 / (1u64 << 20) as f64),
+        b => format!("{} KB/s", b >> 10),
+    }
+}
+
+/// What time it is in one of the towns of `WORLD`.
+fn world_time(town: &str) -> Option<String> {
+    use windows::Win32::System::SystemInformation::GetSystemTime;
+    use windows::Win32::System::Time::*;
+    let zone = WORLD.iter().find(|w| w.0 == town)?.1;
+    unsafe {
+        let mut found = None;
+        for i in 0..400 {
+            let mut one = DYNAMIC_TIME_ZONE_INFORMATION::default();
+            if EnumDynamicTimeZoneInformation(i, &mut one) != 0 {
+                break;
+            }
+            if text(&one.TimeZoneKeyName) == zone {
+                found = Some(one);
+                break;
+            }
+        }
+        let utc = GetSystemTime();
+        let mut local = Default::default();
+        SystemTimeToTzSpecificLocalTimeEx(Some(&found?), &utc, &mut local).ok()?;
+        let mut time = [0u16; 64];
+        GetTimeFormatEx(None, TIME_NOSECONDS, Some(&local), None, Some(&mut time));
+        Some(text(&time))
+    }
 }
 
 fn clock(seconds: bool) -> (String, String) {
@@ -234,6 +274,51 @@ impl Bar {
         }
     }
 
+    /// The small widgets that are switched on: a sign or a short name, and what it says.
+    fn widgets(&self) -> Vec<(u16, String, String)> {
+        let (s, now) = (&self.settings, &self.now);
+        let mut all = Vec::new();
+        if !s.town.is_empty() {
+            let (_, sign) = weather::sky(self.weather.code);
+            let value = if self.weather.town.is_empty() { s.town.clone() } else { format!("{:.0}°  {}", self.weather.degrees, s.town) };
+            all.push((sign, String::new(), value));
+        }
+        if let Some(time) = world_time(&s.world) {
+            all.push((0, s.world.clone(), time));
+        }
+        if s.network {
+            all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up))));
+        }
+        if s.disk {
+            all.push((0, "Disk".into(), format!("{:.0} GB free", now.disk_free as f64 / (1u64 << 30) as f64)));
+        }
+        if s.uptime {
+            let minutes = ticks() / 60_000;
+            all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }));
+        }
+        all
+    }
+
+    fn widget_width(&self, sign: u16, name: &str, value: &str) -> f32 {
+        let lead = if sign != 0 { 24. } else { self.canvas.measure(name, Font::Small) + 8. };
+        12. + lead + self.canvas.measure(value, Font::Small) + 14.
+    }
+
+    fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
+        self.island(r);
+        self.under(r.inset(3., 3.), Act::Widget(index));
+        let mut x = r.l + 12.;
+        if sign != 0 {
+            self.canvas.icon(sign, rect(x - 4., r.t, x + 20., r.b), 15., self.look.accent);
+            x += 24.;
+        } else {
+            let w = self.canvas.measure(name, Font::Small);
+            self.canvas.text(name, rect(x, r.t, x + w + 2., r.b), Font::Small, self.look.dim);
+            x += w + 8.;
+        }
+        self.canvas.text(value, rect(x, r.t, r.r - 6., r.b), Font::Small, self.look.text);
+    }
+
     fn under(&self, r: Rect, act: Act) {
         if self.hot == Some(act) {
             let round = if self.look.radius == 0. { 0. } else { 6. };
@@ -314,6 +399,21 @@ impl Bar {
             right = r.l - GAP;
         }
 
+        // ---- the small widgets: to the right while they leave the pill its place in the middle, the rest on the left
+        let widgets = self.widgets();
+        let mut later = Vec::new();
+        for (i, (sign, name, value)) in widgets.iter().enumerate() {
+            let w = self.widget_width(*sign, name, value);
+            if right - w >= wide / 2. + 160. + GAP {
+                let r = rect(right - w, top, right, bottom);
+                self.widget(r, i, *sign, name, value);
+                zones.push((r, Act::Widget(i)));
+                right = r.l - GAP;
+            } else {
+                later.push(i);
+            }
+        }
+
         // ---- the pill, in the middle of the screen
         // It gives way to the islands at the side, and never takes the room of the first few programs.
         let least = EDGE + SLOT + 14. + 4. * SLOT + GAP;
@@ -356,6 +456,19 @@ impl Bar {
                 self.canvas.fill(mark, if in_front { look.accent } else { look.faint }, if look.radius == 0. { 0. } else { 1.5 });
             }
             zones.push((slot, Act::Task(i)));
+        }
+
+        let mut left = r.r + GAP;
+        for i in later {
+            let (sign, name, value) = &widgets[i];
+            let w = self.widget_width(*sign, name, value);
+            if left + w + GAP > pill.l {
+                break;
+            }
+            let r = rect(left, top, left + w, bottom);
+            self.widget(r, i, *sign, name, value);
+            zones.push((r, Act::Widget(i)));
+            left = r.r + GAP;
         }
 
         // ---- what the pill shows: the timer, or the song, or the window in front
@@ -440,6 +553,7 @@ impl Bar {
                 self.rang = 0;
             }
             Act::Meters => _ = open("taskmgr.exe", ""),
+            Act::Widget(_) => {}
             Act::Status => press(&[VK_LWIN, VIRTUAL_KEY(0x41)]), // Windows + A: the quick settings of Windows
             Act::Clock => press(&[VK_LWIN, VIRTUAL_KEY(0x4E)]),  // Windows + N: notifications and the calendar
         }
@@ -493,6 +607,19 @@ impl Bar {
                     add(menu, 210, "Bar at the top of the screen", s.top);
                     add(menu, 211, "Processor and memory on the bar", s.meters);
                     add(menu, 212, "Seconds on the clock", s.seconds);
+                    let widgets = CreatePopupMenu().unwrap_or_default();
+                    add(widgets, 220, "Speed of the network", s.network);
+                    add(widgets, 221, "Free room on the disk", s.disk);
+                    add(widgets, 222, "How long the PC has been on", s.uptime);
+                    let world = CreatePopupMenu().unwrap_or_default();
+                    add(world, 240, "None", s.world.is_empty());
+                    for (i, w) in WORLD.iter().enumerate() {
+                        add(world, 241 + i, w.0, s.world == w.0);
+                    }
+                    _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, w!("A second clock"));
+                    let town = if s.town.is_empty() { "Weather: press the Windows key and type \"weather\" and a town".to_string() } else { format!("Weather of {} (press to take it off)", s.town) };
+                    _ = AppendMenuW(widgets, if s.town.is_empty() { MF_STRING | MF_GRAYED } else { MF_STRING }, 223, &h(&town));
+                    _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, w!("Widgets"));
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
                     add(menu, 208, "The Windows key opens the search", s.win_key);
                     line(menu);
@@ -545,6 +672,12 @@ impl Bar {
                 update::look(Win::of(self.hwnd), WM_UPDATE, self.settings.tests, true);
             }
             217 => _ = open("taskmgr.exe", ""),
+            220 => self.settings.network = !self.settings.network,
+            221 => self.settings.disk = !self.settings.disk,
+            222 => self.settings.uptime = !self.settings.uptime,
+            223 => self.settings.town.clear(),
+            240 => self.settings.world.clear(),
+            241..260 if id - 241 < WORLD.len() => self.settings.world = WORLD[id - 241].0.into(),
             299 => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             300 => {
                 if let Some(t) = task {
@@ -563,7 +696,7 @@ impl Bar {
             329 => self.timer = None,
             _ => return,
         }
-        if (100..216).contains(&id) {
+        if (100..216).contains(&id) || (220..260).contains(&id) {
             self.settings.save();
             self.read_look();
             self.taskbar();
@@ -631,6 +764,10 @@ impl Bar {
                 other => out += &format!("zone {x} {y} {other:?}\r\n"),
             }
         }
+        for (i, (_, name, value)) in self.widgets().iter().enumerate() {
+            out += &format!("widget {i} {name} {value}\r\n");
+        }
+        out += &format!("weather {:?}\r\n", self.weather);
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
         out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8);
         _ = std::fs::write(join(&folder(), "state.txt"), out);
@@ -800,6 +937,23 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_READ => {
+                with(|b| {
+                    b.settings = Settings::load();
+                    b.weather = Weather::default();
+                    _ = b.towns.send(b.settings.town.clone());
+                    b.read_look();
+                    b.taskbar();
+                    b.place();
+                });
+            }
+            WM_WEATHER => {
+                let weather = take::<Weather>(l);
+                with(|b| {
+                    b.weather = *weather;
+                    b.redraw();
+                });
+            }
             WM_SET_TIMER => {
                 with(|b| {
                     b.timer = Some(ticks() + w.0 as u64 * 1000);
@@ -889,6 +1043,7 @@ pub fn run() {
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let (keys, key_end) = channel();
         let (sound, sound_end) = channel::<Sound>();
+        let (towns, towns_end) = channel::<String>();
         let shell_message = RegisterWindowMessageW(w!("SHELLHOOK"));
         _ = RegisterShellHookWindow(hwnd);
         let mut bar = Bar {
@@ -921,6 +1076,8 @@ pub fn run() {
             pill: Rect::default(),
             rested: 0,
             panel_cover: false,
+            weather: Weather::default(),
+            towns,
         };
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
         taskbar::restore();
@@ -930,6 +1087,7 @@ pub fn run() {
         bar.taskbar();
         bar.place();
         bar.refresh();
+        _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
         crate::find::start();
         crate::switch::set_win(bar.settings.win_key);
@@ -938,6 +1096,7 @@ pub fn run() {
 
         let window = Win::of(hwnd);
         media::watch(window, WM_SONG, WM_COVER, key_end);
+        weather::watch(window, WM_WEATHER, towns_end);
         std::thread::spawn(move || {
             let _com = Com::start();
             let mut meter = Meter::new();

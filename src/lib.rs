@@ -13,6 +13,7 @@ pub mod system;
 pub mod taskbar;
 pub mod tasks;
 pub mod update;
+pub mod weather;
 
 /// The name is not decided yet. It is written here and in res/app.rc, Cargo.toml and the build files, nowhere else.
 pub const NAME: &str = "Dockt";

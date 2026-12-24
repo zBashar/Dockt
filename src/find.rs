@@ -44,6 +44,8 @@ enum Do {
     Timer(u64),
     /// Lock, sleep, restart, shut down.
     Power(usize),
+    /// The weather of this town on the bar.
+    Town(String),
 }
 
 #[derive(Clone, Debug)]
@@ -325,6 +327,10 @@ impl Find {
             let focus = typed.starts_with("focus");
             found.push(Found { name: format!("{} for {}", if focus { "Focus" } else { "Timer" }, length(seconds)), kind: "Counts down in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
         }
+        if let Some(town) = ["weather ", "الطقس "].iter().find_map(|w| typed.strip_prefix(w)).map(str::trim).filter(|t| t.chars().count() >= 2) {
+            let town: String = self.typed.trim().split_once(' ').map_or(town.to_string(), |t| t.1.trim().to_string());
+            found.push(Found { name: format!("Weather of {town} on the bar"), kind: "From Open-Meteo".into(), icon: String::new(), sign: 0xE753, act: Do::Town(town) });
+        }
         // Programs: the start of the name first, then the start of a word in it, then anywhere. Among equals, what is used most.
         let mut fit: Vec<(u8, u32, usize)> = Vec::new();
         for (i, p) in self.all.iter().enumerate() {
@@ -451,6 +457,17 @@ impl Find {
                 unsafe {
                     if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
                         _ = PostMessageW(Some(bar), crate::bar::WM_SET_TIMER, WPARAM(seconds as usize), LPARAM(0));
+                    }
+                }
+            }
+            Do::Town(town) => {
+                self.hide();
+                let mut settings = Settings::load();
+                settings.town = town;
+                settings.save();
+                unsafe {
+                    if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                        _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(0), LPARAM(0));
                     }
                 }
             }

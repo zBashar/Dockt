@@ -1,0 +1,68 @@
+//! The weather of one town, from Open-Meteo, which asks for no account and no key. The name of the town is the only
+//! thing that goes out, first to find where it is and then to ask for its sky.
+use crate::base::*;
+use std::sync::mpsc::Receiver;
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Weather {
+    pub town: String,
+    /// Degrees Celsius.
+    pub degrees: f32,
+    /// The number the World Meteorological Organization gives each kind of sky.
+    pub code: u32,
+}
+
+/// The number after `"name":` in a text, from `from` on.
+fn number(text: &str, name: &str) -> Option<f32> {
+    let key = format!("\"{name}\":");
+    let rest = &text[text.find(&key)? + key.len()..];
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+fn escaped(town: &str) -> String {
+    town.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+pub fn read(town: &str) -> Option<Weather> {
+    let place = crate::update::fetch(&format!("https://geocoding-api.open-meteo.com/v1/search?count=1&name={}", escaped(town)), 1 << 16)?;
+    let place = String::from_utf8_lossy(&place);
+    let (lat, lon) = (number(&place, "latitude")?, number(&place, "longitude")?);
+    let sky = crate::update::fetch(&format!("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code"), 1 << 16)?;
+    let sky = String::from_utf8_lossy(&sky);
+    // The units come first under the same names, so only what follows "current" counts.
+    let now = &sky[sky.find("\"current\":")?..];
+    Some(Weather { town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32 })
+}
+
+/// A word and a sign from the icon font for each kind of sky.
+pub fn sky(code: u32) -> (&'static str, u16) {
+    match code {
+        0 => ("Clear", 0xE706),
+        1 | 2 => ("Partly cloudy", 0xE9BD),
+        3 => ("Cloudy", 0xE753),
+        45 | 48 => ("Fog", 0xE753),
+        51..=67 | 80..=82 => ("Rain", 0xE9C4),
+        71..=77 | 85 | 86 => ("Snow", 0xE9C8),
+        95..=99 => ("Thunder", 0xE945),
+        _ => ("", 0xE753),
+    }
+}
+
+/// Runs for as long as the program does. A town's name comes in whenever it was changed; the answer goes out with
+/// `message` and a `Weather` (an empty town: none could be read), then again every half hour.
+pub fn watch(window: Win, message: u32, towns: Receiver<String>) {
+    std::thread::spawn(move || {
+        let mut town = String::new();
+        loop {
+            match towns.recv_timeout(std::time::Duration::from_secs(if town.is_empty() { 86400 } else { 1800 })) {
+                Ok(new) => town = new,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(_) => {}
+            }
+            if !town.is_empty() {
+                window.send(message, 0, read(&town).unwrap_or_default());
+            }
+        }
+    });
+}

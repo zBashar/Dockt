@@ -159,6 +159,18 @@ Check (-not (TrayShows)) "the taskbar stays away through all of this"
 Check (@(Get-Process Dockt).Count -le 3) "old runs have ended: $(@(Get-Process Dockt).Count) left"
 Shot "look-Sand-top"
 
+# ---- widgets, and the newer looks
+Settings "look=Neon`r`nnetwork=1`r`ndisk=1`r`nuptime=1`r`nworld=London`r`ntown=London`r`n"; Start-Bar
+$state = State
+Check (($state | Where-Object { $_ -match "^widget \d+ London \d+:\d\d" }).Count -eq 1) "a second clock tells the time of another town"
+Check (($state | Where-Object { $_ -match "^widget \d+ Disk [1-9]\d* GB free" }).Count -eq 1) "the disk widget reads the free room"
+Check (($state | Where-Object { $_ -match "^widget \d+ Net " }).Count -eq 1) "the network widget is there"
+$sky = Wait { (State | Where-Object { $_ -match 'weather Weather \{ town: "London", degrees: -?\d' }).Count -eq 1 } 20
+Check $sky "the weather of a town is read from Open-Meteo"
+State | Where-Object { $_ -match "^(widget|weather)" }
+Shot "widgets-Neon"
+foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
+
 # ---- killed without a word: the taskbar must come back by itself
 $id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
 Stop-Process -Id $id -Force

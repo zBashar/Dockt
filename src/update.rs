@@ -51,7 +51,7 @@ impl Drop for Net {
     }
 }
 
-fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize) -> Option<Vec<u8>> {
     unsafe {
         let (secure, rest) = url.strip_prefix("https://").map(|r| (true, r)).or_else(|| url.strip_prefix("http://").map(|r| (false, r)))?;
         let (host, path) = rest.split_at(rest.find('/')?);

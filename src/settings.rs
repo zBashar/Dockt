@@ -17,7 +17,7 @@ pub fn folder() -> String {
 }
 
 /// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 14] = [
+pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 20] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, None, 0),
     ("Liquid", Style::Mac, 5, None, 3),
@@ -31,6 +31,12 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 14] = [
     ("Graphite", Style::Windows, 1, None, 1),
     ("Midnight", Style::Mac, 7, Some(true), 2),
     ("Black", Style::Windows, 8, Some(true), 1),
+    ("Sunset", Style::Mac, 12, None, 1),
+    ("Mint", Style::Windows, 13, None, 1),
+    ("Coffee", Style::Windows, 14, Some(true), 1),
+    ("Neon", Style::Mac, 15, Some(true), 2),
+    ("Glass", Style::Windows, 0, None, 3),
+    ("Terminal", Style::Kashkool, 8, Some(true), 1),
     ("Kashkool", Style::Kashkool, 9, None, 1),
 ];
 
@@ -54,11 +60,35 @@ pub struct Settings {
     pub alt_tab: bool,
     /// The Windows key opens this program's search, not the Start of Windows.
     pub win_key: bool,
+    /// Small widgets: free room on the disk, the speed of the network, how long the PC has been on.
+    pub disk: bool,
+    pub network: bool,
+    pub uptime: bool,
+    /// The town whose weather is shown. Empty: none. Set by typing "weather" and a town in the search.
+    pub town: String,
+    /// One of `WORLD`, a second clock. Empty: none.
+    pub world: String,
 }
+
+/// Towns for the second clock, with the names Windows has for their time.
+pub const WORLD: [(&str, &str); 12] = [
+    ("Riyadh", "Arab Standard Time"),
+    ("Dubai", "Arabian Standard Time"),
+    ("Cairo", "Egypt Standard Time"),
+    ("Istanbul", "Turkey Standard Time"),
+    ("London", "GMT Standard Time"),
+    ("Paris", "Romance Standard Time"),
+    ("Berlin", "W. Europe Standard Time"),
+    ("New York", "Eastern Standard Time"),
+    ("Los Angeles", "Pacific Standard Time"),
+    ("Tokyo", "Tokyo Standard Time"),
+    ("Singapore", "Singapore Standard Time"),
+    ("Sydney", "AUS Eastern Standard Time"),
+];
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true }
+        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, disk: false, network: false, uptime: false, town: String::new(), world: String::new() }
     }
 }
 
@@ -83,6 +113,11 @@ impl Settings {
                 "seconds" => s.seconds = on,
                 "alt_tab" => s.alt_tab = on,
                 "win_key" => s.win_key = on,
+                "disk" => s.disk = on,
+                "network" => s.network = on,
+                "uptime" => s.uptime = on,
+                "town" => s.town = value.trim().into(),
+                "world" => s.world = value.trim().into(),
                 _ => {}
             }
         }
@@ -93,8 +128,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\n",
-            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key)
+            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\ndisk={}\r\nnetwork={}\r\nuptime={}\r\ntown={}\r\nworld={}\r\n",
+            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.disk), b(self.network), b(self.uptime), self.town, self.world
         );
         _ = std::fs::write(file(), text);
     }

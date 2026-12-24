@@ -17,6 +17,10 @@ and tried on real Windows by `.github/workflows/build.yml` and `tools/try.ps1`.
 - `src/bar.rs` the bar: its window, what is drawn, the mouse, the menus
 - `src/taskbar.rs` putting Windows' taskbar away and always bringing it back
 - `src/tasks.rs` pinned programs and open windows, and their icons
+- `src/switch.rs` Alt+Tab with live cards, and the watcher of the Alt and Windows keys
+- `src/find.rs` the search on the Windows key: programs, settings, files, sums, timers
+- `src/panel.rs` what opens when the mouse rests on the pill
+- `src/weather.rs` the weather of one town, from Open-Meteo
 - `src/media.rs` what is playing
 - `src/system.rs` processor, memory, battery, sound, online
 - `src/look.rs` colours, shapes and drawing, shared with Kept
