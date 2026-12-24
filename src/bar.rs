@@ -75,6 +75,8 @@ enum Sound {
 
 struct Bar {
     hwnd: HWND,
+    /// For an OLED screen: how far everything is moved, and how bright it is drawn.
+    care: ((f32, f32), f32),
     canvas: Canvas,
     look: Look,
     settings: Settings,
@@ -553,7 +555,7 @@ impl Bar {
             self.cold = self.hot;
             self.hot = hot;
             self.warm = ticks();
-            unsafe { SetTimer(Some(self.hwnd), 2, 15, None) };
+            crate::beat::on(self.hwnd, 2);
             self.redraw();
         }
     }
@@ -612,9 +614,11 @@ impl Bar {
     }
 
     fn paint(&mut self) {
+        self.canvas.nudge(self.care.0.0, self.care.0.1);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.veil(self.care.1);
         if self.canvas.lost.replace(false) {
             self.icons.clear();
             self.cover_bitmap = None;
@@ -723,7 +727,7 @@ impl Bar {
         if busy != self.busy {
             self.busy = busy;
             self.woke = ticks();
-            unsafe { SetTimer(Some(self.hwnd), 4, 15, None) };
+            crate::beat::on(self.hwnd, 4);
         }
         let come = crate::peek::ease((ticks() - self.woke) as f32 / 260.);
         let out = if busy { come } else { 1. - come };
@@ -1241,7 +1245,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The small movements under the mouse: a few quick pictures, then rest.
                 with(|b| {
                     if ticks() - b.warm > 160 {
-                        _ = KillTimer(Some(hwnd), 2);
+                        crate::beat::off(hwnd, 2);
                         b.cold = None;
                     }
                     b.redraw();
@@ -1251,7 +1255,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The pill comes or goes.
                 with(|b| {
                     if ticks() - b.woke > 300 {
-                        _ = KillTimer(Some(hwnd), 4);
+                        crate::beat::off(hwnd, 4);
                     }
                     b.redraw();
                 });
@@ -1298,6 +1302,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if b.beat % 8 == 0 {
                         b.refresh();
+                    }
+                    // An OLED screen is spared: what is still moves a little, and dims when the PC is left alone.
+                    let care = if b.settings.oled { care() } else { ((0., 0.), 1.) };
+                    if care != b.care {
+                        b.care = care;
+                        crate::dock::care(care);
+                        b.redraw();
                     }
                     // Once a minute: was the mouse or the keyboard used in it? Then it counts as time at the screen.
                     if b.beat % 240 == 0 {
@@ -1435,6 +1446,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_STATE => {
                 with(|b| b.state());
+                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told());
             }
             WM_PANEL => {
                 with(|b| {
@@ -1612,6 +1624,7 @@ pub fn run() {
         let shell_message = RegisterWindowMessageW(w!("SHELLHOOK"));
         _ = RegisterShellHookWindow(hwnd);
         let mut bar = Bar {
+            care: ((0., 0.), 1.),
             hwnd,
             canvas,
             look: Look::read(&theme),

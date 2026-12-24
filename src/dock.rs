@@ -52,6 +52,7 @@ struct Item {
 
 struct Dock {
     hwnd: HWND,
+    care: ((f32, f32), f32),
     canvas: Canvas,
     look: Look,
     theme: Theme,
@@ -110,7 +111,7 @@ impl Dock {
     }
 
     fn animate(&self) {
-        unsafe { SetTimer(Some(self.hwnd), 1, 15, None) };
+        crate::beat::on(self.hwnd, 1);
     }
 
     /// Reads the settings and takes its place at the bottom of the screen, or goes.
@@ -294,9 +295,11 @@ impl Dock {
     }
 
     fn paint(&mut self) {
+        self.canvas.nudge(self.care.0.0, self.care.0.1);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.veil(self.care.1);
         if self.canvas.lost.replace(false) {
             self.icons.clear();
         }
@@ -475,7 +478,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_TIMER => {
                 if with(|d| d.step()) == Some(false) {
-                    _ = KillTimer(Some(hwnd), 1);
+                    crate::beat::off(hwnd, 1);
                 }
             }
             WM_MOUSEMOVE => {
@@ -544,7 +547,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { hwnd, canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { hwnd, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         with(|d| d.read());
     }
@@ -571,6 +574,14 @@ pub fn set(tasks: &[Task], front: isize) {
 /// The settings have changed.
 pub fn read() {
     with(|d| d.read());
+}
+
+/// How far to move and how bright to draw, for an OLED screen.
+pub fn care(care: ((f32, f32), f32)) {
+    with(|d| {
+        d.care = care;
+        d.redraw();
+    });
 }
 
 /// A film or a game fills the screen (it goes above the dock), or the taskbar of Windows is out (the dock makes room).

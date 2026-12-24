@@ -135,7 +135,7 @@ impl Peek {
                 self.canvas.mirror(crate::words::arabic(), w);
                 self.thumbs.push(picture(self.hwnd, window, self.canvas.flip(rect(l + 6., PAD + NAME, l + CARD - 6., PAD + NAME + SHOT - 6.)), scale, 0));
             }
-            SetTimer(Some(self.hwnd), 1, 15, None);
+            crate::beat::on(self.hwnd, 1);
             _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
@@ -163,7 +163,7 @@ impl Peek {
     fn hide(&mut self) {
         self.drop_thumbs();
         unsafe {
-            _ = KillTimer(Some(self.hwnd), 1);
+            crate::beat::off(self.hwnd, 1);
             _ = ShowWindow(self.hwnd, SW_HIDE);
         }
     }
@@ -227,7 +227,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_HIDE => _ = with(|p| p.hide()),
             WM_TIMER => {
                 if with(|p| p.rise()) == Some(false) {
-                    _ = KillTimer(Some(hwnd), 1);
+                    crate::beat::off(hwnd, 1);
                 }
             }
             WM_MOUSEMOVE => {

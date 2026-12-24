@@ -169,7 +169,7 @@ impl Panel {
             self.from = [(l - x) as f32 / scale, (t - y) as f32 / scale, (r - x) as f32 / scale, (b - y) as f32 / scale];
             if !IsWindowVisible(self.hwnd).as_bool() || self.gone > 0 {
                 (self.born, self.gone) = (ticks(), 0);
-                SetTimer(Some(self.hwnd), 2, 15, None);
+                crate::beat::on(self.hwnd, 2);
             }
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
@@ -326,7 +326,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|p| {
                     if p.gone == 0 && IsWindowVisible(hwnd).as_bool() {
                         p.gone = ticks();
-                        SetTimer(Some(hwnd), 2, 15, None);
+                        crate::beat::on(hwnd, 2);
                     }
                 });
             }
@@ -334,10 +334,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|p| {
                     if p.gone > 0 && ticks() - p.gone >= 220 {
                         p.gone = 0;
-                        _ = KillTimer(Some(hwnd), 2);
+                        crate::beat::off(hwnd, 2);
                         _ = ShowWindow(hwnd, SW_HIDE);
                     } else if p.gone == 0 && ticks() - p.born > 400 {
-                        _ = KillTimer(Some(hwnd), 2);
+                        crate::beat::off(hwnd, 2);
                     }
                     _ = InvalidateRect(Some(hwnd), None, false);
                 });

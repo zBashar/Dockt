@@ -61,8 +61,23 @@ pub fn owned(p: PWSTR) -> String {
     }
 }
 
+/// Care for an OLED screen, where a still, bright thing leaves its mark with the years. Gives how far to move what is
+/// drawn (a pixel or two, another place every four minutes, round a small ring) and how bright to draw it: dimmer once
+/// nobody has touched the mouse or the keyboard for two minutes, fading over three seconds.
+pub fn care() -> ((f32, f32), f32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    const RING: [(f32, f32); 8] = [(0., 0.), (1., 0.), (2., 1.), (1., 2.), (0., 2.), (-1., 1.), (-2., 0.), (-1., -1.)];
+    let minutes = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let idle = if unsafe { GetLastInputInfo(&mut last) }.as_bool() { unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last.dwTime) as f32 / 1000. } else { 0. };
+    (RING[(minutes / 4 % 8) as usize], 1. - 0.6 * ((idle - 120.) / 3.).clamp(0., 1.))
+}
+
+/// Thousandths of a second, from the exact clock: the clock of `GetTickCount` only moves every 16, which shows as
+/// jumps in whatever is moving.
 pub fn ticks() -> u64 {
-    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    1_000_000 + START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
 /// An icon or a cover, as pixels.

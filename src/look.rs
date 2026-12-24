@@ -434,6 +434,8 @@ pub struct Canvas {
     rtl: Cell<bool>,
     wide: Cell<f32>,
     veiled: Cell<bool>,
+    /// Everything is drawn this far from its place: an OLED screen is spared by moving still things a little.
+    nudge: Cell<(f32, f32)>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
     wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
 }
@@ -477,6 +479,7 @@ impl Canvas {
                 lost: Cell::new(false),
                 rtl: Cell::new(false),
                 veiled: Cell::new(false),
+                nudge: Cell::new((0., 0.)),
                 wall: RefCell::new(None),
                 wide: Cell::new(0.),
             };
@@ -647,7 +650,7 @@ impl Canvas {
         let t = self.t();
         unsafe {
             t.BeginDraw();
-            t.SetTransform(&Matrix3x2::identity());
+            t.SetTransform(&self.home());
             t.Clear(Some(&back));
         }
         true
@@ -720,6 +723,14 @@ impl Canvas {
     }
 
     /// From now on everything is drawn the other way round, in a window of this width. Answers what it was.
+    fn home(&self) -> Matrix3x2 {
+        let (x, y) = self.nudge.get();
+        Matrix3x2 { m11: 1., m12: 0., m21: 0., m22: 1., m31: x, m32: y }
+    }
+    /// From the next picture on, everything is drawn this far from its place.
+    pub fn nudge(&self, x: f32, y: f32) {
+        self.nudge.set((x, y));
+    }
     pub fn mirror(&self, on: bool, width: f32) -> bool {
         self.wide.set(width);
         self.rtl.replace(on)
@@ -932,11 +943,11 @@ impl Canvas {
         let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
         unsafe {
             if turn {
-                t.SetTransform(&Matrix3x2 { m11: -1., m12: 0., m21: 0., m22: 1., m31: r.l + r.r, m32: 0. });
+                t.SetTransform(&Matrix3x2 { m11: -1., m12: 0., m21: 0., m22: 1., m31: r.l + r.r + self.nudge.get().0, m32: self.nudge.get().1 });
             }
             t.DrawText(&[glyph], &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
             if turn {
-                t.SetTransform(&Matrix3x2::identity());
+                t.SetTransform(&self.home());
             }
         }
     }

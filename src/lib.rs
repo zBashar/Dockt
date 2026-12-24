@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod bar;
+pub mod beat;
 pub mod dock;
 pub mod base;
 pub mod edit;

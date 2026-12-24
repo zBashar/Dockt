@@ -367,6 +367,8 @@ if (-not $env:DOCKT_COVERED) {
   Shot "dock-menu"; Tap 0x1B; Start-Sleep 1
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
 }
+# How long each step of what moves took, by window (milliseconds; "late" = longer than a picture at 120 a second).
+State | Out-Null; Get-Content "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue | ForEach-Object { "frames $_" }
 Stop-Process -Id $note.Id -ErrorAction SilentlyContinue
 Settings "look=Windows`r`n"; Start-Bar
 Check (-not (TrayShows)) "started again: the taskbar is away"

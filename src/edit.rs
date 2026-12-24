@@ -25,7 +25,7 @@ const ROWS: usize = 8;
 const LIST: f32 = 258.;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 4] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37)];
-const SWITCHES: [&str; 12] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes in the pill", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Start with Windows"];
+const SWITCHES: [&str; 13] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes in the pill", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Start with Windows"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -135,6 +135,7 @@ impl Edit {
             8 => s.dock,
             9 => s.dock_zoom,
             10 => s.dock_hide,
+            11 => s.oled,
             _ => starts_with_windows(),
         }
     }
@@ -180,6 +181,7 @@ impl Edit {
                 8 => s.dock = !s.dock,
                 9 => s.dock_zoom = !s.dock_zoom,
                 10 => s.dock_hide = !s.dock_hide,
+                11 => s.oled = !s.oled,
                 _ => start_with_windows(!starts_with_windows()),
             },
         }

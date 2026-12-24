@@ -255,7 +255,7 @@ impl Sheet {
         unsafe {
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            SetTimer(Some(self.hwnd), 1, 15, None);
+            crate::beat::on(self.hwnd, 1);
             SetTimer(Some(self.hwnd), 2, 1000, None);
             self.paint();
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
@@ -292,7 +292,7 @@ impl Sheet {
             unsafe {
                 _ = ReleaseCapture();
                 _ = KillTimer(Some(self.hwnd), 2);
-                SetTimer(Some(self.hwnd), 1, 15, None);
+                crate::beat::on(self.hwnd, 1);
             }
         }
     }
@@ -583,7 +583,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_TIMER if w.0 == 1 => {
                 if with(|s| s.rise()) == Some(false) {
-                    _ = KillTimer(Some(hwnd), 1);
+                    crate::beat::off(hwnd, 1);
                 }
             }
             WM_TIMER => {

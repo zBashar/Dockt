@@ -1,0 +1,82 @@
+//! The beat of everything that moves. A timer of Windows ticks about 64 times a second at best and not evenly, which
+//! shows as small jumps on a fast screen. So one thread waits for each new picture of the screen and then tells every
+//! window that is moving to draw its next step: once for each picture the screen shows, never more, never piling up.
+use std::sync::{Condvar, Mutex};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_TIMER};
+
+static MOVING: Mutex<Vec<(isize, usize)>> = Mutex::new(Vec::new());
+static WAKE: Condvar = Condvar::new();
+/// How the steps went, for each window: how many, how long together and the longest, in thousandths of a millisecond,
+/// and how many took longer than a picture of a screen that shows 120 a second.
+static TOLD: Mutex<Vec<(isize, u64, u64, u64, u64)>> = Mutex::new(Vec::new());
+
+fn run() {
+    loop {
+        let moving = {
+            let mut m = MOVING.lock().unwrap_or_else(|e| e.into_inner());
+            while m.is_empty() {
+                m = WAKE.wait(m).unwrap_or_else(|e| e.into_inner());
+            }
+            m.clone()
+        };
+        let before = std::time::Instant::now();
+        if unsafe { DwmFlush() }.is_err() || before.elapsed().as_micros() < 500 {
+            // No pictures are being put together (a locked screen, a remote one): a plain rest instead.
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        for (window, id) in moving {
+            let began = std::time::Instant::now();
+            let heard = unsafe { SendMessageTimeoutW(HWND(window as _), WM_TIMER, WPARAM(id), LPARAM(0), SMTO_ABORTIFHUNG, 200, None) };
+            if heard.0 == 0 {
+                MOVING.lock().unwrap_or_else(|e| e.into_inner()).retain(|m| *m != (window, id));
+                continue;
+            }
+            let took = began.elapsed().as_micros() as u64;
+            let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+            let at = match told.iter().position(|t| t.0 == window) {
+                Some(at) => at,
+                None => {
+                    told.push((window, 0, 0, 0, 0));
+                    told.len() - 1
+                }
+            };
+            let t = &mut told[at];
+            t.1 += 1;
+            t.2 += took;
+            t.3 = t.3.max(took);
+            t.4 += (took > 8_333) as u64;
+        }
+    }
+}
+
+/// From now on the window hears `WM_TIMER` with this number for every picture of the screen, until `off`.
+pub fn on(window: HWND, id: usize) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(run);
+    });
+    let mut m = MOVING.lock().unwrap_or_else(|e| e.into_inner());
+    if !m.contains(&(window.0 as isize, id)) {
+        m.push((window.0 as isize, id));
+        WAKE.notify_all();
+    }
+}
+
+pub fn off(window: HWND, id: usize) {
+    MOVING.lock().unwrap_or_else(|e| e.into_inner()).retain(|m| *m != (window.0 as isize, id));
+}
+
+/// How the steps of every window went so far, a line each: "DocktDock steps 120 mean 0.84 longest 3.10 late 0",
+/// in milliseconds. "late" counts the steps that took longer than a picture of a screen that shows 120 a second.
+pub fn told() -> String {
+    let told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    let mut lines = String::new();
+    for t in told.iter().filter(|t| t.1 > 0) {
+        let mut name = [0u16; 64];
+        let n = unsafe { GetClassNameW(HWND(t.0 as _), &mut name) }.max(0) as usize;
+        lines += &format!("{} steps {} mean {:.2} longest {:.2} late {}\r\n", String::from_utf16_lossy(&name[..n]), t.1, t.2 as f64 / t.1 as f64 / 1000., t.3 as f64 / 1000., t.4);
+    }
+    lines
+}
