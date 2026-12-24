@@ -120,6 +120,33 @@ fn sound() -> Option<IAudioEndpointVolume> {
     }
 }
 
+/// Sets how loud the sound is, 0 to 1. A sound that was off comes on again.
+pub fn set_volume(part: f32) {
+    if let Some(s) = sound() {
+        unsafe {
+            _ = s.SetMasterVolumeLevelScalar(part.clamp(0., 1.), std::ptr::null());
+            if part > 0. {
+                _ = s.SetMute(false, std::ptr::null());
+            }
+        }
+    }
+}
+
+pub fn toggle_mute() {
+    if let Some(s) = sound() {
+        unsafe {
+            let muted = s.GetMute().is_ok_and(|m| m.as_bool());
+            _ = s.SetMute(!muted, std::ptr::null());
+        }
+    }
+}
+
+/// How loud the sound is right now, in parts of a hundred, and whether it is off.
+pub fn volume() -> Option<(u32, bool)> {
+    let s = sound()?;
+    unsafe { Some(((s.GetMasterVolumeLevelScalar().ok()? * 100.).round() as u32, s.GetMute().is_ok_and(|m| m.as_bool()))) }
+}
+
 impl Meter {
     /// On a thread where COM was started.
     pub fn new() -> Meter {

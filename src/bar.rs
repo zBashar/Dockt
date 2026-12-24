@@ -46,7 +46,6 @@ const WM_RATE: u32 = WM_APP + 13;
 const WM_NOTE: u32 = WM_APP + 14;
 const WM_DROPFILES: u32 = 0x0233;
 /// Marks the keys this program presses itself.
-const OURS: usize = 0x446F_636B;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// The height of the bar and of an island on it, in units that Windows scales with the screen.
@@ -163,6 +162,20 @@ pub fn clock_now(seconds: bool) -> (String, String) {
     clock(seconds)
 }
 
+pub fn media_key(key: Key) {
+    with(|b| _ = b.keys.send(key));
+}
+
+/// The sound was changed from a panel: the bar shows it at once, not at its next look.
+pub fn look_again() {
+    with(|b| {
+        if let Some((volume, muted)) = crate::system::volume() {
+            (b.now.volume, b.now.muted) = (Some(volume), muted);
+            b.redraw();
+        }
+    });
+}
+
 pub fn play_pause() {
     with(|b| _ = b.keys.send(Key::PlayPause));
 }
@@ -171,12 +184,6 @@ fn with<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
     THE.with(|b| b.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(f)))
 }
 
-fn press(keys: &[VIRTUAL_KEY]) {
-    let one = |key: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
-    let mut all: Vec<INPUT> = keys.iter().map(|&k| one(k, false)).collect();
-    all.extend(keys.iter().rev().map(|&k| one(k, true)));
-    unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
-}
 
 fn speed(bytes: u64) -> String {
     match bytes {
@@ -949,14 +956,14 @@ impl Bar {
                     }
                 }
                 Some("bin") => _ = open("shell:RecycleBinFolder", ""),
-                Some("date" | "hijri" | "week" | "year") => press(&[VK_LWIN, VIRTUAL_KEY(0x4E)]),
+                Some("date" | "hijri" | "week" | "year") => crate::sheet::toggle(1),
                 Some("memory") => _ = open("taskmgr.exe", ""),
                 Some("awake") => self.keep_awake(false),
                 _ => {}
             },
             Act::Tray => taskbar::glimpse(),
-            Act::Status => press(&[VK_LWIN, VIRTUAL_KEY(0x41)]), // Windows + A: the quick settings of Windows
-            Act::Clock => press(&[VK_LWIN, VIRTUAL_KEY(0x4E)]),  // Windows + N: notifications and the calendar
+            Act::Status => crate::sheet::toggle(0),
+            Act::Clock => crate::sheet::toggle(1),
         }
         self.redraw();
     }
@@ -1656,6 +1663,7 @@ pub fn run() {
         }
         crate::find::start();
         crate::dock::start();
+        crate::sheet::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);

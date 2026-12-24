@@ -179,10 +179,16 @@ if (-not $env:DOCKT_COVERED) {
   Shot "pill-open"
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
   Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "moving away folds it up"
-  # What the islands open for now: the quick settings and the calendar of Windows.
+  # What the islands open: the bar's own panels for the PC and for the day.
   foreach ($zone in "Status", "Clock") {
     $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "
-    if ($z) { Click $z[1] $z[2] 2500; Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1 }
+    if ($z) {
+      Click $z[1] $z[2] 2500
+      $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
+      Check ([W]::IsWindowVisible($sheet)) "a press on $zone opens the bar's own panel"
+      Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1
+      Check (-not [W]::IsWindowVisible($sheet)) "and Esc sends it back"
+    }
   }
   Stop-Process -Id $cmd.Id -Force -ErrorAction SilentlyContinue
 }

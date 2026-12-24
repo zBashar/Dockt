@@ -15,6 +15,7 @@ pub mod panel;
 pub mod peek;
 pub mod rate;
 pub mod settings;
+pub mod sheet;
 pub mod switch;
 pub mod system;
 pub mod taskbar;

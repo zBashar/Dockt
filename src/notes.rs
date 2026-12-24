@@ -7,6 +7,31 @@ use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
 
 pub static ON: AtomicBool = AtomicBool::new(true);
+static ALLOWED: AtomicBool = AtomicBool::new(true);
+static RECENT: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
+
+/// The notifications that wait in Windows right now, the newest first.
+pub fn recent() -> Vec<Note> {
+    RECENT.lock().map(|r| r.clone()).unwrap_or_default()
+}
+
+/// False: Windows does not hand notifications to this program.
+pub fn allowed() -> bool {
+    ALLOWED.load(Ordering::Relaxed)
+}
+
+/// Takes every notification out of the list of Windows.
+pub fn clear() {
+    if let Ok(mut r) = RECENT.lock() {
+        r.clear();
+    }
+    std::thread::spawn(|| {
+        let _com = Com::start();
+        if let Ok(listener) = UserNotificationListener::Current() {
+            _ = listener.ClearNotifications();
+        }
+    });
+}
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Note {
@@ -66,7 +91,9 @@ pub fn watch(window: Win, message: u32) {
             if !ON.load(Ordering::Relaxed) {
                 continue;
             }
-            if listener.GetAccessStatus() != Ok(UserNotificationListenerAccessStatus::Allowed) {
+            let may = listener.GetAccessStatus() == Ok(UserNotificationListenerAccessStatus::Allowed);
+            ALLOWED.store(may, Ordering::Relaxed);
+            if !may {
                 // Asked once. Where Windows says no, it is looked at again now and then, in case it was allowed since.
                 if !asked {
                     asked = true;
@@ -78,15 +105,23 @@ pub fn watch(window: Win, message: u32) {
             }
             let Ok(list) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
             let mut now = Vec::new();
+            let mut waiting = Vec::new();
             for note in list {
                 let Ok(id) = note.Id() else { continue };
                 now.push(id);
+                if let Some(read) = read(&note) {
+                    waiting.push(read);
+                }
                 // What was there before the program started is old news.
                 if !first && !seen.contains(&id)
                     && let Some(note) = read(&note)
                 {
                     window.send(message, 0, note);
                 }
+            }
+            waiting.reverse();
+            if let Ok(mut r) = RECENT.lock() {
+                *r = waiting;
             }
             seen = now;
             first = false;
