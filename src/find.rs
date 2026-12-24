@@ -82,6 +82,8 @@ enum Hit {
     Yours,
     Walls,
     Settings,
+    /// The tile shows the widget before (false) or after (true) the one it shows now.
+    Turn(usize, bool),
 }
 
 const PLACES: [(&str, u16, &GUID); 6] = [
@@ -454,6 +456,9 @@ fn files() -> Vec<(String, String)> {
 // ---------------------------------------------------------------- the window
 
 struct Find {
+    /// What the four tiles show, by the names in `settings::TILES`, and which one changed last and when.
+    tiles: Vec<String>,
+    turned: (usize, u64),
     hwnd: HWND,
     canvas: Canvas,
     look: Look,
@@ -548,7 +553,7 @@ impl Find {
             _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
         }
         self.redraw();
-        self.gone > 0 || risen < 1.
+        self.gone > 0 || risen < 1. || ticks() - self.turned.1 < 240
     }
 
     /// The programs the grid shows: all of them by name, or the ones opened most from here.
@@ -619,16 +624,55 @@ impl Find {
                 let folder = known_folder(PLACES[i].2);
                 self.launch(&folder);
             }
-            Hit::Tile(1) => {
-                self.typed = crate::words::said("weather ").into_owned();
-                self.search();
-            }
-            Hit::Tile(2) => {
-                crate::bar::play_pause();
+            Hit::Tile(n) => match self.tiles.get(n).map(String::as_str) {
+                Some("weather" | "sun" | "prayer") => {
+                    self.typed = crate::words::said("weather ").into_owned();
+                    self.search();
+                }
+                Some("playing") => {
+                    crate::bar::play_pause();
+                    self.redraw();
+                }
+                Some("pc" | "memory") => self.launch("taskmgr.exe"),
+                Some("clock" | "date" | "hijri" | "week" | "moon") => {
+                    self.hide();
+                    crate::sheet::toggle(1);
+                }
+                Some("volume" | "network" | "battery") => {
+                    self.hide();
+                    crate::sheet::toggle(0);
+                }
+                Some("rate") => {
+                    self.typed = "rate ".into();
+                    self.search();
+                }
+                Some("disk") => self.launch("ms-settings:storagesense"),
+                Some("bin") => self.launch("shell:RecycleBinFolder"),
+                _ => {}
+            },
+            Hit::Turn(n, forward) => {
+                // The next one in the library that no tile shows yet.
+                let all = crate::settings::TILES;
+                let Some(mut at) = self.tiles.get(n).and_then(|t| all.iter().position(|a| a == t)) else { return };
+                for _ in 0..all.len() {
+                    at = (at + if forward { 1 } else { all.len() - 1 }) % all.len();
+                    if !self.tiles.iter().any(|t| t == all[at]) {
+                        break;
+                    }
+                }
+                self.tiles[n] = all[at].to_string();
+                self.turned = (n, ticks());
+                let mut settings = Settings::load();
+                settings.tiles = self.tiles.clone();
+                settings.save();
+                unsafe {
+                    if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                        _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(0), LPARAM(0));
+                    }
+                }
+                crate::beat::on(self.hwnd, 1);
                 self.redraw();
             }
-            Hit::Tile(3) => self.launch("taskmgr.exe"),
-            Hit::Tile(_) => {}
             Hit::Every => {
                 (self.every, self.first) = (!self.every, 0);
                 let wanted = self.grid().iter().map(|&i| format!("shell:AppsFolder\\{}", self.all[i].id)).collect();
@@ -771,6 +815,7 @@ impl Find {
         let theme = settings.theme();
         self.look = Look::read(&theme);
         self.square = theme.style == Style::Kashkool;
+        self.tiles = settings.tiles.clone();
         _ = self.canvas.set_fonts(&theme);
         self.uses = std::fs::read_to_string(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
         self.habits = std::fs::read_to_string(join(&folder(), "habits.txt")).unwrap_or_default().lines().filter_map(|l| {
@@ -1003,24 +1048,27 @@ impl Find {
             self.plate(t, Hit::Tile(n), 14., 0.055);
             zones.push((t, Hit::Tile(n)));
             let inner = t.inset(14., 10.);
+            let name = self.tiles.get(n).cloned().unwrap_or_default();
+            // A tile that was just changed lets its new words come in softly.
+            let come = if self.turned.0 == n { crate::peek::ease((ticks().saturating_sub(self.turned.1)) as f32 / 220.) } else { 1. };
             let (upper, lower) = (rect(inner.l, inner.t, inner.r, inner.t + 38.), rect(inner.l, inner.t + 38., inner.r, inner.b));
-            match n {
-                0 => {
+            match name.as_str() {
+                "clock" => {
                     let (time, date) = crate::bar::clock_now(glance.seconds);
                     self.canvas.text(&time, upper, Font::Title, look.text);
                     self.canvas.text(&date, lower, Font::Small, look.dim);
                 }
-                1 if glance.weather.town.is_empty() => {
+                "weather" if glance.weather.town.is_empty() => {
                     self.canvas.icon(0xE753, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.faint);
                     self.canvas.text_in("Weather: press and type a town", lower, Font::Small, look.dim, Align::Left, true);
                 }
-                1 => {
+                "weather" => {
                     let (sky, sign) = crate::weather::sky(glance.weather.code);
                     self.canvas.icon(sign, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.accent);
                     self.canvas.text(&format!("{:.0}°", glance.weather.degrees), rect(inner.l + 36., upper.t, inner.r, upper.b), Font::Title, look.text);
                     self.canvas.text(&format!("{}  {}", crate::words::said(sky), glance.town), lower, Font::Small, look.dim);
                 }
-                2 => match (&glance.song, glance.timer) {
+                "playing" => match (&glance.song, glance.timer) {
                     (_, Some(left)) => {
                         self.canvas.text(&format!("{:02}:{:02}", left / 60, left % 60), upper, Font::Title, look.text);
                         self.canvas.text("Timer", lower, Font::Small, look.dim);
@@ -1035,7 +1083,7 @@ impl Find {
                         self.canvas.text("Nothing plays", lower, Font::Small, look.dim);
                     }
                 },
-                _ => {
+                "pc" => {
                     let mut lines = vec![("CPU", glance.now.processor), ("RAM", glance.now.memory)];
                     if let Some(b) = glance.now.battery {
                         lines.push(("Battery", b));
@@ -1051,6 +1099,40 @@ impl Find {
                         let warm = *name != "Battery" && *part > 90 || *name == "Battery" && *part < 15;
                         self.canvas.fill(rect(bar.l, bar.t, bar.l + bar.w() * (*part).min(100) as f32 / 100., bar.b), if warm { look.danger } else { look.accent }, round);
                     }
+                }
+                other => {
+                    // A widget of the bar, large: what it is above, what it says below.
+                    let said = crate::bar::said(&[other.to_string()]).into_iter().next();
+                    let title = crate::settings::MORE.iter().find(|m| m.0 == other).map_or(other, |m| m.1);
+                    self.canvas.text(title, rect(inner.l, inner.t, inner.r, inner.t + 20.), Font::Small, alpha(look.dim, come));
+                    let value = rect(inner.l, inner.t + 22., inner.r, inner.b);
+                    match said {
+                        Some((1, _, words, _)) => {
+                            crate::bar::draw_moon(&self.canvas, dot(inner.l + 15., (value.t + value.b) / 2.), 14., crate::bar::moon_round(), &look);
+                            self.canvas.text(&words, rect(inner.l + 40., value.t, inner.r, value.b), Font::Strong, alpha(look.text, come));
+                        }
+                        Some((sign, name, words, _)) => {
+                            let mut x = inner.l;
+                            if sign > 1 {
+                                self.canvas.icon(sign, rect(x - 4., value.t, x + 24., value.b), 18., alpha(look.accent, come));
+                                x += 32.;
+                            }
+                            let words = if name.is_empty() || title.contains(name.as_str()) { words } else { format!("{name}  {words}") };
+                            self.canvas.text(&words, rect(x, value.t, inner.r, value.b), Font::Title, alpha(look.text, come));
+                        }
+                        None => self.canvas.text("Nothing to show yet", value, Font::Small, alpha(look.faint, come)),
+                    }
+                }
+            }
+            // Under the mouse: two small arrows that change what the tile shows.
+            if matches!(self.hot, Some(Hit::Tile(h) | Hit::Turn(h, _)) if h == n) {
+                for (k, forward) in [(0., false), (1., true)] {
+                    let arrow = rect(t.r - 46. + k * 22., t.t + 4., t.r - 24. + k * 22., t.t + 26.);
+                    if self.hot == Some(Hit::Turn(n, forward)) {
+                        self.canvas.fill(arrow, look.selected, if self.square { 0. } else { 11. });
+                    }
+                    self.canvas.icon(if forward { 0xE76C } else { 0xE76B }, arrow, 9., look.dim);
+                    zones.push((arrow, Hit::Turn(n, forward)));
                 }
             }
         }
@@ -1324,7 +1406,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

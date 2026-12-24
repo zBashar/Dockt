@@ -78,28 +78,44 @@ fn make(path: &str, screen: (i32, i32)) -> Picture {
     Picture { key: path.into(), width: wide as i32, height: tall as i32, pixels }
 }
 
-/// The blurred picture of the desktop, and a number that changes when it is another one.
-pub fn wall() -> (u64, Arc<Picture>) {
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(k) = kept.as_ref()
-        && ticks() - k.looked < 3000
-    {
-        return (k.id, k.picture.clone());
-    }
+fn key_now() -> (String, String, (i32, i32)) {
     let path = reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
     let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let key = format!("{path} {changed:?} {screen:?}");
+    (format!("{path} {changed:?} {screen:?}"), path, screen)
+}
+
+/// The blurred picture of the desktop, and a number that changes when it is another one. Only the very first call
+/// makes the picture itself (at the start, before anything shows). Later a new picture on the desktop is noticed and
+/// blurred away from the window, and this goes on giving the old one until the new one is ready: so no step of
+/// something that moves ever waits for it.
+pub fn wall() -> (u64, Arc<Picture>) {
+    static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     match kept.as_mut() {
-        Some(k) if k.key == key => {
-            k.looked = ticks();
-            (k.id, k.picture.clone())
-        }
-        _ => {
-            let id = kept.as_ref().map_or(1, |k| k.id + 1);
+        None => {
+            let (key, path, screen) = key_now();
             let picture = Arc::new(make(&path, screen));
-            *kept = Some(Kept { key, looked: ticks(), id, picture: picture.clone() });
-            (id, picture)
+            *kept = Some(Kept { key, looked: ticks(), id: 1, picture: picture.clone() });
+            (1, picture)
+        }
+        Some(k) => {
+            if ticks() - k.looked >= 3000 && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                k.looked = ticks();
+                let had = k.key.clone();
+                std::thread::spawn(move || {
+                    let _com = Com::start();
+                    let (key, path, screen) = key_now();
+                    if key != had {
+                        let picture = Arc::new(make(&path, screen));
+                        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+                        let id = kept.as_ref().map_or(1, |k| k.id + 1);
+                        *kept = Some(Kept { key, looked: ticks(), id, picture });
+                    }
+                    LOOKING.store(false, std::sync::atomic::Ordering::Relaxed);
+                });
+            }
+            (k.id, k.picture.clone())
         }
     }
 }

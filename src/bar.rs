@@ -164,6 +164,11 @@ pub fn glance() -> Option<Glance> {
     with(|b| Glance { now: b.now, weather: b.weather.clone(), town: b.settings.town.clone(), song: b.song.clone(), timer: b.timer.map(|end| end.saturating_sub(ticks()).div_ceil(1000)), seconds: b.settings.seconds })
 }
 
+/// What these widgets say now: a sign or a short name, the words, and which one it is.
+pub fn said(names: &[String]) -> Vec<(u16, String, String, &'static str)> {
+    with(|b| b.widgets_of(names, false)).unwrap_or_default()
+}
+
 /// The time and the date as the bar writes them.
 pub fn clock_now(seconds: bool) -> (String, String) {
     clock(seconds)
@@ -412,19 +417,24 @@ impl Bar {
 
     /// The small widgets that are switched on: a sign or a short name, what it says, and which one it is.
     fn widgets(&self) -> Vec<(u16, String, String, &'static str)> {
+        self.widgets_of(&self.settings.more, true)
+    }
+
+    /// The same for any list of them. `own`: with the ones that come by themselves (things to do, the shelf).
+    fn widgets_of(&self, list: &[String], own: bool) -> Vec<(u16, String, String, &'static str)> {
         let (s, now) = (&self.settings, &self.now);
         let mut all: Vec<(u16, String, String, &'static str)> = Vec::new();
-        if self.lists.0 > 0 {
+        if own && self.lists.0 > 0 {
             all.push((0xE73A, String::new(), crate::words::with("{} to do", &[&self.lists.0.to_string()]), "todo"));
         }
-        if self.lists.1 > 0 {
+        if own && self.lists.1 > 0 {
             all.push((0xE8B7, String::new(), if self.lists.1 == 1 { "1 file".into() } else { crate::words::with("{} files", &[&self.lists.1.to_string()]) }, "shelf"));
         }
-        if self.awake {
+        if own && self.awake {
             all.push((0, "Awake".into(), "on".into(), "awake"));
         }
         let (day, days, week) = year_day();
-        for more in &s.more {
+        for more in list {
             match more.as_str() {
                 "weather" => {
                     let (_, sign) = weather::sky(self.weather.code);
@@ -1701,6 +1711,8 @@ pub fn run() {
         bar.refresh();
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
+        // The glass is made ready before anything shows, so that the first picture does not wait for it.
+        _ = crate::glass::wall();
         crate::find::start();
         crate::dock::start();
         crate::sheet::start();

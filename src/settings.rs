@@ -150,6 +150,8 @@ pub struct Settings {
     pub world: String,
     /// The small widgets on the bar, by the names in `MORE`, in the order they are shown.
     pub more: Vec<String>,
+    /// The four tiles at the top of the menu, by the names in `TILES`.
+    pub tiles: Vec<String>,
     /// The ones of them that are kept on the side of the programs.
     pub left: Vec<String>,
     /// Two kinds of money, as "usd sar": what one of the first is worth in the second. Empty: none.
@@ -157,6 +159,9 @@ pub struct Settings {
 }
 
 /// The small widgets: the name in the settings file, and what people read.
+/// What a tile at the top of the menu can show: four of its own, then the widgets of the bar.
+pub const TILES: [&str; 23] = ["clock", "weather", "playing", "pc", "moon", "prayer", "sun", "hijri", "date", "world", "screen", "day", "year", "week", "network", "disk", "memory", "battery", "volume", "ping", "uptime", "bin", "rate"];
+
 pub const MORE: [(&str, &str); 21] = [
     ("weather", "Weather"),
     ("rate", "What money is worth"),
@@ -199,7 +204,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, town: String::new(), world: String::new(), more: Vec::new(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -238,6 +243,12 @@ impl Settings {
                 "town" => s.town = value.trim().into(),
                 "world" => s.world = value.trim().into(),
                 "more" => s.more = value.split(',').map(str::trim).filter(|m| MORE.iter().any(|k| k.0 == *m)).map(String::from).collect(),
+                "tiles" => {
+                    let tiles: Vec<String> = value.split(',').map(str::trim).filter(|t| TILES.contains(t)).map(String::from).collect();
+                    if tiles.len() == 4 {
+                        s.tiles = tiles;
+                    }
+                }
                 "left" => s.left = value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect(),
                 "rate" => s.rate = value.trim().to_lowercase(),
                 _ => {}
@@ -285,14 +296,14 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "oled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
-            b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            "tiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }
 
     pub fn has(&self, more: &str) -> bool {
-        self.more.iter().any(|m| m == more)
+        self.more.iter().any(|m| m == more) || self.tiles.iter().any(|m| m == more)
     }
 
     pub fn theme(&self) -> Theme {
