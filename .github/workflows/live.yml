@@ -1,0 +1,50 @@
+# One real update from GitHub for each of the four programs: an old installed copy asks the releases, as the task on
+# people's PCs does, and must come out as the newest test version. Runs when tools/live.txt changes on this branch.
+name: live
+on:
+  push:
+    branches: [claude/project-thread-kgzg3s]
+    paths: [tools/live.txt]
+jobs:
+  old:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - name: an old copy of each, with the installer of today and each program's own app.txt
+        run: |
+          set -e
+          mkdir -p old
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix RUSTFLAGS="-C target-feature=+crt-static"
+          export SETUP_VERSION=0.0.1-test.1
+          cp setup/app.txt /tmp/dockt.txt
+          for name in Dockt Kept Typt Snipt; do
+            if [ $name = Dockt ]; then cp /tmp/dockt.txt setup/app.txt; else curl -fsSL "https://raw.githubusercontent.com/zBashar/$name/test/setup/app.txt" -o setup/app.txt; fi
+            exe=$(sed -n 's/^exe = //p' setup/app.txt | tr -d '\r')
+            (cd setup && cargo build --release --target x86_64-pc-windows-gnu)
+            # The program inside is only a stand-in: it is never started.
+            cp setup/target/x86_64-pc-windows-gnu/release/Setup.exe "/tmp/$exe"
+            python3 setup/pack.py setup/target/x86_64-pc-windows-gnu/release/Setup.exe old/$name-Old.exe "/tmp/$exe"
+            echo "$name $exe" >> old/list.txt
+          done
+          cp tools/live.ps1 old/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: old
+          path: old
+  update:
+    needs: old
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, windows-11-arm]
+    name: update on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: old
+      - shell: pwsh
+        run: ./live.ps1
