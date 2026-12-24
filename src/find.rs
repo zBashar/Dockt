@@ -1,5 +1,8 @@
-//! The search that opens on the Windows key: programs, settings and files by name, sums such as "18% of 240", and
-//! things to do such as "timer 10 min". Enter does the first one.
+//! The menu that opens on the Windows key and on the program's own sign on the bar. Before anything is typed it shows
+//! what the PC is doing in a few tiles, the programs used most (or all of them), the files opened lately, the folders
+//! people keep their things in, and the buttons for the look of the bar, the settings of Windows, locking and
+//! shutting down. Typing searches: programs, settings and files by name, sums such as "18% of 240", and things to do
+//! such as "timer 10 min". Enter does the first one.
 //!
 //! The Windows key is held back only when it was pressed alone (see `switch.rs`). With another key, as in Windows + E,
 //! it works as always, and when this program is not running the Start of Windows is back.
@@ -13,6 +16,8 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::*;
+use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -29,7 +34,14 @@ const WM_FILES: u32 = WM_APP + 33;
 /// Writes what is found into `find.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 34;
 
-const WIDTH: f32 = 600.;
+const WM_LATELY: u32 = WM_APP + 35;
+const WIDTH: f32 = 720.;
+const TALL: f32 = 664.;
+const PAD: f32 = 18.;
+const TILE: f32 = 86.;
+const CELL: f32 = 80.;
+const COLUMNS: usize = 6;
+const STRIP: f32 = 52.;
 const FIELD: f32 = 52.;
 const ROW: f32 = 44.;
 const ROWS: usize = 8;
@@ -50,6 +62,58 @@ enum Do {
     Rate(String),
     /// One more thing to do.
     Todo(String),
+}
+
+/// What a press does on the menu before anything is typed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    Program(usize),
+    File(usize),
+    Place(usize),
+    Tile(usize),
+    Every,
+    Power(usize),
+    Yours,
+    Settings,
+}
+
+const PLACES: [(&str, u16, &GUID); 6] = [
+    ("Documents", 0xE8A5, &FOLDERID_Documents),
+    ("Downloads", 0xE896, &FOLDERID_Downloads),
+    ("Pictures", 0xE91B, &FOLDERID_Pictures),
+    ("Music", 0xE8D6, &FOLDERID_Music),
+    ("Videos", 0xE714, &FOLDERID_Videos),
+    ("Desktop", 0xE8FC, &FOLDERID_Desktop),
+];
+
+/// The files opened last, newest first, as Windows keeps them: their names and where they are.
+fn lately() -> Vec<(String, String)> {
+    let folder = join(&known_folder(&FOLDERID_Recent), "");
+    let mut found = Vec::new();
+    let Ok(list) = std::fs::read_dir(folder.trim_end_matches('\\')) else { return found };
+    let mut links: Vec<_> = list.flatten().filter(|f| f.file_name().to_string_lossy().to_lowercase().ends_with(".lnk")).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path().to_string_lossy().into_owned()))).collect();
+    links.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, link) in links.into_iter().take(40) {
+        let mut target = String::new();
+        unsafe {
+            if let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                && let Ok(file) = shell.cast::<IPersistFile>()
+                && file.Load(&h(&link), STGM_READ).is_ok()
+            {
+                let mut out = [0u16; 1024];
+                if shell.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
+                    target = text(&out);
+                }
+            }
+        }
+        if !target.is_empty() && std::fs::metadata(&target).is_ok_and(|m| m.is_file()) && !found.iter().any(|f: &(String, String)| f.1 == target) {
+            found.push((leaf(&target).to_string(), target));
+            if found.len() == 6 {
+                break;
+            }
+        }
+    }
+    found
 }
 
 #[derive(Clone, Debug)]
@@ -285,6 +349,21 @@ struct Find {
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
     copied: bool,
+    /// Where a press does what, before anything is typed.
+    zones: Vec<(Rect, Hit)>,
+    hot: Option<Hit>,
+    /// All programs are shown, from this row on.
+    every: bool,
+    first: usize,
+    lately: Vec<(String, String)>,
+    /// When it began to come up and, if it is leaving, since when. In `ticks`.
+    born: u64,
+    gone: u64,
+    /// Where the window rests once it has come up.
+    rest: (i32, i32),
+    top: bool,
+    /// Restart or shut down was pressed once and waits for the second press.
+    power: Option<usize>,
 }
 
 thread_local! {
@@ -324,7 +403,125 @@ impl Find {
     }
 
     fn visible(&self) -> bool {
-        unsafe { IsWindowVisible(self.hwnd).as_bool() }
+        self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    /// How far it has come up: 0 not there, 1 at rest.
+    fn risen(&self) -> f32 {
+        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 130.) } else { crate::peek::ease((ticks() - self.born) as f32 / 240.) }
+    }
+
+    /// One step of coming or going. False: nothing moves any more.
+    fn rise(&mut self) -> bool {
+        let risen = self.risen();
+        if self.gone > 0 && risen <= 0. {
+            self.gone = 0;
+            unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+            return false;
+        }
+        let far = ((1. - risen) * 18. * self.canvas.scale()) as i32;
+        unsafe {
+            _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+        }
+        self.redraw();
+        self.gone > 0 || risen < 1.
+    }
+
+    /// The programs the grid shows: all of them by name, or the ones opened most from here.
+    fn grid(&self) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..self.all.len()).collect();
+        if !self.every {
+            all.sort_by_key(|&i| std::cmp::Reverse(self.uses.get(&self.all[i].id).copied().unwrap_or(0)));
+            all.truncate(3 * COLUMNS);
+        }
+        all
+    }
+
+    fn want(&mut self, wanted: Vec<String>) {
+        let size = (48. * self.canvas.scale()).round() as i32;
+        let wanted: Vec<String> = wanted.into_iter().filter(|p| !p.is_empty() && !self.pictures.contains_key(p)).collect();
+        for p in &wanted {
+            self.pictures.insert(p.clone(), Picture::default());
+        }
+        tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, size);
+    }
+
+    fn picture(&mut self, path: &str) -> Option<ID2D1Bitmap> {
+        if !self.icons.contains_key(path)
+            && let Some(made) = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
+        {
+            self.icons.insert(path.to_string(), made);
+        }
+        self.icons.get(path).cloned()
+    }
+
+    fn launch(&mut self, what: &str) {
+        if let Some(id) = what.strip_prefix("shell:AppsFolder\\") {
+            *self.uses.entry(id.to_string()).or_insert(0) += 1;
+            let mut lines: Vec<String> = self.uses.iter().map(|(id, n)| format!("{n}\t{id}")).collect();
+            lines.sort();
+            _ = std::fs::write(uses_file(), lines.join("\r\n"));
+        }
+        self.hide();
+        open(what, "");
+    }
+
+    fn power_off(&mut self, i: usize) {
+        self.hide();
+        match i {
+            0 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
+            1 => _ = open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
+            2 => _ = open("shutdown.exe", "/r /t 0"),
+            _ => _ = open("shutdown.exe", "/s /t 0"),
+        }
+    }
+
+    /// A press on the menu before anything is typed.
+    fn press(&mut self, hit: Hit) {
+        match hit {
+            Hit::Program(i) => {
+                if let Some(p) = self.all.get(i) {
+                    let path = format!("shell:AppsFolder\\{}", p.id);
+                    self.launch(&path);
+                }
+            }
+            Hit::File(i) => {
+                if let Some(f) = self.lately.get(i).cloned() {
+                    self.launch(&f.1);
+                }
+            }
+            Hit::Place(i) => {
+                let folder = known_folder(PLACES[i].2);
+                self.launch(&folder);
+            }
+            Hit::Tile(1) => {
+                self.typed = crate::words::said("weather ").into_owned();
+                self.search();
+            }
+            Hit::Tile(2) => {
+                crate::bar::play_pause();
+                self.redraw();
+            }
+            Hit::Tile(3) => self.launch("taskmgr.exe"),
+            Hit::Tile(_) => {}
+            Hit::Every => {
+                (self.every, self.first) = (!self.every, 0);
+                let wanted = self.grid().iter().map(|&i| format!("shell:AppsFolder\\{}", self.all[i].id)).collect();
+                self.want(wanted);
+                self.redraw();
+            }
+            // Restart and shut down end everything that is open, so they ask for a second press.
+            Hit::Power(i) if i >= 2 && self.power != Some(i) => {
+                self.power = Some(i);
+                self.redraw();
+            }
+            Hit::Power(i) => self.power_off(i),
+            Hit::Yours => {
+                self.hide();
+                crate::edit::open();
+            }
+            Hit::Settings => self.launch("ms-settings:"),
+        }
     }
 
     fn search(&mut self) {
@@ -368,7 +565,7 @@ impl Find {
             fit.push((rank, self.uses.get(&p.id).copied().unwrap_or(0), i));
         }
         fit.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-        for (_, _, i) in fit.into_iter().take(if typed.is_empty() { ROWS } else { 5 }) {
+        for (_, _, i) in fit.into_iter().take(if typed.is_empty() { 0 } else { 5 }) {
             let p = &self.all[i];
             let path = format!("shell:AppsFolder\\{}", p.id);
             found.push(Found { name: p.name.clone(), kind: "Program".into(), icon: path.clone(), sign: 0, act: Do::Open(path) });
@@ -394,28 +591,26 @@ impl Find {
         found.truncate(ROWS);
         self.found = found;
         self.chosen = 0;
-        self.size();
-        let size = (32. * self.canvas.scale()).round() as i32;
-        let wanted: Vec<String> = self.found.iter().map(|f| f.icon.clone()).filter(|p| !p.is_empty() && !self.pictures.contains_key(p)).collect();
-        for p in &wanted {
-            self.pictures.insert(p.clone(), Picture::default());
+        let mut wanted: Vec<String> = self.found.iter().map(|f| f.icon.clone()).collect();
+        if typed.is_empty() {
+            wanted.extend(self.grid().iter().map(|&i| format!("shell:AppsFolder\\{}", self.all[i].id)));
+            wanted.extend(self.lately.iter().map(|f| f.1.clone()));
         }
-        tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, size);
+        self.want(wanted);
         self.redraw();
     }
 
-    /// As tall as what was found, and next to the bar.
+    /// Always the same size, next to the bar, in the middle.
     fn size(&mut self) {
         unsafe {
             let scale = self.canvas.scale();
             let mut area = RECT::default();
             _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-            let rows = self.found.len().max(1) as f32;
-            let (w, h) = (((WIDTH * scale) as i32).min(area.right - area.left - 16), ((FIELD + rows * ROW + 10.) * scale) as i32);
             let gap = (10. * scale) as i32;
-            let top = Settings::load().top;
-            let (x, y) = ((area.left + area.right - w) / 2, if top { area.top + gap } else { area.bottom - gap - h });
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+            let (w, h) = (((WIDTH * scale) as i32).min(area.right - area.left - 16), ((TALL * scale) as i32).min(area.bottom - area.top - 2 * gap));
+            self.top = Settings::load().top;
+            self.rest = ((area.left + area.right - w) / 2, if self.top { area.top + gap } else { area.bottom - gap - h });
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
         }
     }
@@ -428,15 +623,22 @@ impl Find {
         _ = self.canvas.set_fonts(&theme);
         self.uses = std::fs::read_to_string(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
         self.typed.clear();
+        (self.every, self.first, self.power, self.hot) = (false, 0, None, None);
+        (self.born, self.gone) = (ticks(), 0);
+        self.size();
         self.search();
         let window = Win::of(self.hwnd);
         std::thread::spawn(move || {
             let _com = Com::start();
+            window.send(WM_LATELY, 0, lately());
             window.send(WM_PROGRAMS, 0, programs());
             window.send(WM_FILES, 0, files());
         });
         unsafe {
+            self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(Some(self.hwnd), 1, 15, None);
+            SetTimer(Some(self.hwnd), 2, 1000, None);
             self.paint();
             // Windows gives the keyboard only to the program in front. Being asked for by a key is not always enough for
             // it, so this joins the program that is in front for a moment.
@@ -452,23 +654,21 @@ impl Find {
         }
     }
 
+    /// It draws back the way it came, and is gone a moment later.
     fn hide(&mut self) {
-        unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+        if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+            self.gone = ticks();
+            unsafe {
+                _ = KillTimer(Some(self.hwnd), 2);
+                SetTimer(Some(self.hwnd), 1, 15, None);
+            }
+        }
     }
 
     fn act(&mut self, index: usize) {
         let Some(found) = self.found.get(index).cloned() else { return };
         match found.act {
-            Do::Open(what) => {
-                if let Some(id) = what.strip_prefix("shell:AppsFolder\\") {
-                    *self.uses.entry(id.to_string()).or_insert(0) += 1;
-                    let mut lines: Vec<String> = self.uses.iter().map(|(id, n)| format!("{n}\t{id}")).collect();
-                    lines.sort();
-                    _ = std::fs::write(uses_file(), lines.join("\r\n"));
-                }
-                self.hide();
-                open(&what, "");
-            }
+            Do::Open(what) => self.launch(&what),
             Do::Copy(text) => {
                 copy(&text);
                 self.copied = true;
@@ -519,13 +719,7 @@ impl Find {
                     self.armed = true;
                     return self.redraw();
                 }
-                self.hide();
-                match i {
-                    0 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
-                    1 => _ = open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
-                    2 => _ = open("shutdown.exe", "/r /t 0"),
-                    _ => _ = open("shutdown.exe", "/s /t 0"),
-                }
+                self.power_off(i);
             }
         }
     }
@@ -543,11 +737,12 @@ impl Find {
         let scale = self.canvas.scale();
         let look = self.look;
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
-        let round = if self.square { 0. } else { 14. };
+        let round = if self.square { 0. } else { 18. };
+        self.canvas.veil(self.risen());
         self.canvas.fill(whole, alpha(look.card, 1.), round);
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
-        self.canvas.icon(glyph::SEARCH, rect(10., 0., 46., FIELD), 16., look.dim);
-        let field = rect(50., 0., whole.r - 16., FIELD);
+        self.canvas.icon(glyph::SEARCH, rect(PAD - 6., 0., PAD + 28., FIELD), 16., look.dim);
+        let field = rect(PAD + 34., 0., whole.r - PAD, FIELD);
         if self.typed.is_empty() {
             self.canvas.text("Programs, files, settings, a sum, or \"timer 10 min\"", field, Font::Body, look.faint);
         } else {
@@ -556,22 +751,27 @@ impl Find {
         let caret = field.l + self.canvas.measure(&self.typed, Font::Body).min(field.w()) + 1.;
         self.canvas.fill(rect(caret, FIELD / 2. - 9., caret + 1.5, FIELD / 2. + 9.), look.accent, 0.);
         self.canvas.fill(rect(0., FIELD - 1., whole.r, FIELD), look.line, 0.);
+        if self.typed.is_empty() {
+            self.home(whole);
+        } else {
+            self.results(whole);
+        }
+        self.canvas.end();
+    }
+
+    fn results(&mut self, whole: Rect) {
+        let look = self.look;
         if self.found.is_empty() {
             self.canvas.text_in("Nothing with that name", rect(0., FIELD, whole.r, FIELD + ROW), Font::Body, look.dim, Align::Center, false);
         }
         for (i, f) in self.found.clone().iter().enumerate() {
-            let row = rect(6., FIELD + 5. + i as f32 * ROW, whole.r - 6., FIELD + 5. + (i + 1) as f32 * ROW);
+            let row = rect(8., FIELD + 6. + i as f32 * ROW, whole.r - 8., FIELD + 6. + (i + 1) as f32 * ROW);
             if i == self.chosen {
-                self.canvas.fill(row, look.selected, if self.square { 0. } else { 8. });
+                self.canvas.fill(row, look.selected, if self.square { 0. } else { 10. });
             }
-            let spot = rect(row.l + 10., row.t + (ROW - 26.) / 2., row.l + 36., row.t + (ROW + 26.) / 2.);
-            if !f.icon.is_empty() && !self.icons.contains_key(&f.icon)
-                && let Some(made) = self.pictures.get(&f.icon).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
-            {
-                self.icons.insert(f.icon.clone(), made);
-            }
-            match self.icons.get(&f.icon) {
-                Some(icon) => self.canvas.image(icon, spot, 1.),
+            let spot = rect(row.l + 10., row.t + (ROW - 28.) / 2., row.l + 38., row.t + (ROW + 28.) / 2.);
+            match self.picture(&f.icon) {
+                Some(icon) => self.canvas.image(&icon, spot, 1.),
                 None if f.sign != 0 => self.canvas.icon(f.sign, spot, 17., look.accent),
                 None => {}
             }
@@ -585,11 +785,197 @@ impl Find {
             self.canvas.text(&f.name, rect(spot.r + 12., row.t, row.r - kind_w - 26., row.b), if matches!(f.act, Do::Copy(_)) { Font::Strong } else { Font::Body }, look.text);
             self.canvas.text_in(&kind, rect(row.r - kind_w - 14., row.t, row.r - 12., row.b), Font::Small, look.faint, Align::Right, false);
         }
-        self.canvas.end();
+    }
+
+    /// A soft plate for a tile or a button, a little stronger under the mouse.
+    fn plate(&self, r: Rect, hit: Hit, round: f32, rest: f32) {
+        let look = self.look;
+        let hot = self.hot == Some(hit);
+        if hot || rest > 0. {
+            self.canvas.fill(r, if hot { look.hover } else { alpha(look.text, rest) }, if self.square { 0. } else { round });
+        }
+        if self.square && rest > 0. {
+            self.canvas.stroke(r, look.line, 0., 1.);
+        }
+    }
+
+    /// What the menu shows before anything is typed.
+    fn home(&mut self, whole: Rect) {
+        let look = self.look;
+        let mut zones = Vec::new();
+        let glance = crate::bar::glance().unwrap_or_default();
+        let (l, r) = (PAD, whole.r - PAD);
+
+        // ---- four tiles: the time, the weather, what plays, the PC
+        let mut y = FIELD + 14.;
+        let tile_w = (r - l - 3. * 10.) / 4.;
+        for n in 0..4 {
+            let t = rect(l + n as f32 * (tile_w + 10.), y, l + n as f32 * (tile_w + 10.) + tile_w, y + TILE);
+            self.plate(t, Hit::Tile(n), 14., 0.055);
+            zones.push((t, Hit::Tile(n)));
+            let inner = t.inset(14., 10.);
+            let (upper, lower) = (rect(inner.l, inner.t, inner.r, inner.t + 38.), rect(inner.l, inner.t + 38., inner.r, inner.b));
+            match n {
+                0 => {
+                    let (time, date) = crate::bar::clock_now(glance.seconds);
+                    self.canvas.text(&time, upper, Font::Title, look.text);
+                    self.canvas.text(&date, lower, Font::Small, look.dim);
+                }
+                1 if glance.weather.town.is_empty() => {
+                    self.canvas.icon(0xE753, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.faint);
+                    self.canvas.text_in("Weather: press and type a town", lower, Font::Small, look.dim, Align::Left, true);
+                }
+                1 => {
+                    let (sky, sign) = crate::weather::sky(glance.weather.code);
+                    self.canvas.icon(sign, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.accent);
+                    self.canvas.text(&format!("{:.0}°", glance.weather.degrees), rect(inner.l + 36., upper.t, inner.r, upper.b), Font::Title, look.text);
+                    self.canvas.text(&format!("{}  {}", crate::words::said(sky), glance.town), lower, Font::Small, look.dim);
+                }
+                2 => match (&glance.song, glance.timer) {
+                    (_, Some(left)) => {
+                        self.canvas.text(&format!("{:02}:{:02}", left / 60, left % 60), upper, Font::Title, look.text);
+                        self.canvas.text("Timer", lower, Font::Small, look.dim);
+                    }
+                    (Some(song), _) => {
+                        self.canvas.icon(if song.playing { 0xE769 } else { 0xE768 }, rect(inner.l - 6., upper.t, inner.l + 22., upper.b), 16., look.accent);
+                        self.canvas.text(&song.title, rect(inner.l + 28., upper.t, inner.r, upper.b), Font::Strong, look.text);
+                        self.canvas.text(&song.artist, lower, Font::Small, look.dim);
+                    }
+                    _ => {
+                        self.canvas.icon(0xE8D6, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.faint);
+                        self.canvas.text("Nothing plays", lower, Font::Small, look.dim);
+                    }
+                },
+                _ => {
+                    let mut lines = vec![("CPU", glance.now.processor), ("RAM", glance.now.memory)];
+                    if let Some(b) = glance.now.battery {
+                        lines.push(("Battery", b));
+                    }
+                    let each = inner.h() / lines.len() as f32;
+                    for (k, (name, part)) in lines.iter().enumerate() {
+                        let row = rect(inner.l, inner.t + k as f32 * each, inner.r, inner.t + (k + 1) as f32 * each);
+                        let name_w = self.canvas.measure(name, Font::Small) + 8.;
+                        self.canvas.text(name, row, Font::Small, look.dim);
+                        let bar = rect(row.l + name_w.max(38.), (row.t + row.b) / 2. - 2.5, row.r, (row.t + row.b) / 2. + 2.5);
+                        let round = if self.square { 0. } else { 2.5 };
+                        self.canvas.fill(bar, look.line, round);
+                        let warm = *name != "Battery" && *part > 90 || *name == "Battery" && *part < 15;
+                        self.canvas.fill(rect(bar.l, bar.t, bar.l + bar.w() * (*part).min(100) as f32 / 100., bar.b), if warm { look.danger } else { look.accent }, round);
+                    }
+                }
+            }
+        }
+        y += TILE + 14.;
+
+        // ---- the programs: the ones used most, or all of them
+        let strip = whole.b - STRIP;
+        let head = rect(l, y, r, y + 26.);
+        self.canvas.text(if self.every { "All programs" } else { "Used most" }, head, Font::Strong, look.text);
+        let words = if self.every { "Used most" } else { "All programs" };
+        let chip_w = self.canvas.measure(words, Font::Small) + 22.;
+        let chip = rect(r - chip_w, y + 1., r, y + 25.);
+        self.plate(chip, Hit::Every, 12., 0.07);
+        self.canvas.text_in(words, chip, Font::Small, look.text, Align::Center, false);
+        zones.push((chip, Hit::Every));
+        y += 32.;
+        let grid = self.grid();
+        let cell_w = (r - l) / COLUMNS as f32;
+        // Below the grid of the most used there is room for the files and the folders, when the window is tall enough.
+        let below = if self.lately.is_empty() { 44. } else { 26. + 3. * 34. + 8. + 44. };
+        let rows = if self.every { ((strip - 8. - y) / CELL).max(1.) as usize } else if strip - y - below >= 3. * CELL { 3 } else { ((strip - y - 44.) / CELL).max(1.) as usize };
+        let all_rows = grid.len().div_ceil(COLUMNS);
+        self.first = self.first.min(all_rows.saturating_sub(rows));
+        for (n, &i) in grid.iter().enumerate().skip(self.first * COLUMNS).take(rows * COLUMNS) {
+            let (col, row) = (n % COLUMNS, n / COLUMNS - self.first);
+            let cell = rect(l + col as f32 * cell_w, y + row as f32 * CELL, l + (col + 1) as f32 * cell_w, y + (row + 1) as f32 * CELL);
+            let hit = Hit::Program(i);
+            self.plate(cell.inset(2., 2.), hit, 12., 0.);
+            zones.push((cell, hit));
+            let (name, path) = (self.all[i].name.clone(), format!("shell:AppsFolder\\{}", self.all[i].id));
+            let lift = if self.hot == Some(hit) { 2. } else { 0. };
+            let (cx, cy) = ((cell.l + cell.r) / 2., cell.t + 30. - lift);
+            let half = 18. + lift / 2.;
+            match self.picture(&path) {
+                Some(icon) => self.canvas.image(&icon, rect(cx - half, cy - half, cx + half, cy + half), 1.),
+                None => self.canvas.fill(rect(cx - 16., cy - 16., cx + 16., cy + 16.), look.line, 8.),
+            }
+            self.canvas.text_in(&name, rect(cell.l + 6., cell.t + 52., cell.r - 6., cell.b - 4.), Font::Small, look.text, Align::Center, false);
+        }
+        if self.every && all_rows > rows {
+            // A thin mark at the side for how far down the list is.
+            let track = rect(whole.r - 7., y, whole.r - 4., y + rows as f32 * CELL);
+            let part = rows as f32 / all_rows as f32;
+            let from = track.t + track.h() * self.first as f32 / all_rows as f32;
+            self.canvas.fill(rect(track.l, from, track.r, from + track.h() * part), look.faint, 1.5);
+        }
+        y += rows as f32 * CELL + 8.;
+
+        if !self.every {
+            // ---- the files opened last
+            if !self.lately.is_empty() && strip - y >= below - 8. {
+                self.canvas.text("Opened lately", rect(l, y, r, y + 26.), Font::Strong, look.text);
+                y += 28.;
+                let half = (r - l) / 2.;
+                for (n, (name, path)) in self.lately.clone().iter().enumerate() {
+                    let row = rect(l + (n % 2) as f32 * half, y + (n / 2) as f32 * 34., l + (n % 2 + 1) as f32 * half, y + (n / 2 + 1) as f32 * 34.);
+                    let hit = Hit::File(n);
+                    self.plate(row.inset(2., 1.), hit, 9., 0.);
+                    zones.push((row, hit));
+                    let spot = rect(row.l + 10., row.t + 6., row.l + 32., row.b - 6.);
+                    match self.picture(path) {
+                        Some(icon) => self.canvas.image(&icon, spot, 1.),
+                        None => self.canvas.icon(0xE8A5, spot, 15., look.dim),
+                    }
+                    self.canvas.text(name, rect(spot.r + 10., row.t, row.r - 10., row.b), Font::Small, look.text);
+                }
+                y += 3. * 34. + 8.;
+            }
+            // ---- the folders people keep their things in
+            if strip - y >= 40. {
+                let each = (r - l - 5. * 8.) / 6.;
+                for (n, (name, sign, _)) in PLACES.iter().enumerate() {
+                    let chip = rect(l + n as f32 * (each + 8.), y, l + n as f32 * (each + 8.) + each, y + 34.);
+                    self.plate(chip, Hit::Place(n), 10., 0.055);
+                    zones.push((chip, Hit::Place(n)));
+                    self.canvas.icon(*sign, rect(chip.l + 6., chip.t, chip.l + 32., chip.b), 14., look.accent);
+                    self.canvas.text(name, rect(chip.l + 34., chip.t, chip.r - 4., chip.b), Font::Small, look.text);
+                }
+            }
+        }
+
+        // ---- the strip at the bottom: who is at the PC, and the buttons
+        self.canvas.fill(rect(0., strip, whole.r, strip + 1.), look.line, 0.);
+        let cy = strip + STRIP / 2.;
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        self.canvas.circle(dot(l + 14., cy), 14., alpha(look.accent, 0.25));
+        self.canvas.text_in(&user.chars().take(1).collect::<String>().to_uppercase(), rect(l, cy - 14., l + 28., cy + 14.), Font::Strong, look.accent, Align::Center, false);
+        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Settings, 0xE713, "Settings of Windows"), (Hit::Yours, 0xE771, "Make it yours")];
+        let mut x = r;
+        for (hit, sign, _) in buttons {
+            let b = rect(x - 36., cy - 18., x, cy + 18.);
+            self.plate(b, hit, 10., 0.);
+            let armed = matches!(hit, Hit::Power(i) if self.power == Some(i));
+            self.canvas.icon(sign, b, 16., if armed { look.danger } else { look.text });
+            zones.push((b, hit));
+            x -= 40.;
+        }
+        // Beside the name: what the button under the mouse does, or what waits for a second press.
+        let says = match (self.power, self.hot) {
+            (Some(2), _) => "Press again to restart".to_string(),
+            (Some(_), _) => "Press again to shut down".to_string(),
+            (_, Some(hot)) => buttons.iter().find(|b| b.0 == hot).map_or(user.clone(), |b| b.2.to_string()),
+            _ => user.clone(),
+        };
+        self.canvas.text(&says, rect(l + 38., strip, x, whole.b), Font::Body, if self.power.is_some() { look.danger } else { look.text });
+        self.zones = zones;
     }
 
     fn state(&self) {
         let mut out = format!("typed {}\r\nvisible {}\r\nprograms {}\r\nfiles {}\r\n", self.typed, self.visible() as u8, self.all.len(), self.files.len());
+        out += &format!("home {} zones {} lately {} every {}\r\n", self.typed.is_empty() as u8, self.zones.len(), self.lately.len(), self.every as u8);
+        for (r, hit) in &self.zones {
+            out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, (r.l + r.r) / 2., (r.t + r.b) / 2.);
+        }
         for f in &self.found {
             out += &format!("found {}\t{}\t{:?}\r\n", f.name, f.kind, f.act);
         }
@@ -645,10 +1031,46 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     _ => {}
                 });
             }
+            WM_TIMER if w.0 == 1 => {
+                if with(|s| s.rise()) == Some(false) {
+                    _ = KillTimer(Some(hwnd), 1);
+                }
+            }
+            WM_TIMER => {
+                // The tiles show the time and what the PC does, so they are drawn anew every second.
+                with(|s| if s.typed.is_empty() { s.redraw() });
+            }
+            WM_MOUSEWHEEL => {
+                with(|s| {
+                    if s.every && s.typed.is_empty() {
+                        let up = (w.0 >> 16) as i16 > 0;
+                        s.first = if up { s.first.saturating_sub(1) } else { s.first + 1 };
+                        s.redraw();
+                    }
+                });
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.typed.is_empty()) == Some(true) => {
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let hit = s.zones.iter().find(|z| z.0.has(p)).map(|z| z.1);
+                    if message == WM_LBUTTONUP {
+                        if let Some(hit) = hit {
+                            s.press(hit);
+                        }
+                    } else if hit != s.hot {
+                        s.hot = hit;
+                        if !matches!(hit, Some(Hit::Power(_))) {
+                            s.power = None;
+                        }
+                        s.redraw();
+                    }
+                });
+            }
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 with(|s| {
                     let scale = s.canvas.scale();
-                    let y = (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale - FIELD - 5.;
+                    let y = (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale - FIELD - 6.;
                     if y >= 0. && ((y / ROW) as usize) < s.found.len() {
                         let row = (y / ROW) as usize;
                         if message == WM_LBUTTONUP {
@@ -679,6 +1101,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_LATELY => {
+                let lately = take::<Vec<(String, String)>>(l);
+                with(|s| {
+                    s.lately = *lately;
+                    if s.typed.is_empty() {
+                        let wanted = s.lately.iter().map(|f| f.1.clone()).collect();
+                        s.want(wanted);
+                        s.redraw();
+                    }
+                });
+            }
             WM_FILES => {
                 let files = take::<Vec<(String, String)>>(l);
                 with(|s| s.files = *files);
@@ -702,7 +1135,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false };
+        let find = Find { hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

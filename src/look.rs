@@ -407,6 +407,7 @@ pub struct Canvas {
     /// Arabic: everything is drawn mirrored, in a window this wide.
     rtl: Cell<bool>,
     wide: Cell<f32>,
+    veiled: Cell<bool>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -447,6 +448,7 @@ impl Canvas {
                 brush: RefCell::default(),
                 lost: Cell::new(false),
                 rtl: Cell::new(false),
+                veiled: Cell::new(false),
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
@@ -631,8 +633,33 @@ impl Canvas {
         Ok(())
     }
 
+    /// Everything drawn from now until `end` is this much there: 0 not at all, 1 fully. For windows that come and go.
+    pub fn veil(&self, much: f32) {
+        if much >= 1. || self.veiled.get() {
+            return;
+        }
+        let t = self.t();
+        unsafe {
+            let Ok(layer) = t.CreateLayer(None) else { return };
+            let about = D2D1_LAYER_PARAMETERS {
+                contentBounds: D2D_RECT_F { left: -1.0e6, top: -1.0e6, right: 1.0e6, bottom: 1.0e6 },
+                geometricMask: std::mem::ManuallyDrop::new(None),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: much.max(0.),
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            t.PushLayer(&about, &layer);
+            self.veiled.set(true);
+        }
+    }
+
     /// False: it could not be shown and has to be painted again.
     pub fn end(&self) -> bool {
+        if self.veiled.replace(false) {
+            unsafe { self.t().PopLayer() }
+        }
         let mut ok = unsafe { self.t().EndDraw(None, None) }.is_ok();
         if let Surface::Composed(c) = &*self.surface.borrow() {
             ok = ok && unsafe { c.swap.Present(1, DXGI_PRESENT(0)) }.is_ok();

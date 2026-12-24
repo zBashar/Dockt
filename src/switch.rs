@@ -27,9 +27,7 @@ const WM_ICON: u32 = WM_APP + 23;
 /// Marks the keys this program presses itself.
 const OURS: usize = 0x446F_636B;
 
-const CARD: f32 = 208.;
-const SHOT: f32 = 124.;
-const NAME: f32 = 34.;
+const NAME: f32 = 38.;
 const PAD: f32 = 14.;
 const GAP: f32 = 10.;
 
@@ -140,6 +138,9 @@ struct Switch {
     icons: HashMap<String, ID2D1Bitmap>,
     zones: Vec<Rect>,
     columns: usize,
+    /// How wide a card is and how tall its picture: as big as the screen lets them be for the windows there are.
+    card: f32,
+    shot: f32,
 }
 
 thread_local! {
@@ -193,13 +194,27 @@ impl Switch {
         unsafe {
             let scale = self.canvas.scale();
             let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN) as f32 / scale, GetSystemMetrics(SM_CYSCREEN) as f32 / scale);
-            let most = (((wide - 80. - 2. * PAD + GAP) / (CARD + GAP)) as usize).clamp(1, 7);
             let count = self.shown.len().max(1);
-            self.columns = count.min(most);
-            let rows = count.div_ceil(self.columns).min((((tall - 160.) / (SHOT + NAME + GAP)) as usize).max(1));
             let head = if self.typed.is_empty() { 0. } else { 34. };
-            let w = 2. * PAD + self.columns as f32 * (CARD + GAP) - GAP;
-            let h = 2. * PAD + head + rows as f32 * (SHOT + NAME + GAP) - GAP;
+            // Few windows get big pictures; many share the screen in rows, each as big as still fits.
+            let (room_w, room_h) = (wide * 0.92 - 2. * PAD, tall * 0.84 - 2. * PAD - head);
+            let mut best = (count.min(8), 0f32);
+            for columns in 1..=count.min(8) {
+                let rows = count.div_ceil(columns) as f32;
+                let by_width = (room_w + GAP) / columns as f32 - GAP;
+                let by_height = ((room_h + GAP) / rows - GAP - NAME) / 0.6;
+                let card = by_width.min(by_height).min(520.);
+                if card > best.1 + 1. {
+                    best = (columns, card);
+                }
+            }
+            self.columns = best.0;
+            self.card = best.1.max(190.).min(room_w);
+            self.shot = self.card * 0.6;
+            let (card, shot) = (self.card, self.shot);
+            let rows = count.div_ceil(self.columns).min((((room_h + GAP) / (shot + NAME + GAP)) as usize).max(1));
+            let w = 2. * PAD + self.columns as f32 * (card + GAP) - GAP;
+            let h = 2. * PAD + head + rows as f32 * (shot + NAME + GAP) - GAP;
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - pw) / 2, (GetSystemMetrics(SM_CYSCREEN) - ph) / 2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -207,13 +222,13 @@ impl Switch {
             self.zones.clear();
             for (n, &i) in self.shown.iter().enumerate().take(rows * self.columns) {
                 let (col, row) = (n % self.columns, n / self.columns);
-                let l = PAD + col as f32 * (CARD + GAP);
-                let t = PAD + head + row as f32 * (SHOT + NAME + GAP);
-                self.zones.push(rect(l, t, l + CARD, t + SHOT + NAME));
+                let l = PAD + col as f32 * (card + GAP);
+                let t = PAD + head + row as f32 * (shot + NAME + GAP);
+                self.zones.push(rect(l, t, l + card, t + shot + NAME));
                 let source = HWND(self.all[i].window as *mut _);
                 // A window that is put down keeps the picture Windows drew of it last.
                 self.canvas.mirror(crate::words::arabic(), w);
-                self.thumbs.push(crate::peek::picture(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + 8., t + 8., l + CARD - 8., t + SHOT - 2.)), scale, 255));
+                self.thumbs.push(crate::peek::picture(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + 8., t + 8., l + card - 8., t + shot - 2.)), scale, 255));
             }
             _ = InvalidateRect(Some(self.hwnd), None, false);
         }
@@ -270,6 +285,7 @@ impl Switch {
         unsafe { _ = GetClientRect(self.hwnd, &mut client) }
         let scale = self.canvas.scale();
         let (look, c) = (self.look, &self.canvas);
+        let shot = self.shot;
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), whole.r);
         let round = if self.square { 0. } else { 16. };
@@ -303,10 +319,10 @@ impl Switch {
             self.canvas.text(&card.title, rect(line.l + 26., line.t, line.r, line.b), Font::Small, if n == self.chosen { look.text } else { look.dim });
             // Where Windows has no picture of a window, its sign stands in.
             if self.thumbs.get(n).is_none_or(|&t| t == 0) {
-                let (cx, cy) = ((zone.l + zone.r) / 2., zone.t + SHOT / 2. + 2.);
-                self.canvas.fill(rect(zone.l + 8., zone.t + 8., zone.r - 8., zone.t + SHOT - 2.), look.hover, if self.square { 0. } else { 6. });
+                let (cx, cy) = ((zone.l + zone.r) / 2., zone.t + shot / 2. + 2.);
+                self.canvas.fill(rect(zone.l + 8., zone.t + 8., zone.r - 8., zone.t + shot - 2.), look.hover, if self.square { 0. } else { 6. });
                 if let Some(icon) = icon {
-                    self.canvas.image(icon, rect(cx - 20., cy - 20., cx + 20., cy + 20.), 1.);
+                    self.canvas.image(icon, rect(cx - 28., cy - 28., cx + 28., cy + 28.), 1.);
                 }
             }
         }
@@ -385,7 +401,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1 };
+        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, card: 208., shot: 124. };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);

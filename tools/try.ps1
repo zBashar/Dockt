@@ -133,7 +133,14 @@ if (-not $env:DOCKT_COVERED) {
   Tap 0x5B; Start-Sleep 2
   Check ([W]::IsWindowVisible((Finder))) "the Windows key opens the search"
   Check ([W]::GetForegroundWindow() -eq (Finder)) "and it has the keyboard"
-  Shot "search-empty"
+  Shot "menu"
+  $f = Found
+  Check (($f | Where-Object { $_ -match "^home 1 zones (\d+)" -and [int]$Matches[1] -ge 15 }).Count -eq 1) "before anything is typed the menu shows tiles, programs, folders and buttons"
+  $z = ($f | Where-Object { $_ -match "^zone Every" }) -split " "; $fr = New-Object W+RECT; [W]::GetWindowRect((Finder), [ref]$fr) | Out-Null
+  Click ($fr.Left + [int]$z[2]) ($fr.Top + [int]$z[3]) 1000
+  Check ((Found | Where-Object { $_ -match "every 1" }).Count -eq 1) "a press on All programs shows them all"
+  Shot "menu-all-programs"
+  Click ($fr.Left + [int]$z[2]) ($fr.Top + [int]$z[3]) 800
   foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
     Keys "^{BS}" 300; Keys $sum[0]
     $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
@@ -270,7 +277,7 @@ $sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset
 Check $sun "sunrise and sunset come with the weather"
 $state = State; $state | Where-Object { $_ -match "^widget" }
 Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha) \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
-Check (($state | Where-Object { $_ -match "^widget \d+ moon .+ \d+%" }).Count -eq 1) "the moon"
+Check (($state | Where-Object { $_ -match "^widget \d+ moon  \S+" }).Count -eq 1) "the moon"
 Check (($state | Where-Object { $_ -match "^widget \d+ day Day \d+%" }).Count -eq 1) "how much of the day has passed"
 Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen \d+h \d\dm" }).Count -eq 1) "time at the screen"
 Shot "widgets-sky"

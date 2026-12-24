@@ -132,10 +132,39 @@ struct Bar {
     aside: bool,
     /// The notification the pill shows, until when (`ticks`), and whether its code was copied.
     note: Option<(crate::notes::Note, u64, bool)>,
+    /// Something is going on that the pill shows (a song, a timer, a notification), and since when that is so.
+    busy: bool,
+    woke: u64,
 }
 
 thread_local! {
     static THE: RefCell<Option<Bar>> = const { RefCell::new(None) };
+}
+
+/// What the bar knows right now, for the menu to show in its tiles.
+#[derive(Clone, Default)]
+pub struct Glance {
+    pub now: Now,
+    pub weather: Weather,
+    pub town: String,
+    pub song: Option<Song>,
+    /// Seconds left on the timer.
+    pub timer: Option<u64>,
+    pub seconds: bool,
+}
+
+/// None while the bar is busy with a message of its own.
+pub fn glance() -> Option<Glance> {
+    with(|b| Glance { now: b.now, weather: b.weather.clone(), town: b.settings.town.clone(), song: b.song.clone(), timer: b.timer.map(|end| end.saturating_sub(ticks()).div_ceil(1000)), seconds: b.settings.seconds })
+}
+
+/// The time and the date as the bar writes them.
+pub fn clock_now(seconds: bool) -> (String, String) {
+    clock(seconds)
+}
+
+pub fn play_pause() {
+    with(|b| _ = b.keys.send(Key::PlayPause));
 }
 
 fn with<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
@@ -211,10 +240,31 @@ fn local_clock() -> String {
 }
 
 /// What the moon is called tonight and how much of it is lit, in parts of a hundred.
-fn moon() -> (&'static str, u32) {
+/// How far the moon is on its round: 0 new, a half full, 1 new again.
+pub fn moon_round() -> f64 {
     // A new moon was on 6 January 2000 at 18:14 by the world's clock; one round takes 29.530588 days.
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64());
-    let round = ((seconds - 947_182_440.) / 86400. / 29.530588).rem_euclid(1.);
+    ((seconds - 947_182_440.) / 86400. / 29.530588).rem_euclid(1.)
+}
+
+/// The moon as a small disc with its lit part, as seen from the north of the world: it grows from the right.
+pub fn draw_moon(c: &Canvas, at: Dot, radius: f32, round: f64, look: &Look) {
+    c.circle(at, radius, alpha(look.text, 0.16));
+    let turn = (round * std::f64::consts::TAU).cos() as f32;
+    let step = 0.5;
+    let mut y = -radius + step / 2.;
+    while y < radius {
+        let half = (radius * radius - y * y).sqrt();
+        let (l, r) = if round < 0.5 { (half * turn, half) } else { (-half, -half * turn) };
+        if r - l > 0.2 {
+            c.fill(rect(at.x + l, at.y + y - step / 2., at.x + r, at.y + y + step / 2.), look.text, 0.);
+        }
+        y += step;
+    }
+}
+
+pub fn moon() -> (&'static str, u32) {
+    let round = moon_round();
     let lit = ((1. - (round * std::f64::consts::TAU).cos()) / 2. * 100.).round() as u32;
     let name = match (round * 8. + 0.5) as u32 % 8 {
         0 => "New moon",
@@ -424,8 +474,7 @@ impl Bar {
                     }
                 }
                 "moon" => {
-                    let (name, lit) = moon();
-                    all.push((0, name.into(), format!("{lit}%"), "moon"));
+                    all.push((1, String::new(), moon().0.into(), "moon"));
                 }
                 "day" => {
                     let clock = local_clock();
@@ -472,7 +521,11 @@ impl Bar {
         self.island(r);
         self.under(r.inset(3., 3.), Act::Widget(index));
         let mut x = r.l + 12.;
-        if sign != 0 {
+        if sign == 1 {
+            // The moon as it stands in the sky tonight.
+            draw_moon(&self.canvas, dot(x + 8., (r.t + r.b) / 2.), 8., moon_round(), &self.look);
+            x += 24.;
+        } else if sign != 0 {
             self.canvas.icon(sign, rect(x - 4., r.t, x + 20., r.b), 15., self.look.accent);
             x += 24.;
         } else {
@@ -670,10 +723,26 @@ impl Bar {
         let least = EDGE + SLOT + 14. + 4. * SLOT + GAP;
         let pill_wide = 320f32.min(wide * 0.3).min(right - least).max(120.);
         let pill_right = ((wide + pill_wide) / 2.).min(right);
-        let pill = rect(pill_right - pill_wide, top, pill_right, bottom);
+        let place = rect(pill_right - pill_wide, top, pill_right, bottom);
+        // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
+        // when that starts, and draws back into it when it is over.
+        if self.note.as_ref().is_some_and(|n| ticks() >= n.1) {
+            self.note = None;
+        }
+        let busy = self.note.is_some() || self.timer.is_some() || ticks() < self.rang || self.song.is_some();
+        if busy != self.busy {
+            self.busy = busy;
+            self.woke = ticks();
+            unsafe { SetTimer(Some(self.hwnd), 4, 15, None) };
+        }
+        let come = crate::peek::ease((ticks() - self.woke) as f32 / 260.);
+        let out = if busy { come } else { 1. - come };
+        let mid = (place.l + place.r) / 2.;
+        let pill = rect(mid - place.w() / 2. * out, top, mid + place.w() / 2. * out, bottom);
 
-        // ---- the programs, from the other edge up to the pill
-        let room = pill.l - GAP - EDGE - SLOT - 14.;
+        // ---- the programs, from the other edge up to the pill, or to what stands on the right when there is none
+        let free = if out > 0. { place.l } else { right - 240. };
+        let room = free - GAP - EDGE - SLOT - 14.;
         let shown = self.tasks.len().min((room / SLOT).max(0.) as usize);
         let r = rect(EDGE, top, EDGE + SLOT + 10. + shown as f32 * SLOT + 4., bottom);
         self.island(r);
@@ -716,7 +785,7 @@ impl Bar {
         for i in later {
             let (sign, name, value, _) = &widgets[i];
             let w = self.widget_width(*sign, name, value);
-            if left + w + GAP > pill.l {
+            if left + w + GAP > if out > 0. { place.l } else { right } {
                 break;
             }
             let r = rect(left, top, left + w, bottom);
@@ -725,13 +794,22 @@ impl Bar {
             left = r.r + GAP;
         }
 
-        // ---- what the pill shows: the timer, or the song, or the window in front
-        self.island(pill);
-        self.under(pill.inset(3., 3.), Act::Pill);
-        let inner = pill.inset(12., 0.);
-        if self.note.as_ref().is_some_and(|n| ticks() >= n.1) {
-            self.note = None;
+        // ---- the window in front, by its name, beside the programs
+        let title = tasks::title_of(HWND(self.front as *mut _));
+        let end = if out > 0. { place.l } else { right } - GAP - 6.;
+        if !title.is_empty() && self.tasks.iter().any(|t| t.windows.contains(&self.front)) && end - left >= 80. {
+            let w = self.canvas.measure(&title, Font::Body).min(end - left - 10.).min(460.);
+            self.canvas.text(&title, rect(left + 8., top, left + 10. + w, bottom), Font::Body, look.dim);
         }
+
+        // ---- what the pill shows: a notification, the timer, or the song
+        if out > 0.02 {
+            self.island(pill);
+        }
+        self.under(pill.inset(3., 3.), Act::Pill);
+        let inner = place.inset(12., 0.);
+        let pill = place;
+        self.canvas.push(rect(mid - place.w() / 2. * out + 2., top, mid + place.w() / 2. * out - 2., bottom));
         if let Some((note, _, copied)) = self.note.clone() {
             // A notification that just came in: who it is from and what it says, or the login code in it.
             let cy = (pill.t + pill.b) / 2.;
@@ -802,13 +880,11 @@ impl Bar {
             } else {
                 self.canvas.icon(0xE769, rect(end - 2., pill.t, end + 20., pill.b), 11., look.dim);
             }
-        } else {
-            let title = tasks::title_of(HWND(self.front as *mut _));
-            let known = self.tasks.iter().any(|t| t.windows.contains(&self.front));
-            let words = if known && !title.is_empty() { title } else { crate::NAME.to_string() };
-            self.canvas.text_in(&words, inner, Font::Body, look.dim, Align::Center, false);
         }
-        zones.push((pill, Act::Pill));
+        self.canvas.pop();
+        if busy {
+            zones.push((pill, Act::Pill));
+        }
         self.pill = self.canvas.flip(pill); // where it is on the screen
 
         self.zones = zones;
@@ -825,8 +901,7 @@ impl Bar {
 
     fn click(&mut self, act: Act) {
         match act {
-            Act::Start if self.settings.win_key => crate::find::toggle(),
-            Act::Start => press(&[VK_LWIN]),
+            Act::Start => crate::find::toggle(),
             Act::Task(i) => {
                 self.peek_hide();
                 // Not again for this rest of the mouse.
@@ -1078,7 +1153,7 @@ impl Bar {
             let mut bar = RECT::default();
             _ = GetWindowRect(self.hwnd, &mut bar);
             let s = self.canvas.scale();
-            let on_pill = at.y >= bar.top && at.y < bar.bottom && (at.x - bar.left) as f32 >= self.pill.l * s && ((at.x - bar.left) as f32) < self.pill.r * s;
+            let on_pill = self.busy && at.y >= bar.top && at.y < bar.bottom && (at.x - bar.left) as f32 >= self.pill.l * s && ((at.x - bar.left) as f32) < self.pill.r * s;
             let mut panel = RECT::default();
             _ = GetWindowRect(self.panel.hwnd(), &mut panel);
             // The strip between the pill and the panel counts too, or the panel would close on the way to it.
@@ -1141,6 +1216,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if ticks() - b.warm > 160 {
                         _ = KillTimer(Some(hwnd), 2);
                         b.cold = None;
+                    }
+                    b.redraw();
+                });
+            }
+            WM_TIMER if w.0 == 4 => {
+                // The pill comes or goes.
+                with(|b| {
+                    if ticks() - b.woke > 300 {
+                        _ = KillTimer(Some(hwnd), 4);
                     }
                     b.redraw();
                 });
@@ -1540,6 +1624,8 @@ pub fn run() {
             screen: screen_read(),
             aside: false,
             note: None,
+            busy: false,
+            woke: 0,
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);
@@ -1554,6 +1640,11 @@ pub fn run() {
         bar.refresh();
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
+        // Installed by the setup program: Windows' list of programs shows the version that runs now.
+        let installed = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Dockt";
+        if reg_text(installed, "DisplayName").is_some() {
+            reg_write(installed, "DisplayVersion", crate::VERSION);
+        }
         crate::find::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
