@@ -29,6 +29,8 @@ function Bar { [W]::FindWindowW("Dockt", [NullString]::Value) }
 function Asking { [W]::FindWindowW("KitSetup", [NullString]::Value) }
 function Wait($test, $seconds = 8) { foreach ($n in 1..($seconds * 4)) { if (& $test) { return $true }; Start-Sleep -Milliseconds 250 }; return $false }
 function Enter { [W]::PostMessageW((Asking), 0x100, 0x0D, 0) | Out-Null }
+# Not "Start-Process -Wait": that also waits for the bar the installer opens.
+function Run($file, $with) { $p = Start-Process $file $with -PassThru; $p.Handle | Out-Null; if (-not $p.WaitForExit(60000)) { $p.Kill(); return -1 }; $p.ExitCode }
 function Value($key, $name) { (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\$key" -ErrorAction SilentlyContinue).$name }
 
 $Setup = (Resolve-Path $Setup).Path
@@ -65,8 +67,8 @@ Start-Sleep 2; Shot "installed"
 # ---- installed again over a running bar, as an update by hand would be
 "marked" | Set-Content "$own\mine.txt"
 Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" Dockt
-$again = Start-Process $Setup "/quiet" -Wait -PassThru
-Check ($again.ExitCode -eq 0) "installing again over the running bar works, without a window"
+$again = Run $Setup "/quiet"
+Check ($again -eq 0) "installing again over the running bar works, without a window"
 Check (Wait { (Bar) -ne 0 } 15) "the bar is back afterwards"
 Check (Wait { -not (TrayShows) } 15) "with the taskbar of Windows away"
 Check (Test-Path "$own\mine.txt") "the settings folder is as it was"
@@ -92,17 +94,17 @@ Check (Test-Path "$own\mine.txt") "the settings stay, because nobody asked to re
 Check (TrayShows) "the taskbar still shows"
 
 # ---- without a window from start to end, settings too
-$quiet = Start-Process $Setup "/quiet /nostart" -Wait -PassThru
-Check ($quiet.ExitCode -eq 0 -and (Test-Path "$home_\Dockt.exe")) "installing without a window"
+$quiet = Run $Setup "/quiet /nostart"
+Check ($quiet -eq 0 -and (Test-Path "$home_\Dockt.exe")) "installing without a window"
 Check ((Bar) -eq 0) "/nostart leaves the bar closed"
 Check ((Value "Run" "Dockt") -eq "`"$home_\Dockt.exe`"") "a first install starts with Windows"
 Copy-Item $remover "$env:TEMP\Uninstall.exe"
-$stray = Start-Process "$env:TEMP\Uninstall.exe" "/quiet" -Wait -PassThru
-Check ($stray.ExitCode -ne 0 -and (Test-Path "$home_\Dockt.exe")) "a stray copy of the uninstaller removes nothing"
+$stray = Run "$env:TEMP\Uninstall.exe" "/quiet"
+Check ($stray -ne 0 -and (Test-Path "$home_\Dockt.exe")) "a stray copy of the uninstaller removes nothing"
 Start-Process "$home_\Dockt.exe"; Wait { (Bar) -ne 0 } 15 | Out-Null; Wait { -not (TrayShows) } 15 | Out-Null
 Get-Process Dockt | Sort-Object StartTime | Select-Object -First 1 | Stop-Process -Force   # the bar is killed: its guard should bring the taskbar back
-$gone = Start-Process $remover "/quiet /all" -Wait -PassThru
-Check ($gone.ExitCode -eq 0) "removing without a window"
+$gone = Run $remover "/quiet /all"
+Check ($gone -eq 0) "removing without a window"
 Check (Wait { -not (Test-Path $home_) } 20) "the folder of the program is gone again"
 Check (-not (Test-Path $own)) "and with /all the settings too"
 Check (Wait { TrayShows } 15) "THE TASKBAR OF WINDOWS IS BACK after a killed bar and a removal"
