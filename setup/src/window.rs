@@ -192,7 +192,7 @@ fn paint(hwnd: HWND, s: &State) {
             _ = DestroyIcon(HICON(image.0));
         }
         write(name(), place(hwnd, s, 108, 30, 320, 36), 26, 600, ink, DT_SINGLELINE);
-        write(&format!("{} {}", words(s, "Version", "الإصدار"), crate::VERSION), place(hwnd, s, 108, 66, 320, 22), 14, 400, quiet, DT_SINGLELINE);
+        write(&format!("{} \u{202a}{}\u{202c}", words(s, "Version", "الإصدار"), crate::VERSION), place(hwnd, s, 108, 66, 320, 22), 14, 400, quiet, DT_SINGLELINE);
         write(&body_text(s), lower(place(hwnd, s, 32, 112, WIDE - 64, 56)), 15, 400, come(if s.stage == Stage::Failed { 0xd84a3a } else { ink }), DT_WORDBREAK);
         if has_box(s) {
             let row = lower(box_place(hwnd, s));
