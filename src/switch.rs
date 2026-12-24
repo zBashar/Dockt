@@ -37,6 +37,14 @@ static ON: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// The Windows key, pressed alone, opens this program's search.
+static WIN_ON: AtomicBool = AtomicBool::new(false);
+static WIN: AtomicBool = AtomicBool::new(false);
+static WIN_USED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_win(on: bool) {
+    WIN_ON.store(on, Ordering::Relaxed);
+}
 
 pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
@@ -48,6 +56,28 @@ fn tell(message: u32, w: usize) {
 
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if code == HC_ACTION as i32 && WIN_ON.load(Ordering::Relaxed) {
+            let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo != OURS {
+                let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                if k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32 {
+                    if down {
+                        if !WIN.swap(true, Ordering::Relaxed) {
+                            WIN_USED.store(false, Ordering::Relaxed);
+                        }
+                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) {
+                        // Windows opens its Start when the key goes up with nothing in between. So a key that means
+                        // nothing goes in between, and then the Windows key is let go by us.
+                        let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
+                        SendInput(&[one(0xE8, false), one(0xE8, true), one(k.vkCode as u16, true)], size_of::<INPUT>() as i32);
+                        crate::find::toggle();
+                        return LRESULT(1);
+                    }
+                } else if down && WIN.load(Ordering::Relaxed) {
+                    WIN_USED.store(true, Ordering::Relaxed);
+                }
+            }
+        }
         if code == HC_ACTION as i32 && ON.load(Ordering::Relaxed) {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {

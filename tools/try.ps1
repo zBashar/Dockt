@@ -102,8 +102,39 @@ if (-not $env:DOCKT_COVERED) {
   Check ([W]::GetForegroundWindow() -eq $h) "typing a few letters of a name goes to that window"
   Key 0x12; Tap 0x09; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
   Check ([W]::GetForegroundWindow() -eq $h) "Esc leaves everything as it was"
-  # What the islands open for now: the Start, the quick settings and the calendar of Windows.
-  foreach ($zone in "Start", "Status", "Clock") {
+  # ---- the Windows key: search, sums, a timer
+  function Finder { [W]::FindWindowW("DocktFind", [NullString]::Value) }
+  function Found {
+    Remove-Item "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW((Finder), 0x8022, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\find.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
+  }
+  function Type($k, $wait = 900) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
+  Tap 0x5B; Start-Sleep 2
+  Check ([W]::IsWindowVisible((Finder))) "the Windows key opens the search"
+  Check ([W]::GetForegroundWindow() -eq (Finder)) "and it has the keyboard"
+  Shot "search-empty"
+  foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
+    Type "^{BS}" 300; Type $sum[0]
+    $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
+  }
+  Shot "search-sum"
+  Type "^{BS}" 300; Type "char"; $f = Found; $f
+  Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
+  Shot "search-program"
+  Type "^{BS}" 300; Type "display"; $f = Found
+  Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
+  Type "^{BS}" 300; Type "timer 10 min"; Shot "search-timer"; Type "{ENTER}" 1500
+  Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
+  Check ((State | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer in the pill"
+  Shot "timer-in-pill"
+  Tap 0x5B; Start-Sleep 1; Type "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
+  Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
+  Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
+  Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 1
+  # What the islands open for now: the quick settings and the calendar of Windows.
+  foreach ($zone in "Status", "Clock") {
     $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "
     if ($z) { Click $z[1] $z[2] 2500; Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1 }
   }

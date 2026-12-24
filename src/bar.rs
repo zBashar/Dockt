@@ -32,6 +32,8 @@ pub const WM_STATE: u32 = WM_APP + 6;
 const WM_APPBAR: u32 = WM_APP + 7;
 /// Another run takes over: leave without bringing Windows' taskbar back.
 const WM_LEAVE: u32 = WM_APP + 8;
+/// A timer of so many seconds, asked for by the search.
+pub const WM_SET_TIMER: u32 = WM_APP + 9;
 /// Marks the keys this program presses itself.
 const OURS: usize = 0x446F_636B;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -407,7 +409,7 @@ impl Bar {
 
     fn click(&mut self, act: Act) {
         match act {
-            // Until the bar has a Start of its own, the one of Windows opens.
+            Act::Start if self.settings.win_key => crate::find::toggle(),
             Act::Start => press(&[VK_LWIN]),
             Act::Task(i) => {
                 let Some(t) = self.tasks.get(i).cloned() else { return };
@@ -482,6 +484,7 @@ impl Bar {
                     add(menu, 211, "Processor and memory on the bar", s.meters);
                     add(menu, 212, "Seconds on the clock", s.seconds);
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
+                    add(menu, 208, "The Windows key opens the search", s.win_key);
                     line(menu);
                     add(menu, 213, "Put the taskbar of Windows away", s.replace);
                     add(menu, 214, "Start with Windows", starts_with_windows());
@@ -513,6 +516,10 @@ impl Bar {
             200 => self.settings.dark = None,
             201 => self.settings.dark = Some(false),
             202 => self.settings.dark = Some(true),
+            208 => {
+                self.settings.win_key = !self.settings.win_key;
+                crate::switch::set_win(self.settings.win_key);
+            }
             209 => {
                 self.settings.alt_tab = !self.settings.alt_tab;
                 crate::switch::set_on(self.settings.alt_tab);
@@ -711,6 +718,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_STATE => {
                 with(|b| b.state());
             }
+            WM_SET_TIMER => {
+                with(|b| {
+                    b.timer = Some(ticks() + w.0 as u64 * 1000);
+                    b.redraw();
+                });
+            }
             WM_APPBAR => {
                 with(|b| match w.0 as u32 {
                     ABN_POSCHANGED => b.place(),
@@ -831,6 +844,8 @@ pub fn run() {
         bar.place();
         bar.refresh();
         let tests = bar.settings.tests;
+        crate::find::start();
+        crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);
         THE.with(|b| *b.borrow_mut() = Some(bar));
 

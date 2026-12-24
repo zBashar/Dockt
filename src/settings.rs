@@ -52,11 +52,13 @@ pub struct Settings {
     pub seconds: bool,
     /// Alt+Tab shows this program's cards, not the ones of Windows.
     pub alt_tab: bool,
+    /// The Windows key opens this program's search, not the Start of Windows.
+    pub win_key: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true }
+        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true }
     }
 }
 
@@ -80,6 +82,7 @@ impl Settings {
                 "meters" => s.meters = on,
                 "seconds" => s.seconds = on,
                 "alt_tab" => s.alt_tab = on,
+                "win_key" => s.win_key = on,
                 _ => {}
             }
         }
@@ -90,8 +93,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\n",
-            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab)
+            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\n",
+            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key)
         );
         _ = std::fs::write(file(), text);
     }
