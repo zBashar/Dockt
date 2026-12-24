@@ -36,9 +36,9 @@ function Shot($name) {
   "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
 }
 function Click($x, $y, $wait = 1200) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 150; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
-function Tray { [W]::FindWindowW("Shell_TrayWnd", $null) }
+function Tray { [W]::FindWindowW("Shell_TrayWnd", [NullString]::Value) }
 function TrayShows { [W]::IsWindowVisible((Tray)) }
-function Bar { [W]::FindWindowW("Dockt", $null) }
+function Bar { [W]::FindWindowW("Dockt", [NullString]::Value) }
 function Wait($test, $seconds = 8) { foreach ($n in 1..($seconds * 4)) { if (& $test) { return $true }; Start-Sleep -Milliseconds 250 }; return $false }
 function State {
   Remove-Item "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue

@@ -283,7 +283,8 @@ impl Bar {
         zones.push((r, Act::Status));
         right = r.l - GAP;
 
-        if self.settings.meters {
+        // On a narrow screen the meters make room for the programs and the pill.
+        if self.settings.meters && wide >= 1200. {
             let texts = [("CPU", now.processor), ("RAM", now.memory)];
             let r = rect(right - 2. * 104. - 12., top, right, bottom);
             self.island(r);
@@ -299,11 +300,15 @@ impl Bar {
                 self.canvas.fill(full, if *part > 90 { look.danger } else { look.accent }, round);
             }
             zones.push((r, Act::Meters));
+            right = r.l - GAP;
         }
 
         // ---- the pill, in the middle of the screen
-        let pill_wide = 320f32.min(wide * 0.3);
-        let pill = rect((wide - pill_wide) / 2., top, (wide + pill_wide) / 2., bottom);
+        // It gives way to the islands at the side, and never takes the room of the first few programs.
+        let least = EDGE + SLOT + 14. + 4. * SLOT + GAP;
+        let pill_wide = 320f32.min(wide * 0.3).min(right - least).max(120.);
+        let pill_right = ((wide + pill_wide) / 2.).min(right);
+        let pill = rect(pill_right - pill_wide, top, pill_right, bottom);
 
         // ---- the programs, from the other edge up to the pill
         let room = pill.l - GAP - EDGE - SLOT - 14.;
