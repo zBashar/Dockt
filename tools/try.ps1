@@ -264,6 +264,31 @@ Start-Process $Exe "--lyrics `"Queen`" `"Bohemian Rhapsody`"" -Wait
 $words = Get-Content "$env:DOCKT_FOLDER\lyrics.txt" -ErrorAction SilentlyContinue; "lyrics: $words"
 Check ($words -match "^lines [1-9]\d+ until second [1-9]\d\d") "the words of a song are found, each with its time"
 
+# ---- may a plain program read notifications? (only finding out)
+$notes = Start-Process $Exe "--notes" -PassThru; if (-not $notes.WaitForExit(20000)) { "notes: no answer in 20 s"; $notes.Kill() }
+Get-Content "$env:DOCKT_FOLDER\notes.txt" -ErrorAction SilentlyContinue | ForEach-Object { "notes $_" }
+
+# ---- Arabic: the words, and everything the other way round
+Settings "language=ar`r`nmeters=0`r`nmore=date,week,disk`r`n"; Start-Bar
+$z = (State | Where-Object { $_ -match "^zone \d+ \d+ Start" }) -split " "
+Check ([int]$z[1] -gt $screen.Width / 2) "in Arabic the bar starts at the right: $($z[1])"
+Shot "arabic-bar"
+if (-not $env:DOCKT_COVERED) {
+  Click $z[1] $z[2] 1500
+  $f = [W]::FindWindowW("DocktFind", [NullString]::Value)
+  Check ([W]::IsWindowVisible($f)) "and a press lands where it is drawn"
+  Shot "arabic-search"; Tap 0x1B; Start-Sleep 1
+  $e = [W]::FindWindowW("DocktEdit", [NullString]::Value); [W]::PostMessageW($e, 0x803C, 0, 0) | Out-Null; Start-Sleep 2
+  Shot "arabic-make-it-yours"; [W]::PostMessageW($e, 0x10, 0, 0) | Out-Null
+  # ---- the arrow lets the icons by the clock of Windows out for a moment, then the taskbar goes again
+  $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Tray" }) -split " "
+  Click $z[1] $z[2] 2000
+  Check (TrayShows) "the arrow shows the taskbar of Windows for its icons"
+  Shot "tray-out"
+  [W]::SetCursorPos(300, 300) | Out-Null; Tap 0x1B; [W]::SetForegroundWindow((Get-Process charmap | Select-Object -First 1).MainWindowHandle) | Out-Null
+  Check (Wait { -not (TrayShows) } 12) "and it goes away again by itself"
+}
+
 # ---- killed without a word: the taskbar must come back by itself
 $id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
 Stop-Process -Id $id -Force

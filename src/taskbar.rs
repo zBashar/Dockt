@@ -68,7 +68,7 @@ pub fn hide() {
 
 /// Windows shows its taskbar again by itself now and then, for instance when its Start menu opens.
 pub fn keep_hidden() {
-    if !away() {
+    if !away() || glimpsing() {
         return;
     }
     // Only the one on the main screen, where the bar is. On other screens the taskbar of Windows stays, hiding itself.
@@ -79,6 +79,50 @@ pub fn keep_hidden() {
             }
         }
     }
+}
+
+/// The taskbar of Windows is let out for a moment, so that the icons by its clock can be reached.
+static GLIMPSE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Shows the taskbar of Windows with its hidden icons open. It goes away again by itself once the mouse and the
+/// keyboard have left it.
+pub fn glimpse() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let Some(&main) = bars().first() else { return };
+    GLIMPSE.store(ticks().max(1), std::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        _ = ShowWindow(main, SW_SHOWNOACTIVATE);
+        // Windows + B puts the keyboard on the first of the icons by the clock, which also slides the taskbar in.
+        let key = |k: VIRTUAL_KEY, up: bool| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: 0x446F_636B, ..Default::default() } } };
+        SendInput(&[key(VK_LWIN, false), key(VIRTUAL_KEY(0x42), false), key(VIRTUAL_KEY(0x42), true), key(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
+
+/// Whether the taskbar is out for a moment. It ends when neither the mouse nor the keyboard is on anything of it.
+fn glimpsing() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let since = GLIMPSE.load(Relaxed);
+    if since == 0 {
+        return false;
+    }
+    let busy = unsafe {
+        let mut at = POINT::default();
+        _ = GetCursorPos(&mut at);
+        let mut place = RECT::default();
+        let on_it = bars().first().is_some_and(|&b| GetWindowRect(b, &mut place).is_ok() && at.x >= place.left && at.x < place.right && at.y >= place.top - 8 && at.y < place.bottom);
+        // What opens from the icons belongs to Windows' own shell, or is a menu of the program behind an icon.
+        let mut name = [0u16; 64];
+        GetClassNameW(GetForegroundWindow(), &mut name);
+        let front = text(&name);
+        on_it || ["Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow", "Xaml_WindowedPopupClass", "#32768"].contains(&front.as_str())
+    };
+    if busy {
+        GLIMPSE.store(ticks(), Relaxed);
+    } else if ticks() - since > 2500 {
+        GLIMPSE.store(0, Relaxed);
+        return false;
+    }
+    true
 }
 
 pub fn restore() {

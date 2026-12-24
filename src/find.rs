@@ -228,6 +228,13 @@ pub fn timer(typed: &str) -> Option<u64> {
 }
 
 fn length(seconds: u64) -> String {
+    if crate::words::arabic() {
+        return match seconds {
+            s if s % 3600 == 0 => format!("{} ساعة", s / 3600),
+            s if s % 60 == 0 => format!("{} دقيقة", s / 60),
+            s => format!("{s} ثانية"),
+        };
+    }
     match seconds {
         s if s % 3600 == 0 => format!("{} hour{}", s / 3600, if s == 3600 { "" } else { "s" }),
         s if s % 60 == 0 => format!("{} minute{}", s / 60, if s == 60 { "" } else { "s" }),
@@ -329,21 +336,21 @@ impl Find {
         }
         if let Some(seconds) = timer(&typed) {
             let focus = typed.starts_with("focus");
-            found.push(Found { name: format!("{} for {}", if focus { "Focus" } else { "Timer" }, length(seconds)), kind: "Counts down in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
+            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Counts down in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
         }
         if let Some(town) = ["weather ", "الطقس "].iter().find_map(|w| typed.strip_prefix(w)).map(str::trim).filter(|t| t.chars().count() >= 2) {
             let town: String = self.typed.trim().split_once(' ').map_or(town.to_string(), |t| t.1.trim().to_string());
-            found.push(Found { name: format!("Weather of {town} on the bar"), kind: "From Open-Meteo".into(), icon: String::new(), sign: 0xE753, act: Do::Town(town) });
+            found.push(Found { name: crate::words::with("Weather of {} on the bar", &[&town]), kind: "From Open-Meteo".into(), icon: String::new(), sign: 0xE753, act: Do::Town(town) });
         }
         if let Some(pair) = ["rate ", "سعر "].iter().find_map(|w| typed.strip_prefix(w)).filter(|p| crate::rate::pair(p).is_some()) {
             let (from, to) = crate::rate::pair(pair).unwrap_or_default();
-            found.push(Found { name: format!("{} in {} on the bar", from.to_uppercase(), to.to_uppercase()), kind: "From the free currency list".into(), icon: String::new(), sign: 0xE8EF, act: Do::Rate(format!("{from} {to}")) });
+            found.push(Found { name: crate::words::with("{} in {} on the bar", &[&from.to_uppercase(), &to.to_uppercase()]), kind: "From the free currency list".into(), icon: String::new(), sign: 0xE8EF, act: Do::Rate(format!("{from} {to}")) });
         }
         if ["todo ", "to do ", "مهمة "].iter().any(|w| typed.starts_with(w)) {
             let thing = self.typed.trim().split_once(' ').map_or("", |t| t.1).trim_start();
             let thing = thing.strip_prefix("do ").filter(|_| typed.starts_with("to do ")).unwrap_or(thing).trim().to_string();
             if !thing.is_empty() {
-                found.push(Found { name: format!("To do: {thing}"), kind: "Kept in the pill until it is done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
+                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Kept in the pill until it is done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
             }
         }
         // Programs: the start of the name first, then the start of a word in it, then anywhere. Among equals, what is used most.
@@ -368,12 +375,12 @@ impl Find {
         }
         if typed.chars().count() >= 2 {
             for (name, page, words) in PAGES {
-                if name.to_lowercase().contains(&typed) || words.split(' ').any(|w| w.starts_with(&typed)) {
+                if name.to_lowercase().contains(&typed) || crate::words::said(name).contains(&typed) || words.split(' ').any(|w| w.starts_with(&typed)) {
                     found.push(Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) });
                 }
             }
             for (i, (name, sign, words)) in POWER.iter().enumerate() {
-                if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) {
+                if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::said(name).starts_with(&typed) {
                     found.push(Found { name: (*name).into(), kind: if i >= 2 { "Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) });
                 }
             }
@@ -527,6 +534,7 @@ impl Find {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.mirror(crate::words::arabic(), WIDTH);
         if self.canvas.lost.replace(false) {
             self.icons.clear();
         }

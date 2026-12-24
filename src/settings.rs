@@ -101,6 +101,8 @@ pub struct Settings {
     pub alt_tab: bool,
     /// The Windows key opens this program's search, not the Start of Windows.
     pub win_key: bool,
+    /// "ar", "en", or empty for the language of Windows.
+    pub language: String,
     /// The words of the song that plays are asked of lrclib.net.
     pub lyrics: bool,
     /// The town whose weather is shown. Empty: none. Set by typing "weather" and a town in the search.
@@ -151,7 +153,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, lyrics: true, town: String::new(), world: String::new(), more: Vec::new(), left: Vec::new(), rate: String::new() }
+        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, town: String::new(), world: String::new(), more: Vec::new(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -178,6 +180,7 @@ impl Settings {
                 "alt_tab" => s.alt_tab = on,
                 "win_key" => s.win_key = on,
                 "lyrics" => s.lyrics = on,
+                "language" => s.language = value.trim().into(),
                 // How these three were kept before there was one list.
                 "disk" | "network" | "uptime" if on => old.push(name.to_string()),
                 "town" => s.town = value.trim().into(),
@@ -230,8 +233,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
-            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }

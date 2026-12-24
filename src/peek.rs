@@ -132,7 +132,8 @@ impl Peek {
                 let l = PAD + n as f32 * (CARD + GAP);
                 let card = rect(l, PAD, l + CARD, PAD + NAME + SHOT);
                 self.zones.push((card, rect(card.r - 28., card.t + 2., card.r - 2., card.t + NAME - 2.)));
-                self.thumbs.push(picture(self.hwnd, window, rect(l + 6., PAD + NAME, l + CARD - 6., PAD + NAME + SHOT - 6.), scale, 0));
+                self.canvas.mirror(crate::words::arabic(), w);
+                self.thumbs.push(picture(self.hwnd, window, self.canvas.flip(rect(l + 6., PAD + NAME, l + CARD - 6., PAD + NAME + SHOT - 6.)), scale, 0));
             }
             SetTimer(Some(self.hwnd), 1, 15, None);
             _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -177,6 +178,7 @@ impl Peek {
         unsafe { _ = GetClientRect(self.hwnd, &mut client) }
         let scale = self.canvas.scale();
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
+        self.canvas.mirror(crate::words::arabic(), whole.r);
         let round = if self.square { 0. } else { 14. };
         self.canvas.fill(whole, alpha(look.card, risen), round);
         self.canvas.stroke(whole, alpha(if self.square { look.text } else { look.line }, risen), round, if self.square { 1.5 } else { 1. });
@@ -203,7 +205,7 @@ impl Peek {
 
     fn at(&self, l: LPARAM) -> Option<(usize, bool)> {
         let scale = self.canvas.scale();
-        let p = dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
         self.zones.iter().position(|z| z.0.has(p)).map(|n| (n, self.zones[n].1.has(p)))
     }
 }

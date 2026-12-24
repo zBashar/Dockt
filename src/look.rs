@@ -734,6 +734,7 @@ impl Canvas {
     }
 
     pub fn layout(&self, text: &str, font: Font, width: f32, height: f32) -> Option<IDWriteTextLayout> {
+        let text = &*crate::words::said(text);
         let units: Vec<u16> = text.encode_utf16().collect();
         let fonts = self.fonts.borrow();
         unsafe { self.write.CreateTextLayout(&units, &fonts[font as usize], width.max(0.), height.max(0.)).ok() }
@@ -760,6 +761,7 @@ impl Canvas {
         if text.is_empty() || r.w() <= 0. {
             return;
         }
+        let text = &*crate::words::said(text);
         let r = self.flip(r);
         // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,
         // such as an English file name or a size, is still written from left to right.

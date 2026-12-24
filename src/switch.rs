@@ -212,7 +212,8 @@ impl Switch {
                 self.zones.push(rect(l, t, l + CARD, t + SHOT + NAME));
                 let source = HWND(self.all[i].window as *mut _);
                 // A window that is put down keeps the picture Windows drew of it last.
-                self.thumbs.push(crate::peek::picture(self.hwnd, source.0 as isize, rect(l + 8., t + 8., l + CARD - 8., t + SHOT - 2.), scale, 255));
+                self.canvas.mirror(crate::words::arabic(), w);
+                self.thumbs.push(crate::peek::picture(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + 8., t + 8., l + CARD - 8., t + SHOT - 2.)), scale, 255));
             }
             _ = InvalidateRect(Some(self.hwnd), None, false);
         }
@@ -270,6 +271,7 @@ impl Switch {
         let scale = self.canvas.scale();
         let (look, c) = (self.look, &self.canvas);
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
+        self.canvas.mirror(crate::words::arabic(), whole.r);
         let round = if self.square { 0. } else { 16. };
         c.fill(whole, alpha(look.card, 1.), round);
         c.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
@@ -358,7 +360,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP => {
                 with(|s| {
                     let scale = s.canvas.scale();
-                    let p = dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
                     if let Some(n) = s.zones.iter().position(|z| z.has(p)) {
                         s.chosen = n;
                         OPEN.store(false, Ordering::Relaxed);

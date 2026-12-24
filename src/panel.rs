@@ -92,7 +92,7 @@ impl Panel {
         }
         let look = self.look;
         self.canvas.fill(rect(PAD, *y - 7., WIDTH - PAD, *y - 6.), look.line, 0.);
-        let more = if lines.len() > LINES { format!("{heading}  ·  {} more", lines.len() - LINES) } else { heading.to_string() };
+        let more = if lines.len() > LINES { crate::words::with("{}  ·  {} more", &[&crate::words::said(heading), &(lines.len() - LINES).to_string()]) } else { heading.to_string() };
         self.canvas.text(&more, rect(PAD, *y - 2., WIDTH - PAD, *y + 20.), Font::Small, look.dim);
         *y += 26.;
         let round = if self.square { 0. } else { 7. };
@@ -181,6 +181,7 @@ impl Panel {
             self.bitmap = None;
         }
         self.zones.clear();
+        self.canvas.mirror(crate::words::arabic(), WIDTH);
         let look = self.look;
         let whole = rect(0., 0., WIDTH, self.height());
         let round = if self.square { 0. } else { 16. };
@@ -228,7 +229,7 @@ impl Panel {
             let each = (WIDTH - 2. * PAD - 3. * 8.) / 4.;
             for (i, minutes) in [5usize, 10, 25, 60].into_iter().enumerate() {
                 let l = PAD + i as f32 * (each + 8.);
-                self.button(rect(l, y + 1., l + each, y + 31.), MINUTES + minutes, 0, &format!("{minutes} min"));
+                self.button(rect(l, y + 1., l + each, y + 31.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]));
             }
         }
         y += 44.;
@@ -242,7 +243,7 @@ impl Panel {
 
     fn at(&self, l: LPARAM) -> Option<usize> {
         let scale = self.canvas.scale();
-        let p = dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
         self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1)
     }
 }

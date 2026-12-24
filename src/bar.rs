@@ -64,6 +64,8 @@ enum Act {
     Widget(usize),
     Status,
     Clock,
+    /// The icons by the clock of Windows.
+    Tray,
 }
 
 enum Sound {
@@ -328,10 +330,10 @@ impl Bar {
         let (s, now) = (&self.settings, &self.now);
         let mut all: Vec<(u16, String, String, &'static str)> = Vec::new();
         if self.lists.0 > 0 {
-            all.push((0xE73A, String::new(), format!("{} to do", self.lists.0), "todo"));
+            all.push((0xE73A, String::new(), crate::words::with("{} to do", &[&self.lists.0.to_string()]), "todo"));
         }
         if self.lists.1 > 0 {
-            all.push((0xE8B7, String::new(), if self.lists.1 == 1 { "1 file".into() } else { format!("{} files", self.lists.1) }, "shelf"));
+            all.push((0xE8B7, String::new(), if self.lists.1 == 1 { "1 file".into() } else { crate::words::with("{} files", &[&self.lists.1.to_string()]) }, "shelf"));
         }
         if self.awake {
             all.push((0, "Awake".into(), "on".into(), "awake"));
@@ -356,7 +358,7 @@ impl Bar {
                     }
                 }
                 "network" => all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up)), "network")),
-                "disk" => all.push((0, "Disk".into(), format!("{:.0} GB free", now.disk_free as f64 / (1u64 << 30) as f64), "disk")),
+                "disk" => all.push((0, "Disk".into(), crate::words::with("{} GB free", &[&format!("{:.0}", now.disk_free as f64 / (1u64 << 30) as f64)]), "disk")),
                 "uptime" => {
                     let minutes = ticks() / 60_000;
                     all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
@@ -461,6 +463,7 @@ impl Bar {
                 if self.peeked.is_some() || ticks() - self.peek_rested >= 400 {
                     let Some(zone) = self.zones.iter().find(|z| z.1 == Act::Task(i)).map(|z| z.0) else { return };
                     let s = self.canvas.scale();
+                    let zone = self.canvas.flip(zone);
                     let slot = [bar.left + (zone.l * s) as i32, bar.top, bar.left + (zone.r * s) as i32, bar.bottom];
                     crate::peek::show(self.peek, crate::peek::About { windows: self.tasks[i].windows.clone(), slot, top: self.settings.top });
                     self.peeked = Some(i);
@@ -501,6 +504,7 @@ impl Bar {
         unsafe { _ = GetClientRect(self.hwnd, &mut client) }
         let scale = self.canvas.scale();
         let (wide, high) = (client.right as f32 / scale, client.bottom as f32 / scale);
+        self.canvas.mirror(crate::words::arabic(), wide);
         let (top, bottom) = ((high - ISLAND) / 2., (high + ISLAND) / 2.);
         let look = self.look;
         let mut zones = Vec::new();
@@ -526,10 +530,18 @@ impl Bar {
             parts.push((if now.charging { 0xE85A } else { 0xE850 } + (b / 10).min(9) as u16, format!("{b}%")));
         }
         let width: f32 = parts.iter().map(|(_, t)| 24. + if t.is_empty() { 0. } else { self.canvas.measure(t, Font::Small) + 8. }).sum::<f32>() + 16.;
-        let r = rect(right - width, top, right, bottom);
+        // With the taskbar of Windows away, an arrow lets its hidden icons out for a moment.
+        let arrow = if self.settings.replace { 24. } else { 0. };
+        let r = rect(right - width - arrow, top, right, bottom);
         self.island(r);
-        self.under(r.inset(3., 3.), Act::Status);
-        let mut x = r.l + 8.;
+        if arrow > 0. {
+            let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
+            self.under(spot, Act::Tray);
+            self.canvas.icon(0xE70E, spot, 10., look.dim);
+            zones.push((spot, Act::Tray));
+        }
+        self.under(rect(r.l + 3. + arrow, r.t + 3., r.r - 3., r.b - 3.), Act::Status);
+        let mut x = r.l + 8. + arrow;
         for (sign, words) in &parts {
             self.canvas.icon(*sign, rect(x, r.t, x + 24., r.b), 15., look.text);
             x += 24.;
@@ -699,7 +711,7 @@ impl Bar {
             self.canvas.text_in(&words, inner, Font::Body, look.dim, Align::Center, false);
         }
         zones.push((pill, Act::Pill));
-        self.pill = pill;
+        self.pill = self.canvas.flip(pill); // where it is on the screen
 
         self.zones = zones;
         self.canvas.end();
@@ -709,7 +721,7 @@ impl Bar {
 
     fn at(&self, l: LPARAM) -> Option<Act> {
         let scale = self.canvas.scale();
-        let p = dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
         self.zones.iter().find(|(r, _)| r.has(p)).map(|z| z.1)
     }
 
@@ -755,6 +767,7 @@ impl Bar {
                 Some("awake") => self.keep_awake(false),
                 _ => {}
             },
+            Act::Tray => taskbar::glimpse(),
             Act::Status => press(&[VK_LWIN, VIRTUAL_KEY(0x41)]), // Windows + A: the quick settings of Windows
             Act::Clock => press(&[VK_LWIN, VIRTUAL_KEY(0x4E)]),  // Windows + N: notifications and the calendar
         }
@@ -765,7 +778,7 @@ impl Bar {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let add = |to: HMENU, id: usize, words: &str, checked: bool| {
-                _ = AppendMenuW(to, if checked { MF_CHECKED } else { MF_STRING }, id, &h(words));
+                _ = AppendMenuW(to, if checked { MF_CHECKED } else { MF_STRING }, id, &h(&crate::words::said(words)));
             };
             let line = |to: HMENU| _ = AppendMenuW(to, MF_SEPARATOR, 0, None);
             match act {
@@ -786,7 +799,7 @@ impl Bar {
                         line(menu);
                     }
                     for (id, minutes) in [(320, 5), (321, 10), (322, 25), (323, 60)] {
-                        add(menu, id, &format!("Timer for {minutes} minutes"), false);
+                        add(menu, id, &crate::words::with("Timer for {} minutes", &[&minutes.to_string()]), false);
                     }
                     if self.timer.is_some() {
                         add(menu, 329, "Stop the timer", false);
@@ -798,12 +811,12 @@ impl Bar {
                     for (i, l) in LOOKS.iter().enumerate() {
                         add(looks, 100 + i, l.0, s.look == i);
                     }
-                    _ = AppendMenuW(menu, MF_POPUP, looks.0 as usize, w!("Look"));
+                    _ = AppendMenuW(menu, MF_POPUP, looks.0 as usize, &h(&crate::words::said("Look")));
                     let shade = CreatePopupMenu().unwrap_or_default();
                     add(shade, 200, "As Windows", s.dark.is_none());
                     add(shade, 201, "Light", s.dark == Some(false));
                     add(shade, 202, "Dark", s.dark == Some(true));
-                    _ = AppendMenuW(menu, MF_POPUP, shade.0 as usize, w!("Light or dark"));
+                    _ = AppendMenuW(menu, MF_POPUP, shade.0 as usize, &h(&crate::words::said("Light or dark")));
                     line(menu);
                     add(menu, 210, "Bar at the top of the screen", s.top);
                     add(menu, 211, "Processor and memory on the bar", s.meters);
@@ -812,20 +825,20 @@ impl Bar {
                     for (i, (name, words)) in MORE.iter().enumerate() {
                         let words = match *name {
                             "weather" if s.town.is_empty() => "Weather: press the Windows key and type \"weather\" and a town".to_string(),
-                            "weather" => format!("Weather of {}", s.town),
+                            "weather" => crate::words::with("Weather of {}", &[&s.town]),
                             "rate" if s.rate.is_empty() => "Money: press the Windows key and type \"rate usd sar\"".to_string(),
-                            "rate" => format!("What {} is worth", s.rate.to_uppercase()),
+                            "rate" => crate::words::with("What {} is worth", &[&s.rate.to_uppercase()]),
                             _ => words.to_string(),
                         };
                         let asleep = matches!(*name, "weather" | "rate") && !s.has(name);
-                        _ = AppendMenuW(widgets, if asleep { MF_STRING | MF_GRAYED } else if s.has(name) { MF_STRING | MF_CHECKED } else { MF_STRING }, 260 + i, &h(&words));
+                        _ = AppendMenuW(widgets, if asleep { MF_STRING | MF_GRAYED } else if s.has(name) { MF_STRING | MF_CHECKED } else { MF_STRING }, 260 + i, &h(&crate::words::said(&words)));
                     }
                     let world = CreatePopupMenu().unwrap_or_default();
                     for (i, w) in WORLD.iter().enumerate() {
                         add(world, 241 + i, w.0, s.world == w.0);
                     }
-                    _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, w!("Town of the second clock"));
-                    _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, w!("Widgets"));
+                    _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, &h(&crate::words::said("Town of the second clock")));
+                    _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, &h(&crate::words::said("Widgets")));
                     add(menu, 219, "Make it yours: looks, widgets and their order...", false);
                     add(menu, 218, "Keep the PC awake", self.awake);
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
@@ -835,11 +848,11 @@ impl Bar {
                     add(menu, 214, "Start with Windows", starts_with_windows());
                     line(menu);
                     add(menu, 215, "Get test versions too", s.tests);
-                    let about = if self.update.is_empty() { format!("Look for updates ({})", crate::VERSION) } else { self.update.clone() };
+                    let about = if self.update.is_empty() { crate::words::with("Look for updates ({})", &[crate::VERSION]) } else { self.update.clone() };
                     add(menu, 216, &about, false);
                     line(menu);
                     add(menu, 217, "Task Manager", false);
-                    add(menu, 299, &format!("Quit {} and bring the taskbar back", crate::NAME), false);
+                    add(menu, 299, &crate::words::with("Quit {} and bring the taskbar back", &[crate::NAME]), false);
                 }
             }
             let mut at = POINT::default();
@@ -989,6 +1002,7 @@ impl Bar {
         let scale = self.canvas.scale();
         let mut out = format!("version {}\r\nbar {} {} {} {}\r\ntaskbar away={} showing={}\r\nlook {}\r\nfront {}\r\n", crate::VERSION, r.left, r.top, r.right, r.bottom, taskbar::away() as u8, taskbar::showing() as u8, LOOKS[self.settings.look].0, self.front);
         for (zone, act) in &self.zones {
+            let zone = self.canvas.flip(*zone);
             let (x, y) = (r.left + ((zone.l + zone.r) / 2. * scale) as i32, r.top + ((zone.t + zone.b) / 2. * scale) as i32);
             match act {
                 Act::Task(i) => out += &format!("task {x} {y} {} {}\r\n", self.tasks[*i].windows.len(), self.tasks[*i].name),
@@ -1167,8 +1181,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let answer = take::<update::Answer>(l);
                 let ready = with(|b| {
                     b.update = match answer.what {
-                        update::What::Latest => format!("This is the newest version ({})", crate::VERSION),
-                        update::What::Ready => format!("Version {} is ready", answer.version),
+                        update::What::Latest => crate::words::with("This is the newest version ({})", &[crate::VERSION]),
+                        update::What::Ready => crate::words::with("Version {} is ready", &[&answer.version]),
                         update::What::Unreachable => "The update page could not be reached".into(),
                         update::What::Refused => "The update was damaged and was not used".into(),
                         update::What::Blocked => "The update could not be put in place".into(),
@@ -1208,6 +1222,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = b.pairs.send(b.settings.rate.clone());
                     }
                     b.wants();
+                    crate::words::choose(&b.settings.language);
                     crate::switch::set_win(b.settings.win_key);
                     crate::switch::set_on(b.settings.alt_tab);
                     b.read_look();
@@ -1309,6 +1324,7 @@ pub fn run() {
     match arguments.first().map(String::as_str) {
         Some("--restore") => return taskbar::restore(),
         Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
+        Some("--notes") => return crate::notes::try_out(),
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
     }
@@ -1330,6 +1346,7 @@ pub fn run() {
         let _com = Com::start();
         update::sweep_old_versions();
         let settings = Settings::load();
+        crate::words::choose(&settings.language);
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);

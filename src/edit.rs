@@ -31,6 +31,8 @@ enum Hit {
     Look(usize),
     /// 0 as Windows, 1 light, 2 dark.
     Shade(usize),
+    /// 0 as Windows, 1 English, 2 Arabic.
+    Language(usize),
     /// A widget on the bar: pressed and pulled, it moves in the order.
     Row(usize),
     /// Which side of the bar it keeps to.
@@ -78,6 +80,7 @@ impl Edit {
     /// Reads the settings and the colours again.
     fn read(&mut self) {
         self.settings = Settings::load();
+        crate::words::choose(&self.settings.language);
         let theme = self.settings.theme();
         self.look = Look::read(&theme);
         self.square = theme.style == Style::Kashkool;
@@ -134,6 +137,7 @@ impl Edit {
             }
             Hit::Look(i) => s.look = i,
             Hit::Shade(i) => s.dark = [None, Some(false), Some(true)][i],
+            Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
             Hit::Row(_) => return,
             Hit::Side(i) => {
                 let Some(name) = s.more.get(i).cloned() else { return };
@@ -195,6 +199,7 @@ impl Edit {
             return;
         }
         self.zones.clear();
+        self.canvas.mirror(crate::words::arabic(), WIDE);
         let look = self.look;
         let whole = rect(0., 0., WIDE, TALL);
         let round = if self.square { 0. } else { 14. };
@@ -237,6 +242,15 @@ impl Edit {
         for (i, words) in ["Light or dark as Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, 190., words, Hit::Shade(i), shade == i, false);
         }
+        x += 14.;
+        let language = match self.settings.language.as_str() {
+            "en" => 1,
+            "ar" => 2,
+            _ => 0,
+        };
+        for (i, words) in ["Language as Windows", "English", "العربية"].into_iter().enumerate() {
+            x = self.chip(x, 190., words, Hit::Language(i), language == i, false);
+        }
 
         // ---- what is on the bar, in its order
         let middle = WIDE / 2. + 6.;
@@ -259,9 +273,9 @@ impl Edit {
             let side_w = self.canvas.measure("Right", Font::Small) + 20.;
             let side = rect(off.l - side_w - 4., row.t + 4., off.l - 4., row.b - 4.);
             let words = match name.as_str() {
-                "weather" => format!("Weather of {}", self.settings.town),
-                "rate" => format!("What {} is worth", self.settings.rate.to_uppercase()),
-                "world" => format!("Clock of {}  ·  press for the next town", self.settings.world),
+                "weather" => crate::words::with("Weather of {}", &[&self.settings.town]),
+                "rate" => crate::words::with("What {} is worth", &[&self.settings.rate.to_uppercase()]),
+                "world" => crate::words::with("Clock of {}  ·  press for the next town", &[&self.settings.world]),
                 other => words_of(other).to_string(),
             };
             self.canvas.text(&words, rect(row.l + 34., row.t, side.l - 6., row.b), Font::Body, look.text);
@@ -277,7 +291,7 @@ impl Edit {
             self.zones.push((row, Hit::Row(n)));
         }
         if more.len() > ROWS {
-            self.canvas.text(&format!("{} to {} of {}  ·  the wheel shows the rest", self.first + 1, (self.first + ROWS).min(more.len()), more.len()), rect(SIDE, LIST + ROWS as f32 * ROW, middle - 12., LIST + ROWS as f32 * ROW + 20.), Font::Small, look.faint);
+            self.canvas.text(&crate::words::with("{} to {} of {}  ·  the wheel shows the rest", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(SIDE, LIST + ROWS as f32 * ROW, middle - 12., LIST + ROWS as f32 * ROW + 20.), Font::Small, look.faint);
         }
 
         // ---- what can be added
@@ -314,7 +328,7 @@ impl Edit {
 
     fn spot(&self, l: LPARAM) -> Dot {
         let scale = self.canvas.scale();
-        dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale)
+        dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale)
     }
 
     fn at(&self, l: LPARAM) -> Option<Hit> {
@@ -328,6 +342,7 @@ impl Edit {
         let scale = self.canvas.scale();
         let mut out = format!("more {}\r\nleft {}\r\nlook {}\r\n", self.settings.more.join(","), self.settings.left.join(","), LOOKS[self.settings.look].0);
         for (zone, hit) in &self.zones {
+            let zone = self.canvas.flip(*zone);
             out += &format!("zone {} {} {hit:?}\r\n", r.left + ((zone.l + zone.r) / 2. * scale) as i32, r.top + ((zone.t + zone.b) / 2. * scale) as i32);
         }
         _ = std::fs::write(join(&crate::settings::folder(), "edit.txt"), out);
@@ -349,7 +364,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ScreenToClient(hwnd, &mut at);
                 let caption = with(|e| {
                     let scale = e.canvas.scale();
-                    (at.y as f32) < HEAD * scale && (at.x as f32) < (WIDE - 56.) * scale
+                    (at.y as f32) < HEAD * scale && e.canvas.flip_x(at.x as f32 / scale) < WIDE - 56.
                 });
                 return LRESULT(if caption == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }
