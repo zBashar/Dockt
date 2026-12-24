@@ -139,6 +139,10 @@ pub fn update_from(places: &[String], exe: &str, current: &str) -> (What, String
 pub fn installed() -> bool {
     static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *INSTALLED.get_or_init(|| {
+        // Only the tests set this: their machines may write everywhere.
+        if std::env::var("DOCKT_INSTALLED").is_ok() {
+            return true;
+        }
         let probe = join(parent(own_path()), &format!("write{}.tmp", std::process::id()));
         let writable = std::fs::File::create(&probe).is_ok();
         _ = std::fs::remove_file(&probe);
@@ -153,7 +157,7 @@ fn own_file() -> Option<(u64, std::time::SystemTime)> {
 }
 
 /// Whether the file at the program's own path is another one than the one that was started.
-fn replaced() -> bool {
+pub fn replaced() -> bool {
     static AT_START: std::sync::OnceLock<Option<(u64, std::time::SystemTime)>> = std::sync::OnceLock::new();
     let first = *AT_START.get_or_init(own_file);
     first.is_some() && own_file().is_some_and(|now| Some(now) != first)

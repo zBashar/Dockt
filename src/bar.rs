@@ -1352,8 +1352,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             b.read_look();
                         }
                     }
-                    if b.beat % 7200 == 0 || (b.beat % 1200 == 0 && update::installed()) {
+                    if b.beat % 7200 == 0 && std::env::var("DOCKT_QUIET").is_err() {
                         update::look(Win::of(b.hwnd), WM_UPDATE, b.settings.tests, false);
+                    }
+                    // An installed copy: the setup's task has put a newer program in place. It takes over at once.
+                    if b.beat % 20 == 0 && update::installed() && update::replaced() {
+                        open(own_path(), "");
                     }
                 });
             }

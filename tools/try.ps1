@@ -424,6 +424,15 @@ if (-not $env:DOCKT_COVERED) {
   } else { Shot "walls-none"; WallState | Select-Object -First 9 | ForEach-Object { "walls $_" } }
   if (-not $env:DOCKT_PICK) { Tap 0x1B; Tap 0x1B; Start-Sleep 1 }
 }
+# ---- an installed copy: the setup's task puts a newer program in place, and the bar starts anew by itself
+$env:DOCKT_INSTALLED = "1"
+Settings "look=Windows`r`n"; Start-Bar
+$was = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$was) | Out-Null
+(Get-Item $Exe).LastWriteTime = (Get-Date).AddMinutes(-3)
+$new = Wait { $now = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$now) | Out-Null; $now -ne 0 -and $now -ne $was } 25
+Check $new "an installed bar starts anew when its program was replaced"
+Check (-not (TrayShows)) "and the taskbar stays away through it"
+Remove-Item Env:DOCKT_INSTALLED; Start-Sleep 2
 # ---- wallpapers that move: behind the icons of the desktop, drawn as they go
 function LiveState {
   Remove-Item "$env:DOCKT_FOLDER\live.txt" -ErrorAction SilentlyContinue
