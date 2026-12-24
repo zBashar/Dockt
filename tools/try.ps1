@@ -406,6 +406,23 @@ if (-not $env:DOCKT_COVERED) {
     Shot "walls-desktop"
   } else { Shot "walls-none" }
 }
+# ---- a look at every kind of wallpaper, to choose the good ones by eye (only when asked for)
+if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
+  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 2
+  foreach ($k in 0..15) {
+    WallPress "Kind($k)" 600
+    Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 14 }).Count -gt 0 } 25 | Out-Null
+    [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
+    Shot "kind-$k-a"
+    $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
+    [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
+    [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 2
+    [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
+    Shot "kind-$k-b"
+    WallState | Where-Object { $_ -match "^pick " } | ForEach-Object { "PICK $k $_" }
+  }
+  Tap 0x1B; Start-Sleep 1
+}
 # How long each step of what moves took, by window (milliseconds; "late" = longer than a picture at 120 a second).
 State | Out-Null; Get-Content "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue | ForEach-Object { "frames $_" }
 Stop-Process -Id $note.Id -ErrorAction SilentlyContinue

@@ -133,8 +133,9 @@ fn from_openverse(words: &str, page: u32) -> Vec<Wall> {
         .collect()
 }
 
-fn from_commons(words: &str, page: u32) -> Vec<Wall> {
-    let ask = format!("{words} filetype:bitmap filew:>2500");
+/// `best`: only what the people of Commons chose as their featured pictures.
+fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
+    let ask = format!("{words} filetype:bitmap filew:>2500{}", if best { " incategory:Featured_pictures_on_Wikimedia_Commons" } else { "" });
     let place = format!(
         "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12&gsroffset={}&gsrsearch={}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=640&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl",
         (page - 1) * 12,
@@ -174,10 +175,10 @@ fn from_commons(words: &str, page: u32) -> Vec<Wall> {
 }
 
 /// Pictures for these words, from both places, wide ones only. Page 1 is the first.
-pub fn search(words: &str, page: u32) -> Vec<Wall> {
+pub fn search(words: &str, page: u32, best: bool) -> Vec<Wall> {
     let (words_a, words_b) = (words.to_string(), words.to_string());
     let a = std::thread::spawn(move || from_openverse(&words_a, page));
-    let b = std::thread::spawn(move || from_commons(&words_b, page));
+    let b = std::thread::spawn(move || from_commons(&words_b, page, best));
     let (a, b) = (a.join().unwrap_or_default(), b.join().unwrap_or_default());
     let (mut a, mut b) = (a.into_iter(), b.into_iter());
     let mut all = Vec::new();
@@ -383,6 +384,8 @@ struct Walls {
     hot: Option<Hit>,
     born: u64,
     gone: u64,
+    /// For choosing pictures by eye in the tests: each shows its number.
+    numbered: bool,
 }
 
 thread_local! {
@@ -483,7 +486,8 @@ impl Walls {
         self.page += 1;
         self.waiting = true;
         let (window, turn, words, page) = (Win::of(self.hwnd), self.turn, self.asked.clone(), self.page);
-        std::thread::spawn(move || window.send(WM_FOUND, turn, search(&words, page)));
+        let best = self.typed.is_empty();
+        std::thread::spawn(move || window.send(WM_FOUND, turn, search(&words, page, best)));
         self.redraw();
     }
 
@@ -692,6 +696,10 @@ impl Walls {
                 let by = if self.found[i].author.is_empty() { self.found[i].title.clone() } else { format!("{}  ·  {}", self.found[i].title, self.found[i].author) };
                 self.canvas.text(&by, rect(band.l + 10., band.t, band.r - 10., band.b), Font::Small, rgb(0xFFFFFF, 0.95));
             }
+            if self.numbered {
+                self.canvas.fill(rect(r.l, r.t, r.l + 34., r.t + 22.), rgb(0, 0.8), 0.);
+                self.canvas.text_in(&i.to_string(), rect(r.l, r.t, r.l + 34., r.t + 22.), Font::Small, rgb(0xFFFFFF, 1.), Align::Center, false);
+            }
             self.zones.push((rect(r.l, r.t.max(room.t), r.r, r.b.min(room.b)), Hit::Tile(i)));
         }
         self.canvas.pop();
@@ -794,6 +802,11 @@ impl Walls {
         );
         for w in self.found.iter().take(6) {
             out += &format!("wall {}x{} | {} | {} | {}\r\n", w.wide, w.tall, w.licence, w.from, w.author);
+        }
+        if self.numbered {
+            for (i, w) in self.found.iter().enumerate() {
+                out += &format!("pick {i}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\r\n", w.title, w.author, w.licence, w.licence_page, w.page, w.full, w.small, w.wide, w.tall, w.from);
+            }
         }
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
@@ -931,6 +944,7 @@ pub fn start() {
             hot: None,
             born: 0,
             gone: 0,
+            numbered: std::env::var("DOCKT_PICK").is_ok(),
         };
         THE.with(|s| *s.borrow_mut() = Some(walls));
     }
