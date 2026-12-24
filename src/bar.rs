@@ -34,6 +34,8 @@ const WM_APPBAR: u32 = WM_APP + 7;
 const WM_LEAVE: u32 = WM_APP + 8;
 /// A timer of so many seconds, asked for by the search.
 pub const WM_SET_TIMER: u32 = WM_APP + 9;
+/// A press in the panel that opens under the pill.
+pub const WM_PANEL: u32 = WM_APP + 10;
 /// Marks the keys this program presses itself.
 const OURS: usize = 0x446F_636B;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -86,6 +88,13 @@ struct Bar {
     update: String,
     leaving: bool,
     beat: u32,
+    panel: Win,
+    panel_open: bool,
+    /// The pill on the bar, and since when the mouse has rested on it.
+    pill: Rect,
+    rested: u64,
+    /// The cover the panel was given last.
+    panel_cover: bool,
 }
 
 thread_local! {
@@ -394,6 +403,7 @@ impl Bar {
             self.canvas.text_in(&words, inner, Font::Body, look.dim, Align::Center, false);
         }
         zones.push((pill, Act::Pill));
+        self.pill = pill;
 
         self.zones = zones;
         self.canvas.end();
@@ -562,6 +572,53 @@ impl Bar {
         self.redraw();
     }
 
+    /// Opens the panel under the pill, or tells it what changed.
+    fn panel_show(&mut self) {
+        let mut r = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
+        let s = self.canvas.scale();
+        let pill = [r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32];
+        let cover = (!self.panel_cover).then(|| self.cover.clone());
+        self.panel_cover = true;
+        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top });
+        self.panel_open = true;
+    }
+
+    fn panel_hide(&mut self) {
+        if self.panel_open {
+            crate::panel::hide(self.panel);
+            self.panel_open = false;
+        }
+    }
+
+    /// Four times a second: the panel opens when the mouse has rested on the pill, and closes when it has left both.
+    fn panel_watch(&mut self) {
+        unsafe {
+            let mut at = POINT::default();
+            _ = GetCursorPos(&mut at);
+            let mut bar = RECT::default();
+            _ = GetWindowRect(self.hwnd, &mut bar);
+            let s = self.canvas.scale();
+            let on_pill = at.y >= bar.top && at.y < bar.bottom && (at.x - bar.left) as f32 >= self.pill.l * s && ((at.x - bar.left) as f32) < self.pill.r * s;
+            let mut panel = RECT::default();
+            _ = GetWindowRect(self.panel.hwnd(), &mut panel);
+            // The strip between the pill and the panel counts too, or the panel would close on the way to it.
+            let on_panel = self.panel_open && at.x >= panel.left && at.x < panel.right && at.y >= panel.top.min(bar.top) && at.y < panel.bottom.max(bar.bottom);
+            if on_pill && !self.panel_open {
+                if self.rested == 0 {
+                    self.rested = ticks();
+                } else if ticks() - self.rested >= 350 {
+                    self.panel_show();
+                }
+            } else if !on_pill {
+                self.rested = 0;
+                if !on_panel {
+                    self.panel_hide();
+                }
+            }
+        }
+    }
+
     fn state(&self) {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
@@ -575,7 +632,7 @@ impl Bar {
             }
         }
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
-        out += &format!("song {:?}\r\ntimer {}\r\n", self.song, self.timer.is_some() as u8);
+        out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8);
         _ = std::fs::write(join(&folder(), "state.txt"), out);
     }
 }
@@ -590,12 +647,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER => {
                 with(|b| {
                     b.beat += 1;
+                    b.panel_watch();
                     let playing = b.song.as_ref().is_some_and(|s| s.playing);
                     if b.beat % 4 == 0 {
                         taskbar::keep_hidden();
                         if b.timer.is_some_and(|end| ticks() >= end) {
                             b.timer = None;
                             b.rang = ticks() + 20_000;
+                            if b.panel_open {
+                                b.panel_show();
+                            }
                             _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
                         }
                         b.redraw();
@@ -688,6 +749,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| {
                     b.song = *song;
                     b.redraw();
+                    if b.panel_open {
+                        b.panel_show();
+                    }
                 });
             }
             WM_COVER => {
@@ -695,7 +759,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| {
                     b.cover = *cover;
                     b.cover_bitmap = None;
+                    b.panel_cover = false;
                     b.redraw();
+                    if b.panel_open {
+                        b.panel_show();
+                    }
                 });
             }
             WM_UPDATE => {
@@ -717,6 +785,20 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_STATE => {
                 with(|b| b.state());
+            }
+            WM_PANEL => {
+                with(|b| {
+                    match w.0 {
+                        crate::panel::PREVIOUS => _ = b.keys.send(Key::Previous),
+                        crate::panel::PLAY => _ = b.keys.send(Key::PlayPause),
+                        crate::panel::NEXT => _ = b.keys.send(Key::Next),
+                        crate::panel::STOP => b.timer = None,
+                        m if m > crate::panel::MINUTES => b.timer = Some(ticks() + (m - crate::panel::MINUTES) as u64 * 60_000),
+                        _ => {}
+                    }
+                    b.panel_show();
+                    b.redraw();
+                });
             }
             WM_SET_TIMER => {
                 with(|b| {
@@ -834,6 +916,11 @@ pub fn run() {
             update: String::new(),
             leaving: false,
             beat: 0,
+            panel: crate::panel::start(),
+            panel_open: false,
+            pill: Rect::default(),
+            rested: 0,
+            panel_cover: false,
         };
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
         taskbar::restore();

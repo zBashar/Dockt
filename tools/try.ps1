@@ -110,29 +110,36 @@ if (-not $env:DOCKT_COVERED) {
     Wait { Test-Path "$env:DOCKT_FOLDER\find.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
     Get-Content "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
   }
-  function Type($k, $wait = 900) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
+  function Keys($k, $wait = 900) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
   Tap 0x5B; Start-Sleep 2
   Check ([W]::IsWindowVisible((Finder))) "the Windows key opens the search"
   Check ([W]::GetForegroundWindow() -eq (Finder)) "and it has the keyboard"
   Shot "search-empty"
   foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
-    Type "^{BS}" 300; Type $sum[0]
+    Keys "^{BS}" 300; Keys $sum[0]
     $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
   }
   Shot "search-sum"
-  Type "^{BS}" 300; Type "char"; $f = Found; $f
+  Keys "^{BS}" 300; Keys "char"; $f = Found; $f
   Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
   Shot "search-program"
-  Type "^{BS}" 300; Type "display"; $f = Found
+  Keys "^{BS}" 300; Keys "display"; $f = Found
   Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
-  Type "^{BS}" 300; Type "timer 10 min"; Shot "search-timer"; Type "{ENTER}" 1500
+  Keys "^{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
   Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
   Check ((State | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer in the pill"
   Shot "timer-in-pill"
-  Tap 0x5B; Start-Sleep 1; Type "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
+  Tap 0x5B; Start-Sleep 1; Keys "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
   Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 1
+  # ---- the pill opens when the mouse rests on it
+  $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
+  [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "resting on the pill opens it"
+  Shot "pill-open"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "moving away folds it up"
   # What the islands open for now: the quick settings and the calendar of Windows.
   foreach ($zone in "Status", "Clock") {
     $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "

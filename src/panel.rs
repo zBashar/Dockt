@@ -1,0 +1,246 @@
+//! What opens when the mouse rests on the pill: the song with its cover and keys, the timer, and the day.
+//! The bar says what to show and where; a press here goes back to the bar as a message.
+use crate::base::*;
+use crate::look::*;
+use crate::media::Song;
+use crate::settings::Settings;
+use std::cell::RefCell;
+use windows::Win32::Foundation::*;
+use windows::Win32::Globalization::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktPanel");
+const WM_SHOW: u32 = WM_APP + 40;
+const WM_HIDE: u32 = WM_APP + 41;
+
+/// What the bar hands over.
+pub struct About {
+    pub song: Option<Song>,
+    /// None: the cover did not change.
+    pub cover: Option<Picture>,
+    /// When the timer rings, in `ticks`.
+    pub timer: Option<u64>,
+    /// The pill on the screen, in pixels: left, top, right, bottom.
+    pub pill: [i32; 4],
+    pub top: bool,
+}
+
+/// What a press asks of the bar, as the first number of `bar::WM_PANEL`.
+pub const PREVIOUS: usize = 1;
+pub const PLAY: usize = 2;
+pub const NEXT: usize = 3;
+pub const STOP: usize = 9;
+/// Above this: a timer of so many minutes more than it.
+pub const MINUTES: usize = 100;
+
+const WIDTH: f32 = 340.;
+const PAD: f32 = 14.;
+
+struct Panel {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    square: bool,
+    about: About,
+    cover: Picture,
+    bitmap: Option<ID2D1Bitmap>,
+    zones: Vec<(Rect, usize)>,
+    hot: Option<usize>,
+}
+
+thread_local! {
+    static THE: RefCell<Option<Panel>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+fn day() -> String {
+    let mut date = [0u16; 96];
+    unsafe { GetDateFormatEx(None, DATE_LONGDATE, None, None, Some(&mut date), None) };
+    text(&date)
+}
+
+impl Panel {
+    fn height(&self) -> f32 {
+        PAD + if self.about.song.is_some() { 84. } else { 0. } + 44. + 30. + 4.
+    }
+
+    fn show(&mut self) {
+        let theme = Settings::load().theme();
+        self.look = Look::read(&theme);
+        self.square = theme.style == Style::Kashkool;
+        _ = self.canvas.set_fonts(&theme);
+        unsafe {
+            let scale = self.canvas.scale();
+            let (w, h) = ((WIDTH * scale) as i32, (self.height() * scale) as i32);
+            let [l, t, r, b] = self.about.pill;
+            let gap = (8. * scale) as i32;
+            let x = ((l + r - w) / 2).clamp(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
+            let y = if self.about.top { b + gap } else { t - gap - h };
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            self.canvas.resize();
+            _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str) {
+        let look = self.look;
+        let round = if self.square { 0. } else { 7. };
+        self.canvas.fill(r, if self.hot == Some(id) { look.selected } else { look.hover }, round);
+        if sign != 0 {
+            self.canvas.icon(sign, r, 15., look.text);
+        } else {
+            self.canvas.text_in(words, r, Font::Small, look.text, Align::Center, false);
+        }
+        self.zones.push((r, id));
+    }
+
+    fn paint(&mut self) {
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if self.canvas.lost.replace(false) {
+            self.bitmap = None;
+        }
+        self.zones.clear();
+        let look = self.look;
+        let whole = rect(0., 0., WIDTH, self.height());
+        let round = if self.square { 0. } else { 16. };
+        self.canvas.fill(whole, alpha(look.card, 0.97), round);
+        self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
+        let mut y = PAD;
+        if let Some(song) = self.about.song.clone() {
+            let side = 72.;
+            let spot = rect(PAD, y, PAD + side, y + side);
+            if self.bitmap.is_none() && !self.cover.pixels.is_empty() {
+                self.bitmap = self.canvas.bitmap(&self.cover);
+            }
+            match &self.bitmap {
+                Some(cover) => {
+                    let (w, h) = (self.cover.width as f32, self.cover.height as f32);
+                    let (cw, ch) = if w >= h { (side, side * h / w) } else { (side * w / h, side) };
+                    let (cx, cy) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
+                    self.canvas.image(cover, rect(cx - cw / 2., cy - ch / 2., cx + cw / 2., cy + ch / 2.), 1.);
+                }
+                None => {
+                    self.canvas.fill(spot, look.hover, if self.square { 0. } else { 8. });
+                    self.canvas.icon(0xE8D6, spot, 24., look.dim);
+                }
+            }
+            let x = spot.r + 14.;
+            self.canvas.text(&song.title, rect(x, y - 2., WIDTH - PAD, y + 20.), Font::Strong, look.text);
+            self.canvas.text(&song.artist, rect(x, y + 19., WIDTH - PAD, y + 38.), Font::Small, look.dim);
+            for (i, (id, sign)) in [(PREVIOUS, 0xE892u16), (PLAY, if song.playing { 0xE769 } else { 0xE768 }), (NEXT, 0xE893)].into_iter().enumerate() {
+                self.button(rect(x + i as f32 * 48., y + 42., x + i as f32 * 48. + 42., y + 72.), id, sign, "");
+            }
+            y += 84.;
+        }
+        // The timer: what is left of it, or a few lengths to start one.
+        if let Some(end) = self.about.timer {
+            let left = end.saturating_sub(ticks()).div_ceil(1000);
+            self.canvas.circle(dot(PAD + 6., y + 16.), 4., look.warn);
+            self.canvas.text("Timer", rect(PAD + 18., y, 120., y + 32.), Font::Body, look.dim);
+            self.canvas.text(&format!("{:02}:{:02}", left / 60, left % 60), rect(120., y, 220., y + 32.), Font::Title, look.text);
+            self.button(rect(WIDTH - PAD - 72., y + 1., WIDTH - PAD, y + 31.), STOP, 0, "Stop");
+        } else {
+            let each = (WIDTH - 2. * PAD - 3. * 8.) / 4.;
+            for (i, minutes) in [5usize, 10, 25, 60].into_iter().enumerate() {
+                let l = PAD + i as f32 * (each + 8.);
+                self.button(rect(l, y + 1., l + each, y + 31.), MINUTES + minutes, 0, &format!("{minutes} min"));
+            }
+        }
+        y += 44.;
+        self.canvas.fill(rect(PAD, y - 7., WIDTH - PAD, y - 6.), look.line, 0.);
+        self.canvas.text(&day(), rect(PAD, y - 2., WIDTH - PAD, y + 24.), Font::Small, look.dim);
+        self.canvas.end();
+    }
+
+    fn at(&self, l: LPARAM) -> Option<usize> {
+        let scale = self.canvas.scale();
+        let p = dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1)
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|p| p.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_SHOW => {
+                let about = take::<About>(l);
+                with(|p| {
+                    let mut about = *about;
+                    if let Some(cover) = about.cover.take() {
+                        p.cover = cover;
+                        p.bitmap = None;
+                    }
+                    p.about = about;
+                    p.show();
+                });
+                SetTimer(Some(hwnd), 1, 250, None);
+            }
+            WM_HIDE => {
+                _ = KillTimer(Some(hwnd), 1);
+                _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            WM_TIMER => {
+                // The seconds of the timer.
+                if with(|p| p.about.timer.is_some()) == Some(true) {
+                    _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+            WM_MOUSEMOVE => {
+                with(|p| {
+                    let hot = p.at(l);
+                    if hot != p.hot {
+                        p.hot = hot;
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
+            }
+            WM_LBUTTONUP => {
+                if let Some(Some(id)) = with(|p| p.at(l))
+                    && let Ok(bar) = FindWindowW(crate::bar::CLASS, None)
+                {
+                    _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(id), LPARAM(0));
+                }
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// Makes the hidden window. On the thread that handles the messages.
+pub fn start() -> Win {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+        RegisterClassW(&class);
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
+        let theme = Settings::load().theme();
+        let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
+        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None };
+        THE.with(|s| *s.borrow_mut() = Some(panel));
+        Win::of(hwnd)
+    }
+}
+
+pub fn show(panel: Win, about: About) {
+    panel.send(WM_SHOW, 0, about);
+}
+
+pub fn hide(panel: Win) {
+    panel.tell(WM_HIDE, 0);
+}
