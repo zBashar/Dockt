@@ -39,7 +39,7 @@ const FOOT: f32 = 34.;
 const GAP: f32 = 10.;
 
 /// The kinds, and the words they are looked for with.
-pub const KINDS: [(&str, &str); 9] = [
+pub const KINDS: [(&str, &str); 13] = [
     ("Nature", "cm:incategory:\"Featured pictures on Wikimedia Commons\" forest fog"),
     ("Mountains", "cm:incategory:\"Featured pictures on Wikimedia Commons\" mountain lake"),
     ("Space", "cm:incategory:\"Featured pictures on Wikimedia Commons\" nebula"),
@@ -49,6 +49,10 @@ pub const KINDS: [(&str, &str); 9] = [
     ("Contrast", "cm:incategory:\"Featured pictures on Wikimedia Commons\" black and white"),
     ("Black", "cm:incategory:\"Featured pictures on Wikimedia Commons\" night dark"),
     ("Architecture", "cm:incategory:\"Featured pictures on Wikimedia Commons\" modern architecture"),
+    ("City", "cm:incategory:\"Featured pictures on Wikimedia Commons\" skyline night"),
+    ("Retro", "cm:incategory:\"Quality images\" neon sign night"),
+    ("Aesthetic", "cm:incategory:\"Featured pictures on Wikimedia Commons\" sunset clouds"),
+    ("Aurora", "cm:incategory:\"Featured pictures on Wikimedia Commons\" aurora"),
 ];
 
 /// The ways a picture is made to the size of a screen.
@@ -500,7 +504,7 @@ impl Walls {
         let (window, turn, words, page) = (Win::of(self.hwnd), self.turn, self.asked.clone(), self.page);
         let best = self.typed.is_empty();
         // A kind opens on pictures chosen by hand; what the places answer follows only further down.
-        let chosen = if best { picked(KINDS[self.kind].0) } else { Vec::new() };
+        let chosen = if best && !self.asked.starts_with("cm:") || self.asked == KINDS[self.kind].1 { picked(KINDS[self.kind].0) } else { Vec::new() };
         if !chosen.is_empty() && page == 1 {
             (self.pending, self.came) = (1, false);
             self.found(turn, chosen);
