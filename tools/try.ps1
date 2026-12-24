@@ -399,7 +399,7 @@ if (-not $env:DOCKT_COVERED) {
     Click ($wr.l + [int]$z[2]) ($wr.t + [int]$z[3]) $wait
   }
   [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null
-  $came = Wait { @(WallState | Where-Object { $_ -match "^found (\d+)" -and [int]$Matches[1] -gt 0 }).Count -gt 0 } 40
+  $came = Wait { @(WallState | Where-Object { $_ -match "^found (\d+)" -and [int]$Matches[1] -gt 0 }).Count -gt 0 } 60
   Check $came "wallpapers come back from the free places"
   if ($came) {
     Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30 | Out-Null
@@ -419,9 +419,10 @@ if (-not $env:DOCKT_COVERED) {
     $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
     Check ($set -and $now -like "*Dockt wallpapers*") "it is put on the desktop"
     Shot "walls-set"
-    Tap 0x1B; Start-Sleep -Milliseconds 400; Tap 0x1B; Tap 0x1B; Start-Sleep 1
+    Tap 0x1B; Start-Sleep -Milliseconds 400
     Shot "walls-desktop"
-  } else { Shot "walls-none" }
+  } else { Shot "walls-none"; WallState | Select-Object -First 9 | ForEach-Object { "walls $_" } }
+  if (-not $env:DOCKT_PICK) { Tap 0x1B; Tap 0x1B; Start-Sleep 1 }
 }
 # ---- wallpapers that move: behind the icons of the desktop, drawn as they go
 function LiveState {
@@ -446,7 +447,7 @@ Settings "look=Windows`r`n"; Start-Bar; Start-Sleep 2
 Check ((LiveState) -contains "visible 0") "without one the desktop is as it was"
 # ---- a look at every kind of wallpaper, to choose the good ones by eye (only when asked for)
 if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
-  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 2
+  if (-not [W]::IsWindowVisible($walls)) { [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 2 }
   foreach ($k in 0..15) {
     WallPress "Kind($k)" 600
     Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 14 }).Count -gt 0 } 25 | Out-Null

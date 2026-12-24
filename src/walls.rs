@@ -174,24 +174,15 @@ fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
     found.into_iter().map(|f| f.1).collect()
 }
 
-/// Pictures for these words, from both places, wide ones only. Page 1 is the first.
-pub fn search(words: &str, page: u32, best: bool) -> Vec<Wall> {
-    let (words_a, words_b) = (words.to_string(), words.to_string());
-    let a = std::thread::spawn(move || from_openverse(&words_a, page));
-    let b = std::thread::spawn(move || from_commons(&words_b, page, best));
-    let (a, b) = (a.join().unwrap_or_default(), b.join().unwrap_or_default());
-    let (mut a, mut b) = (a.into_iter(), b.into_iter());
-    let mut all = Vec::new();
-    // Two from the first place, one from the second, and so on: so that neither comes only at the end.
-    loop {
-        let before = all.len();
-        all.extend(a.by_ref().take(2));
-        all.extend(b.by_ref().take(1));
-        if all.len() == before {
-            break;
-        }
-    }
-    all.retain(|w| w.wide >= 1600 && w.wide > w.tall && w.full.starts_with("https://") && w.small.starts_with("https://") && !w.licence.is_empty() && decent(w));
+/// Wide and large enough for a desktop, with a licence, and decent.
+fn good(w: &Wall) -> bool {
+    w.wide >= 1600 && w.wide > w.tall && w.full.starts_with("https://") && w.small.starts_with("https://") && !w.licence.is_empty() && decent(w)
+}
+
+/// Pictures for these words from one of the two places (0 Openverse, 1 Wikimedia Commons). Page 1 is the first.
+pub fn search(place: usize, words: &str, page: u32, best: bool) -> Vec<Wall> {
+    let mut all = if place == 0 { from_openverse(words, page) } else { from_commons(words, page, best) };
+    all.retain(good);
     all
 }
 
@@ -388,6 +379,9 @@ struct Walls {
     turn: usize,
     page: u32,
     waiting: bool,
+    /// How many of the two places have not answered yet, and whether one of them had something.
+    pending: usize,
+    came: bool,
     /// The last page came back empty: there is no more.
     ended: bool,
     found: Vec<Wall>,
@@ -513,7 +507,12 @@ impl Walls {
         self.waiting = true;
         let (window, turn, words, page) = (Win::of(self.hwnd), self.turn, self.asked.clone(), self.page);
         let best = self.typed.is_empty();
-        std::thread::spawn(move || window.send(WM_FOUND, turn, search(&words, page, best)));
+        // Each place answers for itself, so a slow one does not hold up the other.
+        (self.pending, self.came) = (2, false);
+        for place in 0..2 {
+            let words = words.clone();
+            std::thread::spawn(move || window.send(WM_FOUND, turn, search(place, &words, page, best)));
+        }
         self.redraw();
     }
 
@@ -521,11 +520,13 @@ impl Walls {
         if turn != self.turn {
             return;
         }
-        self.waiting = false;
-        self.ended = walls.is_empty();
+        self.pending = self.pending.saturating_sub(1);
+        self.came |= !walls.is_empty();
+        self.waiting = self.pending > 0;
+        self.ended = !self.waiting && !self.came;
         let first = self.found.len();
         let fresh: Vec<Wall> = walls.into_iter().filter(|w| !self.found.iter().any(|f| f.full == w.full)).collect();
-        if self.found.is_empty() && fresh.is_empty() {
+        if self.found.is_empty() && fresh.is_empty() && !self.waiting {
             self.note = "Nothing came back. Is the PC online?".into();
         }
         // The small pictures are fetched four at a time, away from the window.
@@ -1019,6 +1020,8 @@ pub fn start() {
             turn: 0,
             page: 0,
             waiting: false,
+            pending: 0,
+            came: false,
             ended: false,
             found: Vec::new(),
             small: Vec::new(),
