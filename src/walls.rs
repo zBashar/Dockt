@@ -3,8 +3,9 @@
 //! screen, of Full HD or of 4K, and put on the desktop. A picture that is not as wide as the screen is not stretched
 //! and not zoomed in: the blanks beside it are filled with the picture itself, blurred.
 //!
-//! The places: Openverse (openverse.org: pictures under Creative Commons licences and in the public domain, from
-//! Flickr, museums and many others) and Wikimedia Commons. Nothing is packed into the program.
+//! The place: Wikimedia Commons, whose pictures come as large originals with their maker and licence. Each kind
+//! opens on pictures chosen by hand (`picks.txt`: links and credits only); a typed word is looked for there freely.
+//! Nothing is packed into the program.
 use crate::base::*;
 use crate::json::Json;
 use crate::look::*;
@@ -38,23 +39,16 @@ const FOOT: f32 = 34.;
 const GAP: f32 = 10.;
 
 /// The kinds, and the words they are looked for with.
-pub const KINDS: [(&str, &str); 16] = [
-    ("Abstract", "abstract art colorful"),
-    ("Geometric", "geometric shapes pattern"),
-    ("Datums", "minimal architecture lines geometry"),
-    ("Nature", "nature landscape"),
-    ("Mountains", "mountains lake"),
-    ("Space", "nebula galaxy"),
-    ("Sci-fi", "science fiction futuristic"),
-    ("Gaming", "video game art"),
-    ("Comic", "comic art illustration"),
-    ("Aesthetic", "aesthetic pastel"),
-    ("Retro", "retro neon synthwave"),
-    ("Black", "black dark minimal"),
-    ("Contrast", "black and white high contrast"),
-    ("Minimal", "minimalist simple"),
-    ("City", "city skyline night"),
-    ("Architecture", "modern architecture"),
+pub const KINDS: [(&str, &str); 9] = [
+    ("Nature", "cm:incategory:\"Featured pictures on Wikimedia Commons\" forest fog"),
+    ("Mountains", "cm:incategory:\"Featured pictures on Wikimedia Commons\" mountain lake"),
+    ("Space", "cm:incategory:\"Featured pictures on Wikimedia Commons\" nebula"),
+    ("Minimal", "cm:incategory:\"Quality images\" minimalist"),
+    ("Datums", "cm:incategory:\"Quality images\" modern facade lines"),
+    ("Geometric", "cm:incategory:\"Featured pictures on Wikimedia Commons\" staircase spiral"),
+    ("Contrast", "cm:incategory:\"Featured pictures on Wikimedia Commons\" black and white"),
+    ("Black", "cm:incategory:\"Featured pictures on Wikimedia Commons\" night dark"),
+    ("Architecture", "cm:incategory:\"Featured pictures on Wikimedia Commons\" modern architecture"),
 ];
 
 /// The ways a picture is made to the size of a screen.
@@ -99,44 +93,6 @@ fn decent(w: &Wall) -> bool {
     !["nude", "naked", "erotic", "nsfw", "sex", "porn", "topless", "lingerie", "fetish", "bikini"].iter().any(|bad| title.contains(bad))
 }
 
-fn from_openverse(words: &str, page: u32) -> Vec<Wall> {
-    // "ov:source=stocksnap|waves" asks Openverse alone, with something more said to it.
-    let (more, words) = match words.strip_prefix("ov:").and_then(|rest| rest.split_once('|')) {
-        Some((more, words)) => (format!("&{more}"), words),
-        None => (String::new(), words),
-    };
-    let place = format!("https://api.openverse.org/v1/images/?q={}&aspect_ratio=wide&size=large&mature=false&page_size=20&page={page}{more}", escaped(words));
-    let Some(answer) = crate::update::fetch(&place, 4 << 20) else { return Vec::new() };
-    let Some(json) = Json::read(&String::from_utf8_lossy(&answer)) else { return Vec::new() };
-    json.get("results")
-        .list()
-        .iter()
-        .map(|r| {
-            let licence = r.get("license").text();
-            let version = r.get("license_version").text();
-            let named = match licence {
-                "cc0" => "CC0".to_string(),
-                "pdm" => "Public domain".to_string(),
-                other => format!("CC {} {}", other.to_uppercase(), version).trim().to_string(),
-            };
-            Wall {
-                title: plain(r.get("title").text()),
-                author: plain(r.get("creator").text()),
-                licence: named,
-                licence_page: r.get("license_url").text().into(),
-                page: r.get("foreign_landing_url").text().into(),
-                full: r.get("url").text().into(),
-                small: r.get("thumbnail").text().into(),
-                wide: r.get("width").number() as u32,
-                tall: r.get("height").number() as u32,
-                from: match r.get("source").text() {
-                    "" => "Openverse".into(),
-                    source => format!("{}{} · Openverse", source[..1].to_uppercase(), &source[1..]),
-                },
-            }
-        })
-        .collect()
-}
 
 /// `best`: only what the people of Commons chose as their featured pictures.
 fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
@@ -214,9 +170,8 @@ fn good(w: &Wall) -> bool {
 /// Pictures for these words from one of the two places (0 Openverse, 1 Wikimedia Commons). Page 1 is the first.
 pub fn search(place: usize, words: &str, page: u32, best: bool) -> Vec<Wall> {
     let mut all = match place {
-        0 if words.starts_with("cm:") => Vec::new(),
-        0 => from_openverse(words, page),
-        _ if words.starts_with("ov:") => Vec::new(),
+        // Openverse is not asked any more: it stops answering after a handful of questions and hands out small pictures.
+        0 => Vec::new(),
         _ => from_commons(words, page, best),
     };
     all.retain(good);
@@ -748,7 +703,7 @@ impl Walls {
         // ---- the bottom: where the pictures come from, and how the last thing went
         let foot = rect(20., self.tall - FOOT, WIDE - 20., self.tall - 6.);
         if self.note.is_empty() {
-            self.canvas.text("Free pictures, by their makers' licences, from Openverse and Wikimedia Commons", foot, Font::Small, look.faint);
+            self.canvas.text("Free pictures, by their makers' licences, from Wikimedia Commons", foot, Font::Small, look.faint);
         } else {
             self.canvas.text(&self.note, foot, Font::Small, look.text);
             let w = self.canvas.measure("Open the folder", Font::Small) + 20.;

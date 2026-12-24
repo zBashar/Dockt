@@ -73,7 +73,6 @@ jobs:
       - shell: pwsh
         env:
           DOCKT_QUIET: 1 # no looking for updates
-          DOCKT_PICK: 1 # for now: a look at every kind of wallpaper
           DOCKT_COVERED: ${{ matrix.on == 'windows-11-arm' && '1' || '' }} # a welcome screen lies over that desktop, so nothing can be clicked
         run: ./tools/try.ps1 build\Dockt.exe
   publish:
