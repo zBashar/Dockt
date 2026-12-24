@@ -283,7 +283,7 @@ impl Live {
     fn step(&mut self) {
         // A picture never takes more than a quarter of the time: on a PC that draws slowly there are fewer of them,
         // and everything else stays quick.
-        if self.resting || self.player.is_some() || ticks() - self.drawn < (self.cost * 4).max(33) {
+        if self.resting || self.player.is_some() || ticks() - self.drawn < (self.cost * 4).clamp(33, 250) {
             return;
         }
         self.drawn = ticks();
