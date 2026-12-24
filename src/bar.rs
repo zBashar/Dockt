@@ -334,31 +334,31 @@ impl Bar {
         if self.awake {
             all.push((0, "Awake".into(), "on".into(), "awake"));
         }
-        if !s.town.is_empty() {
-            let (_, sign) = weather::sky(self.weather.code);
-            let value = if self.weather.town.is_empty() { s.town.clone() } else { format!("{:.0}°  {}", self.weather.degrees, s.town) };
-            all.push((sign, String::new(), value, "weather"));
-        }
-        if let Some((from, to)) = rate::pair(&s.rate) {
-            let value = if self.rate.pair == s.rate { format!("{} {}", rate::written(self.rate.worth), to.to_uppercase()) } else { to.to_uppercase() };
-            all.push((0, from.to_uppercase(), value, "rate"));
-        }
-        if let Some(time) = world_time(&s.world) {
-            all.push((0, s.world.clone(), time, "world"));
-        }
-        if s.network {
-            all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up)), "network"));
-        }
-        if s.disk {
-            all.push((0, "Disk".into(), format!("{:.0} GB free", now.disk_free as f64 / (1u64 << 30) as f64), "disk"));
-        }
-        if s.uptime {
-            let minutes = ticks() / 60_000;
-            all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
-        }
         let (day, days, week) = year_day();
         for more in &s.more {
             match more.as_str() {
+                "weather" => {
+                    let (_, sign) = weather::sky(self.weather.code);
+                    let value = if self.weather.town.is_empty() { s.town.clone() } else { format!("{:.0}°  {}", self.weather.degrees, s.town) };
+                    all.push((sign, String::new(), value, "weather"));
+                }
+                "rate" => {
+                    if let Some((from, to)) = rate::pair(&s.rate) {
+                        let value = if self.rate.pair == s.rate { format!("{} {}", rate::written(self.rate.worth), to.to_uppercase()) } else { to.to_uppercase() };
+                        all.push((0, from.to_uppercase(), value, "rate"));
+                    }
+                }
+                "world" => {
+                    if let Some(time) = world_time(&s.world) {
+                        all.push((0, s.world.clone(), time, "world"));
+                    }
+                }
+                "network" => all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up)), "network")),
+                "disk" => all.push((0, "Disk".into(), format!("{:.0} GB free", now.disk_free as f64 / (1u64 << 30) as f64), "disk")),
+                "uptime" => {
+                    let minutes = ticks() / 60_000;
+                    all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
+                }
                 "date" => all.push((0xE787, String::new(), date_in(PCWSTR::null(), w!("dddd d MMMM")), "date")),
                 "hijri" => all.push((0, "Hijri".into(), date_in(w!("ar-SA"), w!("d MMMM yyyy")), "hijri")),
                 "week" => all.push((0, "Week".into(), week.to_string(), "week")),
@@ -562,9 +562,9 @@ impl Bar {
         // ---- the small widgets: to the right while they leave the pill its place in the middle, the rest on the left
         let widgets = self.widgets();
         let mut later = Vec::new();
-        for (i, (sign, name, value, _)) in widgets.iter().enumerate() {
+        for (i, (sign, name, value, which)) in widgets.iter().enumerate() {
             let w = self.widget_width(*sign, name, value);
-            if right - w >= wide / 2. + 160. + GAP {
+            if !self.settings.left.iter().any(|l| l == which) && right - w >= wide / 2. + 160. + GAP {
                 let r = rect(right - w, top, right, bottom);
                 self.widget(r, i, *sign, name, value);
                 zones.push((r, Act::Widget(i)));
@@ -806,23 +806,24 @@ impl Bar {
                     add(menu, 211, "Processor and memory on the bar", s.meters);
                     add(menu, 212, "Seconds on the clock", s.seconds);
                     let widgets = CreatePopupMenu().unwrap_or_default();
-                    add(widgets, 220, "Speed of the network", s.network);
-                    add(widgets, 221, "Free room on the disk", s.disk);
-                    add(widgets, 222, "How long the PC has been on", s.uptime);
                     for (i, (name, words)) in MORE.iter().enumerate() {
-                        add(widgets, 260 + i, words, s.has(name));
+                        let words = match *name {
+                            "weather" if s.town.is_empty() => "Weather: press the Windows key and type \"weather\" and a town".to_string(),
+                            "weather" => format!("Weather of {}", s.town),
+                            "rate" if s.rate.is_empty() => "Money: press the Windows key and type \"rate usd sar\"".to_string(),
+                            "rate" => format!("What {} is worth", s.rate.to_uppercase()),
+                            _ => words.to_string(),
+                        };
+                        let asleep = matches!(*name, "weather" | "rate") && !s.has(name);
+                        _ = AppendMenuW(widgets, if asleep { MF_STRING | MF_GRAYED } else if s.has(name) { MF_STRING | MF_CHECKED } else { MF_STRING }, 260 + i, &h(&words));
                     }
                     let world = CreatePopupMenu().unwrap_or_default();
-                    add(world, 240, "None", s.world.is_empty());
                     for (i, w) in WORLD.iter().enumerate() {
                         add(world, 241 + i, w.0, s.world == w.0);
                     }
-                    _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, w!("A second clock"));
-                    let town = if s.town.is_empty() { "Weather: press the Windows key and type \"weather\" and a town".to_string() } else { format!("Weather of {} (press to take it off)", s.town) };
-                    _ = AppendMenuW(widgets, if s.town.is_empty() { MF_STRING | MF_GRAYED } else { MF_STRING }, 223, &h(&town));
-                    let money = if s.rate.is_empty() { "Money: press the Windows key and type \"rate usd sar\"".to_string() } else { format!("Rate of {} (press to take it off)", s.rate.to_uppercase()) };
-                    _ = AppendMenuW(widgets, if s.rate.is_empty() { MF_STRING | MF_GRAYED } else { MF_STRING }, 224, &h(&money));
+                    _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, w!("Town of the second clock"));
                     _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, w!("Widgets"));
+                    add(menu, 219, "Make it yours: looks, widgets and their order...", false);
                     add(menu, 218, "Keep the PC awake", self.awake);
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
                     add(menu, 208, "The Windows key opens the search", s.win_key);
@@ -876,21 +877,19 @@ impl Bar {
                 update::look(Win::of(self.hwnd), WM_UPDATE, self.settings.tests, true);
             }
             217 => _ = open("taskmgr.exe", ""),
-            220 => self.settings.network = !self.settings.network,
-            221 => self.settings.disk = !self.settings.disk,
-            222 => self.settings.uptime = !self.settings.uptime,
             218 => self.keep_awake(!self.awake),
-            223 => self.settings.town.clear(),
-            224 => self.settings.rate.clear(),
-            260..290 if id - 260 < MORE.len() => {
-                let name = MORE[id - 260].0;
-                match self.settings.more.iter().position(|m| m == name) {
-                    Some(at) => _ = self.settings.more.remove(at),
-                    None => self.settings.more.push(name.into()),
+            219 => crate::edit::open(),
+            241..260 if id - 241 < WORLD.len() => {
+                self.settings.world = WORLD[id - 241].0.into();
+                if !self.settings.has("world") {
+                    self.settings.more.push("world".into());
                 }
             }
-            240 => self.settings.world.clear(),
-            241..260 if id - 241 < WORLD.len() => self.settings.world = WORLD[id - 241].0.into(),
+            260..290 if id - 260 < MORE.len() => {
+                let name = MORE[id - 260].0;
+                let on = !self.settings.has(name);
+                self.settings.turn(name, on);
+            }
             299 => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             300 => {
                 if let Some(t) = task {
@@ -1198,6 +1197,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = b.pairs.send(b.settings.rate.clone());
                     }
                     b.wants();
+                    crate::switch::set_win(b.settings.win_key);
+                    crate::switch::set_on(b.settings.alt_tab);
                     b.read_look();
                     b.taskbar();
                     b.place();
@@ -1387,6 +1388,7 @@ pub fn run() {
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
         crate::find::start();
+        crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);
         THE.with(|b| *b.borrow_mut() = Some(bar));

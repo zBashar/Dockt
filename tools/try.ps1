@@ -224,6 +224,37 @@ Check (($state | Where-Object { $_ -match "^widget \d+ hijri Hijri \S" }).Count 
 Shot "widgets-more"
 $z = ($state | Where-Object { $_ -match "^zone \d+ \d+ Widget\(0\)" }) -split " "
 if ($z -and -not $env:DOCKT_COVERED) { Click $z[1] $z[2] 1500; Shot "shelf-open"; Click $z[1] $z[2] 1000 }
+# ---- "Make it yours": every press changes the bar at once
+if (-not $env:DOCKT_COVERED) {
+  $edit = [W]::FindWindowW("DocktEdit", [NullString]::Value)
+  function Edit {
+    Remove-Item "$env:DOCKT_FOLDER\edit.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($edit, 0x803D, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\edit.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\edit.txt" -ErrorAction SilentlyContinue
+  }
+  function Press($what) {
+    $z = (Edit | Where-Object { $_ -like "zone * $what" } | Select-Object -First 1) -split " "
+    if ($z) { Click $z[1] $z[2] 1500 } else { Check $false "the window has $what to press" }
+  }
+  [W]::PostMessageW($edit, 0x803C, 0, 0) | Out-Null; Start-Sleep 2
+  Check ([W]::IsWindowVisible($edit)) "the window to make it yours opens"
+  Shot "make-it-yours"
+  Check ((Edit | Select-Object -First 1) -eq "more rate,date,hijri,week,year,memory,address,ping,bin") "it lists what is on the bar"
+  Press "Look(1)"; Check ((State | Where-Object { $_ -eq "look Mac" }).Count -eq 1) "a press on a look changes the bar at once"
+  Press "Off(0)"; Check ((Edit | Select-Object -First 1) -eq "more date,hijri,week,year,memory,address,ping,bin") "the cross takes a widget off"
+  Press "Add(2)"; Check ((Edit | Select-Object -First 1) -like "more date,*,bin,world") "a press adds one"
+  Press "Side(0)"; Check ((Edit | Where-Object { $_ -eq "left date" }).Count -eq 1) "a widget can be kept on the left"
+  # Pulling the first line down by two puts it third.
+  $a = (Edit | Where-Object { $_ -like "zone * Row(0)" }) -split " "; $b = (Edit | Where-Object { $_ -like "zone * Row(2)" }) -split " "
+  [W]::SetCursorPos($a[1], $a[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300
+  [W]::SetCursorPos($a[1], ([int]$a[2] + 20)) | Out-Null; Start-Sleep -Milliseconds 300
+  [W]::SetCursorPos($b[1], $b[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(4,0,0,0,0); Start-Sleep 1
+  Check ((Edit | Select-Object -First 1) -like "more hijri,week,date,*") "pulling a line moves it in the order"
+  State | Where-Object { $_ -match "^widget" }
+  Shot "make-it-yours-after"
+  Press "Close"; Check (-not [W]::IsWindowVisible($edit)) "and it closes"
+}
 Remove-Item "$env:DOCKT_FOLDER\shelf.txt", "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
 foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
 

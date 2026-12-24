@@ -3,6 +3,7 @@
 
 pub mod bar;
 pub mod base;
+pub mod edit;
 pub mod find;
 pub mod lists;
 pub mod look;

@@ -60,22 +60,26 @@ pub struct Settings {
     pub alt_tab: bool,
     /// The Windows key opens this program's search, not the Start of Windows.
     pub win_key: bool,
-    /// Small widgets: free room on the disk, the speed of the network, how long the PC has been on.
-    pub disk: bool,
-    pub network: bool,
-    pub uptime: bool,
     /// The town whose weather is shown. Empty: none. Set by typing "weather" and a town in the search.
     pub town: String,
     /// One of `WORLD`, a second clock. Empty: none.
     pub world: String,
-    /// More small widgets, by the names in `MORE`.
+    /// The small widgets on the bar, by the names in `MORE`, in the order they are shown.
     pub more: Vec<String>,
+    /// The ones of them that are kept on the side of the programs.
+    pub left: Vec<String>,
     /// Two kinds of money, as "usd sar": what one of the first is worth in the second. Empty: none.
     pub rate: String,
 }
 
-/// More small widgets: the name in the settings file, and the line in the menu.
-pub const MORE: [(&str, &str); 8] = [
+/// The small widgets: the name in the settings file, and what people read.
+pub const MORE: [(&str, &str); 14] = [
+    ("weather", "Weather"),
+    ("rate", "What money is worth"),
+    ("world", "A second clock"),
+    ("network", "Speed of the network"),
+    ("disk", "Free room on the disk"),
+    ("uptime", "How long the PC has been on"),
     ("date", "The day and the month"),
     ("hijri", "The Hijri date"),
     ("week", "The number of the week"),
@@ -104,7 +108,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, disk: false, network: false, uptime: false, town: String::new(), world: String::new(), more: Vec::new(), rate: String::new() }
+        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, town: String::new(), world: String::new(), more: Vec::new(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -115,6 +119,7 @@ fn file() -> String {
 impl Settings {
     pub fn load() -> Settings {
         let mut s = Settings::default();
+        let mut old: Vec<String> = Vec::new();
         let Ok(bytes) = std::fs::read(file()) else { return s };
         for line in String::from_utf8_lossy(&bytes).lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
@@ -129,25 +134,60 @@ impl Settings {
                 "seconds" => s.seconds = on,
                 "alt_tab" => s.alt_tab = on,
                 "win_key" => s.win_key = on,
-                "disk" => s.disk = on,
-                "network" => s.network = on,
-                "uptime" => s.uptime = on,
+                // How these three were kept before there was one list.
+                "disk" | "network" | "uptime" if on => old.push(name.to_string()),
                 "town" => s.town = value.trim().into(),
                 "world" => s.world = value.trim().into(),
                 "more" => s.more = value.split(',').map(str::trim).filter(|m| MORE.iter().any(|k| k.0 == *m)).map(String::from).collect(),
+                "left" => s.left = value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect(),
                 "rate" => s.rate = value.trim().to_lowercase(),
                 _ => {}
             }
         }
+        s.more.extend(old);
+        s.settle();
         s
     }
 
-    pub fn save(&self) {
+    /// Puts a widget on the bar or takes it off.
+    pub fn turn(&mut self, more: &str, on: bool) {
+        self.more.retain(|m| m != more);
+        if on {
+            self.more.push(more.into());
+            match more {
+                "world" if self.world.is_empty() => self.world = WORLD[0].0.into(),
+                _ => {}
+            }
+        } else {
+            match more {
+                "weather" => self.town.clear(),
+                "rate" => self.rate.clear(),
+                "world" => self.world.clear(),
+                _ => {}
+            }
+        }
+    }
+
+    /// The three widgets that need a word to work are on the list exactly when they have theirs, and nothing is twice.
+    fn settle(&mut self) {
+        for (name, has) in [("weather", !self.town.is_empty()), ("rate", !self.rate.is_empty()), ("world", !self.world.is_empty())] {
+            if has && !self.has(name) {
+                self.more.insert(0, name.into());
+            } else if !has {
+                self.more.retain(|m| m != name);
+            }
+        }
+        let mut seen: Vec<String> = Vec::new();
+        self.more.retain(|m| if seen.contains(m) { false } else { seen.push(m.clone()); true });
+    }
+
+    pub fn save(&mut self) {
+        self.settle();
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\ndisk={}\r\nnetwork={}\r\nuptime={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nrate={}\r\n",
-            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.disk), b(self.network), b(self.uptime), self.town, self.world, self.more.join(","), self.rate
+            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }
