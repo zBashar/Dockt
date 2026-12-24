@@ -365,6 +365,19 @@ if (-not $env:DOCKT_COVERED) {
   [W]::SetCursorPos([int]$last[1] - 3, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep 2
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) "resting on a program in the dock shows its windows"
   Shot "dock-peek"
+  # a folder on the dock opens as a stack of its newest things
+  $down = (New-Object -ComObject Shell.Application).NameSpace("shell:Downloads").Self.Path
+  "notes.txt", "plan.txt", "list.txt" | ForEach-Object { Set-Content (Join-Path $down $_) "for the test" }
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
+  $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Downloads" }) -split " "
+  Click $f[1] $f[2] 1800
+  $stack = [W]::FindWindowW("DocktStack", [NullString]::Value)
+  Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+  Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
+  Shot "dock-stack"; Tap 0x1B; Start-Sleep 1
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   $i = (DockState | Where-Object { $_ -match "^item \d+ \d+ Sign" }) -split " "
   Click $i[1] $i[2] 1500
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktFind", [NullString]::Value))) "the sign on the dock opens the menu"

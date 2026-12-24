@@ -1,0 +1,308 @@
+//! A folder on the dock, opened like a fan of cards: the newest things in it, each a press away, without opening a
+//! window of the file manager first.
+use crate::base::*;
+use crate::look::*;
+use crate::settings::Settings;
+use std::cell::RefCell;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktStack");
+const WM_OPEN: u32 = WM_APP + 110;
+const WM_READY: u32 = WM_APP + 111;
+/// Writes what it shows into `stack.txt`, for the tests.
+pub const WM_STATE: u32 = WM_APP + 112;
+
+const COLUMNS: usize = 4;
+const CELL: f32 = 96.;
+const PAD: f32 = 14.;
+const HEAD: f32 = 44.;
+
+/// Which folder, and the place on the dock it rises from: the middle and the upper edge, in pixels of the screen.
+pub struct About {
+    pub folder: String,
+    pub name: String,
+    pub from: (i32, i32),
+}
+
+struct Stack {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    square: bool,
+    folder: String,
+    name: String,
+    /// Name, path and picture of each thing, newest first.
+    things: Vec<(String, String, Picture)>,
+    bitmaps: Vec<Option<ID2D1Bitmap>>,
+    /// Raised with each opening, so that the things of an older one are dropped.
+    turn: usize,
+    hot: Option<usize>,
+    born: u64,
+    gone: u64,
+    rest: (i32, i32),
+}
+
+thread_local! {
+    static THE: RefCell<Option<Stack>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+/// The newest things in a folder, with their pictures. Takes a moment, so away from the window.
+fn newest(folder: &str) -> Vec<(String, String, Picture)> {
+    let _com = Com::start();
+    let mut all: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().into_owned(), f.path().to_string_lossy().into_owned()))).filter(|f| !f.1.starts_with('.') && f.1.to_lowercase() != "desktop.ini").collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.into_iter().take(COLUMNS * 3).map(|(_, name, path)| {
+        let picture = crate::tasks::small(&path, 96);
+        (name, path, picture)
+    }).collect()
+}
+
+impl Stack {
+    fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+
+    fn visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    fn risen(&self) -> f32 {
+        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 150.) } else { crate::peek::ease((ticks() - self.born) as f32 / 280.) }
+    }
+
+    fn size(&self) -> (f32, f32) {
+        let rows = self.things.len().div_ceil(COLUMNS).max(1);
+        (2. * PAD + COLUMNS as f32 * CELL, HEAD + rows as f32 * CELL + PAD)
+    }
+
+    fn place(&mut self, from: Option<(i32, i32)>) {
+        unsafe {
+            let scale = self.canvas.scale();
+            let (w, h) = self.size();
+            let (w, h) = ((w * scale) as i32, (h * scale) as i32);
+            if let Some(from) = from {
+                let wide = GetSystemMetrics(SM_CXSCREEN);
+                self.rest = ((from.0 - w / 2).clamp(8, (wide - w - 8).max(8)), from.1 - h - (10. * scale) as i32);
+            } else {
+                // More or fewer rows than before: it stays standing on the same line.
+                let mut at = RECT::default();
+                _ = GetWindowRect(self.hwnd, &mut at);
+                self.rest.1 += (at.bottom - at.top) - h;
+            }
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, h, SWP_NOACTIVATE);
+            self.canvas.resize();
+        }
+    }
+
+    fn show(&mut self, about: About) {
+        let theme = Settings::load().theme();
+        self.look = Look::read(&theme);
+        self.square = theme.style == Style::Kashkool;
+        _ = self.canvas.set_fonts(&theme);
+        self.turn += 1;
+        (self.folder, self.name, self.hot) = (about.folder.clone(), about.name, None);
+        self.things.clear();
+        self.bitmaps.clear();
+        (self.born, self.gone) = (ticks(), 0);
+        self.place(Some(about.from));
+        let (window, turn) = (Win::of(self.hwnd), self.turn);
+        std::thread::spawn(move || window.send(WM_READY, turn, newest(&about.folder)));
+        unsafe {
+            _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
+                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+                let own = GetCurrentThreadId();
+                _ = AttachThreadInput(own, front, true);
+                _ = BringWindowToTop(self.hwnd);
+                _ = SetForegroundWindow(self.hwnd);
+                _ = AttachThreadInput(own, front, false);
+            }
+            _ = SetFocus(Some(self.hwnd));
+        }
+        crate::beat::on(self.hwnd, 1);
+    }
+
+    fn hide(&mut self) {
+        if self.gone == 0 && self.visible() {
+            self.gone = ticks();
+            crate::beat::on(self.hwnd, 1);
+        }
+    }
+
+    /// One step of coming or going. False: it is at rest.
+    fn step(&mut self) -> bool {
+        if self.gone > 0 && ticks() - self.gone >= 150 {
+            self.gone = 0;
+            unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
+            return false;
+        }
+        self.redraw();
+        self.gone > 0 || ticks() - self.born < 520
+    }
+
+    fn cell(&self, i: usize) -> Rect {
+        let (col, row) = (i % COLUMNS, i / COLUMNS);
+        rect(PAD + col as f32 * CELL, HEAD + row as f32 * CELL, PAD + (col + 1) as f32 * CELL, HEAD + (row + 1) as f32 * CELL)
+    }
+
+    fn paint(&mut self) {
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if self.canvas.lost.replace(false) {
+            self.bitmaps = self.things.iter().map(|t| self.canvas.bitmap(&t.2)).collect();
+        }
+        let look = self.look;
+        let (w, h) = self.size();
+        self.canvas.mirror(crate::words::arabic(), w);
+        let risen = self.risen();
+        self.canvas.veil(risen);
+        let round = if self.square { 0. } else { 16. };
+        let whole = rect(0., 0., w, h);
+        self.canvas.surface(whole, round, &look);
+        self.canvas.text(&self.name, rect(PAD + 4., 0., w - 130., HEAD), Font::Strong, look.text);
+        let all = rect(w - PAD - 112., 9., w - PAD, HEAD - 9.);
+        self.canvas.fill(all, if self.hot == Some(usize::MAX) { look.selected } else { look.hover }, if self.square { 0. } else { 13. });
+        self.canvas.text_in("Open the folder", all, Font::Small, look.text, Align::Center, false);
+        if self.things.is_empty() {
+            self.canvas.text_in("Nothing in it yet", rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
+        }
+        for i in 0..self.things.len() {
+            // Each card comes a little after the one before it, from a little lower: like a fan that opens.
+            let late = i as f32 * 22.;
+            let come = if self.gone > 0 { 1. } else { crate::peek::ease(((ticks() - self.born) as f32 - late) / 260.) };
+            let cell = self.cell(i);
+            let cell = rect(cell.l, cell.t + (1. - come) * 14., cell.r, cell.b + (1. - come) * 14.);
+            if self.hot == Some(i) {
+                self.canvas.fill(cell.inset(3., 3.), look.hover, if self.square { 0. } else { 10. });
+            }
+            let size = if self.hot == Some(i) { 50. } else { 46. };
+            let mid = (cell.l + cell.r) / 2.;
+            if let Some(Some(bitmap)) = self.bitmaps.get(i) {
+                self.canvas.image(bitmap, rect(mid - size / 2., cell.t + 34. - size / 2., mid + size / 2., cell.t + 34. + size / 2.), come);
+            }
+            self.canvas.text_in(&self.things[i].0, rect(cell.l + 6., cell.t + 62., cell.r - 6., cell.b - 4.), Font::Small, alpha(look.text, come), Align::Center, true);
+        }
+        self.canvas.end();
+    }
+
+    fn at(&self, l: LPARAM) -> Option<usize> {
+        let scale = self.canvas.scale();
+        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        let (w, _) = self.size();
+        if rect(w - PAD - 112., 9., w - PAD, HEAD - 9.).has(p) {
+            return Some(usize::MAX);
+        }
+        (0..self.things.len()).find(|&i| self.cell(i).has(p))
+    }
+
+    fn state(&self) {
+        let mut out = format!("visible {}\r\nfolder {}\r\nthings {}\r\n", self.visible() as u8, self.folder, self.things.len());
+        for (i, t) in self.things.iter().enumerate() {
+            let c = self.cell(i);
+            out += &format!("thing {:.0} {:.0} {}\r\n", self.canvas.flip_x((c.l + c.r) / 2.), (c.t + c.b) / 2., t.0);
+        }
+        _ = std::fs::write(join(&crate::settings::folder(), "stack.txt"), out);
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|s| s.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_OPEN => {
+                let about = take::<About>(l);
+                with(|s| if s.visible() && s.gone == 0 && s.folder == about.folder { s.hide() } else { s.show(*about) });
+            }
+            WM_READY => {
+                let things = take::<Vec<(String, String, Picture)>>(l);
+                with(|s| {
+                    if w.0 == s.turn {
+                        s.things = *things;
+                        s.bitmaps = s.things.iter().map(|t| s.canvas.bitmap(&t.2)).collect();
+                        s.born = ticks();
+                        s.place(None);
+                        crate::beat::on(s.hwnd, 1);
+                    }
+                });
+            }
+            WM_TIMER => {
+                if with(|s| s.step()) == Some(false) {
+                    crate::beat::off(hwnd, 1);
+                }
+            }
+            WM_ACTIVATE => {
+                if w.0 & 0xFFFF == 0 {
+                    with(|s| s.hide());
+                }
+            }
+            WM_KEYDOWN => {
+                if VIRTUAL_KEY(w.0 as u16) == VK_ESCAPE {
+                    with(|s| s.hide());
+                }
+            }
+            WM_MOUSEMOVE => {
+                with(|s| {
+                    let hot = s.at(l);
+                    if hot != s.hot {
+                        s.hot = hot;
+                        s.redraw();
+                    }
+                });
+            }
+            WM_LBUTTONUP => {
+                with(|s| {
+                    match s.at(l) {
+                        Some(usize::MAX) => _ = open(&s.folder, ""),
+                        Some(i) => _ = open(&s.things[i].1, ""),
+                        None => return,
+                    }
+                    s.hide();
+                });
+            }
+            WM_STATE => {
+                with(|s| s.state());
+            }
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// Makes the hidden window. On the thread that handles the messages.
+pub fn start() {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+        RegisterClassW(&class);
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+        let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        let theme = Settings::load().theme();
+        let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), bitmaps: Vec::new(), turn: 0, hot: None, born: 0, gone: 0, rest: (0, 0) };
+        THE.with(|s| *s.borrow_mut() = Some(stack));
+    }
+}
+
+/// Opens the folder as a stack above its place on the dock, or closes it when it is the one that is open.
+pub fn toggle(about: About) {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            Win::of(window).send(WM_OPEN, 0, about);
+        }
+    }
+}

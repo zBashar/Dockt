@@ -406,7 +406,14 @@ impl Dock {
                     tasks::press(&task);
                 }
             }
-            What::Downloads => _ = open(&item.icon, ""),
+            What::Downloads => {
+                // The folder opens as a stack of its newest things, standing on its sign.
+                let (folder, name) = (item.icon.clone(), item.name.clone());
+                let s = self.canvas.scale();
+                let middle = self.zones.iter().find(|z| z.1 == n).map_or(0., |z| { let z = self.canvas.flip(z.0); (z.l + z.r) / 2. });
+                let from = (self.at.left + (middle * s) as i32, self.at.bottom - ((UNDER + self.shelf()) * s) as i32);
+                crate::stack::toggle(crate::stack::About { folder, name: crate::words::said(&name).into_owned(), from });
+            }
             What::Bin => _ = open("shell:RecycleBinFolder", ""),
             What::Line => {}
         }

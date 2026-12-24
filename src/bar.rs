@@ -1724,6 +1724,7 @@ pub fn run() {
         crate::dock::start();
         crate::sheet::start();
         crate::walls::start();
+        crate::stack::start();
         crate::live::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
