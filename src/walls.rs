@@ -140,10 +140,15 @@ fn from_openverse(words: &str, page: u32) -> Vec<Wall> {
 
 /// `best`: only what the people of Commons chose as their featured pictures.
 fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
+    // "cm:" before the words: asked just as written.
+    let (words, best) = match words.strip_prefix("cm:") {
+        Some(words) => (words, false),
+        None => (words, best),
+    };
     let ask = format!("{words} filetype:bitmap filew:>2500{}", if best { " incategory:Featured_pictures_on_Wikimedia_Commons" } else { "" });
     let place = format!(
-        "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12&gsroffset={}&gsrsearch={}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=500&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl",
-        (page - 1) * 12,
+        "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=30&gsroffset={}&gsrsearch={}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=500&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl",
+        (page - 1) * 30,
         escaped(&ask)
     );
     let Some(answer) = crate::update::fetch(&place, 4 << 20) else { return Vec::new() };
@@ -179,6 +184,28 @@ fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
     found.into_iter().map(|f| f.1).collect()
 }
 
+/// The pictures chosen by hand for a kind: one line each in `picks.txt`, with its maker, licence and pages.
+fn picked(kind: &str) -> Vec<Wall> {
+    include_str!("picks.txt")
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            (f.len() == 11 && f[0] == kind).then(|| Wall {
+                title: f[1].into(),
+                author: f[2].into(),
+                licence: f[3].into(),
+                licence_page: f[4].into(),
+                page: f[5].into(),
+                full: f[6].into(),
+                small: f[7].into(),
+                wide: f[8].parse().unwrap_or(0),
+                tall: f[9].parse().unwrap_or(0),
+                from: f[10].into(),
+            })
+        })
+        .collect()
+}
+
 /// Wide and large enough for a desktop, with a licence, and decent.
 fn good(w: &Wall) -> bool {
     w.wide >= 1600 && w.wide > w.tall && w.full.starts_with("https://") && w.small.starts_with("https://") && !w.licence.is_empty() && decent(w)
@@ -187,6 +214,7 @@ fn good(w: &Wall) -> bool {
 /// Pictures for these words from one of the two places (0 Openverse, 1 Wikimedia Commons). Page 1 is the first.
 pub fn search(place: usize, words: &str, page: u32, best: bool) -> Vec<Wall> {
     let mut all = match place {
+        0 if words.starts_with("cm:") => Vec::new(),
         0 => from_openverse(words, page),
         _ if words.starts_with("ov:") => Vec::new(),
         _ => from_commons(words, page, best),
@@ -516,6 +544,14 @@ impl Walls {
         self.waiting = true;
         let (window, turn, words, page) = (Win::of(self.hwnd), self.turn, self.asked.clone(), self.page);
         let best = self.typed.is_empty();
+        // A kind opens on pictures chosen by hand; what the places answer follows only further down.
+        let chosen = if best { picked(KINDS[self.kind].0) } else { Vec::new() };
+        if !chosen.is_empty() && page == 1 {
+            (self.pending, self.came) = (1, false);
+            self.found(turn, chosen);
+            return;
+        }
+        let page = if chosen.is_empty() { page } else { page - 1 };
         // Each place answers for itself, so a slow one does not hold up the other.
         (self.pending, self.came) = (2, false);
         for place in 0..2 {

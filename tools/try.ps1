@@ -66,6 +66,64 @@ Shot "before"
 
 # ---- the bar comes up and the taskbar goes (first the bar alone, at the bottom, with the programs on it)
 Settings "top=0`r`ndock=0`r`n"; Start-Bar
+# ---- only while pictures are chosen for the kinds of wallpaper: every kind asked for, shown and listed
+if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
+  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
+  function WS {
+    Remove-Item "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($walls, 0x805E, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\walls.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+  }
+  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 6
+  $asks = @(
+    'incategory:"Featured pictures on Wikimedia Commons" abstract',
+    'incategory:"Quality images" abstract colours',
+    'incategory:"Quality images" geometric pattern',
+    'incategory:"Featured pictures on Wikimedia Commons" pattern ceiling',
+    'incategory:"Featured pictures on Wikimedia Commons" facade',
+    'incategory:"Quality images" modern facade lines',
+    'incategory:"Commons featured widescreen desktop backgrounds"',
+    'incategory:"Featured pictures on Wikimedia Commons" landscape panorama',
+    'incategory:"Featured pictures on Wikimedia Commons" mountain lake',
+    'incategory:"Featured pictures on Wikimedia Commons" nebula',
+    'incategory:"Featured pictures on Wikimedia Commons" galaxy',
+    'incategory:"Featured pictures on Wikimedia Commons" futuristic',
+    'incategory:"Featured pictures on Wikimedia Commons" sunset clouds',
+    'incategory:"Quality images" neon lights night',
+    'incategory:"Featured pictures on Wikimedia Commons" night dark',
+    'incategory:"Quality images" black background',
+    'incategory:"Featured pictures on Wikimedia Commons" black and white',
+    'incategory:"Featured pictures on Wikimedia Commons" minimalism',
+    'incategory:"Quality images" minimalist',
+    'incategory:"Featured pictures on Wikimedia Commons" skyline night',
+    'incategory:"Featured pictures on Wikimedia Commons" modern architecture',
+    'incategory:"Commons featured desktop backgrounds"',
+    'incategory:"Featured pictures on Wikimedia Commons" aurora',
+    'incategory:"Featured pictures on Wikimedia Commons" waves sea',
+    'incategory:"Featured pictures on Wikimedia Commons" desert dunes',
+    'incategory:"Featured pictures on Wikimedia Commons" forest fog',
+    'incategory:"Quality images" fractal',
+    'incategory:"Quality images" bokeh lights',
+    'incategory:"Featured pictures on Wikimedia Commons" staircase spiral',
+    'incategory:"Featured pictures on Wikimedia Commons" ice texture')
+  $n = 0
+  foreach ($ask in $asks) {
+    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\ask.txt", "cm:$ask"); WS | Out-Null
+    Wait { @(WS | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 20 }).Count -gt 0 } 14 | Out-Null
+    $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
+    foreach ($part in "a", "b", "c") {
+      [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
+      Shot "ask-$n-$part"
+      [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
+      [W]::mouse_event(0x0800, 0, 0, -480, 0); Start-Sleep -Milliseconds 1300
+    }
+    WS | Where-Object { $_ -match "^pick |^found |^note " } | ForEach-Object { "PICK $n $_" }
+    $n++
+  }
+  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
+  "survey done"; exit 0
+}
 Check ((Bar) -ne 0) "the bar opens"
 Check (Wait { -not (TrayShows) } 15) "the taskbar of Windows is put away"  # a slow machine takes a moment at its first start
 Check (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") "what it was set to is written down first"
@@ -196,39 +254,6 @@ if (-not $env:DOCKT_COVERED) {
 # ---- other looks and the top of the screen. A second start takes the place of the first.
 foreach ($look in "Mac", "Liquid", "Aero", "Kashkool") {
   Settings "look=$look`r`ndark=1`r`n"; Start-Bar; Shot "look-$look"
-}
-# ---- only while pictures are chosen for the kinds of wallpaper: every kind asked for, shown and listed
-if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
-  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
-  function WS {
-    Remove-Item "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
-    [W]::PostMessageW($walls, 0x805E, 0, 0) | Out-Null
-    Wait { Test-Path "$env:DOCKT_FOLDER\walls.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
-    Get-Content "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
-  }
-  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 6
-  $asks = @(
-    "abstract colorful background", "geometric pattern background", "minimal architecture facade lines", "landscape scenery",
-    "mountain lake", "nebula", "futuristic", "arcade neon", "illustration art", "pastel sky", "neon lights",
-    "dark black background", "black and white", "minimal", "city skyline night", "modern architecture building")
-  $n = 0
-  foreach ($more in "extension=jpg", "source=stocksnap") {
-    foreach ($ask in $asks) {
-      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\ask.txt", "ov:$more|$ask"); WS | Out-Null
-      Wait { @(WS | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 16 }).Count -gt 0 } 20 | Out-Null
-      $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
-      foreach ($part in "a", "b", "c") {
-        [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
-        Shot "ask-$n-$part"
-        [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
-        [W]::mouse_event(0x0800, 0, 0, -480, 0); Start-Sleep -Milliseconds 1500
-      }
-      WS | Where-Object { $_ -match "^pick |^found |^note " } | ForEach-Object { "PICK $n $_" }
-      $n++
-    }
-  }
-  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
-  "survey done"; exit 0
 }
 Settings "look=Sand`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
 [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
