@@ -137,10 +137,12 @@ pub fn installed() -> bool {
 
 /// The file that starts with Windows, as the value under "Run" names it.
 fn started_from() -> Option<PathBuf> {
-    if about("run").is_empty() {
+    // A program that looks after its own values under "Run" names one of them in app.txt as "found by".
+    let named = if about("run").is_empty() { about("found by") } else { about("run") };
+    if named.is_empty() {
         return None;
     }
-    let value = reg_text(HKEY_CURRENT_USER, RUN, about("run"))?;
+    let value = reg_text(HKEY_CURRENT_USER, RUN, named)?;
     let path = match value.strip_prefix('"') {
         Some(rest) => rest.split('"').next()?.to_string(),
         None => value.split(' ').next()?.to_string(),
@@ -243,14 +245,18 @@ fn close_program() -> Vec<PathBuf> {
 
 /// Opens the program as the person, never as an administrator: that is why Explorer is asked to do it when this
 /// runs with an administrator's rights. SETUP_DIRECT opens it straight, for the tests.
-pub fn open_program() {
+/// `again`: it is opened because it was there before, not because the person pressed the button. Then it gets what
+/// app.txt names as "again with", for a program that can start without showing a window.
+pub fn open_program(again: bool) {
     let file = home().join(about("exe"));
-    if elevated() && std::env::var_os("SETUP_DIRECT").is_none() {
+    let with = if again { about("again with") } else { "" };
+    // Explorer takes a file to open and nothing after it, so what comes after the name goes the straight way.
+    if elevated() && std::env::var_os("SETUP_DIRECT").is_none() && with.is_empty() {
         _ = std::process::Command::new(folder("SystemRoot").join("explorer.exe")).arg(&file).spawn();
         return;
     }
-    let (file, folder) = (h(&file.to_string_lossy()), h(&home().to_string_lossy()));
-    unsafe { ShellExecuteW(None, w!("open"), &file, None, &folder, SW_SHOWNORMAL) };
+    let (file, folder, with) = (h(&file.to_string_lossy()), h(&home().to_string_lossy()), h(with));
+    unsafe { ShellExecuteW(None, w!("open"), &file, &with, &folder, SW_SHOWNORMAL) };
 }
 
 /// Starts this same program with an administrator's rights and waits for it. Windows asks the person first.
@@ -385,8 +391,9 @@ pub fn machine_install(files: &[(String, Vec<u8>)], keep: bool) -> Done {
 
 // ---------------------------------------------------------------- installing, the half for the person
 
-/// Whether the program was running when installing began. Then it is opened again without being asked: the person
-/// was using it, and a program that has changed Windows for itself may have to see where it lives now.
+/// Whether the person had the program already when installing began, running or set to start with Windows. Then it
+/// is opened again without being asked: the person was using it, and a program that has changed Windows for itself
+/// has to see where it lives now.
 static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn was_running() -> bool {
@@ -399,8 +406,9 @@ pub fn install(files: &[(String, Vec<u8>)], start: Option<bool>) -> Done {
     // Where the person had the program until now: the copy that starts with Windows, and the copies that run.
     let mut before: Vec<PathBuf> = started_from().into_iter().collect();
     let ran = close_program();
-    RAN.store(!ran.is_empty(), std::sync::atomic::Ordering::Relaxed);
     before.extend(ran);
+    before.retain(|b| b.exists());
+    RAN.store(!before.is_empty(), std::sync::atomic::Ordering::Relaxed);
     if elevated() { machine_install(files, false) } else { as_administrator("/machine /quiet") }?;
     let program = home().join(about("exe"));
 

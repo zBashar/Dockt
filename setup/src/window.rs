@@ -287,7 +287,7 @@ fn go(hwnd: HWND) {
         }
     });
     if open {
-        steps::open_program();
+        steps::open_program(false);
     }
     if close {
         unsafe { _ = DestroyWindow(hwnd) }
@@ -373,7 +373,7 @@ extern "system" fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPAR
         WM_DONE => {
             let error = unsafe { Box::from_raw(lparam.0 as *mut String) };
             if error.is_empty() && steps::was_running() && STATE.with_borrow(|s| s.as_ref().is_some_and(|s| matches!(s.job, Job::Install(_)))) {
-                steps::open_program();
+                steps::open_program(true);
             }
             STATE.with_borrow_mut(|s| {
                 if let Some(s) = s.as_mut() {

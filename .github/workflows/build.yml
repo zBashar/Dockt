@@ -144,7 +144,7 @@ jobs:
         env:
           DOCKT_QUIET: 1 # no looking for updates
           SETUP_DIRECT: 1 # the installer opens the bar itself, so that the line above reaches it
-        run: ./tools/setup.ps1 build\Dockt-Setup.exe build\Dockt.exe
+        run: ./tools/setup.ps1 build\Dockt-Setup.exe build\Dockt.exe -Name Dockt -Class Dockt -Taskbar
   setup-publish:
     needs: [build, publish, setup-test]
     runs-on: ubuntu-24.04

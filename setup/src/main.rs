@@ -53,7 +53,7 @@ fn main() {
             (true, false) => steps::remove(has("/all")),
             (false, _) if files.is_empty() => Err("nothing to install".into()),
             (false, true) => steps::machine_install(&files, has("/keep")),
-            (false, false) => steps::install(&files, None).map(|_| if !has("/nostart") { steps::open_program() }),
+            (false, false) => steps::install(&files, None).map(|_| if !has("/nostart") { steps::open_program(false) }),
         };
         std::process::exit(if done.is_ok() { 0 } else { 1 });
     }
