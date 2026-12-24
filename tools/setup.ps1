@@ -49,6 +49,7 @@ Start-Sleep 1; Shot "setup asks"
 Enter
 Check (Wait { (Test-Path "$home_\Dockt.exe") -and (Test-Path $remover) } 20) "Dockt.exe and Uninstall.exe are in the person's own Programs folder"
 Start-Sleep 2; Shot "setup done"
+if ((Bar) -ne 0) { Get-CimInstance Win32_Process -Filter "Name='Dockt.exe' OR Name='Dockt-Setup.exe'" | ForEach-Object { "who     $($_.ProcessId) $($_.CommandLine) started by $($_.ParentProcessId) $((Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).Name)" } }
 Check ((Bar) -eq 0) "the bar does not start before the person says so"
 Enter
 Check (Wait { (Bar) -ne 0 } 15) "the button opens the bar"

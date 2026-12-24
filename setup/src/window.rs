@@ -200,6 +200,8 @@ fn inside(r: &RECT, x: i32, y: i32) -> bool {
 
 /// The button was pressed, with the mouse or with Enter.
 fn go(hwnd: HWND) {
+    // What to do is decided first and done afterwards: closing the window sends messages that read the state again.
+    let (mut close, mut open) = (false, false);
     let work = STATE.with_borrow_mut(|state| {
         let s = state.as_mut()?;
         match s.stage {
@@ -212,14 +214,18 @@ fn go(hwnd: HWND) {
             }
             Stage::Working => None,
             Stage::Done | Stage::Failed => {
-                if s.stage == Stage::Done && matches!(s.job, Job::Install(_)) {
-                    steps::open_program();
-                }
-                unsafe { _ = DestroyWindow(hwnd) }
+                open = s.stage == Stage::Done && matches!(s.job, Job::Install(_));
+                close = true;
                 None
             }
         }
     });
+    if open {
+        steps::open_program();
+    }
+    if close {
+        unsafe { _ = DestroyWindow(hwnd) }
+    }
     let Some((files, ticked)) = work else { return };
     unsafe { _ = InvalidateRect(Some(hwnd), None, false) }
     let window = hwnd.0 as isize;
