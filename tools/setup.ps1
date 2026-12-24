@@ -7,6 +7,9 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class W {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int l, t, r, b; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -46,6 +49,10 @@ Check (-not (Test-Path $home_)) "the bar is not on this PC yet"
 Start-Process $Setup
 Check (Wait { (Asking) -ne 0 }) "the installer opens without asking for an administrator"
 Start-Sleep 1; Shot "setup asks"
+# The mouse on the button and off it again, with pictures on the way: the button must change little by little.
+$at = New-Object W+RECT; [W]::GetWindowRect((Asking), [ref]$at) | Out-Null
+[W]::SetCursorPos($at.r - 100, $at.b - 50) | Out-Null; Start-Sleep -Milliseconds 60; Shot "setup mouse arriving"; Start-Sleep -Milliseconds 600; Shot "setup mouse on the button"
+[W]::SetCursorPos(5, 5) | Out-Null; Start-Sleep -Milliseconds 600
 Enter
 Check (Wait { (Test-Path "$home_\Dockt.exe") -and (Test-Path $remover) } 20) "Dockt.exe and Uninstall.exe are in the person's own Programs folder"
 Start-Sleep 2; Shot "setup done"
