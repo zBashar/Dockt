@@ -140,6 +140,8 @@ struct Live {
     /// A program fills the screen: nothing is drawn or played.
     resting: bool,
     behind: bool,
+    /// The window of the icons, when ours lies in the same window as it: ours goes right under it.
+    under: Option<HWND>,
 }
 
 thread_local! {
@@ -155,9 +157,10 @@ fn behind_the_icons() -> Option<HWND> {
     unsafe {
         let desktop = FindWindowW(w!("Progman"), None).ok()?;
         _ = SendMessageTimeoutW(desktop, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
-        // Newer Windows 11: it is inside the desktop's own window.
-        if let Ok(inside) = FindWindowExW(Some(desktop), None, w!("WorkerW"), None) {
-            return Some(inside);
+        // Newer Windows 11: the picture of the desktop and the icons are both inside the desktop's own window. Ours
+        // goes in there too, between the two.
+        if FindWindowExW(Some(desktop), None, w!("WorkerW"), None).is_ok() {
+            return Some(desktop);
         }
         // Older: the icons moved into one window of this kind, and the one after it is the one behind them.
         let mut after: Option<HWND> = None;
@@ -191,7 +194,12 @@ impl Live {
             }
             if !self.behind && let Some(back) = behind_the_icons() {
                 SetWindowLongPtrW(self.hwnd, GWL_STYLE, (WS_CHILD | WS_VISIBLE).0 as isize);
+                // The desktop of newer Windows is put together by the graphics card, and a plain window inside it
+                // would not be seen: one that says how see-through it is (not at all) is.
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, (WS_EX_LAYERED | WS_EX_NOACTIVATE).0 as isize);
+                _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
                 self.behind = SetParent(self.hwnd, Some(back)).is_ok();
+                self.under = FindWindowExW(Some(back), None, w!("SHELLDLL_DefView"), None).ok();
             }
             if !self.behind {
                 // Without a place behind the icons it would lie over them: better no moving wallpaper.
@@ -199,7 +207,8 @@ impl Live {
                 return;
             }
             let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            _ = SetWindowPos(self.hwnd, None, 0, 0, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+            // Under the icons, where they are in the same window, and over the picture of the desktop.
+            _ = SetWindowPos(self.hwnd, self.under, 0, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW | if self.under.is_some() { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOZORDER });
             self.canvas.resize();
         }
         match self.scene.strip_prefix("video:").map(String::from) {
@@ -350,7 +359,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Moving wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::plainly(hwnd, &theme) else { return };
-        let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, cost: 0, count: 0, resting: false, behind: false };
+        let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, cost: 0, count: 0, resting: false, behind: false, under: None };
         THE.with(|s| *s.borrow_mut() = Some(live));
         with(|s| s.set());
     }

@@ -435,8 +435,8 @@ $shell = New-Object -ComObject Shell.Application
 foreach ($scene in "aurora", "datums", "datums light", "drift", "tide", "ember") {
   Settings "look=Black glass`r`nlive=$scene`r`n"; Start-Bar; Start-Sleep 3
   $ls = LiveState
+  "live: " + ($ls -join "; ")
   if ($scene -eq "aurora") {
-    "live: " + ($ls -join "; ")
     $drawn = [int]((($ls | Where-Object { $_ -match "^drawn " }) -split " ")[1])
     Check (($ls -contains "behind 1") -and ($ls -contains "visible 1") -and $drawn -gt 10) "a moving wallpaper lies behind the icons and is drawn: $drawn pictures"
   }
@@ -446,6 +446,7 @@ Settings "look=Windows`r`n"; Start-Bar; Start-Sleep 2
 Check ((LiveState) -contains "visible 0") "without one the desktop is as it was"
 # ---- a look at every kind of wallpaper, to choose the good ones by eye (only when asked for)
 if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
+  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
   if (-not [W]::IsWindowVisible($walls)) { [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 2 }
   foreach ($k in 0..15) {
     WallPress "Kind($k)" 600
