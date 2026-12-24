@@ -146,6 +146,8 @@ struct Bar {
     /// What gives the sign of the program the song comes from, and the site it plays on when that is a browser.
     source: String,
     site: String,
+    /// Under which name the site's own sign is kept among the pictures. Empty: no site is known.
+    site_sign: String,
 }
 
 thread_local! {
@@ -931,7 +933,7 @@ impl Bar {
                 self.canvas.icon(0xE8D6, tile, 13., look.accent);
             }
             // The sign of the program that plays, small, on the corner of the cover.
-            let source = self.source.clone();
+            let source = self.sign_of_source();
             if let Some(sign) = self.icon(&source) {
                 self.canvas.image(&sign, rect(tile.r - 9., tile.b - 9., tile.r + 5., tile.b + 5.), 1.);
             }
@@ -1208,8 +1210,13 @@ impl Bar {
     /// Opens the panel under the pill, or tells it what changed.
     /// Which program the song comes from, for its sign: Spotify, a browser, whatever plays. In a browser the name of
     /// the site is read off the title of its window, at this moment only; nothing of it is kept.
+    /// The picture that stands for where the song plays: the site's when it is known and has come, else the program's.
+    fn sign_of_source(&self) -> String {
+        if self.pictures.get(&self.site_sign).is_some_and(|p| !p.pixels.is_empty()) { self.site_sign.clone() } else { self.source.clone() }
+    }
+
     fn find_source(&mut self) {
-        (self.source, self.site) = (String::new(), String::new());
+        (self.source, self.site, self.site_sign) = (String::new(), String::new(), String::new());
         let Some(song) = &self.song else { return };
         if song.source.is_empty() {
             return;
@@ -1225,7 +1232,16 @@ impl Bar {
             let titles: Vec<String> = t.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
             let window = titles.iter().find(|w| w.to_lowercase().contains(&title)).or(titles.first());
             if let Some(window) = window {
-                self.site = ["YouTube Music", "YouTube", "SoundCloud", "Spotify", "Apple Music", "Anghami", "Deezer", "Twitch", "Netflix", "Bandcamp"].iter().find(|s| window.contains(*s)).map_or(String::new(), |s| s.to_string());
+                const SITES: [(&str, &str); 10] = [("YouTube Music", "music.youtube.com"), ("YouTube", "www.youtube.com"), ("SoundCloud", "soundcloud.com"), ("Spotify", "open.spotify.com"), ("Apple Music", "music.apple.com"), ("Anghami", "play.anghami.com"), ("Deezer", "www.deezer.com"), ("Twitch", "www.twitch.tv"), ("Netflix", "www.netflix.com"), ("Bandcamp", "bandcamp.com")];
+                if let Some(&(name, place)) = SITES.iter().find(|s| window.contains(s.0)) {
+                    self.site = name.to_string();
+                    // The site's own sign stands in for the browser's, once it has come.
+                    self.site_sign = format!("site:{place}");
+                    if !self.pictures.contains_key(&self.site_sign) {
+                        self.pictures.insert(self.site_sign.clone(), Picture::default());
+                        tasks::want_site(Win::of(self.hwnd), WM_ICON, self.site_sign.clone(), place);
+                    }
+                }
             }
         }
         if !self.pictures.contains_key(&self.source) {
@@ -1241,7 +1257,7 @@ impl Bar {
         let pill = [r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32];
         let cover = (!self.panel_cover).then(|| self.cover.clone());
         self.panel_cover = true;
-        let source = self.pictures.get(&self.source).filter(|p| !p.pixels.is_empty()).cloned();
+        let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty()).cloned();
         crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top, source, site: self.site.clone() });
         self.panel_open = true;
         self.peek_hide();
@@ -1777,6 +1793,7 @@ pub fn run() {
             woke: 0,
             source: String::new(),
             site: String::new(),
+            site_sign: String::new(),
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);

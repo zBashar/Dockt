@@ -339,6 +339,26 @@ pub fn small(path: &str, size: i32) -> Picture {
 }
 
 /// Fetches icons away from the window. Answers with `message` and a `Picture` for each path.
+/// The sign of a site that plays a song in a browser: its own small picture, asked for from the site itself once
+/// and kept in the folder. Nothing comes when the site gives none; the browser's sign stays then.
+pub fn want_site(window: Win, message: u32, key: String, site: &'static str) {
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let folder = join(&crate::settings::folder(), "sites");
+        let file = join(&folder, &format!("{site}.ico"));
+        let bytes = std::fs::read(&file).ok().or_else(|| {
+            let bytes = crate::update::fetch(&format!("https://{site}/favicon.ico"), 1 << 20)?;
+            _ = std::fs::create_dir_all(&folder);
+            _ = std::fs::write(&file, &bytes);
+            Some(bytes)
+        });
+        if let Some(mut picture) = bytes.and_then(|b| crate::media::decode(&b, 64)) {
+            picture.key = key;
+            window.send(message, 0, picture);
+        }
+    });
+}
+
 pub fn want_icons(window: Win, message: u32, paths: Vec<String>, size: i32) {
     if paths.is_empty() {
         return;

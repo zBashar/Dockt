@@ -27,7 +27,16 @@ pub fn decode(bytes: &[u8], side: u32) -> Option<Picture> {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let stream = factory.CreateStream().ok()?;
         stream.InitializeFromMemory(bytes).ok()?;
-        let frame = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        // A file of signs holds the same one in several sizes: the largest is taken.
+        let count = decoder.GetFrameCount().unwrap_or(1).clamp(1, 16);
+        let size = |n: u32| decoder.GetFrame(n).ok().map_or(0, |f| {
+            let (mut w, mut h) = (0, 0);
+            _ = f.GetSize(&mut w, &mut h);
+            w * h
+        });
+        let best = (0..count).max_by_key(|&n| size(n)).unwrap_or(0);
+        let frame = decoder.GetFrame(best).ok()?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h).ok()?;
         if w == 0 || h == 0 {

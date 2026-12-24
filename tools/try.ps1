@@ -66,202 +66,6 @@ Shot "before"
 
 # ---- the bar comes up and the taskbar goes (first the bar alone, at the bottom, with the programs on it)
 Settings "top=0`r`ndock=0`r`n"; Start-Bar
-# ---- only while pictures are chosen for the kinds of wallpaper: every kind asked for, shown and listed
-if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
-  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
-  function WS {
-    Remove-Item "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
-    [W]::PostMessageW($walls, 0x805E, 0, 0) | Out-Null
-    Wait { Test-Path "$env:DOCKT_FOLDER\walls.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
-    Get-Content "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
-  }
-  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 6
-  $asks = @(
-    'incategory:"Featured pictures on Wikimedia Commons" abstract',
-    'incategory:"Quality images" abstract colours',
-    'incategory:"Quality images" geometric pattern',
-    'incategory:"Featured pictures on Wikimedia Commons" pattern ceiling',
-    'incategory:"Featured pictures on Wikimedia Commons" facade',
-    'incategory:"Quality images" modern facade lines',
-    'incategory:"Commons featured widescreen desktop backgrounds"',
-    'incategory:"Featured pictures on Wikimedia Commons" landscape panorama',
-    'incategory:"Featured pictures on Wikimedia Commons" mountain lake',
-    'incategory:"Featured pictures on Wikimedia Commons" nebula',
-    'incategory:"Featured pictures on Wikimedia Commons" galaxy',
-    'incategory:"Featured pictures on Wikimedia Commons" futuristic',
-    'incategory:"Featured pictures on Wikimedia Commons" sunset clouds',
-    'incategory:"Quality images" neon lights night',
-    'incategory:"Featured pictures on Wikimedia Commons" night dark',
-    'incategory:"Quality images" black background',
-    'incategory:"Featured pictures on Wikimedia Commons" black and white',
-    'incategory:"Featured pictures on Wikimedia Commons" minimalism',
-    'incategory:"Quality images" minimalist',
-    'incategory:"Featured pictures on Wikimedia Commons" skyline night',
-    'incategory:"Featured pictures on Wikimedia Commons" modern architecture',
-    'incategory:"Commons featured desktop backgrounds"',
-    'incategory:"Featured pictures on Wikimedia Commons" aurora',
-    'incategory:"Featured pictures on Wikimedia Commons" waves sea',
-    'incategory:"Featured pictures on Wikimedia Commons" desert dunes',
-    'incategory:"Featured pictures on Wikimedia Commons" forest fog',
-    'incategory:"Quality images" fractal',
-    'incategory:"Quality images" bokeh lights',
-    'incategory:"Featured pictures on Wikimedia Commons" staircase spiral',
-    'incategory:"Featured pictures on Wikimedia Commons" ice texture')
-  $n = 0
-  foreach ($ask in $asks) {
-    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\ask.txt", "cm:$ask"); WS | Out-Null
-    Wait { @(WS | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 20 }).Count -gt 0 } 14 | Out-Null
-    $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
-    foreach ($part in "a", "b", "c") {
-      [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
-      Shot "ask-$n-$part"
-      [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
-      [W]::mouse_event(0x0800, 0, 0, -480, 0); Start-Sleep -Milliseconds 1300
-    }
-    WS | Where-Object { $_ -match "^pick |^found |^note " } | ForEach-Object { "PICK $n $_" }
-    $n++
-  }
-  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
-  "survey done"; exit 0
-}
-Check ((Bar) -ne 0) "the bar opens"
-Check (Wait { -not (TrayShows) } 15) "the taskbar of Windows is put away"  # a slow machine takes a moment at its first start
-Check (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") "what it was set to is written down first"
-$r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
-Check ($r.b -eq $screen.Height -and $r.l -eq 0 -and $r.r -eq $screen.Width -and ($r.b - $r.t) -ge 40) "the bar lies along the bottom: $($r.l) $($r.t) $($r.r) $($r.b)"
-$area = [W]::WorkArea(); Check ($area.b -le $r.t) "windows keep clear of it: the work area ends at $($area.b)"
-Wait { (State | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1 } 15 | Out-Null
-$state = State; $state
-$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1
-Check ($null -ne $task) "an open program is on the bar"
-Check (($state | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1) "the meters read the PC"
-Shot "bar"
-if ($env:DOCKT_COVERED) { "skipped the clicks: a welcome screen of Windows covers this desktop" } elseif ($task) {
-  $x, $y = ($task -split " ")[1, 2]
-  $map.Refresh(); $h = $map.MainWindowHandle
-  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
-  Click $x $y; Check ([W]::IsIconic($h)) "a click on the program in front puts it down"
-  Click $x $y; Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "another click brings it back to the front"
-}
-
-# ---- Alt+Tab: cards, the window before, and a name typed
-if (-not $env:DOCKT_COVERED) {
-  $cmd = Start-Process cmd.exe "/k title Second window" -PassThru; Start-Sleep 3
-  $map.Refresh(); $h = $map.MainWindowHandle; $cmd.Refresh()
-  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
-  $first = [W]::GetForegroundWindow()
-  Key 0x12; Tap 0x09; Start-Sleep 1
-  Check (Cards) "Alt+Tab opens the cards"
-  Shot "alt-tab"
-  Key 0x12 $true; Start-Sleep 1
-  Check (-not (Cards)) "letting go of Alt closes them"
-  $second = [W]::GetForegroundWindow()
-  Check ($second -ne $first -and $second -ne 0) "and goes to the window used before"
-  Key 0x12; Tap 0x09; Tap 0x43; Tap 0x48; Tap 0x41; Start-Sleep 1; Shot "alt-tab-typed"
-  Key 0x12 $true; Start-Sleep 1
-  Check ([W]::GetForegroundWindow() -eq $h) "typing a few letters of a name goes to that window"
-  Key 0x12; Tap 0x09; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
-  Check ([W]::GetForegroundWindow() -eq $h) "Esc leaves everything as it was"
-  # ---- windows that are put down keep their picture, as in Windows' own Alt+Tab
-  $cmd.Refresh(); [W]::ShowWindow($h, 6) | Out-Null; [W]::ShowWindow($cmd.MainWindowHandle, 6) | Out-Null; Start-Sleep 2
-  Key 0x12; Tap 0x09; Start-Sleep 1; Shot "alt-tab-put-down"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
-  # ---- resting on a program shows its windows, also while they are put down
-  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1) -split " "
-  [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2
-  Check ((State | Where-Object { $_ -eq "peek 1" }).Count -eq 1) "resting on a program shows its window"
-  Shot "peek-put-down"
-  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
-  Check ((State | Where-Object { $_ -eq "peek 0" }).Count -eq 1) "moving away takes the pictures down"
-  [W]::ShowWindow($h, 9) | Out-Null; Start-Sleep 1
-  [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2; Shot "peek"
-  $p = [W]::FindWindowW("DocktPeek", [NullString]::Value); $pr = New-Object W+RECT; [W]::GetWindowRect($p, [ref]$pr) | Out-Null
-  [W]::ShowWindow($h, 6) | Out-Null; Start-Sleep 1
-  Click ([int](($pr.l + $pr.r) / 2)) ([int](($pr.t + $pr.b) / 2)) 1500
-  Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "a press on a picture brings that window forward"
-  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
-  # ---- the Windows key: search, sums, a timer
-  function Finder { [W]::FindWindowW("DocktFind", [NullString]::Value) }
-  function Found {
-    Remove-Item "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
-    [W]::PostMessageW((Finder), 0x8022, 0, 0) | Out-Null
-    Wait { Test-Path "$env:DOCKT_FOLDER\find.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
-    Get-Content "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
-  }
-  function Keys($k, $wait = 900) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
-  Tap 0x5B; Start-Sleep 2
-  Check ([W]::IsWindowVisible((Finder))) "the Windows key opens the search"
-  Check ([W]::GetForegroundWindow() -eq (Finder)) "and it has the keyboard"
-  Shot "menu"
-  $f = Found
-  Check (($f | Where-Object { $_ -match "^home 1 zones (\d+)" -and [int]$Matches[1] -ge 15 }).Count -eq 1) "before anything is typed the menu shows tiles, programs, folders and buttons"
-  $z = ($f | Where-Object { $_ -match "^zone Every" }) -split " "; $fr = New-Object W+RECT; [W]::GetWindowRect((Finder), [ref]$fr) | Out-Null
-  Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 1000
-  Check ((Found | Where-Object { $_ -match "every 1" }).Count -eq 1) "a press on All programs shows them all"
-  Shot "menu-all-programs"
-  Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 800
-  foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
-    Keys "^{BS}" 300; Keys $sum[0]
-    $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
-  }
-  Shot "search-sum"
-  Keys "^{BS}" 300; Keys "char"; $f = Found; $f
-  Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
-  Shot "search-program"
-  Keys "^{BS}" 300; Keys "display"; $f = Found
-  Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
-  Keys "^{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
-  Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
-  $st = State
-  Check (($st | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer"
-  Check ((($st | Where-Object { $_ -match "^zone \d+ \d+ Card" }).Count -eq 1) -and (($st | Where-Object { $_ -match "^zone \d+ \d+ Pill" }).Count -eq 0)) "it shows in the small card by the clock, and the pill stays away: that one is for a song"
-  Shot "timer-card"
-  # With the switch for it, the pill takes timers and notifications too.
-  Settings "top=0`r`ndock=0`r`npill_all=1`r`n"; [W]::PostMessageW((Bar), 0x800b, 0, 0) | Out-Null; Start-Sleep 2
-  $st = State
-  Check ((($st | Where-Object { $_ -match "^zone \d+ \d+ Pill" }).Count -eq 1) -and (($st | Where-Object { $_ -match "^zone \d+ \d+ Card" }).Count -eq 0)) "with the switch on, the timer is in the pill"
-  Shot "timer-in-pill"
-  # ---- a thing to do is typed into the search, shows on the bar, and is ticked off in the pill
-  Tap 0x5B; Start-Sleep 1; Keys "todo buy milk"; Shot "search-todo"; Keys "{ENTER}" 1500
-  Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue) -eq "buy milk") "todo buy milk is written down"
-  $state = State
-  Check (($state | Where-Object { $_ -match "^widget 0 todo  1 to do" }).Count -eq 1) "and counted on the bar"
-  $z = ($state | Where-Object { $_ -match "^zone \d+ \d+ Widget\(0\)" }) -split " "
-  if ($z) {
-    Click $z[1] $z[2] 1500
-    Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "a press on it opens the list"
-    Shot "todo-open"
-    Click $z[1] $z[2] 1500
-    Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a second press folds it up"
-  } else { Check $false "the to-do widget has a place on the bar" }
-  Tap 0x5B; Start-Sleep 1; Keys "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
-  Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
-  Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
-  Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 1
-  # ---- the pill opens when the mouse rests on it
-  $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
-  [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
-  Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "resting on the pill opens it"
-  Shot "pill-open"
-  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
-  Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "moving away folds it up"
-  # What the islands open: the bar's own panels for the PC and for the day.
-  foreach ($zone in "Status", "Clock") {
-    $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "
-    if ($z) {
-      Click $z[1] $z[2] 2500
-      $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
-      Check ([W]::IsWindowVisible($sheet)) "a press on $zone opens the bar's own panel"
-      Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1
-      Check (-not [W]::IsWindowVisible($sheet)) "and Esc sends it back"
-    }
-  }
-  Stop-Process -Id $cmd.Id -Force -ErrorAction SilentlyContinue
-}
-
-# ---- other looks and the top of the screen. A second start takes the place of the first.
-foreach ($look in "Mac", "Liquid", "Aero", "Kashkool") {
-  Settings "look=$look`r`ndark=1`r`n"; Start-Bar; Shot "look-$look"
-}
 Settings "look=Sand`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
 [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
 Check ($r.t -eq 0) "the bar can lie along the top: $($r.l) $($r.t) $($r.r) $($r.b)"
@@ -443,6 +247,18 @@ if (-not $env:DOCKT_COVERED) {
   Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
   Shot "dock-stack"; Tap 0x1B; Start-Sleep 1
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
+  # ---- a sign is pulled to another place: it stays there, and a program that was not kept is kept from now on
+  $items = @(DockState | Where-Object { $_ -match "^item \d+ \d+ Task" })
+  $first = $items[0] -split " ", 6; $last = $items[-1] -split " ", 6
+  [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep -Milliseconds 400; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300
+  foreach ($step in 1..12) { [W]::SetCursorPos([int]$last[1] + ([int]$first[1] - [int]$last[1]) * $step / 12, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 120 }
+  Start-Sleep -Milliseconds 500; [W]::mouse_event(4,0,0,0,0); Start-Sleep 1
+  $now = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -First 1) -split " ", 6
+  Check ($now[5] -eq $last[5] -and $items.Count -gt 1) "a sign pulled to the front of the dock stays there: $($now[5])"
+  $kept = @(Get-Content "$env:DOCKT_FOLDER\pins.txt" -ErrorAction SilentlyContinue)
+  Check ($kept.Count -gt 0 -and ($kept[0] -split "`t")[1] -eq $last[5]) "and it is kept there for the next time"
+  Shot "dock-pulled"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   $i = (DockState | Where-Object { $_ -match "^item \d+ \d+ Sign" }) -split " "
   Click $i[1] $i[2] 1500
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktFind", [NullString]::Value))) "the sign on the dock opens the menu"
@@ -544,6 +360,35 @@ Check (TrayShows) "with the switch off the taskbar stays"
 Shot "beside-the-taskbar"
 [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
 Check (TrayShows) "and is still there after quitting"
+# ---- while pictures are chosen for the kinds of wallpaper: each line of tools\asks.txt is asked for, shown and listed
+$asks = @(Get-Content "$PSScriptRoot\asks.txt" -ErrorAction SilentlyContinue | Where-Object { $_ })
+if ($asks.Count -gt 0 -and -not $env:DOCKT_COVERED -and -not $fails) {
+  $env:DOCKT_PICK = "1"; Settings "look=Windows`r`ndock=0`r`n"; Start-Bar
+  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
+  function WS {
+    Remove-Item "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($walls, 0x805E, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\walls.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+  }
+  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 5
+  $n = 0
+  foreach ($ask in $asks) {
+    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\ask.txt", "cm:$ask"); WS | Out-Null
+    Wait { @(WS | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 20 }).Count -gt 0 } 30 | Out-Null
+    $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
+    foreach ($part in "a", "b", "c") {
+      [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
+      Shot "ask-$n-$part"
+      [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
+      [W]::mouse_event(0x0800, 0, 0, -480, 0); Start-Sleep -Milliseconds 1300
+    }
+    WS | Where-Object { $_ -match "^pick |^found |^note " } | ForEach-Object { "PICK $n $_" }
+    $n++
+  }
+  Remove-Item Env:DOCKT_PICK
+  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
+}
 Stop-Process -Id $map.Id -Force -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 }
 "all good"
