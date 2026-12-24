@@ -256,7 +256,7 @@ if (-not $env:DOCKT_COVERED) {
   Press "Close"; Check (-not [W]::IsWindowVisible($edit)) "and it closes"
 }
 Remove-Item "$env:DOCKT_FOLDER\shelf.txt", "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
-foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
+foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal", "Wallpaper", "Wall glass") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
 
 # ---- killed without a word: the taskbar must come back by itself
 $id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null

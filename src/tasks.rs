@@ -254,6 +254,21 @@ fn icon(path: &str, size: i32) -> Picture {
     p
 }
 
+/// A small copy of a picture file, as File Explorer shows it.
+pub fn small(path: &str, size: i32) -> Picture {
+    let mut p = Picture { key: path.into(), ..Default::default() };
+    unsafe {
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)
+            && let Ok(factory) = item.cast::<IShellItemImageFactory>()
+            && let Ok(bitmap) = factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT)
+        {
+            pixels(bitmap, &mut p);
+            _ = DeleteObject(bitmap.into());
+        }
+    }
+    p
+}
+
 /// Fetches icons away from the window. Answers with `message` and a `Picture` for each path.
 pub fn want_icons(window: Win, message: u32, paths: Vec<String>, size: i32) {
     if paths.is_empty() {

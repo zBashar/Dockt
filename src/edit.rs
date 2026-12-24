@@ -208,10 +208,10 @@ impl Edit {
 
         // ---- the look: one tile each, in its own colours
         self.canvas.text("Look", rect(SIDE, 58., 300., 80.), Font::Small, look.dim);
-        let each = (WIDE - 2. * SIDE - 9. * 8.) / 10.;
+        let each = (WIDE - 2. * SIDE - 10. * 6.) / 11.;
         for i in 0..LOOKS.len() {
-            let (col, row) = (i % 10, i / 10);
-            let l = SIDE + col as f32 * (each + 8.);
+            let (col, row) = (i % 11, i / 11);
+            let l = SIDE + col as f32 * (each + 6.);
             let t = 84. + row as f32 * 50.;
             let tile = rect(l, t, l + each, t + 42.);
             let its = self.looks.get(i).copied().unwrap_or(look);
@@ -293,7 +293,7 @@ impl Edit {
             x = self.chip(x, y, words, Hit::Add(i), false, asleep);
         }
         let hint = rect(middle, LIST + 7. * 36., WIDE - SIDE, LIST + 7. * 36. + 40.);
-        self.canvas.text_in("Weather and money: press the Windows key and type \"weather Riyadh\" or \"rate usd sar\". Things to do and files on the shelf show by themselves.", hint, Font::Small, look.faint, Align::Left, true);
+        self.canvas.text_in("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", hint, Font::Small, look.faint, Align::Left, true);
 
         // ---- the switches
         let top = LIST + ROWS as f32 * ROW + 28.;

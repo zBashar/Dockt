@@ -17,7 +17,7 @@ pub fn folder() -> String {
 }
 
 /// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 20] = [
+pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 22] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, None, 0),
     ("Liquid", Style::Mac, 5, None, 3),
@@ -38,7 +38,48 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 20] = [
     ("Glass", Style::Windows, 0, None, 3),
     ("Terminal", Style::Kashkool, 8, Some(true), 1),
     ("Kashkool", Style::Kashkool, 9, None, 1),
+    // These two take their colour from the picture on the desktop.
+    ("Wallpaper", Style::Mac, 0, None, 1),
+    ("Wall glass", Style::Windows, 0, None, 3),
 ];
+
+/// The strongest colour of the picture on the desktop. None: there is no picture, or it is all grey.
+/// Looked at again only when the picture is another one, or was changed.
+pub fn wallpaper() -> Option<u32> {
+    use std::sync::Mutex;
+    static LAST: Mutex<(String, Option<std::time::SystemTime>, Option<u32>)> = Mutex::new((String::new(), None, None));
+    let path = reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
+    if path.is_empty() {
+        return None;
+    }
+    let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut last = LAST.lock().ok()?;
+    if last.0 == path && last.1 == changed {
+        return last.2;
+    }
+    let picture = crate::tasks::small(&path, 64);
+    // Colours are sorted by their place on the colour wheel; the fullest slice wins, counting strong colours for more.
+    let mut slices = [(0f32, 0f32, 0f32, 0f32); 18];
+    for p in picture.pixels.chunks_exact(4) {
+        let (b, g, r) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let spread = most - least;
+        if spread < 0.12 || most < 0.2 {
+            continue;
+        }
+        let turn = if most == r { ((g - b) / spread).rem_euclid(6.) } else if most == g { (b - r) / spread + 2. } else { (r - g) / spread + 4. };
+        let weight = spread * spread * most;
+        let slice = &mut slices[((turn * 3.) as usize).min(17)];
+        *slice = (slice.0 + weight, slice.1 + r * weight, slice.2 + g * weight, slice.3 + b * weight);
+    }
+    let best = slices.iter().copied().fold((0., 0., 0., 0.), |a, b| if b.0 > a.0 { b } else { a });
+    let found = (best.0 > 2.).then(|| {
+        let part = |v: f32| ((v / best.0).clamp(0., 1.) * 255.) as u32;
+        part(best.1) << 16 | part(best.2) << 8 | part(best.3)
+    });
+    *last = (path, changed, found);
+    found
+}
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -198,6 +239,8 @@ impl Settings {
 
     pub fn theme(&self) -> Theme {
         let (_, style, palette, dark, back) = LOOKS[self.look.min(LOOKS.len() - 1)];
-        Theme { style, palette, dark: self.dark.or(dark), back, ..Default::default() }
+        let name = LOOKS[self.look.min(LOOKS.len() - 1)].0;
+        let accent = if name.starts_with("Wall") { wallpaper() } else { None };
+        Theme { style, palette, dark: self.dark.or(dark), back, accent, ..Default::default() }
     }
 }

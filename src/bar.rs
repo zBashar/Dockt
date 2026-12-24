@@ -121,6 +121,8 @@ struct Bar {
     /// When the mouse came onto what is `hot`, and what it left then, for the small movements.
     warm: u64,
     cold: Option<Act>,
+    /// The colour last taken from the picture on the desktop.
+    wall: Option<u32>,
 }
 
 thread_local! {
@@ -1052,6 +1054,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 8 == 0 {
                         b.refresh();
                     }
+                    // A new picture on the desktop gives the two looks that follow it another colour.
+                    if b.beat % 20 == 0 && LOOKS[b.settings.look].0.starts_with("Wall") {
+                        let colour = crate::settings::wallpaper();
+                        if colour != b.wall {
+                            b.wall = colour;
+                            b.read_look();
+                        }
+                    }
                     if b.beat % 7200 == 0 {
                         update::look(Win::of(b.hwnd), WM_UPDATE, b.settings.tests, false);
                     }
@@ -1373,6 +1383,7 @@ pub fn run() {
             peek_rested: 0,
             warm: 0,
             cold: None,
+            wall: crate::settings::wallpaper(),
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);
