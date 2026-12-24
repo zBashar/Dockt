@@ -1,4 +1,10 @@
 //! What installing and removing do, without any window.
+//!
+//! There are two halves. The half for the whole PC needs an administrator: the files in Program Files, the line in
+//! Settings > Apps, the shortcut in the Start menu and the task that keeps the program up to date. The half for the
+//! person needs none: closing the running program, the value that starts it with Windows, moving over from a copy that
+//! lay somewhere else, the settings. The person's half runs as the person; for the other half this same program is
+//! started once more with "/machine", and Windows asks for the administrator there.
 use crate::{about, name};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -13,16 +19,25 @@ use windows::core::*;
 
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const NO_WINDOW: u32 = 0x0800_0000;
+type Done = std::result::Result<(), String>;
 
 fn listed() -> String {
     format!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}", name())
+}
+
+pub fn task() -> String {
+    format!("{} update", name())
+}
+
+fn length(all: &[u8]) -> Option<usize> {
+    all.len().checked_sub(16).filter(|&e| &all[e + 8..] == b"KITSETUP")
 }
 
 /// The files that come behind the installer. pack.py says how they lie there. None: this is the uninstaller.
 pub fn payload() -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     let Some(all) = std::env::current_exe().ok().and_then(|p| std::fs::read(p).ok()) else { return files };
-    let Some(end) = all.len().checked_sub(16).filter(|&e| &all[e + 8..] == b"KITSETUP") else { return files };
+    let Some(end) = length(&all) else { return files };
     let mut at = u64::from_le_bytes(all[end..end + 8].try_into().unwrap()) as usize;
     while at + 10 <= end {
         let n = u16::from_le_bytes(all[at..at + 2].try_into().unwrap()) as usize;
@@ -40,141 +55,232 @@ pub fn payload() -> Vec<(String, Vec<u8>)> {
     files
 }
 
-/// The installer without the files behind it. That is the uninstaller.
+/// The installer without the files behind it. That is the uninstaller, and the updater.
 fn alone() -> Option<Vec<u8>> {
     let mut all = std::fs::read(std::env::current_exe().ok()?).ok()?;
-    if let Some(end) = all.len().checked_sub(16).filter(|&e| &all[e + 8..] == b"KITSETUP") {
+    if let Some(end) = length(&all) {
         let stub = u64::from_le_bytes(all[end..end + 8].try_into().unwrap()) as usize;
         all.truncate(stub.min(end));
     }
     Some(all)
 }
 
-fn local() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+fn folder(variable: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(variable).unwrap_or_default())
 }
 
-/// Where the program lives. SETUP_FOLDER moves it, for the tests.
+/// Where the program lives: Program Files, like any program. SETUP_FOLDER moves it, for the tests.
 pub fn home() -> PathBuf {
-    std::env::var_os("SETUP_FOLDER").map(PathBuf::from).unwrap_or_else(|| local().join("Programs").join(name()))
+    let programs = if std::env::var_os("ProgramW6432").is_some() { "ProgramW6432" } else { "ProgramFiles" };
+    std::env::var_os("SETUP_FOLDER").map(PathBuf::from).unwrap_or_else(|| folder(programs).join(name()))
 }
 
-fn shortcut() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Microsoft\\Windows\\Start Menu\\Programs").join(format!("{}.lnk", name()))
+/// A folder of the program that every person on the PC may write to. The program leaves a file "test-versions" there
+/// when the person wants those too.
+pub fn shared() -> PathBuf {
+    folder("ProgramData").join(name())
+}
+
+fn shortcut(variable: &str) -> PathBuf {
+    folder(variable).join("Microsoft\\Windows\\Start Menu\\Programs").join(format!("{}.lnk", name()))
 }
 
 fn settings() -> Option<PathBuf> {
     let written = about("settings");
-    let path = written.replace("%LOCALAPPDATA%", &local().to_string_lossy()).replace("%APPDATA%", &std::env::var("APPDATA").unwrap_or_default());
+    let path = PathBuf::from(written.replace("%LOCALAPPDATA%", &folder("LOCALAPPDATA").to_string_lossy()).replace("%APPDATA%", &folder("APPDATA").to_string_lossy()));
     // Never a folder that could hold anything but this program's own things.
-    let path = PathBuf::from(path);
-    let inside = path.parent().is_some_and(|p| p == local() || Some(p.as_os_str()) == std::env::var_os("APPDATA").as_deref());
+    let inside = path.parent().is_some_and(|p| p == folder("LOCALAPPDATA") || p == folder("APPDATA"));
     (!written.is_empty() && inside && path.file_name().is_some()).then_some(path)
 }
 
-// ---------------------------------------------------------------- the registry, only the person's own part
+fn same(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
+pub fn elevated() -> bool {
+    unsafe { IsUserAnAdmin().as_bool() }
+}
+
+// ---------------------------------------------------------------- the registry
 
 fn h(text: &str) -> HSTRING {
     HSTRING::from(text)
 }
 
-pub fn reg_text(key: &str, value: &str) -> Option<String> {
+fn reg_text(root: HKEY, key: &str, value: &str) -> Option<String> {
     let mut out = [0u16; 1024];
     let mut size = 2048u32;
-    let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, &h(key), &h(value), RRF_RT_REG_SZ, None, Some(out.as_mut_ptr() as *mut _), Some(&mut size)) };
+    let got = unsafe { RegGetValueW(root, &h(key), &h(value), RRF_RT_REG_SZ, None, Some(out.as_mut_ptr() as *mut _), Some(&mut size)) };
     (got == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&out[..out.iter().position(|&c| c == 0).unwrap_or(0)]))
 }
 
-fn reg_write(key: &str, value: &str, text: &str) -> bool {
+fn reg_write(root: HKEY, key: &str, value: &str, text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &h(key), &h(value), REG_SZ.0, Some(units.as_ptr() as *const _), units.len() as u32 * 2) == ERROR_SUCCESS }
+    unsafe { RegSetKeyValueW(root, &h(key), &h(value), REG_SZ.0, Some(units.as_ptr() as *const _), units.len() as u32 * 2) == ERROR_SUCCESS }
 }
 
-fn reg_number(key: &str, value: &str, number: u32) {
-    unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, &h(key), &h(value), REG_DWORD.0, Some(&number as *const _ as *const _), 4) }
+fn reg_number(root: HKEY, key: &str, value: &str, number: u32) {
+    unsafe { _ = RegSetKeyValueW(root, &h(key), &h(value), REG_DWORD.0, Some(&number as *const _ as *const _), 4) }
 }
 
-/// Whether the program is on this PC already, and whether it starts with Windows.
+fn reg_remove(root: HKEY, key: &str) {
+    unsafe {
+        _ = RegDeleteTreeW(root, &h(key));
+        _ = RegDeleteKeyW(root, &h(key));
+    }
+}
+
+/// Whether the program is on this PC already, here or as a copy the person keeps somewhere.
 pub fn installed() -> bool {
-    home().join(about("exe")).exists()
+    home().join(about("exe")).exists() || started_from().is_some_and(|p| p.exists())
+}
+
+/// The file that starts with Windows, as the value under "Run" names it.
+fn started_from() -> Option<PathBuf> {
+    if about("run").is_empty() {
+        return None;
+    }
+    let value = reg_text(HKEY_CURRENT_USER, RUN, about("run"))?;
+    let path = match value.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?.to_string(),
+        None => value.split(' ').next()?.to_string(),
+    };
+    Some(PathBuf::from(path))
 }
 
 pub fn starts_with_windows() -> Option<bool> {
-    if reg_text(RUN, about("run")).is_some() {
+    if about("run").is_empty() {
+        return None;
+    }
+    if reg_text(HKEY_CURRENT_USER, RUN, about("run")).is_some() {
         return Some(true);
     }
-    installed().then_some(false)
+    home().join(about("exe")).exists().then_some(false)
 }
 
 // ---------------------------------------------------------------- the running program
 
-/// Every running program whose file is `file`, or lies in `folder` when `file` is empty. Never this one.
-fn running(folder: &Path, file: &str) -> Vec<HANDLE> {
+fn image(process: HANDLE) -> Option<PathBuf> {
+    let mut path = [0u16; 2048];
+    let mut size = path.len() as u32;
+    unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size) }.ok()?;
+    Some(PathBuf::from(String::from_utf16_lossy(&path[..size as usize])))
+}
+
+fn windows_of_program() -> Vec<(HWND, u32)> {
     let mut found = Vec::new();
+    // app.txt may name several, with commas between them. They are asked to close in that order.
+    for class in about("class").split(',').map(str::trim).filter(|c| !c.is_empty()) {
+        unsafe {
+            let mut last = None;
+            while let Ok(window) = FindWindowExW(None, last, &h(class), None) {
+                let mut id = 0;
+                GetWindowThreadProcessId(window, Some(&mut id));
+                found.push((window, id));
+                last = Some(window);
+            }
+        }
+    }
+    found
+}
+
+/// Every running copy of the program: what runs from the program's folder, what has the program's window, and what
+/// runs from the same file as one of those (a program may have a helper). Never this one. What cannot be opened
+/// belongs to someone else on the PC.
+fn running() -> Vec<(HANDLE, PathBuf)> {
+    let (home, windows) = (home(), windows_of_program());
+    let mut all: Vec<(HANDLE, PathBuf, u32)> = Vec::new();
     unsafe {
-        let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
         let mut one = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut more = Process32FirstW(all, &mut one).is_ok();
+        let mut more = Process32FirstW(list, &mut one).is_ok();
         while more {
             if one.th32ProcessID != GetCurrentProcessId() {
                 if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, one.th32ProcessID) {
-                    let mut path = [0u16; 2048];
-                    let mut size = path.len() as u32;
-                    let known = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size).is_ok();
-                    let path = PathBuf::from(String::from_utf16_lossy(&path[..size as usize]));
-                    let same = |a: &Path, b: &Path| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy());
-                    if known && path.parent().is_some_and(|p| same(p, folder)) && (file.is_empty() || same(&path, &folder.join(file))) {
-                        found.push(process);
-                    } else {
-                        _ = CloseHandle(process);
+                    match image(process) {
+                        Some(path) => all.push((process, path, one.th32ProcessID)),
+                        None => _ = CloseHandle(process),
                     }
                 }
             }
-            more = Process32NextW(all, &mut one).is_ok();
+            more = Process32NextW(list, &mut one).is_ok();
         }
-        _ = CloseHandle(all);
+        _ = CloseHandle(list);
+    }
+    let with_window: Vec<PathBuf> = all.iter().filter(|p| windows.iter().any(|w| w.1 == p.2)).map(|p| p.1.clone()).collect();
+    let mut found = Vec::new();
+    for (process, path, _) in all {
+        if path.parent().is_some_and(|p| same(p, &home)) || with_window.iter().any(|w| same(w, &path)) {
+            found.push((process, path));
+        } else {
+            unsafe { _ = CloseHandle(process) }
+        }
     }
     found
 }
 
 /// Asks the program to close, wherever it runs from, and waits until it has. What does not leave is ended.
-fn close_program() {
-    let mut waiting = running(&home(), "");
+/// Says where the copies that ran had their files.
+fn close_program() -> Vec<PathBuf> {
+    let waiting = running();
     unsafe {
-        let class = about("class");
-        if !class.is_empty() {
-            let mut last = None;
-            while let Ok(window) = FindWindowExW(None, last, &h(class), None) {
-                let mut id = 0;
-                GetWindowThreadProcessId(window, Some(&mut id));
-                if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, id) {
-                    waiting.push(process);
-                }
-                _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
-                last = Some(window);
-            }
+        for (window, _) in windows_of_program() {
+            _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         // Together they get eight seconds: a program may have a helper that ends a moment after it.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        for process in waiting {
+        for (process, _) in &waiting {
             let left = until.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
-            if WaitForSingleObject(process, left) != WAIT_OBJECT_0 {
-                _ = TerminateProcess(process, 1);
-                WaitForSingleObject(process, 3000);
+            if WaitForSingleObject(*process, left) != WAIT_OBJECT_0 {
+                _ = TerminateProcess(*process, 1);
+                WaitForSingleObject(*process, 3000);
             }
-            _ = CloseHandle(process);
+            _ = CloseHandle(*process);
         }
     }
+    waiting.into_iter().map(|w| w.1).collect()
 }
 
+/// Opens the program as the person, never as an administrator: that is why Explorer is asked to do it when this
+/// runs with an administrator's rights. SETUP_DIRECT opens it straight, for the tests.
 pub fn open_program() {
-    let (file, folder) = (h(&home().join(about("exe")).to_string_lossy()), h(&home().to_string_lossy()));
+    let file = home().join(about("exe"));
+    if elevated() && std::env::var_os("SETUP_DIRECT").is_none() {
+        _ = std::process::Command::new(folder("SystemRoot").join("explorer.exe")).arg(&file).spawn();
+        return;
+    }
+    let (file, folder) = (h(&file.to_string_lossy()), h(&home().to_string_lossy()));
     unsafe { ShellExecuteW(None, w!("open"), &file, None, &folder, SW_SHOWNORMAL) };
 }
 
-// ---------------------------------------------------------------- installing
+/// Starts this same program with an administrator's rights and waits for it. Windows asks the person first.
+fn as_administrator(arguments: &str) -> Done {
+    let own = std::env::current_exe().map_err(|e| e.to_string())?;
+    let (file, arguments) = (h(&own.to_string_lossy()), h(arguments));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(arguments.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+            return Err(crate::said("Windows did not get your yes, so nothing was changed.", "لم يحصل Windows على موافقتك، فلم يتغيّر شيء.").into());
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 1u32;
+        _ = GetExitCodeProcess(info.hProcess, &mut code);
+        _ = CloseHandle(info.hProcess);
+        if code == 0 { Ok(()) } else { Err(format!("{} ({code})", crate::said("the part that needs an administrator failed", "فشل الجزء الذي يحتاج إلى المسؤول"))) }
+    }
+}
 
-fn make_shortcut(target: &Path) -> Result<()> {
+// ---------------------------------------------------------------- installing, the half for the whole PC
+
+fn make_shortcut(target: &Path, at: &Path) -> Result<()> {
     unsafe {
         _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -182,7 +288,7 @@ fn make_shortcut(target: &Path) -> Result<()> {
         link.SetWorkingDirectory(&h(&home().to_string_lossy()))?;
         link.SetDescription(&h(name()))?;
         let file: IPersistFile = link.cast()?;
-        file.Save(&h(&shortcut().to_string_lossy()), true)
+        file.Save(&h(&at.to_string_lossy()), true)
     }
 }
 
@@ -192,60 +298,160 @@ fn put(path: &Path, data: &[u8]) -> std::io::Result<()> {
         return Ok(());
     }
     let ticks = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    // The same ending the programs give their own old versions, which they sweep away at their next start.
     std::fs::rename(path, format!("{}.old{ticks}", path.to_string_lossy()))?;
     std::fs::write(path, data)
 }
 
-/// `start`: whether it starts with Windows. None keeps what was chosen before, or what app.txt says for a first time.
-pub fn install(files: &[(String, Vec<u8>)], start: Option<bool>) -> std::result::Result<(), String> {
+/// Files that stepped aside for a newer one. Those still in use stay until the next time.
+pub fn sweep() {
+    for entry in std::fs::read_dir(home()).into_iter().flatten().flatten() {
+        let file = entry.file_name().to_string_lossy().to_lowercase();
+        if file.contains(".exe.old") || file.ends_with(".new.exe") {
+            _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The task that looks for a newer version every hour and when someone signs in. It runs as Windows itself, because
+/// only that may write to Program Files without asking. Everyone may start it, nobody but an administrator change it.
+fn make_task(remover: &Path) -> bool {
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Keeps {name} up to date, from {about}</Description><SecurityDescriptor>D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;AU)</SecurityDescriptor></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled><Delay>PT3M</Delay></LogonTrigger>
+    <TimeTrigger><StartBoundary>2026-01-01T00:{minute:02}:00</StartBoundary><Enabled>true</Enabled><Repetition><Interval>PT1H</Interval></Repetition></TimeTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT15M</ExecutionTimeLimit><Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>"{remover}"</Command><Arguments>/update</Arguments></Exec></Actions>
+</Task>"#,
+        name = name(),
+        about = about("about"),
+        // Not every PC at the full hour, and not all our programs in the same minute.
+        minute = name().bytes().map(|b| b as u32).sum::<u32>() % 60,
+        remover = remover.to_string_lossy()
+    );
+    let file = home().join("task.xml");
+    let units: Vec<u8> = std::iter::once(0xfeffu16).chain(xml.encode_utf16()).flat_map(|u| u.to_le_bytes()).collect();
+    if std::fs::write(&file, units).is_err() {
+        return false;
+    }
+    let made = std::process::Command::new("schtasks.exe").args(["/create", "/tn", &task(), "/xml"]).arg(&file).arg("/f").creation_flags(NO_WINDOW).status();
+    _ = std::fs::remove_file(file);
+    made.is_ok_and(|s| s.success())
+}
+
+/// `keep`: the program is not closed. That is for an update, which runs where it cannot see the person's windows: the
+/// running file steps aside, and the program takes the new one at its next start.
+pub fn machine_install(files: &[(String, Vec<u8>)], keep: bool) -> Done {
     let home = home();
-    let said = |what: &str, e: &dyn std::fmt::Display| format!("{what}: {e}");
-    let start = start.or_else(starts_with_windows).unwrap_or(about("start") == "yes");
-    close_program();
-    std::fs::create_dir_all(&home).map_err(|e| said(&home.to_string_lossy(), &e))?;
+    let told = |what: &str, e: &dyn std::fmt::Display| format!("{what}: {e}");
+    if !keep {
+        close_program();
+    }
+    std::fs::create_dir_all(&home).map_err(|e| told(&home.to_string_lossy(), &e))?;
     for (file, data) in files {
-        put(&home.join(file), data).map_err(|e| said(file, &e))?;
+        put(&home.join(file), data).map_err(|e| told(file, &e))?;
     }
     let (program, remover) = (home.join(about("exe")), home.join("Uninstall.exe"));
-    put(&remover, &alone().ok_or("the installer cannot read itself")?).map_err(|e| said("Uninstall.exe", &e))?;
-    // From here on nothing is worth failing for: the program is there and works.
-    _ = make_shortcut(&program);
-    let (key, program, remover) = (listed(), program.to_string_lossy().into_owned(), remover.to_string_lossy().into_owned());
-    reg_write(&key, "DisplayName", name());
-    reg_write(&key, "DisplayVersion", crate::VERSION);
-    reg_write(&key, "Publisher", about("publisher"));
-    reg_write(&key, "DisplayIcon", &program);
-    reg_write(&key, "InstallLocation", &home.to_string_lossy());
-    reg_write(&key, "URLInfoAbout", about("about"));
-    reg_write(&key, "UninstallString", &format!("\"{remover}\""));
-    reg_write(&key, "QuietUninstallString", &format!("\"{remover}\" /quiet"));
-    reg_number(&key, "NoModify", 1);
-    reg_number(&key, "NoRepair", 1);
-    reg_number(&key, "EstimatedSize", (files.iter().map(|f| f.1.len()).sum::<usize>() / 1024) as u32);
+    put(&remover, &alone().ok_or("the installer cannot read itself")?).map_err(|e| told("Uninstall.exe", &e))?;
+    sweep();
+    _ = std::fs::create_dir_all(shared());
+    // From here on little is worth failing for: the program is there and works.
+    _ = make_shortcut(&program, &shortcut("ProgramData"));
+    let (key, at, remover_text) = (listed(), program.to_string_lossy().into_owned(), remover.to_string_lossy().into_owned());
+    let root = HKEY_LOCAL_MACHINE;
+    reg_write(root, &key, "DisplayName", name());
+    reg_write(root, &key, "DisplayVersion", crate::VERSION);
+    reg_write(root, &key, "Publisher", about("publisher"));
+    reg_write(root, &key, "DisplayIcon", &at);
+    reg_write(root, &key, "InstallLocation", &home.to_string_lossy());
+    reg_write(root, &key, "URLInfoAbout", about("about"));
+    reg_write(root, &key, "UninstallString", &format!("\"{remover_text}\""));
+    reg_write(root, &key, "QuietUninstallString", &format!("\"{remover_text}\" /quiet"));
+    reg_number(root, &key, "NoModify", 1);
+    reg_number(root, &key, "NoRepair", 1);
+    reg_number(root, &key, "EstimatedSize", (files.iter().map(|f| f.1.len()).sum::<usize>() / 1024) as u32);
+    if !make_task(&remover) {
+        return Err("the task that keeps it up to date could not be made".into());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- installing, the half for the person
+
+/// `start`: whether it starts with Windows. None keeps what was chosen before, or what app.txt says for a first time.
+pub fn install(files: &[(String, Vec<u8>)], start: Option<bool>) -> Done {
+    let start = start.or_else(starts_with_windows).unwrap_or(about("start") == "yes");
+    // Where the person had the program until now: the copy that starts with Windows, and the copies that run.
+    let mut before: Vec<PathBuf> = started_from().into_iter().collect();
+    before.extend(close_program());
+    if elevated() { machine_install(files, false) } else { as_administrator("/machine /quiet") }?;
+    let program = home().join(about("exe"));
+
     if !about("run").is_empty() {
         if start {
-            reg_write(RUN, about("run"), &format!("\"{program}\""));
+            // What the program wants after its name when it starts with Windows comes from app.txt.
+            let after = if about("run with").is_empty() { String::new() } else { format!(" {}", about("run with")) };
+            reg_write(HKEY_CURRENT_USER, RUN, about("run"), &format!("\"{}\"{after}", program.to_string_lossy()));
         } else {
             unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &h(RUN), &h(about("run"))) }
         }
     }
+    // The copies from before go, so that there is one program on the PC and not two. Only files with the program's
+    // name, and what its own updates left beside them. The settings are somewhere else and stay.
+    for old in before {
+        let Some(folder) = old.parent().filter(|p| !same(p, &home())) else { continue };
+        if !old.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(about("exe"))) {
+            continue;
+        }
+        _ = std::fs::remove_file(&old);
+        let start = format!("{}.", about("exe").to_lowercase());
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let file = entry.file_name().to_string_lossy().to_lowercase();
+            if file.starts_with(&start) && (file.contains(".old") || file.ends_with(".new")) {
+                _ = std::fs::remove_file(entry.path());
+            }
+        }
+        // An earlier installer of ours put it in a folder of the person's own, with an uninstaller beside it.
+        if same(folder, &self::folder("LOCALAPPDATA").join("Programs").join(name())) {
+            _ = std::fs::remove_file(folder.join("Uninstall.exe"));
+            _ = std::fs::remove_dir(folder);
+        }
+    }
+    reg_remove(HKEY_CURRENT_USER, &listed());
+    // The Start menu of the whole PC has it now. One of the person's own with the same name would show it twice.
+    _ = std::fs::remove_file(shortcut("APPDATA"));
     Ok(())
 }
 
 // ---------------------------------------------------------------- removing
 
-pub fn remove(all: bool) -> std::result::Result<(), String> {
-    let home = home();
-    let own = std::env::current_exe().map_err(|e| e.to_string())?;
+fn in_place() -> std::result::Result<PathBuf, String> {
+    let (home, own) = (home(), std::env::current_exe().map_err(|e| e.to_string())?);
     // Only ever from inside the folder that is taken away: a stray copy of this file must not remove anything.
-    if own.parent() != Some(home.as_path()) {
-        return Err(format!("{} is not in {}", own.to_string_lossy(), home.to_string_lossy()));
-    }
+    if own.parent().is_some_and(|p| same(p, &home)) { Ok(own) } else { Err(format!("{} is not in {}", own.to_string_lossy(), home.to_string_lossy())) }
+}
+
+/// The person's half first, then the half for the whole PC.
+pub fn remove(all: bool) -> Done {
+    in_place()?;
+    let home = home();
     close_program();
-    let program = home.join(about("exe"));
+    // What the program has changed in Windows it takes back itself: app.txt says how. The line starts with the file
+    // to run, which is the program itself when it starts with "--".
+    let mut words = about("before removal").split(' ').filter(|w| !w.is_empty()).peekable();
+    let program = match words.peek() {
+        Some(first) if !first.starts_with("--") => PathBuf::from(words.next().unwrap().replace("%LOCALAPPDATA%", &folder("LOCALAPPDATA").to_string_lossy())),
+        _ => home.join(about("exe")),
+    };
     if !about("before removal").is_empty() && program.exists() {
-        if let Ok(mut run) = std::process::Command::new(&program).args(about("before removal").split(' ')).spawn() {
+        if let Ok(mut run) = std::process::Command::new(&program).args(words).spawn() {
             // It gets ten seconds, then removal goes on without it.
             for _ in 0..100 {
                 if !matches!(run.try_wait(), Ok(None)) {
@@ -256,39 +462,43 @@ pub fn remove(all: bool) -> std::result::Result<(), String> {
             _ = run.kill();
         }
     }
-    unsafe {
-        // The value that starts it with Windows, unless it starts another copy, one that is not being removed.
-        let ours = reg_text(RUN, about("run")).is_some_and(|v| v.to_lowercase().contains(&home.to_string_lossy().to_lowercase()));
-        if ours {
-            _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &h(RUN), &h(about("run")));
-        }
-        _ = RegDeleteTreeW(HKEY_CURRENT_USER, &h(&listed()));
-        _ = RegDeleteKeyW(HKEY_CURRENT_USER, &h(&listed()));
+    // The value that starts it with Windows, unless it starts another copy, one that is not being removed.
+    if started_from().is_some_and(|s| s.parent().is_some_and(|p| same(p, &home))) {
+        unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &h(RUN), &h(about("run"))) }
     }
-    _ = std::fs::remove_file(shortcut());
+    // Other values of the program under "Run", which have no switch in the installer.
+    for value in about("also run").split(',').map(str::trim).filter(|v| !v.is_empty()) {
+        unsafe { _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &h(RUN), &h(value)) }
+    }
     if all {
         if let Some(settings) = settings() {
             _ = std::fs::remove_dir_all(settings);
         }
     }
+    if elevated() { machine_remove() } else { as_administrator("/machine /remove /quiet") }
+}
+
+pub fn machine_remove() -> Done {
+    let own = in_place()?;
+    let home = home();
+    close_program();
+    _ = std::process::Command::new("schtasks.exe").args(["/delete", "/tn", &task(), "/f"]).creation_flags(NO_WINDOW).status();
+    reg_remove(HKEY_LOCAL_MACHINE, &listed());
+    _ = std::fs::remove_file(shortcut("ProgramData"));
+    _ = std::fs::remove_dir_all(shared());
     let mut left = false;
     for entry in std::fs::read_dir(&home).into_iter().flatten().flatten() {
         let path = entry.path();
-        if path != own {
+        if !same(&path, &own) {
             let gone = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
             left |= gone.is_err();
         }
     }
+    // A running program cannot delete its own file, and the window that asked may stay open for a while. So the
+    // command line of Windows tries every two seconds, for ten minutes, until the file is gone, and then takes the
+    // folder, which goes only when it is empty.
+    let (own, home) = (own.to_string_lossy(), home.to_string_lossy());
+    let orders = format!("/d /s /c \"for /l %i in (1,1,300) do @(ping -n 3 127.0.0.1 >nul & del /f /q \"{own}\" 2>nul & if not exist \"{own}\" (rmdir \"{home}\" & exit))\"");
+    _ = std::process::Command::new("cmd.exe").raw_arg(orders).current_dir(folder("SystemRoot")).creation_flags(NO_WINDOW).spawn();
     if left { Err("some files are still in use".into()) } else { Ok(()) }
-}
-
-/// The last thing the uninstaller does. A running program cannot delete its own file, so the command line of Windows
-/// does it a moment after this one has ended, and then the folder, which goes only when it is empty.
-pub fn leave() {
-    let (home, Ok(own)) = (home(), std::env::current_exe()) else { return };
-    if own.parent() != Some(home.as_path()) {
-        return;
-    }
-    let orders = format!("/d /s /c \"ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"\"", own.to_string_lossy(), home.to_string_lossy());
-    _ = std::process::Command::new("cmd.exe").raw_arg(orders).current_dir(std::env::temp_dir()).creation_flags(NO_WINDOW).spawn();
 }

@@ -3,7 +3,6 @@
 use crate::{about, name, steps};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
-use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -109,7 +108,7 @@ fn body_text(s: &State) -> String {
         (_, Stage::Failed) => format!("{} {}", words(s, "It did not work:", "تعذّر ذلك:"), s.error),
         (Job::Install(_), Stage::Working) => words(s, "Installing…", "جارٍ التثبيت…"),
         (Job::Install(_), Stage::Done) => words(s, "{} is installed. You will find it in the Start menu, and it keeps itself up to date.", "تم تثبيت {}. تجده في قائمة ابدأ، وهو يحدّث نفسه تلقائيًا."),
-        (Job::Install(_), _) => words(s, "Installs for you only, without administrator rights. Your settings stay as they are.", "يُثبَّت لحسابك فقط ودون صلاحيات المسؤول. تبقى إعداداتك كما هي."),
+        (Job::Install(_), _) => words(s, "Installs into Program Files, like any program. Windows asks for your yes once. Your settings stay as they are.", "يُثبَّت في Program Files كأي برنامج. يطلب Windows موافقتك مرة واحدة. تبقى إعداداتك كما هي."),
         (Job::Remove, Stage::Working) => words(s, "Removing…", "جارٍ الإزالة…"),
         (Job::Remove, Stage::Done) => format!("{} {}", words(s, "{} is removed.", "تمت إزالة {}."), if s.arabic { about("removed ar") } else { about("removed") }),
         (Job::Remove, _) => words(s, "Remove {} from this PC?", "هل تريد إزالة {} من هذا الحاسوب؟"),
@@ -413,7 +412,7 @@ pub fn run(job: Job) {
             Job::Install(_) => steps::starts_with_windows().unwrap_or(about("start") == "yes"),
             Job::Remove => false,
         };
-        let arabic = std::env::var("SETUP_LANGUAGE").map_or(GetUserDefaultUILanguage() & 0x3ff == 1, |l| l == "ar");
+        let arabic = crate::arabic();
         STATE.set(Some(State { job, stage: Stage::Asking, ticked, again, arabic, dark, accent, error: String::new(), under_mouse: 0, opened: 0.0, arrived: 0.0, on_button: 0.0, on_box: 0.0, tick: ticked as u8 as f32, began: std::time::Instant::now() }));
 
         let module = GetModuleHandleW(None).unwrap_or_default();
@@ -448,9 +447,6 @@ pub fn run(job: Job) {
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             _ = TranslateMessage(&message);
             DispatchMessageW(&message);
-        }
-        if STATE.with_borrow(|s| s.as_ref().is_some_and(|s| matches!(s.job, Job::Remove) && s.stage != Stage::Asking)) {
-            steps::leave();
         }
     }
 }

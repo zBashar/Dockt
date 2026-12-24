@@ -115,6 +115,8 @@ jobs:
           key: setup-${{ hashFiles('setup/Cargo.lock', 'setup/src/**') }}
           restore-keys: setup-
       - run: SETUP_VERSION="${{ needs.build.outputs.version }}" setup/build.sh
+      # What the updater on people's PCs reads: the version, and the SHA-256 the installer must have.
+      - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ needs.build.outputs.version }}" "$(sha256sum build/Dockt-Setup.exe | cut -d' ' -f1)" | tee build/dockt-setup.json
       - if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
         run: echo "SETUP $(base64 -w0 build/Dockt-Setup.exe)"
       - uses: actions/upload-artifact@v7
@@ -122,6 +124,8 @@ jobs:
           name: setup
           path: |
             build/Dockt-Setup.exe
+            build/dockt-setup.json
+            build/Dockt.exe
             tools/setup.ps1
   setup-test:
     needs: setup
@@ -139,7 +143,8 @@ jobs:
       - shell: pwsh
         env:
           DOCKT_QUIET: 1 # no looking for updates
-        run: ./tools/setup.ps1 build\Dockt-Setup.exe
+          SETUP_DIRECT: 1 # the installer opens the bar itself, so that the line above reaches it
+        run: ./tools/setup.ps1 build\Dockt-Setup.exe build\Dockt.exe
   setup-publish:
     needs: [build, publish, setup-test]
     runs-on: ubuntu-24.04
@@ -152,4 +157,4 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: setup
-      - run: gh release upload "${{ github.ref == 'refs/heads/main' && format('v{0}', needs.build.outputs.version) || 'test' }}" build/Dockt-Setup.exe --clobber
+      - run: gh release upload "${{ github.ref == 'refs/heads/main' && format('v{0}', needs.build.outputs.version) || 'test' }}" build/Dockt-Setup.exe build/dockt-setup.json --clobber
