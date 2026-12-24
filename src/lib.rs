@@ -6,6 +6,7 @@ pub mod dock;
 pub mod base;
 pub mod edit;
 pub mod find;
+pub mod glass;
 pub mod lists;
 pub mod look;
 pub mod lyrics;

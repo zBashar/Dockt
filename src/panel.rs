@@ -215,8 +215,7 @@ impl Panel {
         let between = |a: f32, b: f32| a + (b - a) * grown;
         let whole = rect(between(pill.l, full.l), between(pill.t, full.t), between(pill.r, full.r), between(pill.b, full.b));
         let round = if self.square { 0. } else { between(pill.h() / 2., 20.) };
-        self.canvas.fill(whole, alpha(look.card, 1.), round);
-        self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
+        self.canvas.surface(whole, round, &look);
         // What is in it comes into sight as the room for it opens.
         self.canvas.push(whole);
         self.canvas.veil(((grown - 0.3) / 0.7).clamp(0., 1.));

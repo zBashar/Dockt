@@ -270,7 +270,7 @@ if (-not $env:DOCKT_COVERED) {
   Press "Close"; Check (-not [W]::IsWindowVisible($edit)) "and it closes"
 }
 Remove-Item "$env:DOCKT_FOLDER\shelf.txt", "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
-foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal", "Wallpaper", "Wall glass") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
+foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal", "Wallpaper", "Wall glass", "Pure black", "Black glass", "White glass", "Frost", "Sequoia", "GNOME", "Nord", "Catppuccin") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
 
 # ---- the words of a song come from LRCLIB (only their number is written down)
 Start-Process $Exe "--lyrics `"Queen`" `"Bohemian Rhapsody`"" -Wait

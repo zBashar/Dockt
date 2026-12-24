@@ -320,8 +320,7 @@ impl Sheet {
         let look = self.look;
         let round = if self.square { 0. } else { 18. };
         self.canvas.veil(self.risen());
-        self.canvas.fill(whole, alpha(look.card, 1.), round);
-        self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
+        self.canvas.surface(whole, round, &look);
         self.zones.clear();
         if self.kind == 0 { self.pc(whole) } else { self.day(whole) }
         self.canvas.end();

@@ -1,0 +1,105 @@
+//! Glass: what is behind the bar, the dock and the menus, blurred. Behind them is the picture on the desktop (windows
+//! keep clear of the bar and the dock), so that picture is read once, laid out as it lies on the screen, made small,
+//! blurred and given a little more colour. Every window then paints its own piece of it.
+use crate::base::*;
+use std::sync::{Arc, Mutex};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+
+struct Kept {
+    key: String,
+    looked: u64,
+    id: u64,
+    picture: Arc<Picture>,
+}
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+/// One pass of a blur along the rows: each pixel becomes the mean of those within `reach` of it.
+fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bool) {
+    let (lines, length, step, jump) = if down { (wide, tall, wide * 4, 4) } else { (tall, wide, 4, wide * 4) };
+    let mut row = vec![0u32; length * 3];
+    for line in 0..lines {
+        let start = line * jump;
+        for i in 0..length {
+            for c in 0..3 {
+                row[i * 3 + c] = pixels[start + i * step + c] as u32;
+            }
+        }
+        for c in 0..3 {
+            let mut sum: u32 = (0..=reach.min(length - 1)).map(|i| row[i * 3 + c]).sum::<u32>() + row[c] * reach as u32;
+            for i in 0..length {
+                pixels[start + i * step + c] = (sum / (2 * reach as u32 + 1)) as u8;
+                let leaves = row[i.saturating_sub(reach) * 3 + c];
+                let comes = row[(i + reach + 1).min(length - 1) * 3 + c];
+                sum = sum + comes - leaves;
+            }
+        }
+    }
+}
+
+fn make(path: &str, screen: (i32, i32)) -> Picture {
+    let wide = 384usize;
+    let tall = ((wide as i64 * screen.1 as i64 / screen.0.max(1) as i64) as usize).max(1);
+    let mut pixels = vec![0u8; wide * tall * 4];
+    let source = std::fs::read(path).ok().and_then(|bytes| crate::media::decode(&bytes, 1024));
+    match source {
+        Some(s) if s.width > 0 && s.height > 0 => {
+            // As Windows lays it out by default: it fills the screen, and what does not fit is cut off evenly.
+            let (sw, sh) = (s.width as f32, s.height as f32);
+            let scale = (wide as f32 / sw).max(tall as f32 / sh);
+            let (ox, oy) = ((sw - wide as f32 / scale) / 2., (sh - tall as f32 / scale) / 2.);
+            for y in 0..tall {
+                for x in 0..wide {
+                    let (sx, sy) = (((x as f32 + 0.5) / scale + ox) as usize, ((y as f32 + 0.5) / scale + oy) as usize);
+                    let from = (sy.min(s.height as usize - 1) * s.width as usize + sx.min(s.width as usize - 1)) * 4;
+                    pixels[(y * wide + x) * 4..(y * wide + x) * 4 + 4].copy_from_slice(&s.pixels[from..from + 4]);
+                }
+            }
+        }
+        _ => {
+            // No picture: the plain colour of the desktop, as "red green blue".
+            let colour: Vec<u8> = reg_text("Control Panel\\Colors", "Background").unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            let (r, g, b) = if colour.len() == 3 { (colour[0], colour[1], colour[2]) } else { (24, 28, 36) };
+            pixels.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[b, g, r, 255]));
+        }
+    }
+    for _ in 0..3 {
+        smear(&mut pixels, wide, tall, 7, false);
+        smear(&mut pixels, wide, tall, 7, true);
+    }
+    // A little more colour, as glass gives what lies behind it.
+    for p in pixels.chunks_exact_mut(4) {
+        let grey = (p[0] as f32 * 0.114 + p[1] as f32 * 0.587 + p[2] as f32 * 0.299).round();
+        for c in &mut p[..3] {
+            *c = (grey + (*c as f32 - grey) * 1.35).clamp(0., 255.) as u8;
+        }
+        p[3] = 255;
+    }
+    Picture { key: path.into(), width: wide as i32, height: tall as i32, pixels }
+}
+
+/// The blurred picture of the desktop, and a number that changes when it is another one.
+pub fn wall() -> (u64, Arc<Picture>) {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = kept.as_ref()
+        && ticks() - k.looked < 3000
+    {
+        return (k.id, k.picture.clone());
+    }
+    let path = reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
+    let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let key = format!("{path} {changed:?} {screen:?}");
+    match kept.as_mut() {
+        Some(k) if k.key == key => {
+            k.looked = ticks();
+            (k.id, k.picture.clone())
+        }
+        _ => {
+            let id = kept.as_ref().map_or(1, |k| k.id + 1);
+            let picture = Arc::new(make(&path, screen));
+            *kept = Some(Kept { key, looked: ticks(), id, picture: picture.clone() });
+            (id, picture)
+        }
+    }
+}

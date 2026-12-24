@@ -397,34 +397,13 @@ impl Bar {
 
     /// The shape and colour every island has in this look.
     fn island(&self, r: Rect) {
-        let (c, look) = (&self.canvas, &self.look);
-        let theme = self.settings.theme();
-        let kashkool = theme.style == Style::Kashkool;
-        let round = match theme.style {
+        let round = match self.settings.theme().style {
             Style::Kashkool => 0.,
             Style::Mac => r.h() / 2.,
             Style::Aero => 7.,
             Style::Windows => 9.,
         };
-        let through = match theme.back {
-            3 => 0.42,
-            2 => 0.72,
-            _ => 0.9,
-        };
-        let body = if kashkool { look.base } else { alpha(look.card, through) };
-        c.fill(r, body, round);
-        if theme.back == 3 && !kashkool {
-            c.sheen(r, round, look.dark);
-        } else if kashkool {
-            c.stroke(r, look.text, 0., 1.5);
-        } else {
-            c.stroke(r, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.1 } else { 0.12 }), round, 1.);
-        }
-        if look.gloss > 0. {
-            c.push(rect(r.l, r.t, r.r, r.t + r.h() / 2.));
-            c.fill(r, rgb(0xFFFFFF, look.gloss * 0.5), round);
-            c.pop();
-        }
+        self.canvas.surface(r, round, &self.look);
     }
 
     /// The small widgets that are switched on: a sign or a short name, what it says, and which one it is.

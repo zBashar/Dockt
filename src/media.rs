@@ -22,7 +22,7 @@ pub enum Key {
 }
 
 /// The cover as pixels, at most `side` wide and high.
-fn decode(bytes: &[u8], side: u32) -> Option<Picture> {
+pub fn decode(bytes: &[u8], side: u32) -> Option<Picture> {
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let stream = factory.CreateStream().ok()?;

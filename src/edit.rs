@@ -23,12 +23,16 @@ const HEAD: f32 = 56.;
 const ROW: f32 = 34.;
 const ROWS: usize = 8;
 const LIST: f32 = 258.;
+/// The kinds of looks, and the first look of each.
+const GROUPS: [(&str, usize); 4] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37)];
 const SWITCHES: [&str; 12] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes in the pill", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Start with Windows"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Close,
     Look(usize),
+    /// A kind of looks: colours, black, white, other desktops.
+    Group(usize),
     /// 0 as Windows, 1 light, 2 dark.
     Shade(usize),
     /// 0 as Windows, 1 English, 2 Arabic.
@@ -58,6 +62,8 @@ struct Edit {
     pulled: Option<usize>,
     /// Rows scrolled past, when there are more than fit.
     first: usize,
+    /// Which kind of looks is shown.
+    group: usize,
 }
 
 thread_local! {
@@ -103,6 +109,7 @@ impl Edit {
 
     fn open(&mut self) {
         self.read();
+        self.group = GROUPS.iter().rposition(|g| g.1 <= self.settings.look).unwrap_or(0);
         unsafe {
             let scale = self.canvas.scale();
             let (w, h) = ((WIDE * scale) as i32, (TALL * scale) as i32);
@@ -140,6 +147,11 @@ impl Edit {
                 return;
             }
             Hit::Look(i) => s.look = i,
+            Hit::Group(i) => {
+                self.group = i;
+                self.redraw();
+                return;
+            }
             Hit::Shade(i) => s.dark = [None, Some(false), Some(true)][i],
             Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
             Hit::Row(_) => return,
@@ -223,9 +235,23 @@ impl Edit {
 
         // ---- the look: one tile each, in its own colours
         self.canvas.text("Look", rect(SIDE, 58., 300., 80.), Font::Small, look.dim);
+        let mut x = SIDE + self.canvas.measure("Look", Font::Small) + 18.;
+        for (g, (words, _)) in GROUPS.into_iter().enumerate() {
+            let w = self.canvas.measure(words, Font::Small) + 18.;
+            let r = rect(x, 58., x + w, 80.);
+            let on = self.group == g;
+            if on || self.hot == Some(Hit::Group(g)) {
+                self.canvas.fill(r, if on { look.selected } else { look.hover }, if self.square { 0. } else { 11. });
+            }
+            self.canvas.text_in(words, r, Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
+            self.zones.push((r, Hit::Group(g)));
+            x += w + 4.;
+        }
         let each = (WIDE - 2. * SIDE - 10. * 6.) / 11.;
-        for i in 0..LOOKS.len() {
-            let (col, row) = (i % 11, i / 11);
+        let from = GROUPS[self.group].1;
+        let to = GROUPS.get(self.group + 1).map_or(LOOKS.len(), |g| g.1);
+        for i in from..to {
+            let (col, row) = ((i - from) % 11, (i - from) / 11);
             let l = SIDE + col as f32 * (each + 6.);
             let t = 84. + row as f32 * 50.;
             let tile = rect(l, t, l + each, t + 42.);
@@ -436,7 +462,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0 };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0 };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

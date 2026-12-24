@@ -108,7 +108,7 @@ impl Default for Theme {
 }
 
 /// Name, then the window and the panel in light, then in dark, then the accent in light and dark.
-pub const PALETTES: [(&str, [u32; 6]); 16] = [
+pub const PALETTES: [(&str, [u32; 6]); 35] = [
     ("Windows", [0xF3F3F3, 0xFBFBFB, 0x202020, 0x272727, 0, 0]),
     ("Graphite", [0xE9EAEC, 0xF6F7F8, 0x1A1B1E, 0x222327, 0x4B5563, 0xA9B1BD]),
     ("Sand", [0xF1EADF, 0xFAF6EF, 0x25201A, 0x2E2820, 0xA8672A, 0xE0A66A]),
@@ -125,6 +125,27 @@ pub const PALETTES: [(&str, [u32; 6]); 16] = [
     ("Mint", [0xDFF3EA, 0xF4FCF8, 0x0F211B, 0x152C24, 0x0E8F66, 0x6FE3B8]),
     ("Coffee", [0xEBE1D6, 0xF8F2EA, 0x1E1712, 0x2A2019, 0x7A4B24, 0xD6A66E]),
     ("Neon", [0xECE4F7, 0xF8F3FE, 0x120A1F, 0x1B102E, 0xB31F8E, 0xFF5CD0]),
+    // True black, for screens whose black pixels are off, and the whites to go with it.
+    ("Pure black", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x000000, 0x111111, 0xFFFFFF]),
+    ("Black ice", [0xF4F8FB, 0xFFFFFF, 0x000000, 0x000000, 0x0067C0, 0x4CC2FF]),
+    ("Black gold", [0xFBF8F0, 0xFFFFFF, 0x000000, 0x000000, 0x9A6B00, 0xE8C36A]),
+    ("Black rose", [0xFCF5F7, 0xFFFFFF, 0x000000, 0x000000, 0xC2255C, 0xFF7AA8]),
+    ("Black mint", [0xF2FAF8, 0xFFFFFF, 0x000000, 0x000000, 0x0F766E, 0x5EEAD4]),
+    ("Pure white", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x000000, 0x111111, 0xFFFFFF]),
+    ("Paper", [0xF7F3EA, 0xFFFDF7, 0x1B1916, 0x23201C, 0xB4552D, 0xE39A78]),
+    ("Snow", [0xF5F8FC, 0xFFFFFF, 0x0D1117, 0x161B22, 0x2F6FED, 0x79A8FF]),
+    // The colours of other desktops, and colour sets many people know.
+    ("Sequoia", [0xECECEC, 0xF6F6F6, 0x1E1E1E, 0x2A2A2A, 0x007AFF, 0x0A84FF]),
+    ("Adwaita", [0xFAFAFA, 0xFFFFFF, 0x242424, 0x303030, 0x3584E4, 0x78AEED]),
+    ("Breeze", [0xEFF0F1, 0xFCFCFC, 0x1B1E20, 0x2A2E32, 0x3DAEE9, 0x3DAEE9]),
+    ("Yaru", [0xF7F7F7, 0xFFFFFF, 0x2C2C2C, 0x3B3B3B, 0xE95420, 0xE95420]),
+    ("Nord", [0xECEFF4, 0xF8F9FB, 0x2E3440, 0x3B4252, 0x5E81AC, 0x88C0D0]),
+    ("Dracula", [0xF8F8F2, 0xFFFFFF, 0x282A36, 0x343746, 0x7C3AED, 0xBD93F9]),
+    ("Catppuccin", [0xEFF1F5, 0xFFFFFF, 0x1E1E2E, 0x313244, 0x8839EF, 0xCBA6F7]),
+    ("Gruvbox", [0xFBF1C7, 0xF9F5D7, 0x282828, 0x3C3836, 0xD65D0E, 0xFE8019]),
+    ("Tokyo Night", [0xE1E2E7, 0xF0F1F5, 0x1A1B26, 0x24283B, 0x2E7DE9, 0x7AA2F7]),
+    ("Solarized", [0xFDF6E3, 0xFFFBEF, 0x002B36, 0x073642, 0x268BD2, 0x2AA198]),
+    ("Rose Pine", [0xFAF4ED, 0xFFFAF3, 0x191724, 0x26233A, 0xD7827E, 0xEBBCBA]),
 ];
 
 #[derive(Clone, Copy, Default)]
@@ -142,6 +163,9 @@ pub struct Look {
     /// How strong the shine on the bars is. 0: none.
     pub gloss: f32,
     pub mac: bool,
+    /// What the grounds are made of: 0 and 1 plain, 2 frosted, 3 glass. And the house style: square, with lines.
+    pub back: usize,
+    pub square: bool,
     pub base: Color,
     pub bar: Color,
     pub side: Color,
@@ -240,6 +264,8 @@ impl Look {
             clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
             gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
             mac,
+            back: if contrast { 1 } else { theme.back },
+            square: kashkool,
             base,
             bar: if dark { rgb(0xFFFFFF, 0.055) } else { rgb(0xFFFFFF, if mac { 0.45 } else { 0.7 }) },
             side: if dark { rgb(0xFFFFFF, 0.04) } else { rgb(0xFFFFFF, 0.5) },
@@ -261,7 +287,7 @@ impl Look {
             field: rgb(0xFFFFFF, if dark { 0.06 } else { 0.7 }),
             field_line: i(if dark { 0.09 } else { 0.08 }),
             scrim: rgb(0, if dark { 0.55 } else { 0.35 }),
-            card: if dark { mix(panel, rgb(0xFFFFFF, 1.), 0.03) } else { rgb(0xFFFFFF, 1.) },
+            card: if dark && p[3] == 0 { rgb(0, 1.) } else if dark { mix(panel, rgb(0xFFFFFF, 1.), 0.03) } else { rgb(0xFFFFFF, 1.) },
             danger: rgb(if dark { 0xFF99A4 } else { 0xC42B1C }, 1.),
             warn: rgb(if dark { 0xFCE100 } else { 0x9D5D00 }, 1.),
             accent,
@@ -408,6 +434,8 @@ pub struct Canvas {
     rtl: Cell<bool>,
     wide: Cell<f32>,
     veiled: Cell<bool>,
+    /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
+    wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -449,6 +477,7 @@ impl Canvas {
                 lost: Cell::new(false),
                 rtl: Cell::new(false),
                 veiled: Cell::new(false),
+                wall: RefCell::new(None),
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
@@ -580,6 +609,7 @@ impl Canvas {
 
     fn drop_all(&self) {
         *self.brush.borrow_mut() = None;
+        *self.wall.borrow_mut() = None;
         *self.target.borrow_mut() = None;
         *self.surface.borrow_mut() = Surface::None;
         self.lost.set(true);
@@ -734,6 +764,68 @@ impl Canvas {
 
     /// The light on a pane of liquid glass: a shine that fades down from the top, a bright rim inside and a soft
     /// dark one outside.
+    /// Fills a shape with what is behind the window, blurred: the piece of the desktop's picture that lies there.
+    pub fn backdrop(&self, r: Rect, radius: f32) {
+        let (id, picture) = crate::glass::wall();
+        if self.wall.borrow().as_ref().is_none_or(|w| w.0 != id) {
+            *self.wall.borrow_mut() = self.bitmap(&picture).map(|b| (id, b));
+        }
+        let wall = self.wall.borrow();
+        let Some((_, bitmap)) = wall.as_ref() else { return };
+        let r = self.flip(r);
+        let t = self.t();
+        unsafe {
+            let mut at = RECT::default();
+            _ = GetWindowRect(self.window, &mut at);
+            let scale = self.scale();
+            let size = bitmap.GetSize();
+            let (sx, sy) = (GetSystemMetrics(SM_CXSCREEN) as f32 / scale / size.width, GetSystemMetrics(SM_CYSCREEN) as f32 / scale / size.height);
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: sx, m12: 0., m21: 0., m22: sy, m31: -at.left as f32 / scale, m32: -at.top as f32 / scale } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
+            if radius > 0. {
+                t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &brush);
+            } else {
+                t.FillRectangle(&r.d2d(), &brush);
+            }
+        }
+    }
+
+    /// The ground of a card, a bar or a shelf, in the way of the look: plain, frosted, or glass like a drop of water.
+    pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
+        if look.square {
+            self.fill(r, look.base, 0.);
+            self.stroke(r, look.text, 0., 1.5);
+            return;
+        }
+        match look.back {
+            2 | 3 => {
+                self.backdrop(r, radius);
+                let tint = match (look.back, look.dark) {
+                    (3, true) => 0.46,
+                    (3, false) => 0.34,
+                    (_, true) => 0.74,
+                    _ => 0.7,
+                };
+                self.fill(r, alpha(look.card, tint), radius);
+                if look.back == 3 {
+                    self.sheen(r, radius, look.dark);
+                } else {
+                    self.stroke(r, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.1 } else { 0.12 }), radius, 1.);
+                }
+            }
+            _ => {
+                self.fill(r, alpha(look.card, 1.), radius);
+                self.stroke(r, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.1 } else { 0.12 }), radius, 1.);
+            }
+        }
+        if look.gloss > 0. {
+            self.push(rect(r.l, r.t, r.r, r.t + r.h() / 2.));
+            self.fill(r, rgb(0xFFFFFF, look.gloss * 0.5), radius);
+            self.pop();
+        }
+    }
+
     pub fn sheen(&self, r: Rect, radius: f32, dark: bool) {
         let high = (r.h() * 0.3).min(70.);
         let part = if dark { 0.014 } else { 0.05 };

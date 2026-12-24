@@ -17,7 +17,7 @@ pub fn folder() -> String {
 }
 
 /// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 22] = [
+pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 48] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, None, 0),
     ("Liquid", Style::Mac, 5, None, 3),
@@ -41,6 +41,35 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 22] = [
     // These two take their colour from the picture on the desktop.
     ("Wallpaper", Style::Mac, 0, None, 1),
     ("Wall glass", Style::Windows, 0, None, 3),
+    // Black: true black, so those pixels of an OLED screen are off.
+    ("Pure black", Style::Windows, 16, Some(true), 1),
+    ("Black glass", Style::Mac, 16, Some(true), 3),
+    ("Onyx", Style::Mac, 16, Some(true), 1),
+    ("Black ice", Style::Windows, 17, Some(true), 1),
+    ("Black gold", Style::Mac, 18, Some(true), 1),
+    ("Black rose", Style::Mac, 19, Some(true), 1),
+    ("Black mint", Style::Windows, 20, Some(true), 1),
+    ("Black lines", Style::Kashkool, 16, Some(true), 1),
+    // White.
+    ("Pure white", Style::Windows, 21, Some(false), 1),
+    ("White glass", Style::Mac, 21, Some(false), 3),
+    ("Milk", Style::Mac, 21, Some(false), 1),
+    ("Paper", Style::Windows, 22, Some(false), 1),
+    ("Snow", Style::Mac, 23, Some(false), 1),
+    ("Frost", Style::Windows, 23, Some(false), 2),
+    ("White lines", Style::Kashkool, 21, Some(false), 1),
+    // In the way of other desktops, and colour sets many people know.
+    ("Sequoia", Style::Mac, 24, None, 3),
+    ("GNOME", Style::Mac, 25, None, 1),
+    ("KDE", Style::Windows, 26, None, 1),
+    ("Ubuntu", Style::Mac, 27, Some(true), 1),
+    ("Nord", Style::Windows, 28, Some(true), 1),
+    ("Dracula", Style::Mac, 29, Some(true), 1),
+    ("Catppuccin", Style::Mac, 30, Some(true), 1),
+    ("Gruvbox", Style::Windows, 31, Some(true), 1),
+    ("Tokyo Night", Style::Mac, 32, Some(true), 2),
+    ("Solarized", Style::Windows, 33, None, 1),
+    ("Rose Pine", Style::Mac, 34, Some(true), 1),
 ];
 
 /// The strongest colour of the picture on the desktop. None: there is no picture, or it is all grey.

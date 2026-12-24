@@ -289,8 +289,7 @@ impl Switch {
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), whole.r);
         let round = if self.square { 0. } else { 16. };
-        c.fill(whole, alpha(look.card, 1.), round);
-        c.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
+        c.surface(whole, round, &look);
         if !self.typed.is_empty() {
             c.icon(glyph::SEARCH, rect(PAD, PAD - 4., PAD + 24., PAD + 24.), 14., look.dim);
             c.text(&self.typed, rect(PAD + 30., PAD - 4., whole.r - PAD, PAD + 24.), Font::Strong, look.text);

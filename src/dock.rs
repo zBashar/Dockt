@@ -317,24 +317,7 @@ impl Dock {
             Style::Aero => 9.,
             Style::Windows => 12.,
         };
-        let through = match self.theme.back {
-            3 => 0.42,
-            2 => 0.72,
-            _ => 0.92,
-        };
-        self.canvas.fill(shelf, if kashkool { look.base } else { alpha(look.card, through) }, round);
-        if self.theme.back == 3 && !kashkool {
-            self.canvas.sheen(shelf, round, look.dark);
-        } else if kashkool {
-            self.canvas.stroke(shelf, look.text, 0., 1.5);
-        } else {
-            self.canvas.stroke(shelf, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.12 } else { 0.14 }), round, 1.);
-        }
-        if look.gloss > 0. {
-            self.canvas.push(rect(shelf.l, shelf.t, shelf.r, shelf.t + shelf.h() / 2.));
-            self.canvas.fill(shelf, rgb(0xFFFFFF, look.gloss * 0.5), round);
-            self.canvas.pop();
-        }
+        self.canvas.surface(shelf, round, &look);
 
         // ---- what stands on it
         let mut zones = Vec::new();
