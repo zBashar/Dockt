@@ -1,5 +1,5 @@
-# One real update from GitHub for each of the four programs: an old installed copy asks the releases, as the task on
-# people's PCs does, and must come out as the newest test version. Runs when tools/live.txt changes on this branch.
+# One real update from GitHub for the programs named in tools/live.txt: an old installed copy asks the releases, as the
+# task on people's PCs does, and must come out as the newest test version. Runs when that file changes on this branch.
 name: live
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
           export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix RUSTFLAGS="-C target-feature=+crt-static"
           export SETUP_VERSION=0.0.1-test.1
           cp setup/app.txt /tmp/dockt.txt
-          for name in Dockt Kept Typt Snipt; do
+          for name in $(cat tools/live.txt); do
             if [ $name = Dockt ]; then cp /tmp/dockt.txt setup/app.txt; else curl -fsSL "https://raw.githubusercontent.com/zBashar/$name/test/setup/app.txt" -o setup/app.txt; fi
             exe=$(sed -n 's/^exe = //p' setup/app.txt | tr -d '\r')
             (cd setup && cargo build --release --target x86_64-pc-windows-gnu)
