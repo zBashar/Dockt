@@ -102,7 +102,57 @@ pub fn pinned() -> Vec<String> {
     pins().into_iter().map(|t| t.name.to_lowercase()).collect()
 }
 
+fn pins_file() -> String {
+    join(&crate::settings::folder(), "pins.txt")
+}
+
+/// The programs kept on the dock and the bar, in their order: one line each in `pins.txt`. The first time they are
+/// the ones pinned to the taskbar of Windows; from then on the list is our own, changed by pulling a sign to another
+/// place or from its menu.
 fn pins() -> Vec<Task> {
+    match std::fs::read_to_string(pins_file()) {
+        Ok(text) => text
+            .lines()
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split('\t').collect();
+                (f.len() == 3).then(|| Task { key: f[0].into(), name: f[1].into(), path: f[2].into(), pin: f[2].into(), windows: Vec::new() })
+            })
+            .collect(),
+        Err(_) => {
+            let first = pins_of_windows();
+            keep(&first);
+            first
+        }
+    }
+}
+
+fn keep(pins: &[Task]) {
+    let text: String = pins.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
+    _ = std::fs::write(pins_file(), text);
+}
+
+pub fn kept(key: &str) -> bool {
+    pins().iter().any(|t| t.key == key)
+}
+
+/// Takes a program off the kept ones. While it has a window it stays, after the kept ones.
+pub fn let_go(key: &str) {
+    let mut all = pins();
+    all.retain(|t| t.key != key);
+    keep(&all);
+}
+
+/// Puts a program at this place among the kept ones, and keeps it if it was not. Answers with where it is now.
+pub fn place(task: &Task, at: usize) -> usize {
+    let mut all = pins();
+    all.retain(|t| t.key != task.key);
+    let at = at.min(all.len());
+    all.insert(at, Task { pin: task.path.clone(), windows: Vec::new(), ..task.clone() });
+    keep(&all);
+    at
+}
+
+fn pins_of_windows() -> Vec<Task> {
     let folder = join(&known_folder(&FOLDERID_RoamingAppData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
     let mut found = Vec::new();
     let Ok(files) = std::fs::read_dir(&folder) else { return found };
@@ -138,6 +188,9 @@ pub fn list(before: &[Task]) -> Vec<Task> {
     let pinned = tasks.len();
     // Places from before, so that nothing jumps about. EnumWindows goes from front to back, which changes all the time.
     for old in before.iter().filter(|t| t.pin.is_empty()) {
+        if tasks[..pinned].iter().any(|p| p.key == old.key) {
+            continue;
+        }
         tasks.push(Task { windows: Vec::new(), ..old.clone() });
     }
     for window in windows {

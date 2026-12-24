@@ -66,6 +66,9 @@ struct Dock {
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
     zones: Vec<(Rect, usize)>,
+    /// The program whose sign is held down, where that began, and whether it has been pulled away from there.
+    held: Option<(usize, f32)>,
+    pulled: bool,
     /// Where the mouse is over the dock, from the left of the window.
     mouse: Option<f32>,
     hot: Option<usize>,
@@ -471,6 +474,10 @@ impl Dock {
                 }
                 _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
+            if let Some(task) = &task {
+                add(6, if tasks::kept(&task.key) { "Take it off the dock" } else { "Keep it on the dock" });
+                _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
             add(3, "Make it yours: looks, widgets, the dock...");
             add(4, if self.settings.dock_hide { "Keep the dock in sight" } else { "Hide the dock until the mouse comes" });
             add(5, if self.settings.dock_zoom { "Signs stay as they are under the mouse" } else { "Signs grow under the mouse" });
@@ -488,6 +495,11 @@ impl Dock {
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
                 3 => crate::edit::open(),
+                6 => {
+                    if let Some(task) = &task {
+                        if tasks::kept(&task.key) { tasks::let_go(&task.key) } else { _ = tasks::place(task, usize::MAX) }
+                    }
+                }
                 4 | 5 => {
                     if chosen == 4 { self.settings.dock_hide = !self.settings.dock_hide } else { self.settings.dock_zoom = !self.settings.dock_zoom }
                     self.settings.save();
@@ -532,9 +544,44 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::beat::off(hwnd, 1);
                 }
             }
+            WM_LBUTTONDOWN => {
+                with(|d| {
+                    if let (x, Some(n)) = d.at(l)
+                        && let Some(What::Task(t)) = d.items.get(n).map(|i| i.what)
+                    {
+                        (d.held, d.pulled) = (Some((t, x)), false);
+                        SetCapture(hwnd);
+                    }
+                });
+            }
             WM_MOUSEMOVE => {
                 with(|d| {
                     let (x, hot) = d.at(l);
+                    // A sign that is held and pulled sideways takes the place the mouse is over. Among the kept
+                    // programs that is where it stays from now on, and a program that was not kept is kept by it.
+                    if let Some((t, from)) = d.held
+                        && (d.pulled || (x - from).abs() > 8.)
+                    {
+                        d.pulled = true;
+                        let over = hot.and_then(|n| match d.items.get(n).map(|i| i.what) {
+                            Some(What::Task(u)) => Some(u),
+                            _ => None,
+                        });
+                        let count = d.tasks.iter().filter(|t| !t.pin.is_empty()).count();
+                        if let Some(u) = over
+                            && u != t
+                            && t < d.tasks.len()
+                            && (u < count || !d.tasks[t].pin.is_empty())
+                        {
+                            let mut task = d.tasks.remove(t);
+                            let to = tasks::place(&task, u);
+                            task.pin = task.path.clone();
+                            let to = to.min(d.tasks.len());
+                            d.tasks.insert(to, task);
+                            d.held = Some((to, from));
+                            d.fill();
+                        }
+                    }
                     if d.mouse.is_none() {
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         _ = TrackMouseEvent(&mut track);
@@ -555,6 +602,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP | WM_MBUTTONUP => {
                 with(|d| {
+                    let pulled = d.pulled;
+                    if message == WM_LBUTTONUP {
+                        (d.held, d.pulled) = (None, false);
+                        _ = ReleaseCapture();
+                    }
+                    if pulled {
+                        return;
+                    }
                     if let (_, Some(n)) = d.at(l) {
                         d.press(n, message == WM_MBUTTONUP);
                     }
@@ -602,7 +657,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         with(|d| d.read());
     }
