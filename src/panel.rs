@@ -28,6 +28,9 @@ pub struct About {
     /// The pill on the screen, in pixels: left, top, right, bottom.
     pub pill: [i32; 4],
     pub top: bool,
+    /// The sign of the program the song comes from, and the site it plays on in a browser.
+    pub source: Option<Picture>,
+    pub site: String,
 }
 
 /// What a press asks of the bar, as the first number of `bar::WM_PANEL`.
@@ -63,6 +66,12 @@ struct Panel {
     todo: Vec<String>,
     shelf: Vec<String>,
     had_words: bool,
+    badge: Option<ID2D1Bitmap>,
+    /// When it began to grow out of the pill and, if it is drawing back, since when. In `ticks`.
+    born: u64,
+    gone: u64,
+    /// The pill in the window: left, top, right, bottom.
+    from: [f32; 4],
 }
 
 thread_local! {
@@ -154,11 +163,28 @@ impl Panel {
             let [l, t, r, b] = self.about.pill;
             let gap = (8. * scale) as i32;
             let x = ((l + r - w) / 2).clamp(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
-            let y = if self.about.top { b + gap } else { t - gap - h };
+            _ = gap;
+            // It lies over the pill and reaches down from it (or up, at the bottom of the screen), as if the pill grew.
+            let y = if self.about.top { t } else { b - h };
+            self.from = [(l - x) as f32 / scale, (t - y) as f32 / scale, (r - x) as f32 / scale, (b - y) as f32 / scale];
+            if !IsWindowVisible(self.hwnd).as_bool() || self.gone > 0 {
+                (self.born, self.gone) = (ticks(), 0);
+                SetTimer(Some(self.hwnd), 2, 15, None);
+            }
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = InvalidateRect(Some(self.hwnd), None, false);
         }
+    }
+
+    /// How far it has grown out of the pill: 0 the pill itself, 1 all of it. It runs a little past and settles.
+    fn grown(&self) -> f32 {
+        if self.gone > 0 {
+            return 1. - crate::peek::ease((ticks() - self.gone) as f32 / 220.);
+        }
+        let part = ((ticks() - self.born) as f32 / 380.).clamp(0., 1.);
+        let left = part - 1.;
+        1. + 2.2 * left * left * left + 1.2 * left * left
     }
 
     fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str) {
@@ -183,10 +209,17 @@ impl Panel {
         self.zones.clear();
         self.canvas.mirror(crate::words::arabic(), WIDTH);
         let look = self.look;
-        let whole = rect(0., 0., WIDTH, self.height());
-        let round = if self.square { 0. } else { 16. };
+        let grown = self.grown();
+        let full = rect(0., 0., WIDTH, self.height());
+        let pill = self.canvas.flip(rect(self.from[0], self.from[1], self.from[2], self.from[3]));
+        let between = |a: f32, b: f32| a + (b - a) * grown;
+        let whole = rect(between(pill.l, full.l), between(pill.t, full.t), between(pill.r, full.r), between(pill.b, full.b));
+        let round = if self.square { 0. } else { between(pill.h() / 2., 20.) };
         self.canvas.fill(whole, alpha(look.card, 1.), round);
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
+        // What is in it comes into sight as the room for it opens.
+        self.canvas.push(whole);
+        self.canvas.veil(((grown - 0.3) / 0.7).clamp(0., 1.));
         let mut y = PAD;
         if let Some(song) = self.about.song.clone() {
             let side = 72.;
@@ -207,8 +240,26 @@ impl Panel {
                 }
             }
             let x = spot.r + 14.;
-            self.canvas.text(&song.title, rect(x, y - 2., WIDTH - PAD, y + 20.), Font::Strong, look.text);
-            self.canvas.text(&song.artist, rect(x, y + 19., WIDTH - PAD, y + 38.), Font::Small, look.dim);
+            // The sign of the program that plays, and in a browser the site.
+            if self.badge.is_none() && let Some(source) = &self.about.source {
+                self.badge = self.canvas.bitmap(source);
+            }
+            let mut end = WIDTH - PAD;
+            if let Some(badge) = &self.badge {
+                self.canvas.image(badge, rect(end - 20., y, end, y + 20.), 1.);
+                end -= 26.;
+            }
+            self.canvas.text(&song.title, rect(x, y - 2., end, y + 20.), Font::Strong, look.text);
+            let by = if self.about.site.is_empty() || song.artist.is_empty() { format!("{}{}", song.artist, self.about.site) } else { format!("{}  ·  {}", song.artist, self.about.site) };
+            self.canvas.text(&by, rect(x, y + 19., WIDTH - PAD, y + 38.), Font::Small, look.dim);
+            // How far the song is.
+            let length = crate::media::length();
+            if length > 0 {
+                let part = (crate::media::place() as f32 / length as f32).clamp(0., 1.);
+                let line = rect(PAD, y + 79., WIDTH - PAD, y + 82.);
+                self.canvas.fill(line, look.line, 1.5);
+                self.canvas.fill(rect(line.l, line.t, line.l + line.w() * part, line.b), look.accent, 1.5);
+            }
             for (i, (id, sign)) in [(PREVIOUS, 0xE892u16), (PLAY, if song.playing { 0xE769 } else { 0xE768 }), (NEXT, 0xE893)].into_iter().enumerate() {
                 self.button(rect(x + i as f32 * 48., y + 42., x + i as f32 * 48. + 42., y + 72.), id, sign, "");
             }
@@ -238,6 +289,7 @@ impl Panel {
         self.list(&mut y, "Shelf", &shelf, true);
         self.canvas.fill(rect(PAD, y - 7., WIDTH - PAD, y - 6.), look.line, 0.);
         self.canvas.text(&day(), rect(PAD, y - 2., WIDTH - PAD, y + 24.), Font::Small, look.dim);
+        self.canvas.pop();
         self.canvas.end();
     }
 
@@ -263,14 +315,33 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         p.cover = cover;
                         p.bitmap = None;
                     }
+                    p.badge = None;
                     p.about = about;
                     p.show();
                 });
                 SetTimer(Some(hwnd), 1, 250, None);
             }
             WM_HIDE => {
+                // It draws back into the pill, and is gone when it is there.
                 _ = KillTimer(Some(hwnd), 1);
-                _ = ShowWindow(hwnd, SW_HIDE);
+                with(|p| {
+                    if p.gone == 0 && IsWindowVisible(hwnd).as_bool() {
+                        p.gone = ticks();
+                        SetTimer(Some(hwnd), 2, 15, None);
+                    }
+                });
+            }
+            WM_TIMER if w.0 == 2 => {
+                with(|p| {
+                    if p.gone > 0 && ticks() - p.gone >= 220 {
+                        p.gone = 0;
+                        _ = KillTimer(Some(hwnd), 2);
+                        _ = ShowWindow(hwnd, SW_HIDE);
+                    } else if p.gone == 0 && ticks() - p.born > 400 {
+                        _ = KillTimer(Some(hwnd), 2);
+                    }
+                    _ = InvalidateRect(Some(hwnd), None, false);
+                });
             }
             WM_TIMER => {
                 // The seconds of the timer, and the words of the song as they come.
@@ -324,7 +395,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), had_words: false };
+        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4] };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

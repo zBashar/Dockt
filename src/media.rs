@@ -11,6 +11,8 @@ pub struct Song {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+    /// The program it comes from, by the name Windows knows it under.
+    pub source: String,
 }
 
 pub enum Key {
@@ -45,6 +47,13 @@ fn decode(bytes: &[u8], side: u32) -> Option<Picture> {
 
 /// Where in the song the player was (thousandths of a second), when that was (`ticks`), and whether it plays.
 static PLACE: std::sync::Mutex<(u64, u64, bool)> = std::sync::Mutex::new((0, 0, false));
+
+/// How long the song is, in thousandths of a second. 0: the player does not say.
+static LENGTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn length() -> u64 {
+    LENGTH.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Where in the song the player is now, in thousandths of a second.
 pub fn place() -> u64 {
@@ -94,10 +103,11 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
             let now = session.as_ref().zip(about.as_ref()).and_then(|(s, a)| {
                 let title = a.Title().ok()?.to_string_lossy();
                 let playing = s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-                (!title.is_empty()).then(|| Song { title, artist: a.Artist().map_or(String::new(), |t| t.to_string_lossy()), playing })
+                (!title.is_empty()).then(|| Song { title, artist: a.Artist().map_or(String::new(), |t| t.to_string_lossy()), playing, source: s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy()) })
             });
             // Where the player is in the song: what it said last, and the time that has passed since it said so.
             if let Some(line) = session.as_ref().and_then(|s| s.GetTimelineProperties().ok()) {
+                LENGTH.store(line.EndTime().map_or(0, |p| p.duration).max(0) as u64 / 10_000, std::sync::atomic::Ordering::Relaxed);
                 let said = line.Position().map_or(0, |p| p.duration).max(0) as u64 / 10_000;
                 let when = line.LastUpdatedTime().map_or(0, |t| t.universal_time);
                 let clock = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };

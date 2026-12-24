@@ -134,6 +134,9 @@ struct Bar {
     /// Something is going on that the pill shows (a song, a timer, a notification), and since when that is so.
     busy: bool,
     woke: u64,
+    /// What gives the sign of the program the song comes from, and the site it plays on when that is a browser.
+    source: String,
+    site: String,
 }
 
 thread_local! {
@@ -868,7 +871,12 @@ impl Bar {
                 self.canvas.fill(tile, alpha(look.accent, 0.22), round);
                 self.canvas.icon(0xE8D6, tile, 13., look.accent);
             }
-            let x = tile.r + 10.;
+            // The sign of the program that plays, small, on the corner of the cover.
+            let source = self.source.clone();
+            if let Some(sign) = self.icon(&source) {
+                self.canvas.image(&sign, rect(tile.r - 9., tile.b - 9., tile.r + 5., tile.b + 5.), 1.);
+            }
+            let x = tile.r + 12.;
             let end = inner.r - 22.;
             // Arabic and Hebrew names start from the right, so they sit against the right end of their room.
             let from_right = |t: &str| t.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c) || ('\u{FB1D}'..='\u{FEFC}').contains(&c));
@@ -1137,6 +1145,34 @@ impl Bar {
     }
 
     /// Opens the panel under the pill, or tells it what changed.
+    /// Which program the song comes from, for its sign: Spotify, a browser, whatever plays. In a browser the name of
+    /// the site is read off the title of its window, at this moment only; nothing of it is kept.
+    fn find_source(&mut self) {
+        (self.source, self.site) = (String::new(), String::new());
+        let Some(song) = &self.song else { return };
+        if song.source.is_empty() {
+            return;
+        }
+        let id = song.source.to_lowercase();
+        let task = self.tasks.iter().find(|t| t.key.ends_with(&id) || t.path.to_lowercase().ends_with(&id) || t.path.to_lowercase().ends_with(&format!("\\{id}")));
+        self.source = match task {
+            Some(t) => t.path.clone(),
+            None => format!("shell:AppsFolder\\{}", song.source),
+        };
+        if let Some(t) = task {
+            let title = song.title.to_lowercase();
+            let titles: Vec<String> = t.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
+            let window = titles.iter().find(|w| w.to_lowercase().contains(&title)).or(titles.first());
+            if let Some(window) = window {
+                self.site = ["YouTube Music", "YouTube", "SoundCloud", "Spotify", "Apple Music", "Anghami", "Deezer", "Twitch", "Netflix", "Bandcamp"].iter().find(|s| window.contains(*s)).map_or(String::new(), |s| s.to_string());
+            }
+        }
+        if !self.pictures.contains_key(&self.source) {
+            self.pictures.insert(self.source.clone(), Picture::default());
+            tasks::want_icons(Win::of(self.hwnd), WM_ICON, vec![self.source.clone()], (32. * self.canvas.scale()).round() as i32);
+        }
+    }
+
     fn panel_show(&mut self) {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
@@ -1144,7 +1180,8 @@ impl Bar {
         let pill = [r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32];
         let cover = (!self.panel_cover).then(|| self.cover.clone());
         self.panel_cover = true;
-        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top });
+        let source = self.pictures.get(&self.source).filter(|p| !p.pixels.is_empty()).cloned();
+        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top, source, site: self.site.clone() });
         self.panel_open = true;
         self.peek_hide();
     }
@@ -1378,6 +1415,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let song = take::<Option<Song>>(l);
                 with(|b| {
                     b.song = *song;
+                    b.find_source();
                     if b.song.as_ref().is_some_and(|s| s.playing) {
                         SetTimer(Some(hwnd), 3, 70, None);
                     }
@@ -1642,6 +1680,8 @@ pub fn run() {
             note: None,
             busy: false,
             woke: 0,
+            source: String::new(),
+            site: String::new(),
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);
