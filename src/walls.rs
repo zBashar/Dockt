@@ -31,7 +31,7 @@ const WM_DONE: u32 = WM_APP + 93;
 pub const WM_STATE: u32 = WM_APP + 94;
 
 const WIDE: f32 = 980.;
-const TALL: f32 = 660.;
+const HIGH: f32 = 660.;
 const HEAD: f32 = 58.;
 const SIDE: f32 = 172.;
 const FOOT: f32 = 34.;
@@ -337,6 +337,22 @@ fn work(w: &Wall, job: Job, fit: usize) -> (String, String) {
     if set.is_ok() { ("It is on the desktop now".into(), path) } else { ("Windows did not take the picture".into(), path) }
 }
 
+/// Asks for a video file with the window of Windows for opening files.
+fn pick_video(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        _ = ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Videos"), pszSpec: w!("*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv;*.webm") }]);
+        ask.Show(Some(owner)).ok()?;
+        let name = ask.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
+}
+
 // ---------------------------------------------------------------- the window
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -351,6 +367,11 @@ enum Hit {
     Page,
     Licence,
     Folder,
+    /// The wallpapers that move: the list of them, one of the scenes, a video from the PC, none.
+    Moving,
+    Scene(usize),
+    Video,
+    Still,
 }
 
 struct Walls {
@@ -386,6 +407,10 @@ struct Walls {
     gone: u64,
     /// For choosing pictures by eye in the tests: each shows its number.
     numbered: bool,
+    /// The wallpapers that move are on show.
+    moving: bool,
+    /// How high the window is: less than it would like on a small screen.
+    tall: f32,
 }
 
 thread_local! {
@@ -420,7 +445,7 @@ impl Walls {
         self.moved = if far.abs() < 0.5 { self.aim } else { self.moved + far * 0.22 };
         let young = self.small.iter().flatten().any(|s| ticks() - s.1 < 260);
         self.redraw();
-        self.gone > 0 || ticks() - self.born < 260 || ticks() - self.opened < 260 || self.moved != self.aim || young
+        self.gone > 0 || (self.moving && self.visible()) || ticks() - self.born < 260 || ticks() - self.opened < 260 || self.moved != self.aim || young
     }
 
     fn stir(&self) {
@@ -438,9 +463,10 @@ impl Walls {
             let scale = self.canvas.scale();
             let mut area = RECT::default();
             _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-            let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((TALL * scale) as i32).min(area.bottom - area.top));
+            let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((HIGH * scale) as i32).min(area.bottom - area.top - (16. * scale) as i32));
             let (x, y) = (area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+            self.tall = h as f32 / scale;
             self.canvas.resize();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
@@ -547,13 +573,27 @@ impl Walls {
     fn press(&mut self, hit: Hit) {
         match hit {
             Hit::Close => self.hide(),
+            Hit::Moving => {
+                (self.moving, self.open) = (true, None);
+                self.note.clear();
+                self.stir();
+            }
+            Hit::Scene(i) => self.move_it(crate::live::SCENES[i].0.to_string()),
+            Hit::Still => self.move_it(String::new()),
+            Hit::Video => {
+                if let Some(path) = pick_video(self.hwnd) {
+                    self.move_it(format!("video:{path}"));
+                }
+            }
             Hit::Kind(i) => {
+                self.moving = false;
                 self.kind = i;
                 self.typed.clear();
                 self.ask(KINDS[i].1.to_string());
             }
             Hit::Field => {}
             Hit::Tile(i) => {
+                self.moving = false;
                 (self.open, self.opened) = (Some(i), ticks());
                 self.note.clear();
                 self.stir();
@@ -606,7 +646,7 @@ impl Walls {
         self.canvas.mirror(crate::words::arabic(), WIDE);
         self.canvas.veil(self.risen());
         self.zones.clear();
-        let whole = rect(0., 0., WIDE, TALL);
+        let whole = rect(0., 0., WIDE, self.tall);
         let round = if self.square { 0. } else { 14. };
         self.canvas.surface(whole, round, &look);
 
@@ -628,10 +668,20 @@ impl Walls {
         self.canvas.icon(0xE711, close, 12., look.dim);
         self.zones.push((close, Hit::Close));
 
-        // ---- the kinds
+        // ---- the kinds: first the ones that move
+        let first = rect(12., HEAD + 4., SIDE, HEAD + 32.);
+        if self.moving || self.hot == Some(Hit::Moving) {
+            self.canvas.fill(first, if self.moving { look.selected } else { look.hover }, if self.square { 0. } else { 8. });
+        }
+        if self.moving {
+            self.canvas.fill(rect(first.l, first.t + 8., first.l + 3., first.b - 8.), look.accent, 1.5);
+        }
+        self.canvas.icon(0xE768, rect(first.l + 8., first.t, first.l + 30., first.b), 10., look.accent);
+        self.canvas.text("Moving", rect(first.l + 34., first.t, first.r - 6., first.b), Font::Body, if self.moving { look.text } else { look.dim });
+        self.zones.push((first, Hit::Moving));
         for (i, (name, _)) in KINDS.into_iter().enumerate() {
-            let r = rect(12., HEAD + 4. + i as f32 * 33., SIDE, HEAD + 4. + i as f32 * 33. + 30.);
-            let on = self.typed.is_empty() && self.kind == i && self.asked == KINDS[i].1;
+            let r = rect(12., HEAD + 35. + i as f32 * 31., SIDE, HEAD + 35. + i as f32 * 31. + 28.);
+            let on = !self.moving && self.typed.is_empty() && self.kind == i && self.asked == KINDS[i].1;
             if on || self.hot == Some(Hit::Kind(i)) {
                 self.canvas.fill(r, if on { look.selected } else { look.hover }, if self.square { 0. } else { 8. });
             }
@@ -642,14 +692,15 @@ impl Walls {
             self.zones.push((r, Hit::Kind(i)));
         }
 
-        let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., TALL - FOOT - 6.);
+        let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., self.tall - FOOT - 6.);
         match self.open.filter(|i| *i < self.found.len()) {
+            _ if self.moving => self.paint_moving(room),
             Some(i) => self.paint_one(i, room),
             None => self.paint_all(room),
         }
 
         // ---- the bottom: where the pictures come from, and how the last thing went
-        let foot = rect(20., TALL - FOOT, WIDE - 20., TALL - 6.);
+        let foot = rect(20., self.tall - FOOT, WIDE - 20., self.tall - 6.);
         if self.note.is_empty() {
             self.canvas.text("Free pictures, by their makers' licences, from Openverse and Wikimedia Commons", foot, Font::Small, look.faint);
         } else {
@@ -709,9 +760,48 @@ impl Walls {
         }
     }
 
+    /// The wallpapers that move: each scene as it moves, a video from the PC, and none.
+    fn paint_moving(&mut self, room: Rect) {
+        let look = self.look;
+        let (w, h) = Self::tile(room);
+        let round = if self.square { 0. } else { 10. };
+        let now = Settings::load().live;
+        let t = (ticks() - self.born) as f32 / 1000. + 40.;
+        let count = crate::live::SCENES.len();
+        for i in 0..count + 2 {
+            let (col, row) = (i % 3, i / 3);
+            let top = room.t + row as f32 * (h + 34. + GAP);
+            let r = rect(room.l + col as f32 * (w + GAP), top, room.l + col as f32 * (w + GAP) + w, top + h);
+            let (hit, name, on) = match i {
+                i if i < count => (Hit::Scene(i), crate::live::SCENES[i].1, now == crate::live::SCENES[i].0),
+                i if i == count => (Hit::Video, "A video from this PC", now.starts_with("video:")),
+                _ => (Hit::Still, "None: the picture stays still", now.is_empty()),
+            };
+            if i < count {
+                crate::live::draw(&self.canvas, r, crate::live::SCENES[i].0, t);
+            } else {
+                self.canvas.fill(r, look.hover, round);
+                self.canvas.icon(if i == count { 0xE714 } else { 0xE71A }, r, 26., look.dim);
+            }
+            let hot = self.hot == Some(hit);
+            self.canvas.stroke(r, if on || hot { look.accent } else { look.line }, if i < count { 0. } else { round }, if on { 2.5 } else if hot { 2. } else { 1. });
+            self.canvas.text(name, rect(r.l + 2., r.b + 4., r.r, r.b + 28.), Font::Small, if on { look.text } else { look.dim });
+            self.zones.push((r, hit));
+        }
+    }
+
+    fn move_it(&mut self, live: String) {
+        let mut settings = Settings::load();
+        self.note = if live.is_empty() { "The desktop is still again".into() } else { "It moves on the desktop now. It rests while a program fills the screen.".into() };
+        settings.live = live;
+        settings.save();
+        crate::live::read();
+        self.redraw();
+    }
+
     /// How far the pictures can be moved up at most.
     fn reach(&self) -> f32 {
-        let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., TALL - FOOT - 6.);
+        let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., self.tall - FOOT - 6.);
         let (_, h) = Self::tile(room);
         (self.found.len().div_ceil(3) as f32 * (h + GAP) - GAP - room.h()).max(0.)
     }
@@ -945,6 +1035,8 @@ pub fn start() {
             born: 0,
             gone: 0,
             numbered: std::env::var("DOCKT_PICK").is_ok(),
+            tall: HIGH,
+            moving: false,
         };
         THE.with(|s| *s.borrow_mut() = Some(walls));
     }

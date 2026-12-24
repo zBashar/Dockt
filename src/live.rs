@@ -1,0 +1,377 @@
+//! Wallpapers that move. A window of our own lies behind the icons of the desktop, where the picture of the desktop
+//! is, and shows either a scene that is drawn as it goes (slow and calm, made here) or a video from the PC, played
+//! round and round without its sound. It rests while a program fills the screen, so games and films lose nothing.
+use crate::base::*;
+use crate::look::*;
+use crate::settings::Settings;
+use std::cell::RefCell;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktLive");
+const WM_SET: u32 = WM_APP + 100;
+/// Writes how it stands into `live.txt`, for the tests.
+pub const WM_STATE: u32 = WM_APP + 101;
+const WM_AGAIN: u32 = WM_APP + 102;
+
+/// The scenes that are drawn here: the name in the settings, and what people read.
+pub const SCENES: [(&str, &str); 6] = [("aurora", "Aurora"), ("datums", "Datums"), ("datums light", "Datums, light"), ("drift", "Drift"), ("tide", "Tide"), ("ember", "Ember")];
+
+/// A number between 0 and 1 that is always the same for the same `n`.
+fn chance(n: u32) -> f32 {
+    let mut x = n.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x & 0xFFFF) as f32 / 65535.
+}
+
+/// Draws a scene into `r` as it looks `t` seconds after its start.
+pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
+    let (w, h) = (r.w(), r.h());
+    c.push(r);
+    match scene {
+        "aurora" | "ember" => {
+            c.fill(r, rgb(0, 1.), 0.);
+            let colours: [u32; 6] = if scene == "aurora" { [0x12D6B0, 0x3E6BFF, 0x8E4DFF, 0x14B8E6, 0xE0489A, 0x1F9D7A] } else { [0xFF5A1F, 0xD81E5B, 0xFFB000, 0x8A1C7C, 0xFF7A45, 0x5B1A8E] };
+            for (k, colour) in colours.into_iter().enumerate() {
+                let k1 = k as f32;
+                let at = dot(r.l + w * (0.5 + 0.42 * (t * (0.021 + 0.004 * k1) + k1 * 1.7).sin()), r.t + h * (0.5 + 0.36 * (t * (0.017 + 0.003 * k1) + k1 * 2.9).cos()));
+                let size = h.max(w * 0.3) * (0.55 + 0.2 * (t * 0.03 + k1).sin());
+                c.glow(at, size, rgb(colour, 0.34));
+            }
+        }
+        "datums" | "datums light" => {
+            // Many bars come from above and from below, and all of them stop at one edge that nobody draws: the room
+            // between them is the shape. The edge moves a little, like breathing.
+            let light = scene == "datums light";
+            c.fill(r, rgb(if light { 0xF3F1EC } else { 0 }, 1.), 0.);
+            let step = (h / 54.).max(3.);
+            let count = (w / step) as u32 + 1;
+            let thick = (step * 0.22).max(1.);
+            for i in 0..count {
+                let x = r.l + i as f32 * step + step / 2.;
+                let u = i as f32 / count as f32;
+                let edge = r.t + h * (0.5 + 0.2 * (u * 7.2 + t * 0.11).sin() + 0.07 * (u * 23. - t * 0.07).sin());
+                let gap = h * (0.035 + 0.05 * (0.5 + 0.5 * (u * 3.1 + t * 0.05).cos()));
+                let ink = if i % 11 == 5 { rgb(0xE8552D, 0.95) } else { rgb(if light { 0x14130F } else { 0xFFFFFF }, 0.35 + 0.55 * chance(i)) };
+                if i % 2 == 0 {
+                    c.fill(rect(x - thick / 2., r.t + h * 0.3 * chance(i + 900), x + thick / 2., edge - gap), ink, 0.);
+                } else {
+                    c.fill(rect(x - thick / 2., edge + gap, x + thick / 2., r.b - h * 0.3 * chance(i + 500)), ink, 0.);
+                }
+            }
+        }
+        "drift" => {
+            c.fill(r, rgb(0x02030A, 1.), 0.);
+            c.glow(dot(r.l + w * 0.72, r.t + h * 0.2), h * 0.9, rgb(0x1B2A6B, 0.35));
+            c.glow(dot(r.l + w * 0.2, r.t + h * 0.85), h * 0.7, rgb(0x4A1D6E, 0.25));
+            let count = ((w * h) / 5200.).clamp(60., 900.) as u32;
+            for i in 0..count {
+                let depth = 0.25 + 0.75 * chance(i + 7);
+                let x = r.l + (chance(i) * w + t * depth * w * 0.004).rem_euclid(w);
+                let y = r.t + chance(i + 3000) * h;
+                let shine = 0.35 + 0.65 * (0.5 + 0.5 * (t * (0.4 + chance(i + 99)) + i as f32).sin());
+                c.circle(dot(x, y), (h / 900.).max(0.6) * (0.6 + 1.6 * depth * depth), rgb(0xFFFFFF, shine * depth));
+            }
+        }
+        _ => {
+            // Tide: a sky at dusk and five slow waves, each a little nearer and darker.
+            c.fill(r, rgb(0x0B1026, 1.), 0.);
+            c.glow(dot(r.l + w * 0.5, r.t + h * 0.62), h * 0.95, rgb(0xFF7E5F, 0.5));
+            c.glow(dot(r.l + w * 0.5, r.t + h * 0.6), h * 0.38, rgb(0xFFD9A0, 0.55));
+            let strip = (w / 420.).max(2.);
+            for (k, colour) in [0x3A2F6B_u32, 0x2A2459, 0x1C1A47, 0x121236, 0x090A22].into_iter().enumerate() {
+                let k1 = k as f32;
+                let base = r.t + h * (0.58 + 0.09 * k1);
+                let mut x = r.l;
+                while x < r.r {
+                    let u = (x - r.l) / w;
+                    let y = base + h * 0.022 * (u * (5. + k1 * 1.7) + t * (0.16 + 0.05 * k1) + k1 * 2.).sin() + h * 0.01 * (u * 17. - t * 0.21 + k1).sin();
+                    c.fill(rect(x, y, x + strip + 0.5, r.b), rgb(colour, 1.), 0.);
+                    x += strip;
+                }
+            }
+        }
+    }
+    c.pop();
+}
+
+/// What the player of Windows says while it plays: at the end of the video it is told to start again.
+#[implement(IMFPMediaPlayerCallback)]
+struct Heard(isize);
+
+impl IMFPMediaPlayerCallback_Impl for Heard_Impl {
+    fn OnMediaPlayerEvent(&self, header: *const MFP_EVENT_HEADER) {
+        let Some(h) = (unsafe { header.as_ref() }) else { return };
+        let what = if h.hrEvent.is_err() { 2 } else if h.eEventType == MFP_EVENT_TYPE_PLAYBACK_ENDED { 1 } else if h.eEventType == MFP_EVENT_TYPE_MEDIAITEM_SET { 3 } else { 0 };
+        if what > 0 {
+            Win(self.0).tell(WM_AGAIN, what);
+        }
+    }
+}
+
+/// A whole number of 64 bits, as Windows wants a place in a video handed over.
+#[repr(C)]
+struct Long {
+    kind: u16,
+    unused: [u16; 3],
+    value: i64,
+    more: u64,
+}
+
+struct Live {
+    hwnd: HWND,
+    canvas: Canvas,
+    scene: String,
+    player: Option<IMFPMediaPlayer>,
+    /// The video could not be played.
+    refused: bool,
+    began: u64,
+    drawn: u64,
+    /// Pictures drawn since the scene was set.
+    count: u64,
+    /// A program fills the screen: nothing is drawn or played.
+    resting: bool,
+    behind: bool,
+}
+
+thread_local! {
+    static THE: RefCell<Option<Live>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+/// The window of the desktop that lies behind its icons. Windows only makes it when asked to.
+fn behind_the_icons() -> Option<HWND> {
+    unsafe {
+        let desktop = FindWindowW(w!("Progman"), None).ok()?;
+        _ = SendMessageTimeoutW(desktop, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
+        // Newer Windows 11: it is inside the desktop's own window.
+        if let Ok(inside) = FindWindowExW(Some(desktop), None, w!("WorkerW"), None) {
+            return Some(inside);
+        }
+        // Older: the icons moved into one window of this kind, and the one after it is the one behind them.
+        let mut after: Option<HWND> = None;
+        loop {
+            let Ok(next) = FindWindowExW(None, after, w!("WorkerW"), None) else { break };
+            if FindWindowExW(Some(next), None, w!("SHELLDLL_DefView"), None).is_ok() {
+                return FindWindowExW(None, Some(next), w!("WorkerW"), None).ok();
+            }
+            after = Some(next);
+        }
+        None
+    }
+}
+
+impl Live {
+    fn set(&mut self) {
+        let scene = Settings::load().live;
+        if scene == self.scene && (scene.is_empty() || self.behind) {
+            return;
+        }
+        self.scene = scene;
+        (self.began, self.count, self.refused) = (ticks(), 0, false);
+        if let Some(p) = self.player.take() {
+            unsafe { _ = p.Shutdown() }
+        }
+        crate::beat::off(self.hwnd, 1);
+        unsafe {
+            if self.scene.is_empty() {
+                _ = ShowWindow(self.hwnd, SW_HIDE);
+                return;
+            }
+            if !self.behind && let Some(back) = behind_the_icons() {
+                SetWindowLongPtrW(self.hwnd, GWL_STYLE, (WS_CHILD | WS_VISIBLE).0 as isize);
+                self.behind = SetParent(self.hwnd, Some(back)).is_ok();
+            }
+            if !self.behind {
+                // Without a place behind the icons it would lie over them: better no moving wallpaper.
+                _ = ShowWindow(self.hwnd, SW_HIDE);
+                return;
+            }
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            _ = SetWindowPos(self.hwnd, None, 0, 0, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+            self.canvas.resize();
+        }
+        match self.scene.strip_prefix("video:").map(String::from) {
+            Some(path) => self.play(&path),
+            None => crate::beat::on(self.hwnd, 1),
+        }
+        self.redraw();
+    }
+
+    fn play(&mut self, path: &str) {
+        type Create = unsafe extern "system" fn(PCWSTR, i32, u32, *mut std::ffi::c_void, HWND, *mut *mut std::ffi::c_void) -> HRESULT;
+        unsafe {
+            let Ok(library) = LoadLibraryW(w!("mfplay.dll")) else { return self.refused = true };
+            let Some(create) = GetProcAddress(library, s!("MFPCreateMediaPlayer")) else { return self.refused = true };
+            let create: Create = std::mem::transmute(create);
+            let heard: IMFPMediaPlayerCallback = Heard(self.hwnd.0 as isize).into();
+            let mut out = std::ptr::null_mut();
+            let address = h(path);
+            let made = create(PCWSTR(address.as_ptr()), 1, 0, heard.as_raw(), self.hwnd, &mut out);
+            if made.is_err() || out.is_null() {
+                self.refused = true;
+                return;
+            }
+            let player = IMFPMediaPlayer::from_raw(out);
+            _ = player.SetMute(true);
+            self.player = Some(player);
+        }
+    }
+
+    /// The player says something: 1 the video is over, 2 it cannot be played, 3 it is loaded.
+    fn heard(&mut self, what: usize) {
+        let Some(player) = &self.player else { return };
+        unsafe {
+            match what {
+                1 => {
+                    let start = Long { kind: 20, unused: [0; 3], value: 0, more: 0 };
+                    _ = player.SetPosition(&MFP_POSITIONTYPE_100NS, &start as *const _ as *const _);
+                    _ = player.Play();
+                }
+                3 => {
+                    // It fills the screen: what does not fit is cut off evenly, nothing is stretched.
+                    let (mut size, mut shape) = (SIZE::default(), SIZE::default());
+                    if player.GetNativeVideoSize(Some(&mut size), Some(&mut shape)).is_ok() && size.cx > 0 && size.cy > 0 {
+                        let video = size.cx as f32 / size.cy as f32;
+                        let screen = GetSystemMetrics(SM_CXSCREEN) as f32 / GetSystemMetrics(SM_CYSCREEN).max(1) as f32;
+                        let (w, h) = if video > screen { (screen / video, 1.) } else { (1., video / screen) };
+                        let part = MFVideoNormalizedRect { left: (1. - w) / 2., top: (1. - h) / 2., right: (1. + w) / 2., bottom: (1. + h) / 2. };
+                        _ = player.SetVideoSourceRect(&part);
+                        _ = player.SetAspectRatioMode(0);
+                    }
+                }
+                _ => self.refused = true,
+            }
+        }
+    }
+
+    fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+
+    fn rest(&mut self, rest: bool) {
+        if rest == self.resting {
+            return;
+        }
+        self.resting = rest;
+        if let Some(p) = &self.player {
+            unsafe { _ = if rest { p.Pause() } else { p.Play() } }
+        }
+    }
+
+    /// One beat of the screen. The scenes are slow, so thirty pictures a second are plenty for them.
+    fn step(&mut self) {
+        if self.resting || self.player.is_some() || ticks() - self.drawn < 30 {
+            return;
+        }
+        self.drawn = ticks();
+        self.paint();
+    }
+
+    fn paint(&mut self) {
+        if self.player.is_some() {
+            unsafe { _ = self.player.as_ref().map(|p| p.UpdateVideo()) }
+            return;
+        }
+        if self.scene.is_empty() || !self.canvas.begin(rgb(0, 1.)) {
+            return;
+        }
+        let scale = self.canvas.scale();
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32 / scale, GetSystemMetrics(SM_CYSCREEN) as f32 / scale) };
+        draw(&self.canvas, rect(0., 0., w, h), &self.scene, (ticks() - self.began) as f32 / 1000. + 40.);
+        self.canvas.end();
+        self.count += 1;
+    }
+
+    fn state(&self) {
+        let mut name = [0u16; 64];
+        let n = unsafe { GetClassNameW(GetParent(self.hwnd).unwrap_or_default(), &mut name) }.max(0) as usize;
+        let out = format!(
+            "scene {}\r\nvisible {}\r\nbehind {}\r\ninside {}\r\ndrawn {}\r\nresting {}\r\nplayer {}\r\nrefused {}\r\n",
+            self.scene,
+            unsafe { IsWindowVisible(self.hwnd).as_bool() } as u8,
+            self.behind as u8,
+            String::from_utf16_lossy(&name[..n]),
+            self.count,
+            self.resting as u8,
+            self.player.is_some() as u8,
+            self.refused as u8
+        );
+        _ = std::fs::write(join(&crate::settings::folder(), "live.txt"), out);
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|s| s.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_TIMER => {
+                with(|s| s.step());
+            }
+            WM_SET => {
+                with(|s| s.set());
+            }
+            WM_AGAIN => {
+                with(|s| s.heard(w.0));
+            }
+            WM_STATE => {
+                with(|s| s.state());
+            }
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// Makes the window and shows the moving wallpaper that is set. On the thread that handles the messages.
+pub fn start() {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, ..Default::default() };
+        RegisterClassW(&class);
+        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Moving wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        let theme = Settings::load().theme();
+        let Ok(canvas) = Canvas::plainly(hwnd, &theme) else { return };
+        let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, count: 0, resting: false, behind: false };
+        THE.with(|s| *s.borrow_mut() = Some(live));
+        with(|s| s.set());
+    }
+}
+
+/// The setting was changed: show what it says now.
+pub fn read() {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_SET, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// A program fills the screen, or stopped doing so.
+pub fn rest(rest: bool) {
+    with(|s| s.rest(rest));
+}
+
+/// The window leaves the desktop, so that nothing of it is left when the program ends.
+pub fn leave() {
+    with(|s| {
+        if let Some(p) = s.player.take() {
+            unsafe { _ = p.Shutdown() }
+        }
+        crate::beat::off(s.hwnd, 1);
+        unsafe { _ = DestroyWindow(s.hwnd) }
+    });
+}

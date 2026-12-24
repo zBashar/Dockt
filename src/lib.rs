@@ -9,6 +9,7 @@ pub mod edit;
 pub mod find;
 pub mod glass;
 pub mod json;
+pub mod live;
 pub mod lists;
 pub mod look;
 pub mod lyrics;

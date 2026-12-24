@@ -119,6 +119,8 @@ pub struct Settings {
     pub dock_hide: bool,
     /// Care for an OLED screen: still things move a pixel now and then and dim when the PC is left alone.
     pub oled: bool,
+    /// The moving wallpaper: one of `live::SCENES`, "video:" and a path, or nothing for none.
+    pub live: String,
     pub dock_size: u32,
     /// The bar is at the top of the screen, not at the bottom.
     pub top: bool,
@@ -204,7 +206,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -227,6 +229,7 @@ impl Settings {
                 "dock_zoom" => s.dock_zoom = on,
                 "dock_hide" => s.dock_hide = on,
                 "oled" => s.oled = on,
+                "live" => s.live = value.trim().into(),
                 "dock_size" => s.dock_size = value.trim().parse().unwrap_or(46),
                 "look" => s.look = LOOKS.iter().position(|l| l.0 == value).unwrap_or(0),
                 "dark" => s.dark = match value { "1" => Some(true), "0" => Some(false), _ => None },
@@ -296,8 +299,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "tiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
-            self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }

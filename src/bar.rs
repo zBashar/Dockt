@@ -1555,6 +1555,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     ABN_FULLSCREENAPP => {
                         // A film or a game over the whole screen goes above the bar.
                         b.full_screen = l.0 != 0;
+                        crate::live::rest(b.full_screen);
                         crate::dock::give_way(b.full_screen, b.aside);
                         _ = SetWindowPos(hwnd, Some(if b.full_screen { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
@@ -1582,6 +1583,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_CLOSE => _ = DestroyWindow(hwnd),
             WM_DESTROY => {
                 crate::dock::leave();
+                crate::live::leave();
                 let leaving = with(|b| {
                     b.unplace();
                     b.leaving
@@ -1717,6 +1719,7 @@ pub fn run() {
         crate::dock::start();
         crate::sheet::start();
         crate::walls::start();
+        crate::live::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);

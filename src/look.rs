@@ -459,6 +459,15 @@ fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
 
 impl Canvas {
     pub fn new(window: HWND, theme: &Theme) -> Result<Canvas> {
+        Canvas::made(window, theme, false)
+    }
+
+    /// For a window that lies inside another one: drawn straight onto the window.
+    pub fn plainly(window: HWND, theme: &Theme) -> Result<Canvas> {
+        Canvas::made(window, theme, true)
+    }
+
+    fn made(window: HWND, theme: &Theme, plain: bool) -> Result<Canvas> {
         unsafe {
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -484,7 +493,7 @@ impl Canvas {
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
-            if canvas.compose().is_err() {
+            if plain || canvas.compose().is_err() {
                 canvas.composed.set(false);
                 canvas.drop_all();
             }
@@ -847,6 +856,18 @@ impl Canvas {
         }
         self.stroke(r, rgb(0, if dark { 0.35 } else { 0.1 }), radius, 1.);
         self.stroke(r.inset(1., 1.), rgb(0xFFFFFF, if dark { 0.16 } else { 0.7 }), (radius - 1.).max(0.), 1.);
+    }
+
+    /// A soft light: the colour in the middle, fading to nothing at the edge.
+    pub fn glow(&self, at: Dot, radius: f32, color: Color) {
+        let t = self.t();
+        unsafe {
+            let stops = [D2D1_GRADIENT_STOP { position: 0., color }, D2D1_GRADIENT_STOP { position: 0.55, color: Color { a: color.a * 0.42, ..color } }, D2D1_GRADIENT_STOP { position: 1., color: Color { a: 0., ..color } }];
+            let Ok(stops) = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let about = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: at, gradientOriginOffset: dot(0., 0.), radiusX: radius, radiusY: radius };
+            let Ok(brush) = t.CreateRadialGradientBrush(&about, None, &stops) else { return };
+            t.FillRectangle(&D2D_RECT_F { left: at.x - radius, top: at.y - radius, right: at.x + radius, bottom: at.y + radius }, &brush);
+        }
     }
 
     pub fn line(&self, from: Dot, to: Dot, color: Color, width: f32) {
