@@ -85,8 +85,10 @@ Enter
 Check (Wait { (Bar) -eq 0 } 15) "removing closes the bar"
 Check (Wait { TrayShows } 15) "THE TASKBAR OF WINDOWS IS BACK"
 Check (Wait { -not (Test-Path "$own\taskbar.txt") }) "and nothing is left to bring back"
+Check (Wait { -not (Test-Path "$home_\Dockt.exe") } 20) "the program is deleted"
 Start-Sleep 1; Shot "removed"
-Enter
+Enter   # the Close button
+Check (Wait { (Asking) -eq 0 }) "the uninstaller closes"
 Check (Wait { -not (Test-Path $home_) } 20) "the folder of the program is gone"
 Check ($null -eq (Value "Uninstall\Dockt" "DisplayName")) "Settings > Apps no longer lists it"
 Check (-not (Test-Path $link)) "the Start menu no longer has it"
