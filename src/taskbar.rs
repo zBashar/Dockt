@@ -138,6 +138,26 @@ pub fn restore() {
     }
 }
 
+/// Said by every run that shows the bar, from its first moment to its last. A slow PC may need seconds from there
+/// to its window, and in that time the run that watches over the one before must not put the taskbar back: the two
+/// would cross, and the taskbar's own setting would be lost.
+pub fn here() {
+    unsafe {
+        // Never closed: it goes with the run.
+        _ = CreateMutexW(None, false, w!("Local\\DocktBarRuns"));
+    }
+}
+
+/// Whether a run that shows the bar is there, with or without its window.
+fn running() -> bool {
+    unsafe {
+        let Ok(sign) = windows::Win32::System::Threading::CreateMutexW(None, false, w!("Local\\DocktBarRuns")) else { return false };
+        let there = windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        _ = CloseHandle(sign);
+        there
+    }
+}
+
 /// Starts the second run that waits for this one to end.
 pub fn guard() {
     let id = unsafe { GetCurrentProcessId() };
@@ -154,7 +174,7 @@ pub fn wait_for(id: u32) {
     }
     // A new run may have started in the meantime (an update restarts the program). Then the taskbar stays away.
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() {
+    if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() && !running() {
         restore();
     }
 }

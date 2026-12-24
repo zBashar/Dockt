@@ -1635,6 +1635,7 @@ pub fn run() {
     }));
     unsafe {
         // One bar at a time. A new run takes the place of the one before, which is how an update comes in.
+        taskbar::here();
         if let Ok(old) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(old), WM_LEAVE, WPARAM(0), LPARAM(0));
             for _ in 0..60 {
