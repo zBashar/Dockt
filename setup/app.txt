@@ -15,3 +15,5 @@ settings = %LOCALAPPDATA%\Dockt
 before removal = --restore
 removed = The taskbar of Windows is back.
 removed ar = عاد شريط مهام Windows.
+# Where newer versions come from. The updater asks nowhere else.
+releases = https://github.com/zBashar/Dockt/releases

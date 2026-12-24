@@ -4,13 +4,16 @@
 //!   Name-Setup.exe /quiet      installs without a window. /nostart: does not open the program afterwards
 //!   Uninstall.exe              asks, then removes. /quiet: without asking. /all: the settings go too
 //!
-//! Everything is put where the signed-in person may write, so Windows never asks for an administrator and the program
-//! can go on updating itself: the files in %LOCALAPPDATA%\Programs\Name, a shortcut in the Start menu, a line in
-//! Settings > Apps, and the value that starts it with Windows. Removal takes all of that back and leaves the settings,
-//! unless asked otherwise. What differs between programs is in app.txt.
+//!   Uninstall.exe /update     looks for a newer version and installs it. A task of Windows does that every hour
+//!
+//! The program goes where programs go: its files in Program Files, a shortcut in the Start menu, a line in
+//! Settings > Apps. Windows asks for an administrator once, at installing. After that a task keeps the program up to
+//! date without asking, see update.rs. Removal takes all of that back and leaves the settings, unless asked otherwise.
+//! What differs between programs is in app.txt.
 #![windows_subsystem = "windows"]
 
 mod steps;
+mod update;
 mod window;
 
 /// One line of app.txt, or nothing.
@@ -25,21 +28,32 @@ pub fn name() -> &'static str {
 
 pub const VERSION: &str = env!("SETUP_VERSION");
 
+/// Arabic when Windows is in Arabic. SETUP_LANGUAGE=ar or en says otherwise, for the tests.
+pub fn arabic() -> bool {
+    std::env::var("SETUP_LANGUAGE").map_or(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff == 1, |l| l == "ar")
+}
+
+pub fn said(english: &'static str, arabic: &'static str) -> &'static str {
+    if self::arabic() { arabic } else { english }
+}
+
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).map(|a| a.to_lowercase().replace('-', "/")).collect();
     let has = |a: &str| arguments.iter().any(|b| b == a);
+    if has("/update") {
+        std::process::exit(update::run());
+    }
     let files = steps::payload();
     let own = std::env::current_exe().unwrap_or_default();
     let removing = files.is_empty() && (has("/remove") || own.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("uninstall")));
     if has("/quiet") {
-        let done = if removing {
-            let gone = steps::remove(has("/all"));
-            steps::leave();
-            gone
-        } else if files.is_empty() {
-            Err("nothing to install".into())
-        } else {
-            steps::install(&files, None).map(|_| if !has("/nostart") { steps::open_program() })
+        let done = match (removing, has("/machine")) {
+            (_, true) if !steps::elevated() => Err("needs an administrator".into()),
+            (true, true) => steps::machine_remove(),
+            (true, false) => steps::remove(has("/all")),
+            (false, _) if files.is_empty() => Err("nothing to install".into()),
+            (false, true) => steps::machine_install(&files, has("/keep")),
+            (false, false) => steps::install(&files, None).map(|_| if !has("/nostart") { steps::open_program(false) }),
         };
         std::process::exit(if done.is_ok() { 0 } else { 1 });
     }
