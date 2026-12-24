@@ -481,6 +481,7 @@ impl Bar {
                     add(menu, 210, "Bar at the top of the screen", s.top);
                     add(menu, 211, "Processor and memory on the bar", s.meters);
                     add(menu, 212, "Seconds on the clock", s.seconds);
+                    add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
                     line(menu);
                     add(menu, 213, "Put the taskbar of Windows away", s.replace);
                     add(menu, 214, "Start with Windows", starts_with_windows());
@@ -512,6 +513,10 @@ impl Bar {
             200 => self.settings.dark = None,
             201 => self.settings.dark = Some(false),
             202 => self.settings.dark = Some(true),
+            209 => {
+                self.settings.alt_tab = !self.settings.alt_tab;
+                crate::switch::set_on(self.settings.alt_tab);
+            }
             210 => self.settings.top = !self.settings.top,
             211 => self.settings.meters = !self.settings.meters,
             212 => self.settings.seconds = !self.settings.seconds,
@@ -826,6 +831,7 @@ pub fn run() {
         bar.place();
         bar.refresh();
         let tests = bar.settings.tests;
+        crate::switch::start(bar.settings.alt_tab);
         THE.with(|b| *b.borrow_mut() = Some(bar));
 
         let window = Win::of(hwnd);

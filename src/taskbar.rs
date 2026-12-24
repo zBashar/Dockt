@@ -71,7 +71,8 @@ pub fn keep_hidden() {
     if !away() {
         return;
     }
-    for bar in bars() {
+    // Only the one on the main screen, where the bar is. On other screens the taskbar of Windows stays, hiding itself.
+    for bar in bars().into_iter().take(1) {
         unsafe {
             if IsWindowVisible(bar).as_bool() {
                 _ = ShowWindow(bar, SW_HIDE);

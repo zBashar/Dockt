@@ -20,6 +20,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint a, uint b, out RECT r, uint c);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint m, ref BAR d);
   public static int TaskbarState() { BAR d = new BAR(); d.size = Marshal.SizeOf(d); return (int)SHAppBarMessage(4, ref d); }
   public static RECT WorkArea() { RECT r; SystemParametersInfoW(48, 0, out r, 0); return r; }
@@ -36,6 +37,9 @@ function Shot($name) {
   "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
 }
 function Click($x, $y, $wait = 1200) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 150; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
+function Key($k, $up = $false) { [W]::keybd_event($k, 0, $(if ($up) { 2 } else { 0 }), 0); Start-Sleep -Milliseconds 120 }
+function Tap($k) { Key $k; Key $k $true }
+function Cards { $c = [W]::FindWindowW("DocktSwitch", [NullString]::Value); ($c -ne 0) -and [W]::IsWindowVisible($c) }
 function Tray { [W]::FindWindowW("Shell_TrayWnd", [NullString]::Value) }
 function TrayShows { [W]::IsWindowVisible((Tray)) }
 function Bar { [W]::FindWindowW("Dockt", [NullString]::Value) }
@@ -78,6 +82,32 @@ if ($env:DOCKT_COVERED) { "skipped the clicks: a welcome screen of Windows cover
   [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
   Click $x $y; Check ([W]::IsIconic($h)) "a click on the program in front puts it down"
   Click $x $y; Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "another click brings it back to the front"
+}
+
+# ---- Alt+Tab: cards, the window before, and a name typed
+if (-not $env:DOCKT_COVERED) {
+  $cmd = Start-Process cmd.exe "/k title Second window" -PassThru; Start-Sleep 3
+  $map.Refresh(); $h = $map.MainWindowHandle; $cmd.Refresh()
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+  $first = [W]::GetForegroundWindow()
+  Key 0x12; Tap 0x09; Start-Sleep 1
+  Check (Cards) "Alt+Tab opens the cards"
+  Shot "alt-tab"
+  Key 0x12 $true; Start-Sleep 1
+  Check (-not (Cards)) "letting go of Alt closes them"
+  $second = [W]::GetForegroundWindow()
+  Check ($second -ne $first -and $second -ne 0) "and goes to the window used before"
+  Key 0x12; Tap 0x09; Tap 0x43; Tap 0x48; Tap 0x41; Start-Sleep 1; Shot "alt-tab-typed"
+  Key 0x12 $true; Start-Sleep 1
+  Check ([W]::GetForegroundWindow() -eq $h) "typing a few letters of a name goes to that window"
+  Key 0x12; Tap 0x09; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
+  Check ([W]::GetForegroundWindow() -eq $h) "Esc leaves everything as it was"
+  # What the islands open for now: the Start, the quick settings and the calendar of Windows.
+  foreach ($zone in "Start", "Status", "Clock") {
+    $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "
+    if ($z) { Click $z[1] $z[2] 2500; Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1 }
+  }
+  Stop-Process -Id $cmd.Id -Force -ErrorAction SilentlyContinue
 }
 
 # ---- other looks and the top of the screen. A second start takes the place of the first.

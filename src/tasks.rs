@@ -164,6 +164,22 @@ pub fn list(before: &[Task]) -> Vec<Task> {
     tasks
 }
 
+/// Every open window, the one used last first: its number, its title, the name of its program, and what gives its icon.
+pub fn open_windows() -> Vec<(isize, String, String, String)> {
+    let mut windows: Vec<HWND> = Vec::new();
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut windows as *mut _ as isize)) }
+    windows
+        .into_iter()
+        .map(|window| {
+            let program = program_of(window);
+            let id = if class_of(window) == "ApplicationFrameWindow" { app_id(window) } else { String::new() };
+            let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
+            let name = leaf(&program).trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
+            (window.0 as isize, title_of(window), name, path)
+        })
+        .collect()
+}
+
 /// Brings a window to the front, as a click on Windows' taskbar does.
 pub fn show(window: isize) {
     let window = HWND(window as *mut _);

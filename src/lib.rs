@@ -6,6 +6,7 @@ pub mod base;
 pub mod look;
 pub mod media;
 pub mod settings;
+pub mod switch;
 pub mod system;
 pub mod taskbar;
 pub mod tasks;
