@@ -37,14 +37,15 @@ pub fn read(town: &str) -> Option<Weather> {
 
 /// A word and a sign from the icon font for each kind of sky.
 pub fn sky(code: u32) -> (&'static str, u16) {
+    // Only signs that every Windows 11 has in its icon font.
     match code {
         0 => ("Clear", 0xE706),
-        1 | 2 => ("Partly cloudy", 0xE9BD),
+        1 | 2 => ("Partly cloudy", 0xE753),
         3 => ("Cloudy", 0xE753),
         45 | 48 => ("Fog", 0xE753),
-        51..=67 | 80..=82 => ("Rain", 0xE9C4),
-        71..=77 | 85 | 86 => ("Snow", 0xE9C8),
-        95..=99 => ("Thunder", 0xE945),
+        51..=67 | 80..=82 => ("Rain", 0xE753),
+        71..=77 | 85 | 86 => ("Snow", 0xE753),
+        95..=99 => ("Thunder", 0xE753),
         _ => ("", 0xE753),
     }
 }

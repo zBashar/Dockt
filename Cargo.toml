@@ -1,7 +1,6 @@
 [package]
 name = "dockt"
 version = "0.1.0"
-license = "MIT"
 edition = "2024"
 description = "A bar for Windows in place of the taskbar"
 publish = false

@@ -27,3 +27,10 @@ and tried on real Windows by `.github/workflows/build.yml` and `tools/try.ps1`.
 - `src/settings.rs` the settings file and the list of looks
 - `src/update.rs` updates from the releases page
 - `src/base.rs` small things the rest uses
+
+## Rights
+
+All rights reserved for now. A short rule for using and sharing Dockt will follow here.
+
+Dockt is built with the `windows` crates for Rust by Microsoft (MIT or Apache 2.0) and reads the weather from
+Open-Meteo.
