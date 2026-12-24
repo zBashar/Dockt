@@ -176,7 +176,7 @@ impl Panel {
         let look = self.look;
         let whole = rect(0., 0., WIDTH, self.height());
         let round = if self.square { 0. } else { 16. };
-        self.canvas.fill(whole, alpha(look.card, 0.97), round);
+        self.canvas.fill(whole, alpha(look.card, 1.), round);
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
         let mut y = PAD;
         if let Some(song) = self.about.song.clone() {

@@ -536,7 +536,7 @@ impl Find {
         let look = self.look;
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         let round = if self.square { 0. } else { 14. };
-        self.canvas.fill(whole, alpha(look.card, 0.97), round);
+        self.canvas.fill(whole, alpha(look.card, 1.), round);
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
         self.canvas.icon(glyph::SEARCH, rect(10., 0., 46., FIELD), 16., look.dim);
         let field = rect(50., 0., whole.r - 16., FIELD);

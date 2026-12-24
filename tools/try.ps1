@@ -208,6 +208,11 @@ $money = Wait { (State | Where-Object { $_ -match 'rate Rate \{ pair: "usd sar",
 Check $money "what a dollar is worth in riyals is read"
 Start-Sleep 3; $state = State
 $state | Where-Object { $_ -match "^(widget|rate)" }
+if (-not $state) {
+  "no answer from the bar. running: $(@(Get-Process Dockt -ErrorAction SilentlyContinue).Count), window: $(Bar)"
+  Get-Content "$env:DOCKT_FOLDER\crash.txt" -ErrorAction SilentlyContinue
+  Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 8) -join " | " }
+}
 Check (($state | Where-Object { $_ -match "^widget \d+ shelf  1 file" }).Count -eq 1) "a file on the shelf is counted"
 Check (($state | Where-Object { $_ -match "^widget \d+ week Week \d+$" }).Count -eq 1) "the number of the week"
 Check (($state | Where-Object { $_ -match "^widget \d+ year Year \d+%" }).Count -eq 1) "how much of the year has passed"

@@ -1299,6 +1299,10 @@ pub fn run() {
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
     }
+    // Should the program ever stop on a fault of its own, the reason is left in a small file for whoever looks into it.
+    std::panic::set_hook(Box::new(|what| {
+        _ = std::fs::write(join(&folder(), "crash.txt"), format!("{} {what}", crate::VERSION));
+    }));
     unsafe {
         // One bar at a time. A new run takes the place of the one before, which is how an update comes in.
         if let Ok(old) = FindWindowW(CLASS, None) {

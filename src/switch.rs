@@ -271,7 +271,7 @@ impl Switch {
         let (look, c) = (self.look, &self.canvas);
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         let round = if self.square { 0. } else { 16. };
-        c.fill(whole, alpha(look.card, 0.96), round);
+        c.fill(whole, alpha(look.card, 1.), round);
         c.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
         if !self.typed.is_empty() {
             c.icon(glyph::SEARCH, rect(PAD, PAD - 4., PAD + 24., PAD + 24.), 14., look.dim);
