@@ -396,6 +396,22 @@ if (-not $env:DOCKT_COVERED) {
   Check ($kept.Count -gt 0 -and ($kept[0] -split "`t")[1] -eq $last[5]) "and it is kept there for the next time"
   Shot "dock-pulled"
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
+  # ---- a folder of one's own stands on the dock and opens as a stack too
+  $mine = Join-Path $env:TEMP "Dockt sketches"; New-Item -ItemType Directory -Force $mine | Out-Null
+  "one.txt", "two.txt", "three.txt", "four.txt" | ForEach-Object { Set-Content (Join-Path $mine $_) "for the test" }
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\folders.txt", "$mine`r`n"); [W]::PostMessageW((Bar), 0x800b, 0, 0) | Out-Null; Start-Sleep 3
+  $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Folder\(0\)" }) -split " "
+  Check ($f.Count -ge 5) "a folder of one's own has its sign on the dock"
+  if ($f.Count -ge 5) {
+    Click $f[1] $f[2] 1800
+    Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -eq 4) "and opens as a stack of what is in it: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
+    Shot "dock-folder"; Tap 0x1B; Start-Sleep 1
+  }
+  Remove-Item "$env:DOCKT_FOLDER\folders.txt" -ErrorAction SilentlyContinue
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   $i = (DockState | Where-Object { $_ -match "^item \d+ \d+ Sign" }) -split " "
   Click $i[1] $i[2] 1500
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktFind", [NullString]::Value))) "the sign on the dock opens the menu"

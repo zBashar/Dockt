@@ -37,6 +37,8 @@ enum What {
     Task(usize),
     Line,
     Downloads,
+    /// A folder of one's own, standing beside Downloads and opening as a stack like it.
+    Folder(usize),
     Bin,
 }
 
@@ -88,6 +90,41 @@ struct Dock {
 
 thread_local! {
     static THE: RefCell<Option<Dock>> = const { RefCell::new(None) };
+}
+
+fn folders_file() -> String {
+    join(&crate::settings::folder(), "folders.txt")
+}
+
+/// The folders of one's own on the dock, one line each in `folders.txt`.
+fn folders() -> Vec<String> {
+    std::fs::read_to_string(folders_file()).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
+}
+
+fn keep_folders(all: &[String]) {
+    _ = std::fs::write(folders_file(), all.iter().map(|f| format!("{f}\r\n")).collect::<String>());
+}
+
+fn add_folder(folder: &str) {
+    let mut all = folders();
+    if !all.iter().any(|f| f.eq_ignore_ascii_case(folder)) && all.len() < 8 {
+        all.push(folder.to_string());
+        keep_folders(&all);
+    }
+}
+
+/// Asks for a folder with the window of Windows for choosing one.
+fn pick_folder(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        _ = ask.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        ask.Show(Some(owner)).ok()?;
+        let name = ask.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
 }
 
 fn with<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
@@ -177,6 +214,9 @@ impl Dock {
         }
         items.push(Item { what: What::Line, name: String::new(), icon: String::new(), size: base, hop: 0 });
         items.push(Item { what: What::Downloads, name: "Downloads".into(), icon: known_folder(&FOLDERID_Downloads), size: base, hop: 0 });
+        for (n, folder) in folders().into_iter().enumerate() {
+            items.push(Item { what: What::Folder(n), name: leaf(&folder).to_string(), icon: folder, size: base, hop: 0 });
+        }
         items.push(Item { what: What::Bin, name: "Recycle Bin".into(), icon: "shell:RecycleBinFolder".into(), size: base, hop: 0 });
         for i in &mut items {
             match old.get(&format!("{:?}{}", std::mem::discriminant(&i.what), i.icon)) {
@@ -409,7 +449,7 @@ impl Dock {
                     tasks::press(&task);
                 }
             }
-            What::Downloads => {
+            What::Downloads | What::Folder(_) => {
                 // The folder opens as a stack of its newest things, standing on its sign.
                 let (folder, name) = (item.icon.clone(), item.name.clone());
                 let s = self.canvas.scale();
@@ -478,6 +518,15 @@ impl Dock {
                 add(6, if tasks::kept(&task.key) { "Take it off the dock" } else { "Keep it on the dock" });
                 _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
+            let folder = n.and_then(|n| match self.items.get(n) {
+                Some(Item { what: What::Folder(_), icon, .. }) => Some(icon.clone()),
+                _ => None,
+            });
+            if folder.is_some() {
+                add(7, "Take it off the dock");
+                _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
+            add(8, "Add a folder to the dock...");
             add(3, "Make it yours: looks, widgets, the dock...");
             add(4, if self.settings.dock_hide { "Keep the dock in sight" } else { "Hide the dock until the mouse comes" });
             add(5, if self.settings.dock_zoom { "Signs stay as they are under the mouse" } else { "Signs grow under the mouse" });
@@ -495,6 +544,20 @@ impl Dock {
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
                 3 => crate::edit::open(),
+                7 => {
+                    if let Some(folder) = &folder {
+                        let mut all = folders();
+                        all.retain(|f| f != folder);
+                        keep_folders(&all);
+                        self.fill();
+                    }
+                }
+                8 => {
+                    if let Some(folder) = pick_folder(self.hwnd) {
+                        add_folder(&folder);
+                        self.fill();
+                    }
+                }
                 6 => {
                     if let Some(task) = &task {
                         if tasks::kept(&task.key) { tasks::let_go(&task.key) } else { _ = tasks::place(task, usize::MAX) }
@@ -615,6 +678,29 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_DROPFILES => {
+                // What is let go on the dock stays on it: a folder as a stack, anything else as a sign to open it.
+                let drop = HDROP(w.0 as *mut _);
+                let mut paths = Vec::new();
+                for i in 0..DragQueryFileW(drop, u32::MAX, None) {
+                    let mut path = [0u16; 1024];
+                    DragQueryFileW(drop, i, Some(&mut path));
+                    paths.push(text(&path));
+                }
+                DragFinish(drop);
+                with(|d| {
+                    for path in paths {
+                        if std::path::Path::new(&path).is_dir() {
+                            add_folder(&path);
+                        } else {
+                            let name = leaf(&path);
+                            let name = name.rsplit_once('.').map_or(name, |(n, _)| n).to_string();
+                            _ = tasks::place(&Task { key: path.to_lowercase(), name, path: path.clone(), pin: path.clone(), windows: Vec::new() }, usize::MAX);
+                        }
+                    }
+                    d.fill();
+                });
+            }
             WM_RBUTTONUP => {
                 with(|d| {
                     let n = d.at(l).1;
@@ -659,6 +745,7 @@ pub fn start() {
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
+        DragAcceptFiles(hwnd, true);
         with(|d| d.read());
     }
 }
