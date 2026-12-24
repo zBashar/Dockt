@@ -66,6 +66,144 @@ Shot "before"
 
 # ---- the bar comes up and the taskbar goes (first the bar alone, at the bottom, with the programs on it)
 Settings "top=0`r`ndock=0`r`n"; Start-Bar
+Check ((Bar) -ne 0) "the bar opens"
+Check (Wait { -not (TrayShows) } 15) "the taskbar of Windows is put away"  # a slow machine takes a moment at its first start
+Check (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") "what it was set to is written down first"
+$r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
+Check ($r.b -eq $screen.Height -and $r.l -eq 0 -and $r.r -eq $screen.Width -and ($r.b - $r.t) -ge 40) "the bar lies along the bottom: $($r.l) $($r.t) $($r.r) $($r.b)"
+$area = [W]::WorkArea(); Check ($area.b -le $r.t) "windows keep clear of it: the work area ends at $($area.b)"
+Wait { (State | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1 } 15 | Out-Null
+$state = State; $state
+$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1
+Check ($null -ne $task) "an open program is on the bar"
+Check (($state | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1) "the meters read the PC"
+Shot "bar"
+if ($env:DOCKT_COVERED) { "skipped the clicks: a welcome screen of Windows covers this desktop" } elseif ($task) {
+  $x, $y = ($task -split " ")[1, 2]
+  $map.Refresh(); $h = $map.MainWindowHandle
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+  Click $x $y; Check ([W]::IsIconic($h)) "a click on the program in front puts it down"
+  Click $x $y; Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "another click brings it back to the front"
+}
+
+# ---- Alt+Tab: cards, the window before, and a name typed
+if (-not $env:DOCKT_COVERED) {
+  $cmd = Start-Process cmd.exe "/k title Second window" -PassThru; Start-Sleep 3
+  $map.Refresh(); $h = $map.MainWindowHandle; $cmd.Refresh()
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+  $first = [W]::GetForegroundWindow()
+  Key 0x12; Tap 0x09; Start-Sleep 1
+  Check (Cards) "Alt+Tab opens the cards"
+  Shot "alt-tab"
+  Key 0x12 $true; Start-Sleep 1
+  Check (-not (Cards)) "letting go of Alt closes them"
+  $second = [W]::GetForegroundWindow()
+  Check ($second -ne $first -and $second -ne 0) "and goes to the window used before"
+  Key 0x12; Tap 0x09; Tap 0x43; Tap 0x48; Tap 0x41; Start-Sleep 1; Shot "alt-tab-typed"
+  Key 0x12 $true; Start-Sleep 1
+  Check ([W]::GetForegroundWindow() -eq $h) "typing a few letters of a name goes to that window"
+  Key 0x12; Tap 0x09; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
+  Check ([W]::GetForegroundWindow() -eq $h) "Esc leaves everything as it was"
+  # ---- windows that are put down keep their picture, as in Windows' own Alt+Tab
+  $cmd.Refresh(); [W]::ShowWindow($h, 6) | Out-Null; [W]::ShowWindow($cmd.MainWindowHandle, 6) | Out-Null; Start-Sleep 2
+  Key 0x12; Tap 0x09; Start-Sleep 1; Shot "alt-tab-put-down"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
+  # ---- resting on a program shows its windows, also while they are put down
+  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1) -split " "
+  [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "peek 1" }).Count -eq 1) "resting on a program shows its window"
+  Shot "peek-put-down"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "peek 0" }).Count -eq 1) "moving away takes the pictures down"
+  [W]::ShowWindow($h, 9) | Out-Null; Start-Sleep 1
+  [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2; Shot "peek"
+  $p = [W]::FindWindowW("DocktPeek", [NullString]::Value); $pr = New-Object W+RECT; [W]::GetWindowRect($p, [ref]$pr) | Out-Null
+  [W]::ShowWindow($h, 6) | Out-Null; Start-Sleep 1
+  Click ([int](($pr.l + $pr.r) / 2)) ([int](($pr.t + $pr.b) / 2)) 1500
+  Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "a press on a picture brings that window forward"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
+  # ---- the Windows key: search, sums, a timer
+  function Finder { [W]::FindWindowW("DocktFind", [NullString]::Value) }
+  function Found {
+    Remove-Item "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW((Finder), 0x8022, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\find.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue
+  }
+  function Keys($k, $wait = 900) { [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $wait }
+  Tap 0x5B; Start-Sleep 2
+  Check ([W]::IsWindowVisible((Finder))) "the Windows key opens the search"
+  Check ([W]::GetForegroundWindow() -eq (Finder)) "and it has the keyboard"
+  Shot "menu"
+  $f = Found
+  Check (($f | Where-Object { $_ -match "^home 1 zones (\d+)" -and [int]$Matches[1] -ge 15 }).Count -eq 1) "before anything is typed the menu shows tiles, programs, folders and buttons"
+  $z = ($f | Where-Object { $_ -match "^zone Every" }) -split " "; $fr = New-Object W+RECT; [W]::GetWindowRect((Finder), [ref]$fr) | Out-Null
+  Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 1000
+  Check ((Found | Where-Object { $_ -match "every 1" }).Count -eq 1) "a press on All programs shows them all"
+  Shot "menu-all-programs"
+  Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 800
+  foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
+    Keys "^{BS}" 300; Keys $sum[0]
+    $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
+  }
+  Shot "search-sum"
+  Keys "^{BS}" 300; Keys "char"; $f = Found; $f
+  Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
+  Shot "search-program"
+  Keys "^{BS}" 300; Keys "display"; $f = Found
+  Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
+  Keys "^{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
+  Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
+  $st = State
+  Check (($st | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer"
+  Check ((($st | Where-Object { $_ -match "^zone \d+ \d+ Card" }).Count -eq 1) -and (($st | Where-Object { $_ -match "^zone \d+ \d+ Pill" }).Count -eq 0)) "it shows in the small card by the clock, and the pill stays away: that one is for a song"
+  Shot "timer-card"
+  # With the switch for it, the pill takes timers and notifications too.
+  Settings "top=0`r`ndock=0`r`npill_all=1`r`n"; [W]::PostMessageW((Bar), 0x800b, 0, 0) | Out-Null; Start-Sleep 2
+  $st = State
+  Check ((($st | Where-Object { $_ -match "^zone \d+ \d+ Pill" }).Count -eq 1) -and (($st | Where-Object { $_ -match "^zone \d+ \d+ Card" }).Count -eq 0)) "with the switch on, the timer is in the pill"
+  Shot "timer-in-pill"
+  # ---- a thing to do is typed into the search, shows on the bar, and is ticked off in the pill
+  Tap 0x5B; Start-Sleep 1; Keys "todo buy milk"; Shot "search-todo"; Keys "{ENTER}" 1500
+  Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue) -eq "buy milk") "todo buy milk is written down"
+  $state = State
+  Check (($state | Where-Object { $_ -match "^widget 0 todo  1 to do" }).Count -eq 1) "and counted on the bar"
+  $z = ($state | Where-Object { $_ -match "^zone \d+ \d+ Widget\(0\)" }) -split " "
+  if ($z) {
+    Click $z[1] $z[2] 1500
+    Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "a press on it opens the list"
+    Shot "todo-open"
+    Click $z[1] $z[2] 1500
+    Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a second press folds it up"
+  } else { Check $false "the to-do widget has a place on the bar" }
+  Tap 0x5B; Start-Sleep 1; Keys "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
+  Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
+  Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
+  Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 1
+  # ---- the pill opens when the mouse rests on it
+  $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
+  [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "resting on the pill opens it"
+  Shot "pill-open"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "moving away folds it up"
+  # What the islands open: the bar's own panels for the PC and for the day.
+  foreach ($zone in "Status", "Clock") {
+    $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "
+    if ($z) {
+      Click $z[1] $z[2] 2500
+      $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
+      Check ([W]::IsWindowVisible($sheet)) "a press on $zone opens the bar's own panel"
+      Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1
+      Check (-not [W]::IsWindowVisible($sheet)) "and Esc sends it back"
+    }
+  }
+  Stop-Process -Id $cmd.Id -Force -ErrorAction SilentlyContinue
+}
+
+# ---- other looks and the top of the screen. A second start takes the place of the first.
+foreach ($look in "Mac", "Liquid", "Aero", "Kashkool") {
+  Settings "look=$look`r`ndark=1`r`n"; Start-Bar; Shot "look-$look"
+}
 Settings "look=Sand`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
 [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
 Check ($r.t -eq 0) "the bar can lie along the top: $($r.l) $($r.t) $($r.r) $($r.b)"
@@ -86,7 +224,7 @@ Shot "widgets-Neon"
 
 # ---- more widgets, the rate of money, and a file on the shelf
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\shelf.txt", "$Exe`r`n")
-Settings "look=Mint`r`nmeters=0`r`nmore=date,hijri,week,year,memory,address,ping,bin`r`nrate=usd sar`r`n"; Start-Bar
+Settings "look=Mint`r`nmeters=0`r`nmore=date,hijri,week,year,day,memory,address,ping,bin`r`nrate=usd sar`r`n"; Start-Bar
 $money = Wait { (State | Where-Object { $_ -match 'rate Rate \{ pair: "usd sar", worth: 3\.7' }).Count -eq 1 } 20
 Check $money "what a dollar is worth in riyals is read"
 Start-Sleep 3; $state = State
@@ -97,9 +235,9 @@ if (-not $state) {
   Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2 } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 8) -join " | " }
 }
 Check (($state | Where-Object { $_ -match "^widget \d+ shelf  1 file" }).Count -eq 1) "a file on the shelf is counted"
-Check (($state | Where-Object { $_ -match "^widget \d+ week Week \d+$" }).Count -eq 1) "the number of the week"
-Check (($state | Where-Object { $_ -match "^widget \d+ year Year \d+%" }).Count -eq 1) "how much of the year has passed"
-Check (($state | Where-Object { $_ -match "^widget \d+ memory Memory \d+\.\d GB" }).Count -eq 1) "memory in use"
+Check (($state | Where-Object { $_ -match "^widget \d+ date  .* \d+$" }).Count -eq 1) "the date, with the number of the week"
+Check (($state | Where-Object { $_ -match "^widget \d+ year Day · Year \d+% · \d+%" }).Count -eq 1) "how much of the day and of the year has passed, in one widget"
+Check (@($state | Where-Object { $_ -match "^widget \d+ (week|day|memory|volume) " }).Count -eq 0) "widgets that showed the same thing twice are gone: old names lead to the merged ones"
 Check (($state | Where-Object { $_ -match "^widget \d+ ping Ping (\d+ ms|no answer)" }).Count -eq 1) "how fast the internet answers"
 Check (($state | Where-Object { $_ -match "^widget \d+ bin " }).Count -eq 1) "the Recycle Bin"
 Check (($state | Where-Object { $_ -match "^widget \d+ hijri Hijri \S" }).Count -eq 1) "the Hijri date"
@@ -123,9 +261,9 @@ if (-not $env:DOCKT_COVERED) {
   [W]::PostMessageW($edit, 0x803C, 0, 0) | Out-Null; Start-Sleep 2
   Check ([W]::IsWindowVisible($edit)) "the window to make it yours opens"
   Shot "make-it-yours"
-  Check ((Edit | Select-Object -First 1) -eq "more rate,date,hijri,week,year,memory,address,ping,bin") "it lists what is on the bar"
+  Check ((Edit | Select-Object -First 1) -eq "more rate,date,hijri,year,address,ping,bin") "it lists what is on the bar"
   Press "Look(1)"; Check ((State | Where-Object { $_ -eq "look Mac" }).Count -eq 1) "a press on a look changes the bar at once"
-  Press "Off(0)"; Check ((Edit | Select-Object -First 1) -eq "more date,hijri,week,year,memory,address,ping,bin") "the cross takes a widget off"
+  Press "Off(0)"; Check ((Edit | Select-Object -First 1) -eq "more date,hijri,year,address,ping,bin") "the cross takes a widget off"
   Press "Add(2)"; Check ((Edit | Select-Object -First 1) -like "more date,*,bin,world") "a press adds one"
   Press "Side(0)"; Check ((Edit | Where-Object { $_ -eq "left date" }).Count -eq 1) "a widget can be kept on the left"
   # Pulling the first line down by two puts it third.
@@ -133,7 +271,7 @@ if (-not $env:DOCKT_COVERED) {
   [W]::SetCursorPos($a[1], $a[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 300
   [W]::SetCursorPos($a[1], ([int]$a[2] + 20)) | Out-Null; Start-Sleep -Milliseconds 300
   [W]::SetCursorPos($b[1], $b[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(4,0,0,0,0); Start-Sleep 1
-  Check ((Edit | Select-Object -First 1) -like "more hijri,week,date,*") "pulling a line moves it in the order"
+  Check ((Edit | Select-Object -First 1) -like "more hijri,year,date,*") "pulling a line moves it in the order"
   State | Where-Object { $_ -match "^widget" }
   Shot "make-it-yours-after"
   Press "Close"; Check (-not [W]::IsWindowVisible($edit)) "and it closes"
@@ -147,13 +285,12 @@ $words = Get-Content "$env:DOCKT_FOLDER\lyrics.txt" -ErrorAction SilentlyContinu
 Check ($words -match "^lines [1-9]\d+ until second [1-9]\d\d") "the words of a song are found, each with its time"
 
 # ---- the sun, the prayers, the moon and the rest
-Settings "look=Ocean`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,day,screen,volume`r`n"; Start-Bar
+Settings "look=Ocean`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,screen`r`n"; Start-Bar
 $sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset) \d\d:\d\d" }).Count -eq 1 } 25
 Check $sun "sunrise and sunset come with the weather"
 $state = State; $state | Where-Object { $_ -match "^widget" }
 Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha) \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
 Check (($state | Where-Object { $_ -match "^widget \d+ moon  \S+" }).Count -eq 1) "the moon"
-Check (($state | Where-Object { $_ -match "^widget \d+ day Day \d+%" }).Count -eq 1) "how much of the day has passed"
 Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen \d+h \d\dm" }).Count -eq 1) "time at the screen"
 Shot "widgets-sky"
 

@@ -165,30 +165,36 @@ pub struct Settings {
 
 /// The small widgets: the name in the settings file, and what people read.
 /// What a tile at the top of the menu can show: four of its own, then the widgets of the bar.
-pub const TILES: [&str; 23] = ["clock", "weather", "playing", "pc", "moon", "prayer", "sun", "hijri", "date", "world", "screen", "day", "year", "week", "network", "disk", "memory", "battery", "volume", "ping", "uptime", "bin", "rate"];
+pub const TILES: [&str; 19] = ["clock", "weather", "playing", "pc", "moon", "prayer", "sun", "hijri", "date", "world", "screen", "year", "network", "disk", "battery", "ping", "uptime", "bin", "rate"];
 
-pub const MORE: [(&str, &str); 21] = [
+/// Widgets that showed again what another one shows were put together: the week stands with the date, the day
+/// with the year. Memory is in the meters and the sound by the clock already. Old names in a settings file lead here.
+fn merged(name: &str) -> &str {
+    match name {
+        "week" => "date",
+        "day" => "year",
+        other => other,
+    }
+}
+
+pub const MORE: [(&str, &str); 17] = [
     ("weather", "Weather"),
     ("rate", "What money is worth"),
     ("world", "A second clock"),
     ("network", "Speed of the network"),
     ("disk", "Free room on the disk"),
     ("uptime", "How long the PC has been on"),
-    ("date", "The day and the month"),
+    ("date", "The day, the month and the week"),
     ("hijri", "The Hijri date"),
-    ("week", "The number of the week"),
-    ("year", "How much of the year has passed"),
-    ("memory", "Memory in use"),
+    ("year", "How much of the day and the year has passed"),
     ("address", "This PC's address on the network"),
     ("ping", "How fast the internet answers"),
     ("bin", "What lies in the Recycle Bin"),
     ("sun", "Sunrise and sunset"),
     ("prayer", "The next prayer"),
     ("moon", "The moon"),
-    ("day", "How much of the day has passed"),
     ("screen", "Time at the screen today"),
     ("battery", "How long the battery lasts"),
-    ("volume", "How loud the sound is"),
 ];
 
 /// Towns for the second clock, with the names Windows has for their time.
@@ -249,9 +255,16 @@ impl Settings {
                 "disk" | "network" | "uptime" if on => old.push(name.to_string()),
                 "town" => s.town = value.trim().into(),
                 "world" => s.world = value.trim().into(),
-                "more" => s.more = value.split(',').map(str::trim).filter(|m| MORE.iter().any(|k| k.0 == *m)).map(String::from).collect(),
+                "more" => {
+                    s.more.clear();
+                    for m in value.split(',').map(|m| merged(m.trim())).filter(|m| MORE.iter().any(|k| k.0 == *m)) {
+                        if !s.more.iter().any(|have| have == m) {
+                            s.more.push(m.into());
+                        }
+                    }
+                }
                 "tiles" => {
-                    let tiles: Vec<String> = value.split(',').map(str::trim).filter(|t| TILES.contains(t)).map(String::from).collect();
+                    let tiles: Vec<String> = value.split(',').map(|t| merged(t.trim())).filter(|t| TILES.contains(t)).map(String::from).collect();
                     if tiles.len() == 4 {
                         s.tiles = tiles;
                     }

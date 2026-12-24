@@ -633,12 +633,12 @@ impl Find {
                     crate::bar::play_pause();
                     self.redraw();
                 }
-                Some("pc" | "memory") => self.launch("taskmgr.exe"),
-                Some("clock" | "date" | "hijri" | "week" | "moon") => {
+                Some("pc") => self.launch("taskmgr.exe"),
+                Some("clock" | "date" | "hijri" | "moon" | "year") => {
                     self.hide();
                     crate::sheet::toggle(1);
                 }
-                Some("volume" | "network" | "battery") => {
+                Some("network" | "battery") => {
                     self.hide();
                     crate::sheet::toggle(0);
                 }
