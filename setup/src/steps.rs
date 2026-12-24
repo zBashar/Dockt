@@ -385,12 +385,22 @@ pub fn machine_install(files: &[(String, Vec<u8>)], keep: bool) -> Done {
 
 // ---------------------------------------------------------------- installing, the half for the person
 
+/// Whether the program was running when installing began. Then it is opened again without being asked: the person
+/// was using it, and a program that has changed Windows for itself may have to see where it lives now.
+static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn was_running() -> bool {
+    RAN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `start`: whether it starts with Windows. None keeps what was chosen before, or what app.txt says for a first time.
 pub fn install(files: &[(String, Vec<u8>)], start: Option<bool>) -> Done {
     let start = start.or_else(starts_with_windows).unwrap_or(about("start") == "yes");
     // Where the person had the program until now: the copy that starts with Windows, and the copies that run.
     let mut before: Vec<PathBuf> = started_from().into_iter().collect();
-    before.extend(close_program());
+    let ran = close_program();
+    RAN.store(!ran.is_empty(), std::sync::atomic::Ordering::Relaxed);
+    before.extend(ran);
     if elevated() { machine_install(files, false) } else { as_administrator("/machine /quiet") }?;
     let program = home().join(about("exe"));
 

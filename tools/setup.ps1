@@ -76,10 +76,8 @@ Check (-not (Test-Path "$old\Dockt.exe.old123")) "and what its updates left besi
 Check (Test-Path "$old\holiday.txt") "nothing else in that folder is touched"
 Check (Test-Path "$own\mine.txt") "the settings are as they were"
 Start-Sleep 2; Shot "setup done"
-# Windows may start the bar by itself here: on these machines the person has only just signed in, and the bar is
-# on the list of what starts then. So the button is pressed only if the window still waits for it.
-Enter
-Check (Wait { (Running) -ge 1 } 15) "the bar runs from Program Files"
+Check (Wait { (Running) -ge 1 } 15) "the bar ran before, so it runs again without being asked, from Program Files"
+Enter   # the button, which would open it otherwise
 Check (Wait { (Asking) -eq 0 }) "and the installer closes"
 Check (Wait { -not (TrayShows) } 15) "the taskbar of Windows is put away"
 Check ((Get-Item $remover).Length -lt 1MB) "the uninstaller is small: $((Get-Item $remover).Length) bytes"
@@ -172,4 +170,5 @@ Start-Process $Setup; Wait { (Asking) -ne 0 } | Out-Null; Start-Sleep 1; Shot "s
 Check (Wait { (Asking) -eq 0 }) "the window closes when asked"
 Check (-not (Test-Path $home_)) "and closing it installs nothing"
 
-if ($fails) { "$fails FAILED"; exit 1 } else { "all good" }
+if ($fails) { "$fails FAILED"; exit 1 }
+"all good"; exit 0
