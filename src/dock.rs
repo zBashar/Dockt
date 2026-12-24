@@ -71,7 +71,7 @@ struct Dock {
     left: u64,
     registered: bool,
     /// The whole window takes the mouse, not only the shelf: while signs are grown.
-    open: bool,
+    open: (bool, usize, bool),
     /// A film or a game fills the screen, or the taskbar of Windows is out for its icons.
     below: bool,
     aside: bool,
@@ -152,7 +152,7 @@ impl Dock {
             self.out = !self.settings.dock_hide || self.mouse.is_some();
             _ = SetWindowPos(self.hwnd, Some(if self.below { HWND_BOTTOM } else { HWND_TOPMOST }), 0, bottom - high, wide, high, SWP_NOACTIVATE | if self.aside { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
             self.canvas.resize();
-            self.open = true; // so that `reach` sets the part that takes the mouse anew
+            self.open.1 = usize::MAX; // so that `reach` sets the part that takes the mouse anew
             self.reach();
         }
         self.items.iter_mut().for_each(|i| i.size = 0.);
@@ -263,10 +263,11 @@ impl Dock {
     /// behind. Sunk into the edge, a thin strip waits for the mouse.
     fn reach(&mut self) {
         let grown = self.mouse.is_some() || self.items.iter().any(|i| i.size > self.base() + 0.5 || i.hop > 0);
-        if grown == self.open && self.shown > 0.99 {
+        let now = (grown, self.items.len(), self.shown < 0.5);
+        if now == self.open {
             return;
         }
-        self.open = grown;
+        self.open = now;
         unsafe {
             let scale = self.canvas.scale();
             let (wide, high) = (self.at.right - self.at.left, self.at.bottom - self.at.top);
@@ -560,7 +561,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { hwnd, canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: false, below: false, aside: false, at: RECT::default() };
+        let dock = Dock { hwnd, canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         with(|d| d.read());
     }

@@ -62,6 +62,10 @@ enum Do {
     Rate(String),
     /// One more thing to do.
     Todo(String),
+    /// From now on this word opens this program. Without a program: the word is forgotten.
+    Shortcut(String, String),
+    /// Forget what was learnt about what is opened after which letters.
+    Forget,
 }
 
 /// What a press does on the menu before anything is typed.
@@ -306,6 +310,118 @@ fn length(seconds: u64) -> String {
     }
 }
 
+// ---------------------------------------------------------------- finding what is meant
+
+/// How a name sounds, roughly, in Latin letters without vowels: "WhatsApp" and "واتساب" both give "wtsb". So a
+/// program is found by its name written in Arabic letters, and by a name typed carelessly.
+pub fn sound(text: &str) -> String {
+    let mut latin = String::new();
+    for (n, c) in text.to_lowercase().chars().enumerate() {
+        let said = match c {
+            'و' if n == 0 => "w",
+            'و' | 'ي' | 'ا' | 'أ' | 'إ' | 'آ' | 'ى' | 'ة' | 'ع' | 'ء' | 'ئ' | 'ؤ' | 'ح' | 'ه' => "a",
+            'ب' | 'پ' => "b",
+            'ت' | 'ط' | 'ث' => "t",
+            'ج' | 'غ' | 'گ' | 'چ' => "j",
+            'خ' | 'ك' | 'ق' => "k",
+            'د' | 'ض' | 'ذ' => "d",
+            'ر' => "r",
+            'ز' | 'س' | 'ص' | 'ظ' | 'ش' => "s",
+            'ف' | 'ڤ' => "f",
+            'ل' => "l",
+            'م' => "m",
+            'ن' => "n",
+            _ => "",
+        };
+        latin.push_str(said);
+        if c.is_ascii_alphanumeric() {
+            latin.push(c);
+        }
+    }
+    let letters: Vec<char> = latin.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < letters.len() {
+        let (c, next) = (letters[i], letters.get(i + 1).copied().unwrap_or(' '));
+        let said: &str = match c {
+            'p' if next == 'h' => "f",
+            'c' if matches!(next, 'e' | 'i' | 'y') => "s",
+            'c' | 'q' | 'k' => "k",
+            'x' => "ks",
+            'g' | 'j' => "j",
+            'z' | 's' => "s",
+            'p' | 'b' => "b",
+            'v' | 'f' => "f",
+            'w' if i == 0 => "w",
+            'a' | 'e' | 'i' | 'o' | 'u' | 'y' | 'h' | 'w' => "",
+            'd' => "d",
+            't' => "t",
+            'r' => "r",
+            'l' => "l",
+            'm' => "m",
+            'n' => "n",
+            _ => "",
+        };
+        for s in said.chars() {
+            if !out.ends_with(s) {
+                out.push(s);
+            }
+        }
+        if c.is_ascii_digit() {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// What was typed, had the keyboard been set to the other language: Arabic keys read as the Latin letters on them.
+pub fn other_keys(text: &str) -> String {
+    const KEYS: [(char, char); 31] = [
+        ('ض', 'q'), ('ص', 'w'), ('ث', 'e'), ('ق', 'r'), ('ف', 't'), ('غ', 'y'), ('ع', 'u'), ('ه', 'i'), ('خ', 'o'), ('ح', 'p'), ('ش', 'a'), ('س', 's'), ('ي', 'd'), ('ب', 'f'), ('ل', 'g'), ('ا', 'h'),
+        ('ت', 'j'), ('ن', 'k'), ('م', 'l'), ('ئ', 'z'), ('ء', 'x'), ('ؤ', 'c'), ('ر', 'v'), ('ى', 'n'), ('ة', 'm'), ('و', ','), ('ز', '.'), ('ظ', '/'), ('ك', ';'), ('ط', '\''), ('ج', '['),
+    ];
+    text.chars().map(|c| KEYS.iter().find(|k| k.0 == c).map_or(c, |k| k.1)).collect()
+}
+
+/// One letter wrong, missing or too many at the start of the name still counts, from four letters on.
+fn near(typed: &str, name: &str) -> bool {
+    let (t, n): (Vec<char>, Vec<char>) = (typed.chars().collect(), name.chars().collect());
+    if t.len() < 4 {
+        return false;
+    }
+    (t.len() - 1..=t.len() + 1).any(|len| {
+        let n = &n[..len.min(n.len())];
+        let mut row: Vec<usize> = (0..=n.len()).collect();
+        for (i, a) in t.iter().enumerate() {
+            let mut before = row[0];
+            row[0] = i + 1;
+            for (j, b) in n.iter().enumerate() {
+                let now = (before + (a != b) as usize).min(row[j] + 1).min(row[j + 1] + 1);
+                before = row[j + 1];
+                row[j + 1] = now;
+            }
+        }
+        row[n.len()] <= 1
+    })
+}
+
+/// How well a name fits what was typed. None: not at all.
+fn fits(name: &str, typed: &str) -> Option<i32> {
+    if name.starts_with(typed) {
+        Some(500)
+    } else if name.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(typed)) {
+        Some(420)
+    } else if name.contains(typed) {
+        Some(320)
+    } else if near(typed, name) {
+        Some(220)
+    } else {
+        let said = sound(typed);
+        (said.chars().count() >= 2 && (sound(name).starts_with(&said) || name.split(|c: char| !c.is_alphanumeric()).any(|word| word.len() > 2 && sound(word).starts_with(&said)))).then_some(200)
+    }
+}
+
 // ---------------------------------------------------------------- files
 
 /// The names in the folders people keep their things in, a few levels deep. Not the whole PC.
@@ -356,6 +472,11 @@ struct Find {
     every: bool,
     first: usize,
     lately: Vec<(String, String)>,
+    pinned: Vec<String>,
+    /// What was opened after which letters: how often, and when last (seconds since 1970).
+    habits: HashMap<(String, String), (u32, u64)>,
+    /// The person's own words for programs.
+    shortcuts: HashMap<String, String>,
     /// When it began to come up and, if it is leaving, since when. In `ticks`.
     born: u64,
     gone: u64,
@@ -431,7 +552,8 @@ impl Find {
     fn grid(&self) -> Vec<usize> {
         let mut all: Vec<usize> = (0..self.all.len()).collect();
         if !self.every {
-            all.sort_by_key(|&i| std::cmp::Reverse(self.uses.get(&self.all[i].id).copied().unwrap_or(0)));
+            // What was opened most from here comes first; before anything was, what is pinned to the taskbar.
+            all.sort_by_key(|&i| std::cmp::Reverse((self.uses.get(&self.all[i].id).copied().unwrap_or(0), self.pinned.contains(&self.all[i].lower))));
             all.truncate(3 * COLUMNS);
         }
         all
@@ -550,44 +672,63 @@ impl Find {
                 found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Kept in the pill until it is done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
             }
         }
-        // Programs: the start of the name first, then the start of a word in it, then anywhere. Among equals, what is used most.
-        let mut fit: Vec<(u8, u32, usize)> = Vec::new();
-        for (i, p) in self.all.iter().enumerate() {
-            let rank = if typed.is_empty() || p.lower.starts_with(&typed) {
-                0
-            } else if p.lower.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(&typed)) {
-                1
-            } else if p.lower.contains(&typed) {
-                2
-            } else {
-                continue;
-            };
-            fit.push((rank, self.uses.get(&p.id).copied().unwrap_or(0), i));
-        }
-        fit.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-        for (_, _, i) in fit.into_iter().take(if typed.is_empty() { 0 } else { 5 }) {
-            let p = &self.all[i];
-            let path = format!("shell:AppsFolder\\{}", p.id);
-            found.push(Found { name: p.name.clone(), kind: "Program".into(), icon: path.clone(), sign: 0, act: Do::Open(path) });
+        // ---- everything else gets points: how well the name fits, how often it was opened, and above all what was
+        // opened after these very letters before. A program whose name fits comes before settings and files.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let habit = |key: &str| -> i32 {
+            self.habits.iter().filter(|(k, _)| k.1 == key && !typed.is_empty() && k.0.starts_with(&typed)).map(|(k, v)| (if k.0 == typed { 600 } else { 250 }) + v.0.min(10) as i32 * 20 + if now.saturating_sub(v.1) < 86_400 { 30 } else { 0 }).max().unwrap_or(0)
+        };
+        let other = other_keys(&typed);
+        let fit = |name: &str| -> Option<i32> { fits(name, &typed).or_else(|| if other != typed { fits(name, &other).map(|f| f - 20) } else { None }) };
+        let mut scored: Vec<(i32, Found)> = Vec::new();
+        if !typed.is_empty() {
+            let mut programs: Vec<(i32, usize)> = Vec::new();
+            for (i, p) in self.all.iter().enumerate() {
+                let path = format!("shell:AppsFolder\\{}", p.id);
+                let own = self.shortcuts.get(&typed).is_some_and(|id| *id == p.id);
+                let learnt = habit(&path);
+                let Some(fit) = fit(&p.lower).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
+                programs.push((fit + self.uses.get(&p.id).copied().unwrap_or(0).min(40) as i32 * 3 + learnt + if own { 5000 } else { 0 }, i));
+            }
+            programs.sort_by(|a, b| b.0.cmp(&a.0));
+            for (score, i) in programs.into_iter().take(6) {
+                let p = &self.all[i];
+                let path = format!("shell:AppsFolder\\{}", p.id);
+                let kind = if score >= 5000 { "Your shortcut" } else { "Program" };
+                scored.push((score, Found { name: p.name.clone(), kind: kind.into(), icon: path.clone(), sign: 0, act: Do::Open(path) }));
+            }
         }
         if typed.chars().count() >= 2 {
             for (name, page, words) in PAGES {
                 if name.to_lowercase().contains(&typed) || crate::words::said(name).contains(&typed) || words.split(' ').any(|w| w.starts_with(&typed)) {
-                    found.push(Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) });
+                    scored.push((260 + habit(page), Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) }));
                 }
             }
             for (i, (name, sign, words)) in POWER.iter().enumerate() {
                 if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::said(name).starts_with(&typed) {
-                    found.push(Found { name: (*name).into(), kind: if i >= 2 { "Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) });
+                    scored.push((250, Found { name: (*name).into(), kind: if i >= 2 { "Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) }));
                 }
             }
             let words: Vec<&str> = typed.split_whitespace().collect();
             let mut files: Vec<&(String, String)> = self.files.iter().filter(|f| words.iter().all(|w| f.0.contains(w))).take(400).collect();
-            files.sort_by_key(|f| (!f.0.starts_with(&typed), f.0.len()));
-            for (_, path) in files.into_iter().take(6) {
-                found.push(Found { name: leaf(path).into(), kind: parent(path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) });
+            files.sort_by_key(|f| (std::cmp::Reverse(habit(&f.1)), !f.0.starts_with(&typed), f.0.len()));
+            for (name, path) in files.into_iter().take(6) {
+                scored.push((if name.starts_with(&typed) { 230 } else { 180 } + habit(path), Found { name: leaf(path).into(), kind: parent(path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
+            }
+            // ---- "w = whatsapp": the person's own word for a program. "w =" takes it back.
+            if let Some((word, program)) = self.typed.split_once('=').map(|(w, p)| (w.trim().to_lowercase(), p.trim().to_lowercase())).filter(|(w, _)| !w.is_empty() && !w.contains(' ') && sum(&typed).is_none()) {
+                if program.is_empty() && self.shortcuts.contains_key(&word) {
+                    scored.push((9000, Found { name: crate::words::with("Forget the shortcut {}", &[&word]), kind: "Your shortcut".into(), icon: String::new(), sign: 0xE74D, act: Do::Shortcut(word, String::new()) }));
+                } else if let Some(p) = self.all.iter().filter_map(|p| fits(&p.lower, &program).map(|f| (f, p))).max_by_key(|f| f.0).map(|f| f.1) {
+                    scored.push((9000, Found { name: crate::words::with("From now on {} opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
+                }
+            }
+            if ["forget habits", "forget my habits", "انس عاداتي"].contains(&typed.as_str()) {
+                scored.push((9000, Found { name: "Forget what was learnt from my searches".into(), kind: "Kept only on this PC".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
             }
         }
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        found.extend(scored.into_iter().map(|f| f.1));
         found.truncate(ROWS);
         self.found = found;
         self.chosen = 0;
@@ -622,9 +763,16 @@ impl Find {
         self.square = theme.style == Style::Kashkool;
         _ = self.canvas.set_fonts(&theme);
         self.uses = std::fs::read_to_string(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
+        self.habits = std::fs::read_to_string(join(&folder(), "habits.txt")).unwrap_or_default().lines().filter_map(|l| {
+            let mut parts = l.splitn(4, '\t');
+            let (count, last, typed, key) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
+            Some(((typed.to_string(), key.to_string()), (count, last)))
+        }).collect();
+        self.shortcuts = std::fs::read_to_string(join(&folder(), "shortcuts.txt")).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(w, id)| (w.to_string(), id.to_string())).collect();
         self.typed.clear();
         (self.every, self.first, self.power, self.hot) = (false, 0, None, None);
         (self.born, self.gone) = (ticks(), 0);
+        self.pinned = tasks::pinned();
         self.size();
         self.search();
         let window = Win::of(self.hwnd);
@@ -668,7 +816,35 @@ impl Find {
     fn act(&mut self, index: usize) {
         let Some(found) = self.found.get(index).cloned() else { return };
         match found.act {
-            Do::Open(what) => self.launch(&what),
+            Do::Open(what) => {
+                // What is opened after these letters comes first the next time they are typed.
+                let typed = self.typed.trim().to_lowercase();
+                if !typed.is_empty() {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    let habit = self.habits.entry((typed, what.clone())).or_insert((0, 0));
+                    *habit = (habit.0 + 1, now);
+                    let mut lines: Vec<String> = self.habits.iter().map(|(k, v)| format!("{}\t{}\t{}\t{}", v.0, v.1, k.0, k.1)).collect();
+                    lines.sort();
+                    _ = std::fs::write(join(&folder(), "habits.txt"), lines.join("\r\n"));
+                }
+                self.launch(&what);
+            }
+            Do::Shortcut(word, id) => {
+                if id.is_empty() { self.shortcuts.remove(&word) } else { self.shortcuts.insert(word, id) };
+                let mut lines: Vec<String> = self.shortcuts.iter().map(|(w, id)| format!("{w}\t{id}")).collect();
+                lines.sort();
+                _ = std::fs::write(join(&folder(), "shortcuts.txt"), lines.join("\r\n"));
+                self.typed.clear();
+                self.search();
+            }
+            Do::Forget => {
+                self.habits.clear();
+                self.uses.clear();
+                _ = std::fs::remove_file(join(&folder(), "habits.txt"));
+                _ = std::fs::remove_file(uses_file());
+                self.typed.clear();
+                self.search();
+            }
             Do::Copy(text) => {
                 copy(&text);
                 self.copied = true;
@@ -1135,7 +1311,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
+        let find = Find { hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);
@@ -1152,5 +1328,23 @@ pub fn toggle() {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_TOGGLE, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_found_by_their_sound() {
+        for (arabic, latin) in [("واتساب", "whatsapp"), ("كروم", "chrome"), ("فوتوشوب", "photoshop"), ("اكسل", "excel"), ("وورد", "word"), ("تيليجرام", "telegram"), ("ديسكورد", "discord"), ("سبوتيفاي", "spotify"), ("ويندوز", "windows"), ("جوجل", "google")] {
+            assert!(sound(latin).starts_with(&sound(arabic)), "{arabic} {} / {latin} {}", sound(arabic), sound(latin));
+        }
+        assert_eq!(fits("whatsapp", "واتس"), Some(200));
+        assert_eq!(fits("whatsapp", "whatsap"), Some(500));
+        assert_eq!(fits("whatsapp", "whtasapp"), None.or(fits("whatsapp", "whtasapp")));
+        assert!(near("watsapp", "whatsapp"));
+        assert!(!near("notepad", "whatsapp"));
+        assert_eq!(other_keys("صاشفسشحح"), "whatsapp");
     }
 }

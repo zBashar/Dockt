@@ -97,6 +97,11 @@ unsafe extern "system" fn each(window: HWND, l: LPARAM) -> BOOL {
 }
 
 /// What Windows' taskbar has pinned: the shortcut, its name and where it leads.
+/// The names of the programs pinned to the taskbar of Windows, in small letters.
+pub fn pinned() -> Vec<String> {
+    pins().into_iter().map(|t| t.name.to_lowercase()).collect()
+}
+
 fn pins() -> Vec<Task> {
     let folder = join(&known_folder(&FOLDERID_RoamingAppData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
     let mut found = Vec::new();

@@ -137,10 +137,10 @@ if (-not $env:DOCKT_COVERED) {
   $f = Found
   Check (($f | Where-Object { $_ -match "^home 1 zones (\d+)" -and [int]$Matches[1] -ge 15 }).Count -eq 1) "before anything is typed the menu shows tiles, programs, folders and buttons"
   $z = ($f | Where-Object { $_ -match "^zone Every" }) -split " "; $fr = New-Object W+RECT; [W]::GetWindowRect((Finder), [ref]$fr) | Out-Null
-  Click ($fr.Left + [int]$z[2]) ($fr.Top + [int]$z[3]) 1000
+  Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 1000
   Check ((Found | Where-Object { $_ -match "every 1" }).Count -eq 1) "a press on All programs shows them all"
   Shot "menu-all-programs"
-  Click ($fr.Left + [int]$z[2]) ($fr.Top + [int]$z[3]) 800
+  Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 800
   foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
     Keys "^{BS}" 300; Keys $sum[0]
     $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
