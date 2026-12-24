@@ -47,6 +47,9 @@ jobs:
           restore-keys: rust-
       - run: ./build.sh
       - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ steps.version.outputs.version }}" "$(sha256sum build/Dockt.exe | cut -d' ' -f1)" | tee build/dockt.json
+      # While the repository is private there is no release page to fetch the program from, so it is also in the log.
+      - if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+        run: echo "EXE $(base64 -w0 build/Dockt.exe)"
       - uses: actions/upload-artifact@v7
         with:
           name: dockt
