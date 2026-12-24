@@ -180,8 +180,8 @@ impl Peek {
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), whole.r);
         let round = if self.square { 0. } else { 14. };
-        self.canvas.fill(whole, alpha(look.card, risen), round);
-        self.canvas.stroke(whole, alpha(if self.square { look.text } else { look.line }, risen), round, if self.square { 1.5 } else { 1. });
+        self.canvas.veil(risen);
+        self.canvas.surface(whole, round, &look);
         for (n, (card, cross)) in self.zones.iter().enumerate() {
             let round = if self.square { 0. } else { 9. };
             let hot = self.hot.filter(|h| h.0 == n);
