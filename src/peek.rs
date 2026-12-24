@@ -1,0 +1,281 @@
+//! Live pictures of a program's windows, shown when the mouse rests on it in the bar. A press brings that window
+//! forward, the cross closes it. Windows itself draws the pictures, so nothing is copied or kept.
+use crate::base::*;
+use crate::look::*;
+use crate::settings::Settings;
+use crate::tasks;
+use std::cell::RefCell;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktPeek");
+const WM_SHOW: u32 = WM_APP + 50;
+const WM_HIDE: u32 = WM_APP + 51;
+
+const CARD: f32 = 216.;
+const SHOT: f32 = 128.;
+const NAME: f32 = 30.;
+const PAD: f32 = 10.;
+const GAP: f32 = 8.;
+/// How long the cards take to come up, in thousandths of a second.
+const RISE: u64 = 150;
+
+/// What the bar hands over.
+pub struct About {
+    pub windows: Vec<isize>,
+    /// The program's place on the bar, in pixels of the screen: left, top, right, bottom.
+    pub slot: [i32; 4],
+    pub top: bool,
+}
+
+/// A live picture of `source` inside `room` of the window `on`, as large as fits and never larger than the window
+/// itself. 0: Windows has no picture of it.
+pub fn picture(on: HWND, source: isize, room: Rect, scale: f32, opacity: u8) -> isize {
+    unsafe {
+        let Ok(thumb) = DwmRegisterThumbnail(on, HWND(source as *mut _)) else { return 0 };
+        let size = DwmQueryThumbnailSourceSize(thumb).unwrap_or_default();
+        // A window that was put down before Windows ever drew it has only its small strip.
+        if size.cx < 120 || size.cy < 60 {
+            _ = DwmUnregisterThumbnail(thumb);
+            return 0;
+        }
+        let (sw, sh) = (size.cx as f32, size.cy as f32);
+        let part = (room.w() / sw).min(room.h() / sh).min(1. / scale);
+        let (tw, th) = (sw * part, sh * part);
+        let (cx, cy) = ((room.l + room.r) / 2., (room.t + room.b) / 2.);
+        let about = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: RECT { left: ((cx - tw / 2.) * scale) as i32, top: ((cy - th / 2.) * scale) as i32, right: ((cx + tw / 2.) * scale) as i32, bottom: ((cy + th / 2.) * scale) as i32 },
+            opacity,
+            fVisible: true.into(),
+            fSourceClientAreaOnly: false.into(),
+            ..Default::default()
+        };
+        _ = DwmUpdateThumbnailProperties(thumb, &about);
+        thumb
+    }
+}
+
+/// Slow at the end, as things that come to rest are.
+pub fn ease(part: f32) -> f32 {
+    let left = 1. - part.clamp(0., 1.);
+    1. - left * left * left
+}
+
+struct Peek {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    square: bool,
+    about: About,
+    titles: Vec<String>,
+    thumbs: Vec<isize>,
+    /// Each card, and the cross in it.
+    zones: Vec<(Rect, Rect)>,
+    hot: Option<(usize, bool)>,
+    born: u64,
+    /// Where the window comes to rest, in pixels.
+    rest: (i32, i32),
+}
+
+thread_local! {
+    static THE: RefCell<Option<Peek>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Peek) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+impl Peek {
+    fn drop_thumbs(&mut self) {
+        for t in self.thumbs.drain(..) {
+            if t != 0 {
+                unsafe { _ = DwmUnregisterThumbnail(t) }
+            }
+        }
+    }
+
+    fn risen(&self) -> f32 {
+        ease((ticks() - self.born) as f32 / RISE as f32)
+    }
+
+    fn show(&mut self) {
+        self.drop_thumbs();
+        let theme = Settings::load().theme();
+        self.look = Look::read(&theme);
+        self.square = theme.style == Style::Kashkool;
+        _ = self.canvas.set_fonts(&theme);
+        self.titles = self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
+        unsafe {
+            let scale = self.canvas.scale();
+            let screen = GetSystemMetrics(SM_CXSCREEN);
+            let most = (((screen as f32 / scale - 2. * PAD + GAP) / (CARD + GAP)) as usize).max(1);
+            self.about.windows.truncate(most);
+            let count = self.about.windows.len().max(1) as f32;
+            let (w, h) = (2. * PAD + count * (CARD + GAP) - GAP, 2. * PAD + NAME + SHOT);
+            let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
+            let [l, t, r, b] = self.about.slot;
+            let gap = (10. * scale) as i32;
+            let x = ((l + r - pw) / 2).clamp(0, (screen - pw).max(0));
+            let y = if self.about.top { b + gap } else { t - gap - ph };
+            self.rest = (x, y);
+            self.born = ticks();
+            self.hot = None;
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + self.shift(), pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            self.canvas.resize();
+            self.zones.clear();
+            for (n, &window) in self.about.windows.iter().enumerate() {
+                let l = PAD + n as f32 * (CARD + GAP);
+                let card = rect(l, PAD, l + CARD, PAD + NAME + SHOT);
+                self.zones.push((card, rect(card.r - 28., card.t + 2., card.r - 2., card.t + NAME - 2.)));
+                self.thumbs.push(picture(self.hwnd, window, rect(l + 6., PAD + NAME, l + CARD - 6., PAD + NAME + SHOT - 6.), scale, 0));
+            }
+            SetTimer(Some(self.hwnd), 1, 15, None);
+            _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    /// How far from its place the window still is while it comes up, in pixels.
+    fn shift(&self) -> i32 {
+        let far = ((1. - self.risen()) * 12. * self.canvas.scale()) as i32;
+        if self.about.top { -far } else { far }
+    }
+
+    /// One step of coming up. False: it has arrived.
+    fn rise(&mut self) -> bool {
+        let risen = self.risen();
+        unsafe {
+            _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + self.shift(), 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+            for &t in self.thumbs.iter().filter(|&&t| t != 0) {
+                let about = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_OPACITY, opacity: (risen * 255.) as u8, ..Default::default() };
+                _ = DwmUpdateThumbnailProperties(t, &about);
+            }
+            _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+        risen < 1.
+    }
+
+    fn hide(&mut self) {
+        self.drop_thumbs();
+        unsafe {
+            _ = KillTimer(Some(self.hwnd), 1);
+            _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    fn paint(&mut self) {
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        let risen = self.risen();
+        let look = self.look;
+        let mut client = RECT::default();
+        unsafe { _ = GetClientRect(self.hwnd, &mut client) }
+        let scale = self.canvas.scale();
+        let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
+        let round = if self.square { 0. } else { 14. };
+        self.canvas.fill(whole, alpha(look.card, 0.97 * risen), round);
+        self.canvas.stroke(whole, alpha(if self.square { look.text } else { look.line }, risen), round, if self.square { 1.5 } else { 1. });
+        for (n, (card, cross)) in self.zones.iter().enumerate() {
+            let round = if self.square { 0. } else { 9. };
+            let hot = self.hot.filter(|h| h.0 == n);
+            if hot.is_some() {
+                self.canvas.fill(*card, look.hover, round);
+            }
+            let title = self.titles.get(n).map_or("", String::as_str);
+            self.canvas.text(title, rect(card.l + 10., card.t, cross.l - 4., card.t + NAME), Font::Small, alpha(if hot.is_some() { look.text } else { look.dim }, risen));
+            if let Some((_, on_cross)) = hot {
+                if on_cross {
+                    self.canvas.fill(cross.inset(2., 3.), look.danger, if self.square { 0. } else { 6. });
+                }
+                self.canvas.icon(0xE711, *cross, 10., if on_cross { rgb(0xFFFFFF, 1.) } else { look.dim });
+            }
+            if self.thumbs.get(n).is_none_or(|&t| t == 0) {
+                self.canvas.text_in("No picture of this window yet", rect(card.l + 8., card.t + NAME, card.r - 8., card.b - 6.), Font::Small, alpha(look.dim, risen), Align::Center, false);
+            }
+        }
+        self.canvas.end();
+    }
+
+    fn at(&self, l: LPARAM) -> Option<(usize, bool)> {
+        let scale = self.canvas.scale();
+        let p = dot((l.0 & 0xFFFF) as i16 as f32 / scale, (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        self.zones.iter().position(|z| z.0.has(p)).map(|n| (n, self.zones[n].1.has(p)))
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|p| p.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_SHOW => {
+                let about = take::<About>(l);
+                with(|p| {
+                    p.about = *about;
+                    p.show();
+                });
+            }
+            WM_HIDE => _ = with(|p| p.hide()),
+            WM_TIMER => {
+                if with(|p| p.rise()) == Some(false) {
+                    _ = KillTimer(Some(hwnd), 1);
+                }
+            }
+            WM_MOUSEMOVE => {
+                with(|p| {
+                    let hot = p.at(l);
+                    if hot != p.hot {
+                        p.hot = hot;
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
+            }
+            WM_LBUTTONUP | WM_MBUTTONUP => {
+                with(|p| {
+                    let Some((n, on_cross)) = p.at(l) else { return };
+                    let Some(&window) = p.about.windows.get(n) else { return };
+                    if on_cross || message == WM_MBUTTONUP {
+                        tasks::close(window);
+                    } else {
+                        tasks::show(window);
+                    }
+                    p.hide();
+                });
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// Makes the hidden window. On the thread that handles the messages.
+pub fn start() -> Win {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+        RegisterClassW(&class);
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
+        let theme = Settings::load().theme();
+        let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
+        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false }, titles: Vec::new(), thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
+        THE.with(|s| *s.borrow_mut() = Some(peek));
+        Win::of(hwnd)
+    }
+}
+
+pub fn show(peek: Win, about: About) {
+    peek.send(WM_SHOW, 0, about);
+}
+
+pub fn hide(peek: Win) {
+    peek.tell(WM_HIDE, 0);
+}

@@ -4,9 +4,12 @@
 pub mod bar;
 pub mod base;
 pub mod find;
+pub mod lists;
 pub mod look;
 pub mod media;
 pub mod panel;
+pub mod peek;
+pub mod rate;
 pub mod settings;
 pub mod switch;
 pub mod system;

@@ -3,7 +3,9 @@
 use crate::base::*;
 use crate::look::*;
 use crate::media::{self, Key, Song};
-use crate::settings::{LOOKS, Settings, WORLD, folder};
+use crate::lists;
+use crate::rate::{self, Rate};
+use crate::settings::{LOOKS, MORE, Settings, WORLD, folder};
 use crate::weather::{self, Weather};
 use crate::system::{Meter, Now};
 use crate::tasks::{self, Task};
@@ -40,6 +42,8 @@ pub const WM_PANEL: u32 = WM_APP + 10;
 /// The settings file was changed from outside the bar: read it again.
 pub const WM_READ: u32 = WM_APP + 11;
 const WM_WEATHER: u32 = WM_APP + 12;
+const WM_RATE: u32 = WM_APP + 13;
+const WM_DROPFILES: u32 = 0x0233;
 /// Marks the keys this program presses itself.
 const OURS: usize = 0x446F_636B;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -102,6 +106,21 @@ struct Bar {
     panel_cover: bool,
     weather: Weather,
     towns: Sender<String>,
+    rate: Rate,
+    pairs: Sender<String>,
+    /// The panel was opened by a press and stays until the mouse has been on it and left, or a second press.
+    held: bool,
+    /// The PC is kept from sleeping. Never saved, so a new start lets it sleep again.
+    awake: bool,
+    /// How many things there are to do, and how many files lie on the shelf.
+    lists: (usize, usize),
+    peek: Win,
+    /// The program whose windows are shown above the bar, by its place among the programs.
+    peeked: Option<usize>,
+    peek_rested: u64,
+    /// When the mouse came onto what is `hot`, and what it left then, for the small movements.
+    warm: u64,
+    cold: Option<Act>,
 }
 
 thread_local! {
@@ -150,6 +169,34 @@ fn world_time(town: &str) -> Option<String> {
         GetTimeFormatEx(None, TIME_NOSECONDS, Some(&local), None, Some(&mut time));
         Some(text(&time))
     }
+}
+
+/// The day of the year from 1, the days the year has, and the number of the week as most of the world counts it.
+fn year_day() -> (u32, u32, u32) {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let leap = |y: u32| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let year = now.wYear as u32;
+    let months = [31, if leap(year) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let day = months[..(now.wMonth as usize - 1).min(11)].iter().sum::<u32>() + now.wDay as u32;
+    let days = if leap(year) { 366 } else { 365 };
+    // Monday is 1 and Sunday 7. The week with the year's first Thursday is week 1.
+    let weekday = if now.wDayOfWeek == 0 { 7 } else { now.wDayOfWeek as u32 };
+    let weeks = |y: u32| {
+        let p = |y: u32| (y + y / 4 - y / 100 + y / 400) % 7;
+        if p(y) == 4 || p(y - 1) == 3 { 53 } else { 52 }
+    };
+    let week = match (day + 10 - weekday) / 7 {
+        0 => weeks(year - 1),
+        53 if weeks(year) == 52 => 1,
+        w => w,
+    };
+    (day, days, week)
+}
+
+fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
+    let mut date = [0u16; 96];
+    unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, shape, Some(&mut date), None) };
+    text(&date)
 }
 
 fn clock(seconds: bool) -> (String, String) {
@@ -274,29 +321,65 @@ impl Bar {
         }
     }
 
-    /// The small widgets that are switched on: a sign or a short name, and what it says.
-    fn widgets(&self) -> Vec<(u16, String, String)> {
+    /// The small widgets that are switched on: a sign or a short name, what it says, and which one it is.
+    fn widgets(&self) -> Vec<(u16, String, String, &'static str)> {
         let (s, now) = (&self.settings, &self.now);
-        let mut all = Vec::new();
+        let mut all: Vec<(u16, String, String, &'static str)> = Vec::new();
+        if self.lists.0 > 0 {
+            all.push((0xE73A, String::new(), format!("{} to do", self.lists.0), "todo"));
+        }
+        if self.lists.1 > 0 {
+            all.push((0xE8B7, String::new(), if self.lists.1 == 1 { "1 file".into() } else { format!("{} files", self.lists.1) }, "shelf"));
+        }
+        if self.awake {
+            all.push((0, "Awake".into(), "on".into(), "awake"));
+        }
         if !s.town.is_empty() {
             let (_, sign) = weather::sky(self.weather.code);
             let value = if self.weather.town.is_empty() { s.town.clone() } else { format!("{:.0}°  {}", self.weather.degrees, s.town) };
-            all.push((sign, String::new(), value));
+            all.push((sign, String::new(), value, "weather"));
+        }
+        if let Some((from, to)) = rate::pair(&s.rate) {
+            let value = if self.rate.pair == s.rate { format!("{} {}", rate::written(self.rate.worth), to.to_uppercase()) } else { to.to_uppercase() };
+            all.push((0, from.to_uppercase(), value, "rate"));
         }
         if let Some(time) = world_time(&s.world) {
-            all.push((0, s.world.clone(), time));
+            all.push((0, s.world.clone(), time, "world"));
         }
         if s.network {
-            all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up))));
+            all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up)), "network"));
         }
         if s.disk {
-            all.push((0, "Disk".into(), format!("{:.0} GB free", now.disk_free as f64 / (1u64 << 30) as f64)));
+            all.push((0, "Disk".into(), format!("{:.0} GB free", now.disk_free as f64 / (1u64 << 30) as f64), "disk"));
         }
         if s.uptime {
             let minutes = ticks() / 60_000;
-            all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }));
+            all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
+        }
+        let (day, days, week) = year_day();
+        for more in &s.more {
+            match more.as_str() {
+                "date" => all.push((0xE787, String::new(), date_in(PCWSTR::null(), w!("dddd d MMMM")), "date")),
+                "hijri" => all.push((0, "Hijri".into(), date_in(w!("ar-SA"), w!("d MMMM yyyy")), "hijri")),
+                "week" => all.push((0, "Week".into(), week.to_string(), "week")),
+                "year" => all.push((0, "Year".into(), format!("{}%", (day - 1) * 100 / days), "year")),
+                "memory" => all.push((0, "Memory".into(), format!("{:.1} GB", now.memory_used as f64 / (1u64 << 30) as f64), "memory")),
+                "address" if now.address != [0; 4] => all.push((0, "Address".into(), now.address.map(|n| n.to_string()).join("."), "address")),
+                "ping" => all.push((0, "Ping".into(), now.ping.map_or("no answer".into(), |p| format!("{p} ms")), "ping")),
+                "bin" => all.push((0xE74D, String::new(), if now.bin == 0 { "empty".into() } else { now.bin.to_string() }, "bin")),
+                _ => {}
+            }
         }
         all
+    }
+
+    /// Tells the meter which of the slower things are shown, and counts the two lists again.
+    fn wants(&mut self) {
+        use crate::system::*;
+        let s = &self.settings;
+        let wanted = if s.has("ping") { PING } else { 0 } | if s.has("bin") { BIN } else { 0 } | if s.has("address") { ADDRESS } else { 0 };
+        WANTED.store(wanted, std::sync::atomic::Ordering::Relaxed);
+        self.lists = (lists::read(lists::TODO).len(), lists::read(lists::SHELF).len());
     }
 
     fn widget_width(&self, sign: u16, name: &str, value: &str) -> f32 {
@@ -319,11 +402,88 @@ impl Bar {
         self.canvas.text(value, rect(x, r.t, r.r - 6., r.b), Font::Small, self.look.text);
     }
 
-    fn under(&self, r: Rect, act: Act) {
+    /// How far the small movement under the mouse has come for this place: 0 at rest, 1 fully there.
+    fn grown(&self, act: Act) -> f32 {
+        let part = crate::peek::ease((ticks() - self.warm) as f32 / 140.);
         if self.hot == Some(act) {
-            let round = if self.look.radius == 0. { 0. } else { 6. };
-            self.canvas.fill(r, self.look.hover, round);
+            part
+        } else if self.cold == Some(act) {
+            1. - part
+        } else {
+            0.
         }
+    }
+
+    fn under(&self, r: Rect, act: Act) {
+        let grown = self.grown(act);
+        if grown > 0. {
+            let round = if self.look.radius == 0. { 0. } else { 6. };
+            let c = self.look.hover;
+            self.canvas.fill(r, alpha(c, c.a * grown), round);
+        }
+    }
+
+    /// The mouse is on another place now: the small movements start.
+    fn heat(&mut self, hot: Option<Act>) {
+        if hot != self.hot {
+            self.cold = self.hot;
+            self.hot = hot;
+            self.warm = ticks();
+            unsafe { SetTimer(Some(self.hwnd), 2, 15, None) };
+            self.redraw();
+        }
+    }
+
+    /// Four times a second: the pictures of a program's windows come up when the mouse has rested on it, and go
+    /// when it has left both the program and the pictures.
+    fn peek_watch(&mut self) {
+        unsafe {
+            let mut at = POINT::default();
+            _ = GetCursorPos(&mut at);
+            let mut bar = RECT::default();
+            _ = GetWindowRect(self.hwnd, &mut bar);
+            let on_bar = at.x >= bar.left && at.x < bar.right && at.y >= bar.top && at.y < bar.bottom;
+            let on = match self.hot {
+                Some(Act::Task(i)) if on_bar && self.tasks.get(i).is_some_and(|t| !t.windows.is_empty()) => Some(i),
+                _ => None,
+            };
+            if let Some(i) = on {
+                if self.peeked == Some(i) {
+                    return;
+                }
+                if self.peek_rested == 0 {
+                    self.peek_rested = ticks();
+                }
+                // Once pictures are up, the next program's come at once.
+                if self.peeked.is_some() || ticks() - self.peek_rested >= 400 {
+                    let Some(zone) = self.zones.iter().find(|z| z.1 == Act::Task(i)).map(|z| z.0) else { return };
+                    let s = self.canvas.scale();
+                    let slot = [bar.left + (zone.l * s) as i32, bar.top, bar.left + (zone.r * s) as i32, bar.bottom];
+                    crate::peek::show(self.peek, crate::peek::About { windows: self.tasks[i].windows.clone(), slot, top: self.settings.top });
+                    self.peeked = Some(i);
+                    self.panel_hide();
+                }
+            } else {
+                self.peek_rested = 0;
+                if self.peeked.is_some() {
+                    let mut peek = RECT::default();
+                    _ = GetWindowRect(self.peek.hwnd(), &mut peek);
+                    // The strip between the bar and the pictures counts too.
+                    let on_peek = at.x >= peek.left && at.x < peek.right && at.y >= peek.top.min(bar.top) && at.y < peek.bottom.max(bar.bottom) && !on_bar;
+                    let still = on_peek && IsWindowVisible(self.peek.hwnd()).as_bool();
+                    if !still && !(on_bar && self.hot.is_none()) || !IsWindowVisible(self.peek.hwnd()).as_bool() {
+                        self.peek_hide();
+                    }
+                }
+            }
+        }
+    }
+
+    fn peek_hide(&mut self) {
+        if self.peeked.take().is_some() {
+            crate::peek::hide(self.peek);
+        }
+        self.peek_rested = 0;
     }
 
     fn paint(&mut self) {
@@ -402,7 +562,7 @@ impl Bar {
         // ---- the small widgets: to the right while they leave the pill its place in the middle, the rest on the left
         let widgets = self.widgets();
         let mut later = Vec::new();
-        for (i, (sign, name, value)) in widgets.iter().enumerate() {
+        for (i, (sign, name, value, _)) in widgets.iter().enumerate() {
             let w = self.widget_width(*sign, name, value);
             if right - w >= wide / 2. + 160. + GAP {
                 let r = rect(right - w, top, right, bottom);
@@ -445,9 +605,12 @@ impl Bar {
                 self.canvas.fill(slot.inset(1., 0.), look.hover, if look.radius == 0. { 0. } else { 6. });
             }
             self.under(slot.inset(1., 0.), Act::Task(i));
-            let (cx, cy) = ((slot.l + slot.r) / 2., (slot.t + slot.b) / 2. - 1.);
+            // Under the mouse the sign grows a little and rises, and settles again when the mouse has left.
+            let grown = self.grown(Act::Task(i));
+            let (cx, cy) = ((slot.l + slot.r) / 2., (slot.t + slot.b) / 2. - 1. - 1.5 * grown);
+            let half = 12. + 2. * grown;
             match self.icon(&path) {
-                Some(bitmap) => self.canvas.image(&bitmap, rect(cx - 12., cy - 12., cx + 12., cy + 12.), 1.),
+                Some(bitmap) => self.canvas.image(&bitmap, rect(cx - half, cy - half, cx + half, cy + half), 1.),
                 None => self.canvas.fill(rect(cx - 10., cy - 10., cx + 10., cy + 10.), look.line, 5.),
             }
             if open {
@@ -460,7 +623,7 @@ impl Bar {
 
         let mut left = r.r + GAP;
         for i in later {
-            let (sign, name, value) = &widgets[i];
+            let (sign, name, value, _) = &widgets[i];
             let w = self.widget_width(*sign, name, value);
             if left + w + GAP > pill.l {
                 break;
@@ -484,30 +647,47 @@ impl Bar {
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.danger);
             self.canvas.text("The timer is done", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
         } else if let Some(song) = self.song.clone() {
-            let mut x = inner.l - 4.;
+            let cy = (pill.t + pill.b) / 2.;
+            let round = if look.radius == 0. { 0. } else { 6. };
+            let side = 26.;
+            let tile = rect(inner.l - 5., cy - side / 2., inner.l - 5. + side, cy + side / 2.);
             if self.cover_bitmap.is_none() && !self.cover.pixels.is_empty() {
                 self.cover_bitmap = self.canvas.bitmap(&self.cover);
             }
             if let Some(cover) = &self.cover_bitmap {
-                let side = 26.;
+                // The cover fills its square: what does not fit is cut off at the sides, as on a record sleeve.
                 let (w, h) = (self.cover.width as f32, self.cover.height as f32);
-                let (cw, ch) = if w >= h { (side, side * h / w) } else { (side * w / h, side) };
-                let cy = (pill.t + pill.b) / 2.;
-                self.canvas.image(cover, rect(x + (side - cw) / 2., cy - ch / 2., x + (side + cw) / 2., cy + ch / 2.), 1.);
-                x += side + 9.;
+                let (cw, ch) = if w >= h { (side * w / h, side) } else { (side, side * h / w) };
+                self.canvas.push(tile);
+                self.canvas.image(cover, rect(tile.l + (side - cw) / 2., cy - ch / 2., tile.l + (side + cw) / 2., cy + ch / 2.), 1.);
+                self.canvas.pop();
             } else {
-                self.canvas.icon(0xE8D6, rect(x, pill.t, x + 24., pill.b), 15., look.dim);
-                x += 30.;
+                // Sound from a browser comes without a cover: a tile in the look's own colour stands in.
+                self.canvas.fill(tile, alpha(look.accent, 0.22), round);
+                self.canvas.icon(0xE8D6, tile, 13., look.accent);
             }
-            let bars = inner.r - 20.;
-            let title_w = self.canvas.measure(&song.title, Font::Strong).min((bars - x) * 0.62);
-            self.canvas.text(&song.title, rect(x, pill.t, x + title_w + 1., pill.b), Font::Strong, look.text);
-            self.canvas.text(&song.artist, rect(x + title_w + 9., pill.t, bars - 6., pill.b), Font::Small, look.dim);
-            for k in 0..4 {
-                let tall = if song.playing { 4. + ((self.beat as f32 * 0.9 + k as f32 * 1.7).sin().abs()) * 10. } else { 3. };
-                let bx = bars + k as f32 * 5.;
-                let base = (pill.t + pill.b) / 2. + 7.;
-                self.canvas.fill(rect(bx, base - tall, bx + 3., base), look.accent, if look.radius == 0. { 0. } else { 1.5 });
+            let x = tile.r + 10.;
+            let end = inner.r - 22.;
+            // Arabic and Hebrew names start from the right, so they sit against the right end of their room.
+            let from_right = |t: &str| t.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c) || ('\u{FB1D}'..='\u{FEFC}').contains(&c));
+            if song.artist.is_empty() {
+                self.canvas.text_in(&song.title, rect(x, pill.t, end - 6., pill.b), Font::Strong, look.text, if from_right(&song.title) { Align::Right } else { Align::Left }, false);
+            } else {
+                let title_w = self.canvas.measure(&song.title, Font::Strong).min((end - x) * 0.64);
+                self.canvas.text(&song.title, rect(x, pill.t, x + title_w + 1., pill.b), Font::Strong, look.text);
+                self.canvas.text(&song.artist, rect(x + title_w + 9., pill.t, end - 6., pill.b), Font::Small, look.dim);
+            }
+            if song.playing {
+                // Four bars that swell and sink around the middle line, each at its own pace.
+                let time = ticks() as f32 / 1000.;
+                for k in 0..4 {
+                    let swing = ((time * (5.2 + k as f32 * 1.3) + k as f32 * 1.9).sin() * 0.5 + 0.5) * ((time * 2.1 + k as f32).cos() * 0.25 + 0.75);
+                    let half = 2. + swing * 6.;
+                    let bx = end + k as f32 * 5.;
+                    self.canvas.fill(rect(bx, cy - half, bx + 3., cy + half), look.accent, if look.radius == 0. { 0. } else { 1.5 });
+                }
+            } else {
+                self.canvas.icon(0xE769, rect(end - 2., pill.t, end + 20., pill.b), 11., look.dim);
             }
         } else {
             let title = tasks::title_of(HWND(self.front as *mut _));
@@ -535,6 +715,9 @@ impl Bar {
             Act::Start if self.settings.win_key => crate::find::toggle(),
             Act::Start => press(&[VK_LWIN]),
             Act::Task(i) => {
+                self.peek_hide();
+                // Not again for this rest of the mouse.
+                self.peek_rested = ticks() + 3_600_000;
                 let Some(t) = self.tasks.get(i).cloned() else { return };
                 self.front = tasks::front(); // the bar never comes to the front itself, so this is the window in use
                 if t.windows.is_empty() {
@@ -553,7 +736,22 @@ impl Bar {
                 self.rang = 0;
             }
             Act::Meters => _ = open("taskmgr.exe", ""),
-            Act::Widget(_) => {}
+            Act::Widget(i) => match self.widgets().get(i).map(|w| w.3) {
+                Some("todo" | "shelf") => {
+                    if self.panel_open {
+                        self.held = false;
+                        self.panel_hide();
+                    } else {
+                        self.panel_show();
+                        self.held = true;
+                    }
+                }
+                Some("bin") => _ = open("shell:RecycleBinFolder", ""),
+                Some("date" | "hijri" | "week" | "year") => press(&[VK_LWIN, VIRTUAL_KEY(0x4E)]),
+                Some("memory") => _ = open("taskmgr.exe", ""),
+                Some("awake") => self.keep_awake(false),
+                _ => {}
+            },
             Act::Status => press(&[VK_LWIN, VIRTUAL_KEY(0x41)]), // Windows + A: the quick settings of Windows
             Act::Clock => press(&[VK_LWIN, VIRTUAL_KEY(0x4E)]),  // Windows + N: notifications and the calendar
         }
@@ -611,6 +809,9 @@ impl Bar {
                     add(widgets, 220, "Speed of the network", s.network);
                     add(widgets, 221, "Free room on the disk", s.disk);
                     add(widgets, 222, "How long the PC has been on", s.uptime);
+                    for (i, (name, words)) in MORE.iter().enumerate() {
+                        add(widgets, 260 + i, words, s.has(name));
+                    }
                     let world = CreatePopupMenu().unwrap_or_default();
                     add(world, 240, "None", s.world.is_empty());
                     for (i, w) in WORLD.iter().enumerate() {
@@ -619,7 +820,10 @@ impl Bar {
                     _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, w!("A second clock"));
                     let town = if s.town.is_empty() { "Weather: press the Windows key and type \"weather\" and a town".to_string() } else { format!("Weather of {} (press to take it off)", s.town) };
                     _ = AppendMenuW(widgets, if s.town.is_empty() { MF_STRING | MF_GRAYED } else { MF_STRING }, 223, &h(&town));
+                    let money = if s.rate.is_empty() { "Money: press the Windows key and type \"rate usd sar\"".to_string() } else { format!("Rate of {} (press to take it off)", s.rate.to_uppercase()) };
+                    _ = AppendMenuW(widgets, if s.rate.is_empty() { MF_STRING | MF_GRAYED } else { MF_STRING }, 224, &h(&money));
                     _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, w!("Widgets"));
+                    add(menu, 218, "Keep the PC awake", self.awake);
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
                     add(menu, 208, "The Windows key opens the search", s.win_key);
                     line(menu);
@@ -675,7 +879,16 @@ impl Bar {
             220 => self.settings.network = !self.settings.network,
             221 => self.settings.disk = !self.settings.disk,
             222 => self.settings.uptime = !self.settings.uptime,
+            218 => self.keep_awake(!self.awake),
             223 => self.settings.town.clear(),
+            224 => self.settings.rate.clear(),
+            260..290 if id - 260 < MORE.len() => {
+                let name = MORE[id - 260].0;
+                match self.settings.more.iter().position(|m| m == name) {
+                    Some(at) => _ = self.settings.more.remove(at),
+                    None => self.settings.more.push(name.into()),
+                }
+            }
             240 => self.settings.world.clear(),
             241..260 if id - 241 < WORLD.len() => self.settings.world = WORLD[id - 241].0.into(),
             299 => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
@@ -696,13 +909,21 @@ impl Bar {
             329 => self.timer = None,
             _ => return,
         }
-        if (100..216).contains(&id) || (220..260).contains(&id) {
+        if (100..216).contains(&id) || (220..290).contains(&id) {
             self.settings.save();
+            self.wants();
             self.read_look();
             self.taskbar();
             self.place();
         }
         self.redraw();
+    }
+
+    /// Keeps the PC and its screen from sleeping, or lets them again.
+    fn keep_awake(&mut self, on: bool) {
+        use windows::Win32::System::Power::*;
+        self.awake = on;
+        unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }) };
     }
 
     /// Opens the panel under the pill, or tells it what changed.
@@ -715,6 +936,7 @@ impl Bar {
         self.panel_cover = true;
         crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top });
         self.panel_open = true;
+        self.peek_hide();
     }
 
     fn panel_hide(&mut self) {
@@ -737,6 +959,13 @@ impl Bar {
             _ = GetWindowRect(self.panel.hwnd(), &mut panel);
             // The strip between the pill and the panel counts too, or the panel would close on the way to it.
             let on_panel = self.panel_open && at.x >= panel.left && at.x < panel.right && at.y >= panel.top.min(bar.top) && at.y < panel.bottom.max(bar.bottom);
+            if self.held {
+                // Opened by a press: it stays until the mouse has been on it.
+                if on_panel {
+                    self.held = false;
+                }
+                return;
+            }
             if on_pill && !self.panel_open {
                 if self.rested == 0 {
                     self.rested = ticks();
@@ -764,12 +993,12 @@ impl Bar {
                 other => out += &format!("zone {x} {y} {other:?}\r\n"),
             }
         }
-        for (i, (_, name, value)) in self.widgets().iter().enumerate() {
-            out += &format!("widget {i} {name} {value}\r\n");
+        for (i, (_, name, value, which)) in self.widgets().iter().enumerate() {
+            out += &format!("widget {i} {which} {name} {value}\r\n");
         }
-        out += &format!("weather {:?}\r\n", self.weather);
+        out += &format!("weather {:?}\r\nrate {:?}\r\n", self.weather, self.rate);
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
-        out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8);
+        out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
         _ = std::fs::write(join(&folder(), "state.txt"), out);
     }
 }
@@ -781,10 +1010,31 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| b.paint());
                 _ = ValidateRect(Some(hwnd), None);
             }
+            WM_TIMER if w.0 == 2 => {
+                // The small movements under the mouse: a few quick pictures, then rest.
+                with(|b| {
+                    if ticks() - b.warm > 160 {
+                        _ = KillTimer(Some(hwnd), 2);
+                        b.cold = None;
+                    }
+                    b.redraw();
+                });
+            }
+            WM_TIMER if w.0 == 3 => {
+                // The bars beside a song that plays.
+                with(|b| {
+                    if b.song.as_ref().is_some_and(|s| s.playing) && b.timer.is_none() && !b.full_screen {
+                        b.redraw();
+                    } else {
+                        _ = KillTimer(Some(hwnd), 3);
+                    }
+                });
+            }
             WM_TIMER => {
                 with(|b| {
                     b.beat += 1;
                     b.panel_watch();
+                    b.peek_watch();
                     let playing = b.song.as_ref().is_some_and(|s| s.playing);
                     if b.beat % 4 == 0 {
                         taskbar::keep_hidden();
@@ -798,7 +1048,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                         b.redraw();
                     } else if playing {
-                        b.redraw();
+                        SetTimer(Some(hwnd), 3, 70, None); // in case it was stopped for a timer or a film
                     }
                     if b.beat % 8 == 0 {
                         b.refresh();
@@ -811,19 +1061,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEMOVE => {
                 with(|b| {
                     let hot = b.at(l);
-                    if hot != b.hot {
-                        b.hot = hot;
-                        b.redraw();
+                    if hot != b.hot && !matches!(hot, Some(Act::Task(_))) {
+                        b.peek_rested = 0;
                     }
+                    b.heat(hot);
                     let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     _ = TrackMouseEvent(&mut track);
                 });
             }
             WM_MOUSELEAVE => {
-                with(|b| {
-                    b.hot = None;
-                    b.redraw();
-                });
+                with(|b| b.heat(None));
             }
             WM_LBUTTONUP => {
                 with(|b| {
@@ -885,6 +1132,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let song = take::<Option<Song>>(l);
                 with(|b| {
                     b.song = *song;
+                    if b.song.as_ref().is_some_and(|s| s.playing) {
+                        SetTimer(Some(hwnd), 3, 70, None);
+                    }
                     b.redraw();
                     if b.panel_open {
                         b.panel_show();
@@ -930,6 +1180,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         crate::panel::PLAY => _ = b.keys.send(Key::PlayPause),
                         crate::panel::NEXT => _ = b.keys.send(Key::Next),
                         crate::panel::STOP => b.timer = None,
+                        crate::panel::CHANGED => b.wants(),
                         m if m > crate::panel::MINUTES => b.timer = Some(ticks() + (m - crate::panel::MINUTES) as u64 * 60_000),
                         _ => {}
                     }
@@ -942,6 +1193,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.settings = Settings::load();
                     b.weather = Weather::default();
                     _ = b.towns.send(b.settings.town.clone());
+                    if b.rate.pair != b.settings.rate {
+                        b.rate = Rate::default();
+                        _ = b.pairs.send(b.settings.rate.clone());
+                    }
+                    b.wants();
                     b.read_look();
                     b.taskbar();
                     b.place();
@@ -951,6 +1207,29 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let weather = take::<Weather>(l);
                 with(|b| {
                     b.weather = *weather;
+                    b.redraw();
+                });
+            }
+            WM_RATE => {
+                let rate = take::<Rate>(l);
+                with(|b| {
+                    b.rate = *rate;
+                    b.redraw();
+                });
+            }
+            WM_DROPFILES => {
+                // Files let go on the bar are put on the shelf: only where they are is noted, nothing is moved.
+                let drop = HDROP(w.0 as *mut _);
+                for i in 0..DragQueryFileW(drop, u32::MAX, None) {
+                    let mut path = [0u16; 1024];
+                    DragQueryFileW(drop, i, Some(&mut path));
+                    lists::add(lists::SHELF, &text(&path));
+                }
+                DragFinish(drop);
+                with(|b| {
+                    b.wants();
+                    b.panel_show();
+                    b.held = true;
                     b.redraw();
                 });
             }
@@ -1044,6 +1323,7 @@ pub fn run() {
         let (keys, key_end) = channel();
         let (sound, sound_end) = channel::<Sound>();
         let (towns, towns_end) = channel::<String>();
+        let (pairs, pairs_end) = channel::<String>();
         let shell_message = RegisterWindowMessageW(w!("SHELLHOOK"));
         _ = RegisterShellHookWindow(hwnd);
         let mut bar = Bar {
@@ -1078,7 +1358,20 @@ pub fn run() {
             panel_cover: false,
             weather: Weather::default(),
             towns,
+            rate: Rate::default(),
+            pairs,
+            held: false,
+            awake: false,
+            lists: (0, 0),
+            peek: crate::peek::start(),
+            peeked: None,
+            peek_rested: 0,
+            warm: 0,
+            cold: None,
         };
+        bar.wants();
+        DragAcceptFiles(hwnd, true);
+        _ = bar.pairs.send(bar.settings.rate.clone());
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
         taskbar::restore();
         if bar.settings.replace {
@@ -1097,6 +1390,7 @@ pub fn run() {
         let window = Win::of(hwnd);
         media::watch(window, WM_SONG, WM_COVER, key_end);
         weather::watch(window, WM_WEATHER, towns_end);
+        rate::watch(window, WM_RATE, pairs_end);
         std::thread::spawn(move || {
             let _com = Com::start();
             let mut meter = Meter::new();

@@ -211,30 +211,8 @@ impl Switch {
                 let t = PAD + head + row as f32 * (SHOT + NAME + GAP);
                 self.zones.push(rect(l, t, l + CARD, t + SHOT + NAME));
                 let source = HWND(self.all[i].window as *mut _);
-                if IsIconic(source).as_bool() {
-                    self.thumbs.push(0);
-                    continue;
-                }
-                let Ok(thumb) = DwmRegisterThumbnail(self.hwnd, source) else {
-                    self.thumbs.push(0);
-                    continue;
-                };
-                let size = DwmQueryThumbnailSourceSize(thumb).unwrap_or_default();
-                let (sw, sh) = (size.cx.max(1) as f32, size.cy.max(1) as f32);
-                let room = rect(l + 8., t + 8., l + CARD - 8., t + SHOT - 2.);
-                let part = (room.w() / sw).min(room.h() / sh).min(1. / scale); // never larger than the window is
-                let (tw, th) = (sw * part, sh * part);
-                let (cx, cy) = ((room.l + room.r) / 2., (room.t + room.b) / 2.);
-                let about = DWM_THUMBNAIL_PROPERTIES {
-                    dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                    rcDestination: RECT { left: ((cx - tw / 2.) * scale) as i32, top: ((cy - th / 2.) * scale) as i32, right: ((cx + tw / 2.) * scale) as i32, bottom: ((cy + th / 2.) * scale) as i32 },
-                    opacity: 255,
-                    fVisible: true.into(),
-                    fSourceClientAreaOnly: false.into(),
-                    ..Default::default()
-                };
-                _ = DwmUpdateThumbnailProperties(thumb, &about);
-                self.thumbs.push(thumb);
+                // A window that is put down keeps the picture Windows drew of it last.
+                self.thumbs.push(crate::peek::picture(self.hwnd, source.0 as isize, rect(l + 8., t + 8., l + CARD - 8., t + SHOT - 2.), scale, 255));
             }
             _ = InvalidateRect(Some(self.hwnd), None, false);
         }
@@ -321,7 +299,7 @@ impl Switch {
                 self.canvas.image(icon, rect(line.l, (line.t + line.b) / 2. - 9., line.l + 18., (line.t + line.b) / 2. + 9.), 1.);
             }
             self.canvas.text(&card.title, rect(line.l + 26., line.t, line.r, line.b), Font::Small, if n == self.chosen { look.text } else { look.dim });
-            // A window that is put down has no picture of itself. Its sign stands in.
+            // Where Windows has no picture of a window, its sign stands in.
             if self.thumbs.get(n).is_none_or(|&t| t == 0) {
                 let (cx, cy) = ((zone.l + zone.r) / 2., zone.t + SHOT / 2. + 2.);
                 self.canvas.fill(rect(zone.l + 8., zone.t + 8., zone.r - 8., zone.t + SHOT - 2.), look.hover, if self.square { 0. } else { 6. });

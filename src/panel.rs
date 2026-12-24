@@ -1,6 +1,7 @@
 //! What opens when the mouse rests on the pill: the song with its cover and keys, the timer, and the day.
 //! The bar says what to show and where; a press here goes back to the bar as a message.
 use crate::base::*;
+use crate::lists;
 use crate::look::*;
 use crate::media::Song;
 use crate::settings::Settings;
@@ -34,6 +35,15 @@ pub const PREVIOUS: usize = 1;
 pub const PLAY: usize = 2;
 pub const NEXT: usize = 3;
 pub const STOP: usize = 9;
+/// One of the lists changed.
+pub const CHANGED: usize = 10;
+/// From these on, the lines of the lists: done with a thing to do, open a file of the shelf, take it off the shelf.
+const DONE: usize = 1000;
+const OPEN: usize = 2000;
+const OFF: usize = 3000;
+/// No more lines than this of each list are shown.
+const LINES: usize = 6;
+const LINE: f32 = 30.;
 /// Above this: a timer of so many minutes more than it.
 pub const MINUTES: usize = 100;
 
@@ -50,6 +60,8 @@ struct Panel {
     bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, usize)>,
     hot: Option<usize>,
+    todo: Vec<String>,
+    shelf: Vec<String>,
 }
 
 thread_local! {
@@ -68,10 +80,62 @@ fn day() -> String {
 
 impl Panel {
     fn height(&self) -> f32 {
-        PAD + if self.about.song.is_some() { 84. } else { 0. } + 44. + 30. + 4.
+        let list = |n: usize| if n == 0 { 0. } else { 26. + n.min(LINES) as f32 * LINE + 8. };
+        PAD + if self.about.song.is_some() { 84. } else { 0. } + 44. + list(self.todo.len()) + list(self.shelf.len()) + 30. + 4.
+    }
+
+    /// One of the two lists: a heading, then a line each with something to press at its start.
+    fn list(&mut self, y: &mut f32, heading: &str, lines: &[String], shelf: bool) {
+        if lines.is_empty() {
+            return;
+        }
+        let look = self.look;
+        self.canvas.fill(rect(PAD, *y - 7., WIDTH - PAD, *y - 6.), look.line, 0.);
+        let more = if lines.len() > LINES { format!("{heading}  ·  {} more", lines.len() - LINES) } else { heading.to_string() };
+        self.canvas.text(&more, rect(PAD, *y - 2., WIDTH - PAD, *y + 20.), Font::Small, look.dim);
+        *y += 26.;
+        let round = if self.square { 0. } else { 7. };
+        for (i, line) in lines.iter().take(LINES).enumerate() {
+            let row = rect(PAD - 4., *y, WIDTH - PAD + 4., *y + LINE - 2.);
+            let (main, side) = if shelf { (OPEN + i, OFF + i) } else { (DONE + i, DONE + i) };
+            if self.hot == Some(main) || self.hot == Some(side) {
+                self.canvas.fill(row, look.hover, round);
+            }
+            let mark = rect(row.l + 2., row.t, row.l + 30., row.b);
+            if shelf {
+                self.canvas.icon(0xE8A5, mark, 15., look.accent);
+                let off = rect(row.r - 30., row.t, row.r, row.b);
+                self.canvas.icon(0xE711, off, 11., if self.hot == Some(side) { look.text } else { look.dim });
+                self.zones.push((off, side));
+            } else {
+                self.canvas.icon(if self.hot == Some(main) { 0xE73A } else { 0xE739 }, mark, 15., look.accent);
+            }
+            let words = if shelf { leaf(line) } else { line.as_str() };
+            self.canvas.text(words, rect(mark.r + 4., row.t, row.r - if shelf { 32. } else { 6. }, row.b), Font::Body, look.text);
+            self.zones.push((row, main));
+            *y += LINE;
+        }
+        *y += 8.;
+    }
+
+    /// Does what a line of a list was pressed for. True: the lists changed.
+    fn press(&mut self, id: usize) -> bool {
+        match id {
+            DONE..OPEN => lists::remove(lists::TODO, id - DONE),
+            OPEN..OFF => {
+                if let Some(file) = self.shelf.get(id - OPEN) {
+                    open(file, "");
+                }
+                return false;
+            }
+            _ => lists::remove(lists::SHELF, id - OFF),
+        }
+        true
     }
 
     fn show(&mut self) {
+        self.todo = lists::read(lists::TODO);
+        self.shelf = lists::read(lists::SHELF);
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
         self.square = theme.style == Style::Kashkool;
@@ -156,6 +220,9 @@ impl Panel {
             }
         }
         y += 44.;
+        let (todo, shelf) = (self.todo.clone(), self.shelf.clone());
+        self.list(&mut y, "To do", &todo, false);
+        self.list(&mut y, "Shelf", &shelf, true);
         self.canvas.fill(rect(PAD, y - 7., WIDTH - PAD, y - 6.), look.line, 0.);
         self.canvas.text(&day(), rect(PAD, y - 2., WIDTH - PAD, y + 24.), Font::Small, look.dim);
         self.canvas.end();
@@ -208,10 +275,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_LBUTTONUP => {
-                if let Some(Some(id)) = with(|p| p.at(l))
-                    && let Ok(bar) = FindWindowW(crate::bar::CLASS, None)
-                {
-                    _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(id), LPARAM(0));
+                if let Some(Some(mut id)) = with(|p| p.at(l)) {
+                    if id >= DONE {
+                        // The lists are this window's own business; the bar only hears that they changed.
+                        if with(|p| p.press(id)) != Some(true) {
+                            return LRESULT(0);
+                        }
+                        id = CHANGED;
+                    }
+                    if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                        _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(id), LPARAM(0));
+                    }
                 }
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -231,7 +305,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None };
+        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

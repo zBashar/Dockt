@@ -25,6 +25,47 @@ pub struct Now {
     /// Bytes a second, over every network of this PC.
     pub down: u64,
     pub up: u64,
+    /// Memory in use, in bytes.
+    pub memory_used: u64,
+    /// How long the internet took to answer, in thousandths of a second. None: not asked, or no answer.
+    pub ping: Option<u32>,
+    /// How many things lie in the Recycle Bin.
+    pub bin: u64,
+    /// This PC's address on its network. Zeros: none.
+    pub address: [u8; 4],
+}
+
+/// What the bar shows of the slower things, so that the rest is never asked for. 1: ping, 2: bin, 4: address.
+pub static WANTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub const PING: u32 = 1;
+pub const BIN: u32 = 2;
+pub const ADDRESS: u32 = 4;
+
+/// The time one of the big name servers takes to pick up. Nothing is sent to it.
+fn ping() -> Option<u32> {
+    let before = std::time::Instant::now();
+    let to = std::net::SocketAddr::from(([1, 1, 1, 1], 443));
+    std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_millis(900)).ok()?;
+    Some(before.elapsed().as_millis() as u32)
+}
+
+/// The address the PC would use towards the internet. Asking for it sends nothing.
+fn address() -> [u8; 4] {
+    let found = || {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("8.8.8.8:80").ok()?;
+        match socket.local_addr().ok()? {
+            std::net::SocketAddr::V4(a) => Some(a.ip().octets()),
+            _ => None,
+        }
+    };
+    found().unwrap_or_default()
+}
+
+fn bin() -> u64 {
+    let mut info = windows::Win32::UI::Shell::SHQUERYRBINFO { cbSize: size_of::<windows::Win32::UI::Shell::SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe { _ = windows::Win32::UI::Shell::SHQueryRecycleBinW(None, &mut info) }
+    info.i64NumItems.max(0) as u64
 }
 
 /// Reads the PC every time it is asked. The processor's share is counted since the time before.
@@ -35,6 +76,8 @@ pub struct Meter {
     looked: u32,
     /// Bytes in and out so far, and when that was read.
     traffic: (u64, u64, u64),
+    /// The slower things as they were read last.
+    slow: (Option<u32>, u64, [u8; 4]),
 }
 
 fn whole(t: FILETIME) -> u64 {
@@ -78,7 +121,7 @@ fn sound() -> Option<IAudioEndpointVolume> {
 impl Meter {
     /// On a thread where COM was started.
     pub fn new() -> Meter {
-        Meter { before: times(), sound: None, net: unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok() }, looked: 0, traffic: (0, 0, 0) }
+        Meter { before: times(), sound: None, net: unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok() }, looked: 0, traffic: (0, 0, 0), slow: (None, 0, [0; 4]) }
     }
 
     pub fn read(&mut self) -> Now {
@@ -93,6 +136,7 @@ impl Meter {
         unsafe {
             if GlobalMemoryStatusEx(&mut memory).is_ok() {
                 now.memory = memory.dwMemoryLoad;
+                now.memory_used = memory.ullTotalPhys - memory.ullAvailPhys;
             }
             let mut power = SYSTEM_POWER_STATUS::default();
             if GetSystemPowerStatus(&mut power).is_ok() && power.BatteryFlag & 128 == 0 && power.BatteryLifePercent <= 100 {
@@ -103,6 +147,18 @@ impl Meter {
             if self.sound.is_none() || self.looked % 10 == 0 {
                 self.sound = sound();
             }
+            // The slower things only when the bar shows them, and not every second.
+            let wanted = WANTED.load(std::sync::atomic::Ordering::Relaxed);
+            if wanted & PING != 0 && self.looked % 20 == 1 {
+                self.slow.0 = ping();
+            }
+            if wanted & BIN != 0 && self.looked % 5 == 1 {
+                self.slow.1 = bin();
+            }
+            if wanted & ADDRESS != 0 && self.looked % 20 == 1 {
+                self.slow.2 = address();
+            }
+            (now.ping, now.bin, now.address) = (if wanted & PING != 0 { self.slow.0 } else { None }, self.slow.1, self.slow.2);
             self.looked += 1;
             if let Some(s) = &self.sound {
                 now.volume = s.GetMasterVolumeLevelScalar().ok().map(|v| (v * 100.).round() as u32);

@@ -68,7 +68,23 @@ pub struct Settings {
     pub town: String,
     /// One of `WORLD`, a second clock. Empty: none.
     pub world: String,
+    /// More small widgets, by the names in `MORE`.
+    pub more: Vec<String>,
+    /// Two kinds of money, as "usd sar": what one of the first is worth in the second. Empty: none.
+    pub rate: String,
 }
+
+/// More small widgets: the name in the settings file, and the line in the menu.
+pub const MORE: [(&str, &str); 8] = [
+    ("date", "The day and the month"),
+    ("hijri", "The Hijri date"),
+    ("week", "The number of the week"),
+    ("year", "How much of the year has passed"),
+    ("memory", "Memory in use"),
+    ("address", "This PC's address on the network"),
+    ("ping", "How fast the internet answers"),
+    ("bin", "What lies in the Recycle Bin"),
+];
 
 /// Towns for the second clock, with the names Windows has for their time.
 pub const WORLD: [(&str, &str); 12] = [
@@ -88,7 +104,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, disk: false, network: false, uptime: false, town: String::new(), world: String::new() }
+        Settings { top: false, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, disk: false, network: false, uptime: false, town: String::new(), world: String::new(), more: Vec::new(), rate: String::new() }
     }
 }
 
@@ -118,6 +134,8 @@ impl Settings {
                 "uptime" => s.uptime = on,
                 "town" => s.town = value.trim().into(),
                 "world" => s.world = value.trim().into(),
+                "more" => s.more = value.split(',').map(str::trim).filter(|m| MORE.iter().any(|k| k.0 == *m)).map(String::from).collect(),
+                "rate" => s.rate = value.trim().to_lowercase(),
                 _ => {}
             }
         }
@@ -128,10 +146,14 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\ndisk={}\r\nnetwork={}\r\nuptime={}\r\ntown={}\r\nworld={}\r\n",
-            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.disk), b(self.network), b(self.uptime), self.town, self.world
+            "top={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\ndisk={}\r\nnetwork={}\r\nuptime={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nrate={}\r\n",
+            b(self.top), b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.disk), b(self.network), b(self.uptime), self.town, self.world, self.more.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
+    }
+
+    pub fn has(&self, more: &str) -> bool {
+        self.more.iter().any(|m| m == more)
     }
 
     pub fn theme(&self) -> Theme {

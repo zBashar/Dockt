@@ -12,6 +12,7 @@ public static class W {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -102,6 +103,23 @@ if (-not $env:DOCKT_COVERED) {
   Check ([W]::GetForegroundWindow() -eq $h) "typing a few letters of a name goes to that window"
   Key 0x12; Tap 0x09; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
   Check ([W]::GetForegroundWindow() -eq $h) "Esc leaves everything as it was"
+  # ---- windows that are put down keep their picture, as in Windows' own Alt+Tab
+  $cmd.Refresh(); [W]::ShowWindow($h, 6) | Out-Null; [W]::ShowWindow($cmd.MainWindowHandle, 6) | Out-Null; Start-Sleep 2
+  Key 0x12; Tap 0x09; Start-Sleep 1; Shot "alt-tab-put-down"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
+  # ---- resting on a program shows its windows, also while they are put down
+  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1) -split " "
+  [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "peek 1" }).Count -eq 1) "resting on a program shows its window"
+  Shot "peek-put-down"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
+  Check ((State | Where-Object { $_ -eq "peek 0" }).Count -eq 1) "moving away takes the pictures down"
+  [W]::ShowWindow($h, 9) | Out-Null; Start-Sleep 1
+  [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2; Shot "peek"
+  $p = [W]::FindWindowW("DocktPeek", [NullString]::Value); $pr = New-Object W+RECT; [W]::GetWindowRect($p, [ref]$pr) | Out-Null
+  [W]::ShowWindow($h, 6) | Out-Null; Start-Sleep 1
+  Click ([int](($pr.l + $pr.r) / 2)) ([int](($pr.t + $pr.b) / 2)) 1500
+  Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "a press on a picture brings that window forward"
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   # ---- the Windows key: search, sums, a timer
   function Finder { [W]::FindWindowW("DocktFind", [NullString]::Value) }
   function Found {
@@ -129,6 +147,19 @@ if (-not $env:DOCKT_COVERED) {
   Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
   Check ((State | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer in the pill"
   Shot "timer-in-pill"
+  # ---- a thing to do is typed into the search, shows on the bar, and is ticked off in the pill
+  Tap 0x5B; Start-Sleep 1; Keys "todo buy milk"; Shot "search-todo"; Keys "{ENTER}" 1500
+  Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue) -eq "buy milk") "todo buy milk is written down"
+  $state = State
+  Check (($state | Where-Object { $_ -match "^widget 0 todo  1 to do" }).Count -eq 1) "and counted on the bar"
+  $z = ($state | Where-Object { $_ -match "^zone \d+ \d+ Widget\(0\)" }) -split " "
+  if ($z) {
+    Click $z[1] $z[2] 1500
+    Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "a press on it opens the list"
+    Shot "todo-open"
+    Click $z[1] $z[2] 1500
+    Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a second press folds it up"
+  } else { Check $false "the to-do widget has a place on the bar" }
   Tap 0x5B; Start-Sleep 1; Keys "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
   Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
@@ -162,13 +193,33 @@ Shot "look-Sand-top"
 # ---- widgets, and the newer looks
 Settings "look=Neon`r`nnetwork=1`r`ndisk=1`r`nuptime=1`r`nworld=London`r`ntown=London`r`n"; Start-Bar
 $state = State
-Check (($state | Where-Object { $_ -match "^widget \d+ London \d+:\d\d" }).Count -eq 1) "a second clock tells the time of another town"
-Check (($state | Where-Object { $_ -match "^widget \d+ Disk [1-9]\d* GB free" }).Count -eq 1) "the disk widget reads the free room"
-Check (($state | Where-Object { $_ -match "^widget \d+ Net " }).Count -eq 1) "the network widget is there"
+Check (($state | Where-Object { $_ -match "^widget \d+ world London \d+:\d\d" }).Count -eq 1) "a second clock tells the time of another town"
+Check (($state | Where-Object { $_ -match "^widget \d+ disk Disk [1-9]\d* GB free" }).Count -eq 1) "the disk widget reads the free room"
+Check (($state | Where-Object { $_ -match "^widget \d+ network Net " }).Count -eq 1) "the network widget is there"
 $sky = Wait { (State | Where-Object { $_ -match 'weather Weather \{ town: "London", degrees: -?\d' }).Count -eq 1 } 20
 Check $sky "the weather of a town is read from Open-Meteo"
 State | Where-Object { $_ -match "^(widget|weather)" }
 Shot "widgets-Neon"
+
+# ---- more widgets, the rate of money, and a file on the shelf
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\shelf.txt", "$Exe`r`n")
+Settings "look=Mint`r`nmeters=0`r`nmore=date,hijri,week,year,memory,address,ping,bin`r`nrate=usd sar`r`n"; Start-Bar
+$money = Wait { (State | Where-Object { $_ -match 'rate Rate \{ pair: "usd sar", worth: 3\.7' }).Count -eq 1 } 20
+Check $money "what a dollar is worth in riyals is read"
+Start-Sleep 3; $state = State
+$state | Where-Object { $_ -match "^(widget|rate)" }
+Check (($state | Where-Object { $_ -match "^widget \d+ shelf  1 file" }).Count -eq 1) "a file on the shelf is counted"
+Check (($state | Where-Object { $_ -match "^widget \d+ week Week \d+$" }).Count -eq 1) "the number of the week"
+Check (($state | Where-Object { $_ -match "^widget \d+ year Year \d+%" }).Count -eq 1) "how much of the year has passed"
+Check (($state | Where-Object { $_ -match "^widget \d+ memory Memory \d+\.\d GB" }).Count -eq 1) "memory in use"
+Check (($state | Where-Object { $_ -match "^widget \d+ ping Ping (\d+ ms|no answer)" }).Count -eq 1) "how fast the internet answers"
+Check (($state | Where-Object { $_ -match "^widget \d+ bin " }).Count -eq 1) "the Recycle Bin"
+Check (($state | Where-Object { $_ -match "^widget \d+ hijri Hijri \S" }).Count -eq 1) "the Hijri date"
+"week by Windows: $(Get-Date -UFormat %V)"
+Shot "widgets-more"
+$z = ($state | Where-Object { $_ -match "^zone \d+ \d+ Widget\(0\)" }) -split " "
+if ($z -and -not $env:DOCKT_COVERED) { Click $z[1] $z[2] 1500; Shot "shelf-open"; Click $z[1] $z[2] 1000 }
+Remove-Item "$env:DOCKT_FOLDER\shelf.txt", "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
 foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
 
 # ---- killed without a word: the taskbar must come back by itself
