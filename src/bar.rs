@@ -378,6 +378,7 @@ impl Bar {
     /// Tells the meter which of the slower things are shown, and counts the two lists again.
     fn wants(&mut self) {
         use crate::system::*;
+        crate::lyrics::ON.store(self.settings.lyrics, std::sync::atomic::Ordering::Relaxed);
         let s = &self.settings;
         let wanted = if s.has("ping") { PING } else { 0 } | if s.has("bin") { BIN } else { 0 } | if s.has("address") { ADDRESS } else { 0 };
         WANTED.store(wanted, std::sync::atomic::Ordering::Relaxed);
@@ -1307,6 +1308,7 @@ pub fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
         Some("--restore") => return taskbar::restore(),
+        Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
     }

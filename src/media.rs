@@ -43,6 +43,15 @@ fn decode(bytes: &[u8], side: u32) -> Option<Picture> {
     }
 }
 
+/// Where in the song the player was (thousandths of a second), when that was (`ticks`), and whether it plays.
+static PLACE: std::sync::Mutex<(u64, u64, bool)> = std::sync::Mutex::new((0, 0, false));
+
+/// Where in the song the player is now, in thousandths of a second.
+pub fn place() -> u64 {
+    let Ok(place) = PLACE.lock() else { return 0 };
+    place.0 + if place.2 { ticks().saturating_sub(place.1) } else { 0 }
+}
+
 fn cover(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Picture> {
     let stream = of.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
     let size = stream.Size().ok()? as u32;
@@ -87,6 +96,21 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                 let playing = s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
                 (!title.is_empty()).then(|| Song { title, artist: a.Artist().map_or(String::new(), |t| t.to_string_lossy()), playing })
             });
+            // Where the player is in the song: what it said last, and the time that has passed since it said so.
+            if let Some(line) = session.as_ref().and_then(|s| s.GetTimelineProperties().ok()) {
+                let said = line.Position().map_or(0, |p| p.duration).max(0) as u64 / 10_000;
+                let when = line.LastUpdatedTime().map_or(0, |t| t.universal_time);
+                let clock = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+                let clock = (clock.dwHighDateTime as i64) << 32 | clock.dwLowDateTime as i64;
+                let playing = now.as_ref().is_some_and(|s| s.playing);
+                let since = if playing && when > 0 { ((clock - when).max(0) / 10_000) as u64 } else { 0 };
+                if let Ok(mut place) = PLACE.lock() {
+                    *place = (said + since.min(3_600_000), ticks(), playing);
+                }
+            }
+            if let Some(s) = &now {
+                crate::lyrics::song(&s.artist, &s.title);
+            }
             if now != before || first {
                 first = false;
                 let name = now.as_ref().map_or(String::new(), |s| format!("{}\n{}", s.title, s.artist));

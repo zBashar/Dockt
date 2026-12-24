@@ -7,6 +7,7 @@ pub mod edit;
 pub mod find;
 pub mod lists;
 pub mod look;
+pub mod lyrics;
 pub mod media;
 pub mod panel;
 pub mod peek;

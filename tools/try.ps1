@@ -258,6 +258,11 @@ if (-not $env:DOCKT_COVERED) {
 Remove-Item "$env:DOCKT_FOLDER\shelf.txt", "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
 foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal", "Wallpaper", "Wall glass") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
 
+# ---- the words of a song come from LRCLIB (only their number is written down)
+Start-Process $Exe "--lyrics `"Queen`" `"Bohemian Rhapsody`"" -Wait
+$words = Get-Content "$env:DOCKT_FOLDER\lyrics.txt" -ErrorAction SilentlyContinue; "lyrics: $words"
+Check ($words -match "^lines [1-9]\d+ until second [1-9]\d\d") "the words of a song are found, each with its time"
+
 # ---- killed without a word: the taskbar must come back by itself
 $id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
 Stop-Process -Id $id -Force

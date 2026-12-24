@@ -23,7 +23,7 @@ const HEAD: f32 = 56.;
 const ROW: f32 = 34.;
 const ROWS: usize = 8;
 const LIST: f32 = 258.;
-const SWITCHES: [&str; 7] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Start with Windows"];
+const SWITCHES: [&str; 8] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Start with Windows"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -120,6 +120,7 @@ impl Edit {
             3 => s.alt_tab,
             4 => s.win_key,
             5 => s.replace,
+            6 => s.lyrics,
             _ => starts_with_windows(),
         }
     }
@@ -154,6 +155,7 @@ impl Edit {
                 3 => s.alt_tab = !s.alt_tab,
                 4 => s.win_key = !s.win_key,
                 5 => s.replace = !s.replace,
+                6 => s.lyrics = !s.lyrics,
                 _ => start_with_windows(!starts_with_windows()),
             },
         }

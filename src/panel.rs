@@ -62,6 +62,7 @@ struct Panel {
     hot: Option<usize>,
     todo: Vec<String>,
     shelf: Vec<String>,
+    had_words: bool,
 }
 
 thread_local! {
@@ -81,7 +82,7 @@ fn day() -> String {
 impl Panel {
     fn height(&self) -> f32 {
         let list = |n: usize| if n == 0 { 0. } else { 26. + n.min(LINES) as f32 * LINE + 8. };
-        PAD + if self.about.song.is_some() { 84. } else { 0. } + 44. + list(self.todo.len()) + list(self.shelf.len()) + 30. + 4.
+        PAD + if self.about.song.is_some() { 84. + if self.words().is_some() { 30. } else { 0. } } else { 0. } + 44. + list(self.todo.len()) + list(self.shelf.len()) + 30. + 4.
     }
 
     /// One of the two lists: a heading, then a line each with something to press at its start.
@@ -133,7 +134,14 @@ impl Panel {
         true
     }
 
+    /// The line of the song that is sung now, when its words are known.
+    fn words(&self) -> Option<String> {
+        self.about.song.as_ref()?;
+        crate::lyrics::line(crate::media::place())
+    }
+
     fn show(&mut self) {
+        self.had_words = self.words().is_some();
         self.todo = lists::read(lists::TODO);
         self.shelf = lists::read(lists::SHELF);
         let theme = Settings::load().theme();
@@ -204,6 +212,10 @@ impl Panel {
                 self.button(rect(x + i as f32 * 48., y + 42., x + i as f32 * 48. + 42., y + 72.), id, sign, "");
             }
             y += 84.;
+            if let Some(words) = self.words() {
+                self.canvas.text_in(if words.is_empty() { "♪" } else { &words }, rect(PAD, y - 6., WIDTH - PAD, y + 20.), Font::Body, look.accent, Align::Center, false);
+                y += 30.;
+            }
         }
         // The timer: what is left of it, or a few lengths to start one.
         if let Some(end) = self.about.timer {
@@ -260,10 +272,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ShowWindow(hwnd, SW_HIDE);
             }
             WM_TIMER => {
-                // The seconds of the timer.
-                if with(|p| p.about.timer.is_some()) == Some(true) {
-                    _ = InvalidateRect(Some(hwnd), None, false);
-                }
+                // The seconds of the timer, and the words of the song as they come.
+                with(|p| {
+                    let words = p.words();
+                    if words.is_some() != p.had_words {
+                        p.had_words = words.is_some();
+                        p.show(); // another height
+                    } else if p.about.timer.is_some() || words.is_some() {
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
             }
             WM_MOUSEMOVE => {
                 with(|p| {
@@ -305,7 +323,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new() };
+        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), had_words: false };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }
