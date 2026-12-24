@@ -15,7 +15,7 @@ struct Kept {
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 /// One pass of a blur along the rows: each pixel becomes the mean of those within `reach` of it.
-fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bool) {
+pub fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bool) {
     let (lines, length, step, jump) = if down { (wide, tall, wide * 4, 4) } else { (tall, wide, 4, wide * 4) };
     let mut row = vec![0u32; length * 3];
     for line in 0..lines {

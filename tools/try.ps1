@@ -367,6 +367,45 @@ if (-not $env:DOCKT_COVERED) {
   Shot "dock-menu"; Tap 0x1B; Start-Sleep 1
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
 }
+# ---- wallpapers: looked for at the free places, opened, saved as Full HD, put on the desktop
+if (-not $env:DOCKT_COVERED) {
+  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
+  function WallState {
+    Remove-Item "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($walls, 0x805E, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\walls.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+  }
+  function WallPress($name, $wait = 800) {
+    $z = (WallState | Where-Object { $_ -like "zone $name *" } | Select-Object -First 1) -split " "
+    $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
+    Click ($wr.l + [int]$z[2]) ($wr.t + [int]$z[3]) $wait
+  }
+  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null
+  $came = Wait { @(WallState | Where-Object { $_ -match "^found (\d+)" -and [int]$Matches[1] -gt 0 }).Count -gt 0 } 40
+  Check $came "wallpapers come back from the free places"
+  if ($came) {
+    Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30 | Out-Null
+    WallState | Where-Object { $_ -match "^(asked|found|small|wall) " } | ForEach-Object { "walls $_" }
+    Shot "walls"
+    WallPress "Tile(0)" 1200
+    Check (@(WallState | Where-Object { $_ -eq "open 0" }).Count -eq 1) "a press on a picture opens it"
+    Shot "walls-one"
+    $folder = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Dockt wallpapers"
+    WallPress "Do(FullHd)" 500
+    $saved = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 90
+    $file = Get-ChildItem $folder -Filter "*1920x1080.jpg" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $size = if ($file) { $i = [Drawing.Image]::FromFile($file.FullName); "$($i.Width)x$($i.Height)"; $i.Dispose() } else { "none" }
+    Check ($saved -and $size -eq "1920x1080") "it is saved as Full HD, filled to that shape: $size"
+    WallPress "Do(Set)" 500
+    $set = Wait { @(WallState | Where-Object { $_ -match "^note It is on the desktop" }).Count -gt 0 } 90
+    $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
+    Check ($set -and $now -like "*Dockt wallpapers*") "it is put on the desktop"
+    Shot "walls-set"
+    Tap 0x1B; Start-Sleep -Milliseconds 400; Tap 0x1B; Tap 0x1B; Start-Sleep 1
+    Shot "walls-desktop"
+  } else { Shot "walls-none" }
+}
 # How long each step of what moves took, by window (milliseconds; "late" = longer than a picture at 120 a second).
 State | Out-Null; Get-Content "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue | ForEach-Object { "frames $_" }
 Stop-Process -Id $note.Id -ErrorAction SilentlyContinue

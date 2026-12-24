@@ -1,0 +1,946 @@
+//! Wallpapers: pictures for the desktop, looked for by kind or by a word, from places whose pictures are free to
+//! use. Each is shown with who made it and under which licence, can be saved as it is or made to the size of this
+//! screen, of Full HD or of 4K, and put on the desktop. A picture that is not as wide as the screen is not stretched
+//! and not zoomed in: the blanks beside it are filled with the picture itself, blurred.
+//!
+//! The places: Openverse (openverse.org: pictures under Creative Commons licences and in the public domain, from
+//! Flickr, museums and many others) and Wikimedia Commons. Nothing is packed into the program.
+use crate::base::*;
+use crate::json::Json;
+use crate::look::*;
+use crate::settings::Settings;
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::FOLDERID_Pictures;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktWalls");
+const WM_OPEN: u32 = WM_APP + 90;
+const WM_FOUND: u32 = WM_APP + 91;
+const WM_THUMB: u32 = WM_APP + 92;
+const WM_DONE: u32 = WM_APP + 93;
+/// Writes what the window shows into `walls.txt`, for the tests.
+pub const WM_STATE: u32 = WM_APP + 94;
+
+const WIDE: f32 = 980.;
+const TALL: f32 = 660.;
+const HEAD: f32 = 58.;
+const SIDE: f32 = 172.;
+const FOOT: f32 = 34.;
+const GAP: f32 = 10.;
+
+/// The kinds, and the words they are looked for with.
+pub const KINDS: [(&str, &str); 16] = [
+    ("Abstract", "abstract art colorful"),
+    ("Geometric", "geometric shapes pattern"),
+    ("Datums", "minimal architecture lines geometry"),
+    ("Nature", "nature landscape"),
+    ("Mountains", "mountains lake"),
+    ("Space", "nebula galaxy"),
+    ("Sci-fi", "science fiction futuristic"),
+    ("Gaming", "video game art"),
+    ("Comic", "comic art illustration"),
+    ("Aesthetic", "aesthetic pastel"),
+    ("Retro", "retro neon synthwave"),
+    ("Black", "black dark minimal"),
+    ("Contrast", "black and white high contrast"),
+    ("Minimal", "minimalist simple"),
+    ("City", "city skyline night"),
+    ("Architecture", "modern architecture"),
+];
+
+/// The ways a picture is made to the size of a screen.
+const FITS: [&str; 3] = ["Fill the blanks", "Cut to fill", "Whole picture"];
+
+#[derive(Clone, Default, Debug)]
+pub struct Wall {
+    pub title: String,
+    pub author: String,
+    pub licence: String,
+    pub licence_page: String,
+    /// Its page at the place it comes from.
+    pub page: String,
+    pub full: String,
+    pub small: String,
+    pub wide: u32,
+    pub tall: u32,
+    pub from: String,
+}
+
+fn escaped(words: &str) -> String {
+    words.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Text out of a piece of a web page: without its tags, with its signs as they are meant.
+fn plain(html: &str) -> String {
+    let (mut out, mut inside) = (String::new(), false);
+    for c in html.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            _ if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Pictures that are not for a desktop everyone may see.
+fn decent(w: &Wall) -> bool {
+    let title = w.title.to_lowercase();
+    !["nude", "naked", "erotic", "nsfw", "sex", "porn", "topless", "lingerie", "fetish", "bikini"].iter().any(|bad| title.contains(bad))
+}
+
+fn from_openverse(words: &str, page: u32) -> Vec<Wall> {
+    let place = format!("https://api.openverse.org/v1/images/?q={}&aspect_ratio=wide&size=large&mature=false&page_size=20&page={page}", escaped(words));
+    let Some(answer) = crate::update::fetch(&place, 4 << 20) else { return Vec::new() };
+    let Some(json) = Json::read(&String::from_utf8_lossy(&answer)) else { return Vec::new() };
+    json.get("results")
+        .list()
+        .iter()
+        .map(|r| {
+            let licence = r.get("license").text();
+            let version = r.get("license_version").text();
+            let named = match licence {
+                "cc0" => "CC0".to_string(),
+                "pdm" => "Public domain".to_string(),
+                other => format!("CC {} {}", other.to_uppercase(), version).trim().to_string(),
+            };
+            Wall {
+                title: plain(r.get("title").text()),
+                author: plain(r.get("creator").text()),
+                licence: named,
+                licence_page: r.get("license_url").text().into(),
+                page: r.get("foreign_landing_url").text().into(),
+                full: r.get("url").text().into(),
+                small: r.get("thumbnail").text().into(),
+                wide: r.get("width").number() as u32,
+                tall: r.get("height").number() as u32,
+                from: match r.get("source").text() {
+                    "" => "Openverse".into(),
+                    source => format!("{}{} · Openverse", source[..1].to_uppercase(), &source[1..]),
+                },
+            }
+        })
+        .collect()
+}
+
+fn from_commons(words: &str, page: u32) -> Vec<Wall> {
+    let ask = format!("{words} filetype:bitmap filew:>2500");
+    let place = format!(
+        "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12&gsroffset={}&gsrsearch={}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=640&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl",
+        (page - 1) * 12,
+        escaped(&ask)
+    );
+    let Some(answer) = crate::update::fetch(&place, 4 << 20) else { return Vec::new() };
+    let Some(json) = Json::read(&String::from_utf8_lossy(&answer)) else { return Vec::new() };
+    let mut found: Vec<(f64, Wall)> = json
+        .get("query")
+        .get("pages")
+        .values()
+        .into_iter()
+        .filter_map(|p| {
+            let about = p.get("imageinfo").list().first()?;
+            let more = about.get("extmetadata");
+            let title = p.get("title").text().trim_start_matches("File:");
+            let title = title.rsplit_once('.').map_or(title, |(name, _)| name).replace('_', " ");
+            Some((
+                p.get("index").number(),
+                Wall {
+                    title,
+                    author: plain(more.get("Artist").get("value").text()),
+                    licence: plain(more.get("LicenseShortName").get("value").text()),
+                    licence_page: more.get("LicenseUrl").get("value").text().into(),
+                    page: about.get("descriptionurl").text().into(),
+                    full: about.get("url").text().into(),
+                    small: about.get("thumburl").text().into(),
+                    wide: about.get("width").number() as u32,
+                    tall: about.get("height").number() as u32,
+                    from: "Wikimedia Commons".into(),
+                },
+            ))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|f| f.1).collect()
+}
+
+/// Pictures for these words, from both places, wide ones only. Page 1 is the first.
+pub fn search(words: &str, page: u32) -> Vec<Wall> {
+    let (words_a, words_b) = (words.to_string(), words.to_string());
+    let a = std::thread::spawn(move || from_openverse(&words_a, page));
+    let b = std::thread::spawn(move || from_commons(&words_b, page));
+    let (a, b) = (a.join().unwrap_or_default(), b.join().unwrap_or_default());
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    let mut all = Vec::new();
+    // Two from the first place, one from the second, and so on: so that neither comes only at the end.
+    loop {
+        let before = all.len();
+        all.extend(a.by_ref().take(2));
+        all.extend(b.by_ref().take(1));
+        if all.len() == before {
+            break;
+        }
+    }
+    all.retain(|w| w.wide >= 1600 && w.wide > w.tall && w.full.starts_with("https://") && w.small.starts_with("https://") && !w.licence.is_empty() && decent(w));
+    all
+}
+
+// ---------------------------------------------------------------- making a picture fit a screen
+
+fn paste(onto: &mut [u8], wide: usize, tall: usize, p: &Picture, feather: usize) {
+    let (pw, ph) = (p.width as usize, p.height as usize);
+    let (ox, oy) = ((wide as i64 - pw as i64) / 2, (tall as i64 - ph as i64) / 2);
+    // The edges of the picture melt into what is beside it, only where there is something beside it.
+    let (soft_x, soft_y) = (if pw < wide { feather } else { 0 }, if ph < tall { feather } else { 0 });
+    for y in 0..tall {
+        let sy = y as i64 - oy;
+        if sy < 0 || sy >= ph as i64 {
+            continue;
+        }
+        let near_y = (sy as usize).min(ph - 1 - sy as usize);
+        let part_y = if soft_y > 0 { ((near_y as f32 + 0.5) / soft_y as f32).min(1.) } else { 1. };
+        for x in 0..wide {
+            let sx = x as i64 - ox;
+            if sx < 0 || sx >= pw as i64 {
+                continue;
+            }
+            let near_x = (sx as usize).min(pw - 1 - sx as usize);
+            let part_x = if soft_x > 0 { ((near_x as f32 + 0.5) / soft_x as f32).min(1.) } else { 1. };
+            let part = part_x * part_y;
+            let (from, to) = ((sy as usize * pw + sx as usize) * 4, (y * wide + x) * 4);
+            if part >= 1. {
+                onto[to..to + 3].copy_from_slice(&p.pixels[from..from + 3]);
+            } else {
+                // Smooth at both ends, so no line shows where the melting starts.
+                let part = part * part * (3. - 2. * part);
+                for c in 0..3 {
+                    onto[to + c] = (onto[to + c] as f32 + (p.pixels[from + c] as f32 - onto[to + c] as f32) * part) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// The picture in `bytes` as one of exactly `wide` by `tall`. `fit` 0: whole, with the blanks filled by the picture
+/// itself, blurred and a little darker; 1: cut to fill; 2: whole, on black.
+pub fn fitted(bytes: &[u8], wide: u32, tall: u32, fit: usize) -> Option<Picture> {
+    let (w, h) = (wide as usize, tall as usize);
+    let mut pixels = vec![0u8; w * h * 4];
+    pixels.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    let (own_w, own_h) = crate::media::size_of_picture(bytes)?;
+    // Nearly the same shape already: a sliver cut off is better than a sliver of blur.
+    let same = ((own_w as f64 / own_h as f64) / (wide as f64 / tall as f64) - 1.).abs() < 0.04;
+    if fit == 1 || same {
+        let p = crate::media::decode_fit(bytes, wide, tall, false)?;
+        paste(&mut pixels, w, h, &p, 0);
+    } else {
+        if fit == 0 {
+            // What fills the blanks: the picture, large enough to cover the screen, read small, blurred, and spread out.
+            let (sw, sh) = ((w / 12).max(8), (h / 12).max(8));
+            let small = crate::media::decode_fit(bytes, sw as u32, sh as u32, false)?;
+            let (aw, ah) = (small.width as usize, small.height as usize);
+            let mut soft = small.pixels.clone();
+            for _ in 0..3 {
+                crate::glass::smear(&mut soft, aw, ah, (aw / 28).max(2), false);
+                crate::glass::smear(&mut soft, aw, ah, (aw / 28).max(2), true);
+            }
+            let (ox, oy) = ((aw as f32 - sw as f32) / 2., (ah as f32 - sh as f32) / 2.);
+            for y in 0..h {
+                let fy = ((y as f32 + 0.5) * sh as f32 / h as f32 - 0.5 + oy).clamp(0., ah as f32 - 1.);
+                let (y0, ty) = (fy as usize, fy.fract());
+                let y1 = (y0 + 1).min(ah - 1);
+                for x in 0..w {
+                    let fx = ((x as f32 + 0.5) * sw as f32 / w as f32 - 0.5 + ox).clamp(0., aw as f32 - 1.);
+                    let (x0, tx) = (fx as usize, fx.fract());
+                    let x1 = (x0 + 1).min(aw - 1);
+                    for c in 0..3 {
+                        let top = soft[(y0 * aw + x0) * 4 + c] as f32 * (1. - tx) + soft[(y0 * aw + x1) * 4 + c] as f32 * tx;
+                        let bottom = soft[(y1 * aw + x0) * 4 + c] as f32 * (1. - tx) + soft[(y1 * aw + x1) * 4 + c] as f32 * tx;
+                        pixels[(y * w + x) * 4 + c] = ((top * (1. - ty) + bottom * ty) * 0.78) as u8;
+                    }
+                }
+            }
+        }
+        let p = crate::media::decode_fit(bytes, wide, tall, true)?;
+        paste(&mut pixels, w, h, &p, if fit == 0 { (w.max(h) / 28).max(8) } else { 0 });
+    }
+    Some(Picture { key: String::new(), width: wide as i32, height: tall as i32, pixels })
+}
+
+/// The size of the screen in its own pixels.
+fn screen() -> (u32, u32) {
+    unsafe { (GetSystemMetrics(SM_CXSCREEN).max(1) as u32, GetSystemMetrics(SM_CYSCREEN).max(1) as u32) }
+}
+
+fn file_name(w: &Wall) -> String {
+    let mut name: String = w.title.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(60).collect::<String>().trim().to_string();
+    if name.is_empty() {
+        name = "Wallpaper".into();
+    }
+    name
+}
+
+fn pictures_folder() -> String {
+    let folder = join(&known_folder(&FOLDERID_Pictures), "Dockt wallpapers");
+    _ = std::fs::create_dir_all(&folder);
+    folder
+}
+
+/// What can be done with a picture: put on the desktop, or saved for this screen, as Full HD, as 4K, as it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Job {
+    Set,
+    Screen,
+    FullHd,
+    FourK,
+    Original,
+}
+
+/// Does it, and says in a line how it went. The second answer: the file that was written.
+fn work(w: &Wall, job: Job, fit: usize) -> (String, String) {
+    let _com = Com::start();
+    let Some(bytes) = crate::update::fetch(&w.full, 160 << 20) else { return ("The picture could not be fetched".into(), String::new()) };
+    let (name, folder) = (file_name(w), pictures_folder());
+    if job == Job::Original {
+        let ending = w.full.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "tif" | "tiff")).unwrap_or_else(|| "jpg".into());
+        let path = join(&folder, &format!("{name}.{ending}"));
+        return if std::fs::write(&path, &bytes).is_ok() { ("Saved in Pictures, Dockt wallpapers".into(), path) } else { ("The file could not be written".into(), String::new()) };
+    }
+    let (wide, tall) = match job {
+        Job::FullHd => (1920, 1080),
+        Job::FourK => (3840, 2160),
+        _ => screen(),
+    };
+    let Some(picture) = fitted(&bytes, wide, tall, fit) else { return ("The picture could not be read".into(), String::new()) };
+    let path = join(&folder, &format!("{name} {wide}x{tall}.jpg"));
+    if !crate::media::save_jpeg(&path, &picture) {
+        return ("The file could not be written".into(), String::new());
+    }
+    if job != Job::Set {
+        return ("Saved in Pictures, Dockt wallpapers".into(), path);
+    }
+    // It is exactly as large as the screen, so Windows only has to show it.
+    reg_write("Control Panel\\Desktop", "WallpaperStyle", "10");
+    reg_write("Control Panel\\Desktop", "TileWallpaper", "0");
+    let wide_path: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let set = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide_path.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+    if set.is_ok() { ("It is on the desktop now".into(), path) } else { ("Windows did not take the picture".into(), path) }
+}
+
+// ---------------------------------------------------------------- the window
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    Close,
+    Kind(usize),
+    Field,
+    Tile(usize),
+    Back,
+    Fit(usize),
+    Do(Job),
+    Page,
+    Licence,
+    Folder,
+}
+
+struct Walls {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    square: bool,
+    /// The kind that is shown, when no word was typed for.
+    kind: usize,
+    typed: String,
+    /// The words the pictures on show were looked for with.
+    asked: String,
+    /// Raised with every new question, so that late answers to an old one are dropped.
+    turn: usize,
+    page: u32,
+    waiting: bool,
+    /// The last page came back empty: there is no more.
+    ended: bool,
+    found: Vec<Wall>,
+    small: Vec<Option<(ID2D1Bitmap, u64)>>,
+    kept: Vec<Option<Picture>>,
+    /// How far the pictures are moved up, and how far they are meant to be: the first follows the second softly.
+    moved: f32,
+    aim: f32,
+    open: Option<usize>,
+    opened: u64,
+    fit: usize,
+    busy: bool,
+    note: String,
+    zones: Vec<(Rect, Hit)>,
+    hot: Option<Hit>,
+    born: u64,
+    gone: u64,
+}
+
+thread_local! {
+    static THE: RefCell<Option<Walls>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Walls) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+impl Walls {
+    fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+
+    fn visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    fn risen(&self) -> f32 {
+        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 160.) } else { crate::peek::ease((ticks() - self.born) as f32 / 240.) }
+    }
+
+    /// One step of everything that moves here. False: all is at rest.
+    fn step(&mut self) -> bool {
+        if self.gone > 0 && ticks() - self.gone >= 160 {
+            self.gone = 0;
+            unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
+            return false;
+        }
+        let far = self.aim - self.moved;
+        self.moved = if far.abs() < 0.5 { self.aim } else { self.moved + far * 0.22 };
+        let young = self.small.iter().flatten().any(|s| ticks() - s.1 < 260);
+        self.redraw();
+        self.gone > 0 || ticks() - self.born < 260 || ticks() - self.opened < 260 || self.moved != self.aim || young
+    }
+
+    fn stir(&self) {
+        crate::beat::on(self.hwnd, 1);
+    }
+
+    fn show(&mut self) {
+        let settings = Settings::load();
+        let theme = settings.theme();
+        self.look = Look::read(&theme);
+        self.square = theme.style == Style::Kashkool;
+        _ = self.canvas.set_fonts(&theme);
+        (self.born, self.gone, self.hot) = (ticks(), 0, None);
+        unsafe {
+            let scale = self.canvas.scale();
+            let mut area = RECT::default();
+            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
+            let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((TALL * scale) as i32).min(area.bottom - area.top));
+            let (x, y) = (area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2);
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+            self.canvas.resize();
+            _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
+                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+                let own = GetCurrentThreadId();
+                _ = AttachThreadInput(own, front, true);
+                _ = BringWindowToTop(self.hwnd);
+                _ = SetForegroundWindow(self.hwnd);
+                _ = AttachThreadInput(own, front, false);
+            }
+            _ = SetFocus(Some(self.hwnd));
+        }
+        if self.found.is_empty() && !self.waiting {
+            self.ask(KINDS[self.kind].1.to_string());
+        }
+        self.stir();
+    }
+
+    fn hide(&mut self) {
+        if self.gone == 0 && self.visible() {
+            self.gone = ticks();
+            self.stir();
+        }
+    }
+
+    /// Looks for other pictures: everything on show goes.
+    fn ask(&mut self, words: String) {
+        self.turn += 1;
+        (self.asked, self.page, self.ended) = (words, 0, false);
+        self.found.clear();
+        self.small.clear();
+        self.kept.clear();
+        (self.moved, self.aim, self.open) = (0., 0., None);
+        self.note.clear();
+        self.more();
+    }
+
+    /// The next page of the same question.
+    fn more(&mut self) {
+        if self.waiting && self.page > 0 || self.ended {
+            return;
+        }
+        self.page += 1;
+        self.waiting = true;
+        let (window, turn, words, page) = (Win::of(self.hwnd), self.turn, self.asked.clone(), self.page);
+        std::thread::spawn(move || window.send(WM_FOUND, turn, search(&words, page)));
+        self.redraw();
+    }
+
+    fn found(&mut self, turn: usize, walls: Vec<Wall>) {
+        if turn != self.turn {
+            return;
+        }
+        self.waiting = false;
+        self.ended = walls.is_empty();
+        let first = self.found.len();
+        let fresh: Vec<Wall> = walls.into_iter().filter(|w| !self.found.iter().any(|f| f.full == w.full)).collect();
+        if self.found.is_empty() && fresh.is_empty() {
+            self.note = "Nothing came back. Is the PC online?".into();
+        }
+        // The small pictures are fetched four at a time, away from the window.
+        let list: Arc<Vec<(usize, String)>> = Arc::new(fresh.iter().enumerate().map(|(i, w)| (first + i, w.small.clone())).collect());
+        let next = Arc::new(AtomicUsize::new(0));
+        for _ in 0..4 {
+            let (list, next, window) = (list.clone(), next.clone(), Win::of(self.hwnd));
+            std::thread::spawn(move || {
+                let _com = Com::start();
+                while let Some((index, place)) = list.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Some(picture) = crate::update::fetch(place, 4 << 20).and_then(|bytes| crate::media::decode(&bytes, 640)) {
+                        window.send(WM_THUMB, turn << 16 | index, picture);
+                    }
+                }
+            });
+        }
+        self.found.extend(fresh);
+        self.small.resize_with(self.found.len(), || None);
+        self.kept.resize_with(self.found.len(), || None);
+        self.redraw();
+    }
+
+    fn thumb(&mut self, which: usize, picture: Picture) {
+        let (turn, index) = (which >> 16, which & 0xFFFF);
+        if turn != self.turn & 0xFFFF_FFFF_FFFF || index >= self.kept.len() {
+            return;
+        }
+        self.small[index] = self.canvas.bitmap(&picture).map(|b| (b, ticks()));
+        self.kept[index] = Some(picture);
+        self.stir();
+    }
+
+    fn act(&mut self, job: Job) {
+        let Some(wall) = self.open.and_then(|i| self.found.get(i)).cloned() else { return };
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.note = "Working on it…".into();
+        let (window, fit) = (Win::of(self.hwnd), self.fit);
+        std::thread::spawn(move || window.send(WM_DONE, 0, work(&wall, job, fit)));
+        self.redraw();
+    }
+
+    fn press(&mut self, hit: Hit) {
+        match hit {
+            Hit::Close => self.hide(),
+            Hit::Kind(i) => {
+                self.kind = i;
+                self.typed.clear();
+                self.ask(KINDS[i].1.to_string());
+            }
+            Hit::Field => {}
+            Hit::Tile(i) => {
+                (self.open, self.opened) = (Some(i), ticks());
+                self.note.clear();
+                self.stir();
+            }
+            Hit::Back => {
+                (self.open, self.opened) = (None, ticks());
+                self.note.clear();
+                self.stir();
+            }
+            Hit::Fit(i) => self.fit = i,
+            Hit::Do(job) => self.act(job),
+            Hit::Page => {
+                if let Some(w) = self.open.and_then(|i| self.found.get(i)).filter(|w| w.page.starts_with("https://")) {
+                    open(&w.page, "");
+                }
+            }
+            Hit::Licence => {
+                if let Some(w) = self.open.and_then(|i| self.found.get(i)).filter(|w| w.licence_page.starts_with("http")) {
+                    open(&w.licence_page, "");
+                }
+            }
+            Hit::Folder => _ = open(&pictures_folder(), ""),
+        }
+        self.redraw();
+    }
+
+    fn chip(&mut self, x: f32, y: f32, words: &str, hit: Hit, on: bool, strong: bool) -> f32 {
+        let look = self.look;
+        let w = self.canvas.measure(words, Font::Small) + 26.;
+        let r = rect(x, y, x + w, y + 30.);
+        let round = if self.square { 0. } else { 15. };
+        let hot = self.hot == Some(hit);
+        let ground = if on || strong { look.accent } else if hot { look.selected } else { look.hover };
+        self.canvas.fill(r, if strong && hot { alpha(ground, 0.85) } else { ground }, round);
+        self.canvas.text_in(words, r, Font::Small, if on || strong { look.on_accent } else { look.text }, Align::Center, false);
+        self.zones.push((r, hit));
+        r.r + 8.
+    }
+
+    fn paint(&mut self) {
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if self.canvas.lost.replace(false) {
+            for i in 0..self.small.len() {
+                self.small[i] = self.kept[i].as_ref().and_then(|p| self.canvas.bitmap(p)).map(|b| (b, 0));
+            }
+        }
+        let look = self.look;
+        self.canvas.mirror(crate::words::arabic(), WIDE);
+        self.canvas.veil(self.risen());
+        self.zones.clear();
+        let whole = rect(0., 0., WIDE, TALL);
+        let round = if self.square { 0. } else { 14. };
+        self.canvas.surface(whole, round, &look);
+
+        // ---- the top: the name, the field for a word, the cross
+        self.canvas.text("Wallpapers", rect(20., 0., SIDE, HEAD), Font::Title, look.text);
+        let field = rect(SIDE + 16., 13., WIDE - 70., 45.);
+        self.canvas.fill(field, look.hover, if self.square { 0. } else { 16. });
+        self.canvas.icon(0xE721, rect(field.l + 6., field.t, field.l + 34., field.b), 13., look.dim);
+        if self.typed.is_empty() {
+            self.canvas.text("Type a word and press Enter: forest, neon, waves…", rect(field.l + 38., field.t, field.r - 10., field.b), Font::Body, look.faint);
+        } else {
+            self.canvas.text(&self.typed, rect(field.l + 38., field.t, field.r - 10., field.b), Font::Body, look.text);
+        }
+        self.zones.push((field, Hit::Field));
+        let close = rect(WIDE - 52., 13., WIDE - 20., 45.);
+        if self.hot == Some(Hit::Close) {
+            self.canvas.fill(close, look.hover, if self.square { 0. } else { 8. });
+        }
+        self.canvas.icon(0xE711, close, 12., look.dim);
+        self.zones.push((close, Hit::Close));
+
+        // ---- the kinds
+        for (i, (name, _)) in KINDS.into_iter().enumerate() {
+            let r = rect(12., HEAD + 4. + i as f32 * 33., SIDE, HEAD + 4. + i as f32 * 33. + 30.);
+            let on = self.typed.is_empty() && self.kind == i && self.asked == KINDS[i].1;
+            if on || self.hot == Some(Hit::Kind(i)) {
+                self.canvas.fill(r, if on { look.selected } else { look.hover }, if self.square { 0. } else { 8. });
+            }
+            if on {
+                self.canvas.fill(rect(r.l, r.t + 8., r.l + 3., r.b - 8.), look.accent, 1.5);
+            }
+            self.canvas.text(name, rect(r.l + 14., r.t, r.r - 6., r.b), Font::Body, if on { look.text } else { look.dim });
+            self.zones.push((r, Hit::Kind(i)));
+        }
+
+        let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., TALL - FOOT - 6.);
+        match self.open.filter(|i| *i < self.found.len()) {
+            Some(i) => self.paint_one(i, room),
+            None => self.paint_all(room),
+        }
+
+        // ---- the bottom: where the pictures come from, and how the last thing went
+        let foot = rect(20., TALL - FOOT, WIDE - 20., TALL - 6.);
+        if self.note.is_empty() {
+            self.canvas.text("Free pictures, by their makers' licences, from Openverse and Wikimedia Commons", foot, Font::Small, look.faint);
+        } else {
+            self.canvas.text(&self.note, foot, Font::Small, look.text);
+            let w = self.canvas.measure("Open the folder", Font::Small) + 20.;
+            let r = rect(foot.r - w, foot.t + 2., foot.r, foot.b - 2.);
+            if self.note.starts_with("Saved") || self.note.starts_with("It is") {
+                self.canvas.fill(r, if self.hot == Some(Hit::Folder) { look.selected } else { look.hover }, if self.square { 0. } else { 12. });
+                self.canvas.text_in("Open the folder", r, Font::Small, look.text, Align::Center, false);
+                self.zones.push((r, Hit::Folder));
+            }
+        }
+        self.canvas.end();
+    }
+
+    /// How large one small picture is, and how many stand in a row.
+    fn tile(room: Rect) -> (f32, f32) {
+        let w = (room.w() - 2. * GAP) / 3.;
+        (w, (w * 9. / 16.).floor())
+    }
+
+    fn paint_all(&mut self, room: Rect) {
+        let look = self.look;
+        let (w, h) = Self::tile(room);
+        let round = if self.square { 0. } else { 10. };
+        self.canvas.push(room);
+        for i in 0..self.found.len() {
+            let (col, row) = (i % 3, i / 3);
+            let t = room.t + row as f32 * (h + GAP) - self.moved;
+            let r = rect(room.l + col as f32 * (w + GAP), t, room.l + col as f32 * (w + GAP) + w, t + h);
+            if r.b < room.t || r.t > room.b {
+                continue;
+            }
+            self.canvas.fill(r, look.hover, round);
+            if let Some((bitmap, since)) = self.small.get(i).and_then(|s| s.as_ref()) {
+                self.canvas.picture(bitmap, r, round, crate::peek::ease((ticks() - since) as f32 / 240.));
+            }
+            if self.hot == Some(Hit::Tile(i)) {
+                self.canvas.stroke(r, look.accent, round, 2.);
+                let band = rect(r.l, r.b - 30., r.r, r.b);
+                self.canvas.push(band);
+                self.canvas.fill(r, rgb(0, 0.62), round);
+                self.canvas.pop();
+                let by = if self.found[i].author.is_empty() { self.found[i].title.clone() } else { format!("{}  ·  {}", self.found[i].title, self.found[i].author) };
+                self.canvas.text(&by, rect(band.l + 10., band.t, band.r - 10., band.b), Font::Small, rgb(0xFFFFFF, 0.95));
+            }
+            self.zones.push((rect(r.l, r.t.max(room.t), r.r, r.b.min(room.b)), Hit::Tile(i)));
+        }
+        self.canvas.pop();
+        if self.found.is_empty() {
+            let words = if self.waiting { "Looking for pictures…" } else { "No pictures for this. Try another word." };
+            self.canvas.text_in(words, room, Font::Body, look.dim, Align::Center, false);
+        }
+    }
+
+    /// How far the pictures can be moved up at most.
+    fn reach(&self) -> f32 {
+        let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., TALL - FOOT - 6.);
+        let (_, h) = Self::tile(room);
+        (self.found.len().div_ceil(3) as f32 * (h + GAP) - GAP - room.h()).max(0.)
+    }
+
+    fn paint_one(&mut self, i: usize, room: Rect) {
+        let look = self.look;
+        let wall = self.found[i].clone();
+        let come = crate::peek::ease((ticks() - self.opened) as f32 / 240.);
+        let round = if self.square { 0. } else { 12. };
+        self.chip(room.l, room.t, "‹  All pictures", Hit::Back, false, false);
+
+        // ---- how it will lie on this screen, in the shape of this screen
+        let (sw, sh) = screen();
+        let space = rect(room.l, room.t + 40., room.r, room.b - 150.);
+        let part = (space.w() / sw as f32).min(space.h() / sh as f32);
+        let (pw, ph) = (sw as f32 * part, sh as f32 * part);
+        let grow = 0.96 + 0.04 * come;
+        let mid = dot((space.l + space.r) / 2., (space.t + space.b) / 2.);
+        let frame = rect(mid.x - pw * grow / 2., mid.y - ph * grow / 2., mid.x + pw * grow / 2., mid.y + ph * grow / 2.);
+        self.canvas.fill(frame, rgb(0, 1.), round);
+        if let Some((bitmap, _)) = self.small.get(i).and_then(|s| s.as_ref()) {
+            let shape = wall.wide as f32 / wall.tall.max(1) as f32;
+            let whole = if shape > pw / ph { (frame.w(), frame.w() / shape) } else { (frame.h() * shape, frame.h()) };
+            let inner = rect(mid.x - whole.0 / 2., mid.y - whole.1 / 2., mid.x + whole.0 / 2., mid.y + whole.1 / 2.);
+            let same = (shape / (pw / ph) - 1.).abs() < 0.04;
+            if self.fit == 1 || same {
+                self.canvas.picture(bitmap, frame, round, come);
+            } else {
+                if self.fit == 0 {
+                    // The blanks, as near as a small picture can show them: the picture itself behind, dimmed.
+                    self.canvas.picture(bitmap, frame, round, 0.42 * come);
+                }
+                self.canvas.picture(bitmap, inner, 0., come);
+            }
+        }
+        self.canvas.stroke(frame, look.line, round, 1.);
+
+        // ---- what it is, whose it is
+        let mut y = room.b - 142.;
+        self.canvas.text(&wall.title, rect(room.l, y, room.r, y + 26.), Font::Strong, look.text);
+        y += 26.;
+        let mut about = Vec::new();
+        if !wall.author.is_empty() {
+            about.push(crate::words::with("by {}", &[&wall.author]));
+        }
+        about.push(wall.licence.clone());
+        about.push(format!("{} × {}", wall.wide, wall.tall));
+        about.push(wall.from.clone());
+        self.canvas.text(&about.join("  ·  "), rect(room.l, y, room.r, y + 22.), Font::Small, look.dim);
+        y += 30.;
+
+        // ---- how it is made to fit, and what to do with it
+        let mut x = room.l;
+        for (n, words) in FITS.into_iter().enumerate() {
+            x = self.chip(x, y, words, Hit::Fit(n), self.fit == n, false);
+        }
+        x += 10.;
+        x = self.chip(x, y, "Its page", Hit::Page, false, false);
+        if wall.licence_page.starts_with("http") {
+            self.chip(x, y, "The licence", Hit::Licence, false, false);
+        }
+        y += 40.;
+        let mut x = room.l;
+        x = self.chip(x, y, "Put it on the desktop", Hit::Do(Job::Set), false, true);
+        x = self.chip(x, y, &crate::words::with("Save for this screen  {}", &[&format!("{sw} × {sh}")]), Hit::Do(Job::Screen), false, false);
+        x = self.chip(x, y, "Full HD", Hit::Do(Job::FullHd), false, false);
+        x = self.chip(x, y, "4K", Hit::Do(Job::FourK), false, false);
+        self.chip(x, y, "The original", Hit::Do(Job::Original), false, false);
+    }
+
+    fn at(&self, l: LPARAM) -> Option<Hit> {
+        let scale = self.canvas.scale();
+        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        self.zones.iter().rev().find(|(r, _)| r.has(p)).map(|(_, hit)| *hit)
+    }
+
+    fn state(&self) {
+        let mut out = format!(
+            "visible {}\r\nasked {}\r\nfound {}\r\nsmall {}\r\nopen {}\r\nfit {}\r\nbusy {}\r\nnote {}\r\n",
+            self.visible() as u8,
+            self.asked,
+            self.found.len(),
+            self.small.iter().flatten().count(),
+            self.open.map_or(-1, |i| i as i32),
+            self.fit,
+            self.busy as u8,
+            self.note
+        );
+        for w in self.found.iter().take(6) {
+            out += &format!("wall {}x{} | {} | {} | {}\r\n", w.wide, w.tall, w.licence, w.from, w.author);
+        }
+        for (r, hit) in &self.zones {
+            out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
+        }
+        _ = std::fs::write(join(&crate::settings::folder(), "walls.txt"), out);
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|s| s.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_OPEN => {
+                with(|s| if s.visible() && s.gone == 0 { s.hide() } else { s.show() });
+            }
+            WM_TIMER => {
+                if with(|s| s.step()) == Some(false) {
+                    crate::beat::off(hwnd, 1);
+                }
+            }
+            WM_FOUND => {
+                let walls = take::<Vec<Wall>>(l);
+                with(|s| s.found(w.0, *walls));
+            }
+            WM_THUMB => {
+                let picture = take::<Picture>(l);
+                with(|s| s.thumb(w.0, *picture));
+            }
+            WM_DONE => {
+                let answer = take::<(String, String)>(l);
+                with(|s| {
+                    s.busy = false;
+                    s.note = answer.0.clone();
+                    s.redraw();
+                });
+                crate::bar::look_again();
+            }
+            WM_CHAR => {
+                with(|s| {
+                    if let Some(c) = char::from_u32(w.0 as u32).filter(|c| !c.is_control()) {
+                        s.typed.push(c);
+                        s.redraw();
+                    }
+                });
+            }
+            WM_KEYDOWN => {
+                with(|s| match VIRTUAL_KEY(w.0 as u16) {
+                    VK_ESCAPE if s.open.is_some() => s.press(Hit::Back),
+                    VK_ESCAPE if !s.typed.is_empty() => {
+                        s.typed.clear();
+                        s.redraw();
+                    }
+                    VK_ESCAPE => s.hide(),
+                    VK_BACK => {
+                        s.typed.pop();
+                        s.redraw();
+                    }
+                    VK_RETURN if !s.typed.trim().is_empty() => s.ask(s.typed.trim().to_string()),
+                    _ => {}
+                });
+            }
+            WM_MOUSEMOVE => {
+                with(|s| {
+                    let hit = s.at(l);
+                    if hit != s.hot {
+                        s.hot = hit;
+                        s.redraw();
+                    }
+                });
+            }
+            WM_LBUTTONUP => {
+                with(|s| {
+                    if let Some(hit) = s.at(l) {
+                        s.press(hit);
+                    }
+                });
+            }
+            WM_MOUSEWHEEL => {
+                with(|s| {
+                    if s.open.is_none() {
+                        let turned = (w.0 >> 16) as i16 as f32 / 120.;
+                        s.aim = (s.aim - turned * 150.).clamp(0., s.reach());
+                        if s.aim > s.reach() - 300. {
+                            s.more();
+                        }
+                        s.stir();
+                    }
+                });
+            }
+            WM_STATE => {
+                with(|s| s.state());
+            }
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// Makes the hidden window. On the thread that handles the messages.
+pub fn start() {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+        RegisterClassW(&class);
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+        let Ok(hwnd) = CreateWindowExW(style, CLASS, &h("Wallpapers"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        let theme = Settings::load().theme();
+        let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
+        let walls = Walls {
+            hwnd,
+            canvas,
+            look: Look::read(&theme),
+            square: false,
+            kind: 0,
+            typed: String::new(),
+            asked: String::new(),
+            turn: 0,
+            page: 0,
+            waiting: false,
+            ended: false,
+            found: Vec::new(),
+            small: Vec::new(),
+            kept: Vec::new(),
+            moved: 0.,
+            aim: 0.,
+            open: None,
+            opened: 0,
+            fit: 0,
+            busy: false,
+            note: String::new(),
+            zones: Vec::new(),
+            hot: None,
+            born: 0,
+            gone: 0,
+        };
+        THE.with(|s| *s.borrow_mut() = Some(walls));
+    }
+}
+
+/// Opens the window with the wallpapers, or closes it when it is open.
+pub fn toggle() {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(0), LPARAM(0));
+        }
+    }
+}

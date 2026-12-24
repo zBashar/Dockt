@@ -66,6 +66,8 @@ enum Do {
     Shortcut(String, String),
     /// Forget what was learnt about what is opened after which letters.
     Forget,
+    /// The window with the wallpapers.
+    Walls,
 }
 
 /// What a press does on the menu before anything is typed.
@@ -78,6 +80,7 @@ enum Hit {
     Every,
     Power(usize),
     Yours,
+    Walls,
     Settings,
 }
 
@@ -642,6 +645,10 @@ impl Find {
                 self.hide();
                 crate::edit::open();
             }
+            Hit::Walls => {
+                self.hide();
+                crate::walls::toggle();
+            }
             Hit::Settings => self.launch("ms-settings:"),
         }
     }
@@ -722,6 +729,9 @@ impl Find {
                 } else if let Some(p) = self.all.iter().filter_map(|p| fits(&p.lower, &program).map(|f| (f, p))).max_by_key(|f| f.0).map(|f| f.1) {
                     scored.push((9000, Found { name: crate::words::with("From now on {} opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
                 }
+            }
+            if typed.chars().count() >= 3 && ["wallpapers", "backgrounds", "خلفيات", "خلفية"].iter().any(|w| w.starts_with(typed.as_str())) {
+                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Pictures for the desktop, by kind".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
             }
             if ["forget habits", "forget my habits", "انس عاداتي"].contains(&typed.as_str()) {
                 scored.push((9000, Found { name: "Forget what was learnt from my searches".into(), kind: "Kept only on this PC".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
@@ -836,6 +846,10 @@ impl Find {
                 _ = std::fs::write(join(&folder(), "shortcuts.txt"), lines.join("\r\n"));
                 self.typed.clear();
                 self.search();
+            }
+            Do::Walls => {
+                self.hide();
+                crate::walls::toggle();
             }
             Do::Forget => {
                 self.habits.clear();
@@ -1124,7 +1138,7 @@ impl Find {
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 14., cy), 14., alpha(look.accent, 0.25));
         self.canvas.text_in(&user.chars().take(1).collect::<String>().to_uppercase(), rect(l, cy - 14., l + 28., cy + 14.), Font::Strong, look.accent, Align::Center, false);
-        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Settings, 0xE713, "Settings of Windows"), (Hit::Yours, 0xE771, "Make it yours")];
+        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Settings, 0xE713, "Settings of Windows"), (Hit::Yours, 0xE771, "Make it yours"), (Hit::Walls, 0xE91B, "Wallpapers")];
         let mut x = r;
         for (hit, sign, _) in buttons {
             let b = rect(x - 36., cy - 18., x, cy + 18.);

@@ -957,6 +957,28 @@ impl Canvas {
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
+    /// A picture that fills a rounded shape: made as large as the shape needs, what does not fit is cut off evenly.
+    pub fn picture(&self, bitmap: &ID2D1Bitmap, r: Rect, radius: f32, opacity: f32) {
+        let r = self.flip(r);
+        let t = self.t();
+        unsafe {
+            let size = bitmap.GetSize();
+            if size.width <= 0. || size.height <= 0. {
+                return;
+            }
+            let scale = (r.w() / size.width).max(r.h() / size.height);
+            let (x, y) = (r.l + (r.w() - size.width * scale) / 2., r.t + (r.h() - size.height * scale) / 2.);
+            let lay = D2D1_BRUSH_PROPERTIES { opacity, transform: Matrix3x2 { m11: scale, m12: 0., m21: 0., m22: scale, m31: x, m32: y } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
+            if radius > 0. {
+                t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &brush);
+            } else {
+                t.FillRectangle(&r.d2d(), &brush);
+            }
+        }
+    }
+
     pub fn push(&self, clip: Rect) {
         let clip = self.flip(clip);
         unsafe { self.t().PushAxisAlignedClip(&clip.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) }

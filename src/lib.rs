@@ -8,6 +8,7 @@ pub mod base;
 pub mod edit;
 pub mod find;
 pub mod glass;
+pub mod json;
 pub mod lists;
 pub mod look;
 pub mod lyrics;
@@ -23,6 +24,7 @@ pub mod system;
 pub mod taskbar;
 pub mod tasks;
 pub mod update;
+pub mod walls;
 pub mod weather;
 pub mod words;
 

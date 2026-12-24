@@ -75,6 +75,8 @@ enum Sound {
 
 struct Bar {
     hwnd: HWND,
+    /// Which picture of the desktop the glass was last drawn from.
+    wall_seen: u64,
     /// For an OLED screen: how far everything is moved, and how bright it is drawn.
     care: ((f32, f32), f32),
     canvas: Canvas,
@@ -1318,6 +1320,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         b.screen = (today, minutes + used as u32);
                         _ = std::fs::write(join(&folder(), "screen.txt"), format!("{} {}", b.screen.0, b.screen.1));
                     }
+                    // A new picture on the desktop: glass shows what is behind it, so it is drawn anew.
+                    if b.beat % 8 == 0 && b.look.back >= 2 {
+                        let seen = crate::glass::wall().0;
+                        if seen != b.wall_seen {
+                            b.wall_seen = seen;
+                            b.redraw();
+                            crate::dock::read();
+                        }
+                    }
                     // A new picture on the desktop gives the two looks that follow it another colour.
                     if b.beat % 20 == 0 && LOOKS[b.settings.look].0.starts_with("Wall") {
                         let colour = crate::settings::wallpaper();
@@ -1625,6 +1636,7 @@ pub fn run() {
         let shell_message = RegisterWindowMessageW(w!("SHELLHOOK"));
         _ = RegisterShellHookWindow(hwnd);
         let mut bar = Bar {
+            wall_seen: 0,
             care: ((0., 0.), 1.),
             hwnd,
             canvas,
@@ -1692,6 +1704,7 @@ pub fn run() {
         crate::find::start();
         crate::dock::start();
         crate::sheet::start();
+        crate::walls::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);

@@ -45,6 +45,73 @@ pub fn decode(bytes: &[u8], side: u32) -> Option<Picture> {
     }
 }
 
+/// A picture as pixels, made as large as needed to cover `wide` by `tall` (or, with `whole`, to fit inside it).
+pub fn decode_fit(bytes: &[u8], wide: u32, tall: u32, whole: bool) -> Option<Picture> {
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = factory.CreateStream().ok()?;
+        stream.InitializeFromMemory(bytes).ok()?;
+        let frame = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w > 30000 || h > 30000 {
+            return None;
+        }
+        let (a, b) = (wide as f64 / w as f64, tall as f64 / h as f64);
+        let part = if whole { a.min(b) } else { a.max(b) };
+        let (w, h) = (((w as f64 * part).round() as u32).max(1), ((h as f64 * part).round() as u32).max(1));
+        let scaler = factory.CreateBitmapScaler().ok()?;
+        scaler.Initialize(&frame, w, h, WICBitmapInterpolationModeFant).ok()?;
+        let converter = factory.CreateFormatConverter().ok()?;
+        converter.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom).ok()?;
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        converter.CopyPixels(std::ptr::null(), w * 4, &mut pixels).ok()?;
+        Some(Picture { key: String::new(), width: w as i32, height: h as i32, pixels })
+    }
+}
+
+/// How wide and high a picture is, without reading its pixels.
+pub fn size_of_picture(bytes: &[u8]) -> Option<(u32, u32)> {
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = factory.CreateStream().ok()?;
+        stream.InitializeFromMemory(bytes).ok()?;
+        let frame = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        Some((w, h))
+    }
+}
+
+/// Writes a picture as a JPEG file.
+pub fn save_jpeg(path: &str, p: &Picture) -> bool {
+    let done = || -> windows::core::Result<()> {
+        unsafe {
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = factory.CreateStream()?;
+            stream.InitializeFromFilename(&windows::core::HSTRING::from(path), 0x4000_0000)?; // to write
+            let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame = None;
+            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+            let frame = frame.ok_or_else(windows::core::Error::empty)?;
+            frame.Initialize(None)?;
+            frame.SetSize(p.width as u32, p.height as u32)?;
+            let mut format = GUID_WICPixelFormat24bppBGR;
+            frame.SetPixelFormat(&mut format)?;
+            let mut rows = Vec::with_capacity((p.width * p.height * 3) as usize);
+            for pixel in p.pixels.chunks_exact(4) {
+                rows.extend_from_slice(&pixel[..3]);
+            }
+            frame.WritePixels(p.height as u32, p.width as u32 * 3, &rows)?;
+            frame.Commit()?;
+            encoder.Commit()?;
+            Ok(())
+        }
+    };
+    done().is_ok()
+}
+
 /// Where in the song the player was (thousandths of a second), when that was (`ticks`), and whether it plays.
 static PLACE: std::sync::Mutex<(u64, u64, bool)> = std::sync::Mutex::new((0, 0, false));
 
