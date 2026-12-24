@@ -16,7 +16,7 @@ const WM_OPEN: u32 = WM_APP + 60;
 /// Writes what the window shows into `edit.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 61;
 
-const WIDE: f32 = 760.;
+const WIDE: f32 = 900.;
 const TALL: f32 = 668.;
 const SIDE: f32 = 22.;
 const HEAD: f32 = 56.;
@@ -253,7 +253,7 @@ impl Edit {
         }
 
         // ---- what is on the bar, in its order
-        let middle = WIDE / 2. + 6.;
+        let middle = 392.;
         self.canvas.text("On the bar  ·  pull a line to move it", rect(SIDE, 232., middle - 12., 254.), Font::Small, look.dim);
         let more = self.settings.more.clone();
         if more.is_empty() {
@@ -280,7 +280,7 @@ impl Edit {
             };
             self.canvas.text(&words, rect(row.l + 34., row.t, side.l - 6., row.b), Font::Body, look.text);
             self.canvas.fill(side, if self.hot == Some(Hit::Side(n)) { look.selected } else { look.hover }, if self.square { 0. } else { 10. });
-            self.canvas.text_in(if left { "Left" } else { "Right" }, side, Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in(if left != crate::words::arabic() { "Left" } else { "Right" }, side, Font::Small, look.dim, Align::Center, false);
             self.canvas.icon(0xE711, off, 10., if self.hot == Some(Hit::Off(n)) { look.text } else { look.dim });
             // The small things to press come first, so that they win over the line they sit on.
             self.zones.push((side, Hit::Side(n)));
@@ -302,14 +302,14 @@ impl Edit {
                 continue;
             }
             // Weather and money need a word that is typed into the search.
-            let asleep = matches!(*name, "weather" | "rate");
+            let asleep = matches!(*name, "weather" | "rate") || matches!(*name, "sun" | "prayer") && self.settings.town.is_empty();
             if x + self.canvas.measure(words, Font::Small) + 24. > WIDE - SIDE {
-                (x, y) = (middle, y + 36.);
+                (x, y) = (middle, y + 34.);
             }
             x = self.chip(x, y, words, Hit::Add(i), false, asleep);
         }
-        let hint = rect(middle, LIST + 7. * 36., WIDE - SIDE, LIST + 7. * 36. + 40.);
-        self.canvas.text_in("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", hint, Font::Small, look.faint, Align::Left, true);
+        let hint = rect(300., LIST + ROWS as f32 * ROW + 28., WIDE - SIDE, LIST + ROWS as f32 * ROW + 50.);
+        self.canvas.text_in("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", hint, Font::Small, look.faint, Align::Right, false);
 
         // ---- the switches
         let top = LIST + ROWS as f32 * ROW + 28.;

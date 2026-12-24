@@ -33,6 +33,8 @@ pub struct Now {
     pub bin: u64,
     /// This PC's address on its network. Zeros: none.
     pub address: [u8; 4],
+    /// Seconds the battery still lasts, when Windows can tell.
+    pub battery_left: Option<u32>,
 }
 
 /// What the bar shows of the slower things, so that the rest is never asked for. 1: ping, 2: bin, 4: address.
@@ -142,6 +144,7 @@ impl Meter {
             if GetSystemPowerStatus(&mut power).is_ok() && power.BatteryFlag & 128 == 0 && power.BatteryLifePercent <= 100 {
                 now.battery = Some(power.BatteryLifePercent as u32);
                 now.charging = power.ACLineStatus == 1;
+                now.battery_left = (power.BatteryLifeTime != u32::MAX).then_some(power.BatteryLifeTime);
             }
             // Headphones plugged in become another device, so it is looked up afresh now and then.
             if self.sound.is_none() || self.looked % 10 == 0 {

@@ -118,7 +118,7 @@ pub struct Settings {
 }
 
 /// The small widgets: the name in the settings file, and what people read.
-pub const MORE: [(&str, &str); 14] = [
+pub const MORE: [(&str, &str); 21] = [
     ("weather", "Weather"),
     ("rate", "What money is worth"),
     ("world", "A second clock"),
@@ -133,6 +133,13 @@ pub const MORE: [(&str, &str); 14] = [
     ("address", "This PC's address on the network"),
     ("ping", "How fast the internet answers"),
     ("bin", "What lies in the Recycle Bin"),
+    ("sun", "Sunrise and sunset"),
+    ("prayer", "The next prayer"),
+    ("moon", "The moon"),
+    ("day", "How much of the day has passed"),
+    ("screen", "Time at the screen today"),
+    ("battery", "How long the battery lasts"),
+    ("volume", "How loud the sound is"),
 ];
 
 /// Towns for the second clock, with the names Windows has for their time.

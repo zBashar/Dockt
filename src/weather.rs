@@ -10,6 +10,31 @@ pub struct Weather {
     pub degrees: f32,
     /// The number the World Meteorological Organization gives each kind of sky.
     pub code: u32,
+    /// When the sun rises and sets there today, as "06:31".
+    pub sunrise: String,
+    pub sunset: String,
+    /// The five prayers of the day there, each with its time as "05:10". Empty: they could not be read.
+    pub prayers: Vec<(String, String)>,
+}
+
+/// The hour and minute out of `"name":["2026-12-24T06:31"`.
+fn hour(text: &str, name: &str) -> String {
+    let key = format!("\"{name}\":[\"");
+    text.find(&key).and_then(|at| text.get(at + key.len() + 11..at + key.len() + 16)).unwrap_or("").to_string()
+}
+
+/// The times of prayer for a town, from Aladhan (aladhan.com), which asks for no account and no key.
+fn prayers(town: &str) -> Vec<(String, String)> {
+    let Some(answer) = crate::update::fetch(&format!("https://api.aladhan.com/v1/timingsByAddress?address={}", escaped(town)), 1 << 16) else { return Vec::new() };
+    let answer = String::from_utf8_lossy(&answer);
+    let mut found = Vec::new();
+    for name in ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"] {
+        let key = format!("\"{name}\":\"");
+        if let Some(time) = answer.find(&key).and_then(|at| answer.get(at + key.len()..at + key.len() + 5)) {
+            found.push((name.to_string(), time.to_string()));
+        }
+    }
+    found
 }
 
 /// The number after `"name":` in a text, from `from` on.
@@ -24,15 +49,18 @@ fn escaped(town: &str) -> String {
     town.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// The times of prayer are asked for only while their widget is on the bar.
+pub static PRAYERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn read(town: &str) -> Option<Weather> {
     let place = crate::update::fetch(&format!("https://geocoding-api.open-meteo.com/v1/search?count=1&name={}", escaped(town)), 1 << 16)?;
     let place = String::from_utf8_lossy(&place);
     let (lat, lon) = (number(&place, "latitude")?, number(&place, "longitude")?);
-    let sky = crate::update::fetch(&format!("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code"), 1 << 16)?;
+    let sky = crate::update::fetch(&format!("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code&daily=sunrise,sunset&timezone=auto"), 1 << 16)?;
     let sky = String::from_utf8_lossy(&sky);
     // The units come first under the same names, so only what follows "current" counts.
     let now = &sky[sky.find("\"current\":")?..];
-    Some(Weather { town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32 })
+    Some(Weather { town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers: if PRAYERS.load(std::sync::atomic::Ordering::Relaxed) { prayers(town) } else { Vec::new() } })
 }
 
 /// A word and a sign from the icon font for each kind of sky.

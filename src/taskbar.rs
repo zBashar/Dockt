@@ -99,7 +99,7 @@ pub fn glimpse() {
 }
 
 /// Whether the taskbar is out for a moment. It ends when neither the mouse nor the keyboard is on anything of it.
-fn glimpsing() -> bool {
+pub fn glimpsing() -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     let since = GLIMPSE.load(Relaxed);
     if since == 0 {

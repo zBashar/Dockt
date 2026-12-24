@@ -125,6 +125,10 @@ struct Bar {
     cold: Option<Act>,
     /// The colour last taken from the picture on the desktop.
     wall: Option<u32>,
+    /// Today, and the minutes of it in which the mouse or the keyboard was used.
+    screen: (String, u32),
+    /// The bar has stepped aside while the taskbar of Windows is out for its icons.
+    aside: bool,
 }
 
 thread_local! {
@@ -195,6 +199,40 @@ fn year_day() -> (u32, u32, u32) {
         w => w,
     };
     (day, days, week)
+}
+
+/// The time on this PC as "17:05", which sorts like the times that come from the weather.
+fn local_clock() -> String {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:02}:{:02}", now.wHour, now.wMinute)
+}
+
+/// What the moon is called tonight and how much of it is lit, in parts of a hundred.
+fn moon() -> (&'static str, u32) {
+    // A new moon was on 6 January 2000 at 18:14 by the world's clock; one round takes 29.530588 days.
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64());
+    let round = ((seconds - 947_182_440.) / 86400. / 29.530588).rem_euclid(1.);
+    let lit = ((1. - (round * std::f64::consts::TAU).cos()) / 2. * 100.).round() as u32;
+    let name = match (round * 8. + 0.5) as u32 % 8 {
+        0 => "New moon",
+        1 => "Waxing crescent",
+        2 => "First quarter",
+        3 => "Waxing gibbous",
+        4 => "Full moon",
+        5 => "Waning gibbous",
+        6 => "Last quarter",
+        _ => "Waning crescent",
+    };
+    (name, lit)
+}
+
+/// Today's date as it names the file line, and the minutes at the screen noted for it so far.
+fn screen_read() -> (String, u32) {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let today = format!("{}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
+    let noted = std::fs::read_to_string(join(&folder(), "screen.txt")).unwrap_or_default();
+    let minutes = noted.split_once(' ').filter(|n| n.0 == today).and_then(|n| n.1.trim().parse().ok()).unwrap_or(0);
+    (today, minutes)
 }
 
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
@@ -370,6 +408,39 @@ impl Bar {
                 "memory" => all.push((0, "Memory".into(), format!("{:.1} GB", now.memory_used as f64 / (1u64 << 30) as f64), "memory")),
                 "address" if now.address != [0; 4] => all.push((0, "Address".into(), now.address.map(|n| n.to_string()).join("."), "address")),
                 "ping" => all.push((0, "Ping".into(), now.ping.map_or("no answer".into(), |p| format!("{p} ms")), "ping")),
+                "sun" if !self.weather.sunset.is_empty() => {
+                    let clock = local_clock();
+                    let (w, at) = (&self.weather, |t: &str| t > clock.as_str());
+                    all.push(if at(&w.sunrise) || !at(&w.sunset) { (0, "Sunrise".into(), w.sunrise.clone(), "sun") } else { (0, "Sunset".into(), w.sunset.clone(), "sun") });
+                }
+                "prayer" => {
+                    let clock = local_clock();
+                    // The next one today, or the first one of tomorrow.
+                    if let Some((name, time)) = self.weather.prayers.iter().find(|p| p.1 > clock).or(self.weather.prayers.first()) {
+                        all.push((0, crate::words::said(name).into_owned(), time.clone(), "prayer"));
+                    }
+                }
+                "moon" => {
+                    let (name, lit) = moon();
+                    all.push((0, name.into(), format!("{lit}%"), "moon"));
+                }
+                "day" => {
+                    let clock = local_clock();
+                    let minutes = clock[..2].parse::<u32>().unwrap_or(0) * 60 + clock[3..].parse::<u32>().unwrap_or(0);
+                    all.push((0, "Day".into(), format!("{}%", minutes * 100 / 1440), "day"));
+                }
+                "screen" => all.push((0, "Screen".into(), format!("{}h {:02}m", self.screen.1 / 60, self.screen.1 % 60), "screen")),
+                "battery" => {
+                    if let Some(part) = now.battery {
+                        let left = now.battery_left.map_or(String::new(), |s| format!("  {}h {:02}m", s / 3600, s % 3600 / 60));
+                        all.push((0xE83F, String::new(), format!("{part}%{left}"), "battery"));
+                    }
+                }
+                "volume" => {
+                    if let Some(volume) = now.volume {
+                        all.push((if now.muted { 0xE74F } else { 0xE767 }, String::new(), format!("{volume}%"), "volume"));
+                    }
+                }
                 "bin" => all.push((0xE74D, String::new(), if now.bin == 0 { "empty".into() } else { now.bin.to_string() }, "bin")),
                 _ => {}
             }
@@ -380,6 +451,7 @@ impl Bar {
     /// Tells the meter which of the slower things are shown, and counts the two lists again.
     fn wants(&mut self) {
         use crate::system::*;
+        weather::PRAYERS.store(self.settings.has("prayer"), std::sync::atomic::Ordering::Relaxed);
         crate::lyrics::ON.store(self.settings.lyrics, std::sync::atomic::Ordering::Relaxed);
         let s = &self.settings;
         let wanted = if s.has("ping") { PING } else { 0 } | if s.has("bin") { BIN } else { 0 } | if s.has("address") { ADDRESS } else { 0 };
@@ -830,7 +902,7 @@ impl Bar {
                             "rate" => crate::words::with("What {} is worth", &[&s.rate.to_uppercase()]),
                             _ => words.to_string(),
                         };
-                        let asleep = matches!(*name, "weather" | "rate") && !s.has(name);
+                        let asleep = matches!(*name, "weather" | "rate") && !s.has(name) || matches!(*name, "sun" | "prayer") && s.town.is_empty();
                         _ = AppendMenuW(widgets, if asleep { MF_STRING | MF_GRAYED } else if s.has(name) { MF_STRING | MF_CHECKED } else { MF_STRING }, 260 + i, &h(&crate::words::said(&words)));
                     }
                     let world = CreatePopupMenu().unwrap_or_default();
@@ -927,6 +999,7 @@ impl Bar {
         if (100..216).contains(&id) || (220..290).contains(&id) {
             self.settings.save();
             self.wants();
+            _ = self.towns.send(self.settings.town.clone());
             self.read_look();
             self.taskbar();
             self.place();
@@ -1049,6 +1122,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER => {
                 with(|b| {
                     b.beat += 1;
+                    // While the taskbar of Windows is out for its icons, the bar makes room for it.
+                    let out = taskbar::glimpsing();
+                    if out != b.aside {
+                        b.aside = out;
+                        _ = ShowWindow(hwnd, if out { SW_HIDE } else { SW_SHOWNOACTIVATE });
+                        if !out {
+                            taskbar::keep_hidden();
+                        }
+                    }
                     b.panel_watch();
                     b.peek_watch();
                     let playing = b.song.as_ref().is_some_and(|s| s.playing);
@@ -1068,6 +1150,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if b.beat % 8 == 0 {
                         b.refresh();
+                    }
+                    // Once a minute: was the mouse or the keyboard used in it? Then it counts as time at the screen.
+                    if b.beat % 240 == 0 {
+                        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+                        let used = GetLastInputInfo(&mut last).as_bool() && windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(last.dwTime) < 60_000;
+                        let (today, minutes) = screen_read();
+                        b.screen = (today, minutes + used as u32);
+                        _ = std::fs::write(join(&folder(), "screen.txt"), format!("{} {}", b.screen.0, b.screen.1));
                     }
                     // A new picture on the desktop gives the two looks that follow it another colour.
                     if b.beat % 20 == 0 && LOOKS[b.settings.look].0.starts_with("Wall") {
@@ -1403,6 +1493,8 @@ pub fn run() {
             warm: 0,
             cold: None,
             wall: crate::settings::wallpaper(),
+            screen: screen_read(),
+            aside: false,
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);

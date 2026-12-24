@@ -264,6 +264,17 @@ Start-Process $Exe "--lyrics `"Queen`" `"Bohemian Rhapsody`"" -Wait
 $words = Get-Content "$env:DOCKT_FOLDER\lyrics.txt" -ErrorAction SilentlyContinue; "lyrics: $words"
 Check ($words -match "^lines [1-9]\d+ until second [1-9]\d\d") "the words of a song are found, each with its time"
 
+# ---- the sun, the prayers, the moon and the rest
+Settings "look=Ocean`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,day,screen,volume`r`n"; Start-Bar
+$sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset) \d\d:\d\d" }).Count -eq 1 } 25
+Check $sun "sunrise and sunset come with the weather"
+$state = State; $state | Where-Object { $_ -match "^widget" }
+Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha) \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
+Check (($state | Where-Object { $_ -match "^widget \d+ moon .+ \d+%" }).Count -eq 1) "the moon"
+Check (($state | Where-Object { $_ -match "^widget \d+ day Day \d+%" }).Count -eq 1) "how much of the day has passed"
+Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen \d+h \d\dm" }).Count -eq 1) "time at the screen"
+Shot "widgets-sky"
+
 # ---- may a plain program read notifications? (only finding out)
 $notes = Start-Process $Exe "--notes" -PassThru; if (-not $notes.WaitForExit(20000)) { "notes: no answer in 20 s"; $notes.Kill() }
 Get-Content "$env:DOCKT_FOLDER\notes.txt" -ErrorAction SilentlyContinue | ForEach-Object { "notes $_" }
@@ -283,10 +294,10 @@ if (-not $env:DOCKT_COVERED) {
   # ---- the arrow lets the icons by the clock of Windows out for a moment, then the taskbar goes again
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Tray" }) -split " "
   Click $z[1] $z[2] 2000
-  Check (TrayShows) "the arrow shows the taskbar of Windows for its icons"
+  Check ((TrayShows) -and -not [W]::IsWindowVisible((Bar))) "the arrow shows the taskbar of Windows for its icons, and the bar steps aside"
   Shot "tray-out"
   [W]::SetCursorPos(300, 300) | Out-Null; Tap 0x1B; [W]::SetForegroundWindow((Get-Process charmap | Select-Object -First 1).MainWindowHandle) | Out-Null
-  Check (Wait { -not (TrayShows) } 12) "and it goes away again by itself"
+  Check (Wait { -not (TrayShows) -and [W]::IsWindowVisible((Bar)) } 12) "then the taskbar goes and the bar is back by itself"
 }
 
 # ---- killed without a word: the taskbar must come back by itself
