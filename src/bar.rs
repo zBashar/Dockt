@@ -169,6 +169,11 @@ pub fn said(names: &[String]) -> Vec<(u16, String, String, &'static str)> {
     with(|b| b.widgets_of(names, false)).unwrap_or_default()
 }
 
+/// The window that shows a program's windows as small live pictures. The dock uses it too.
+pub fn peek_window() -> Option<Win> {
+    with(|b| b.peek)
+}
+
 /// The time and the date as the bar writes them.
 pub fn clock_now(seconds: bool) -> (String, String) {
     clock(seconds)

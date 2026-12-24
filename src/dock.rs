@@ -52,6 +52,9 @@ struct Item {
 
 struct Dock {
     hwnd: HWND,
+    /// The program whose windows are shown as small pictures above it, and since when the mouse rests on a program.
+    peeked: Option<usize>,
+    rested: u64,
     care: ((f32, f32), f32),
     canvas: Canvas,
     look: Look,
@@ -410,6 +413,42 @@ impl Dock {
         self.animate();
     }
 
+    /// The small live pictures of a program's windows, above its sign: they come when the mouse rests on it and go
+    /// when it has left both the sign and the pictures. False: there is nothing to watch any more.
+    fn peek(&mut self) -> bool {
+        let Some(peek) = crate::bar::peek_window() else { return true };
+        let task = self.hot.and_then(|n| match self.items.get(n).map(|i| i.what) {
+            Some(What::Task(t)) if self.tasks.get(t).is_some_and(|t| !t.windows.is_empty()) => Some((n, t)),
+            _ => None,
+        });
+        unsafe {
+            let mut at = POINT::default();
+            _ = GetCursorPos(&mut at);
+            if let Some((n, t)) = task {
+                if self.peeked != Some(t) && ticks() - self.rested >= 320 {
+                    let Some(zone) = self.zones.iter().find(|z| z.1 == n).map(|z| self.canvas.flip(z.0)) else { return true };
+                    let s = self.canvas.scale();
+                    let top = self.at.bottom - ((UNDER + self.shelf() + 8.) * s) as i32;
+                    let slot = [self.at.left + (zone.l * s) as i32, top, self.at.left + (zone.r * s) as i32, self.at.bottom];
+                    crate::peek::show(peek, crate::peek::About { windows: self.tasks[t].windows.clone(), slot, top: false });
+                    self.peeked = Some(t);
+                }
+                return true;
+            }
+            if self.peeked.is_some() {
+                let mut over = RECT::default();
+                _ = GetWindowRect(peek.hwnd(), &mut over);
+                // The strip between the pictures and the dock counts too, so the way to them is safe.
+                if at.x >= over.left && at.x < over.right && at.y >= over.top && at.y < self.at.bottom {
+                    return true;
+                }
+                crate::peek::hide(peek);
+                self.peeked = None;
+            }
+            self.hot.is_some()
+        }
+    }
+
     fn menu(&mut self, n: Option<usize>) {
         let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
             Some(What::Task(t)) => self.tasks.get(t).cloned(),
@@ -476,6 +515,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|d| d.paint());
                 _ = ValidateRect(Some(hwnd), None);
             }
+            WM_TIMER if w.0 == 9 => {
+                if with(|d| d.peek()) == Some(false) {
+                    _ = KillTimer(Some(hwnd), 9);
+                }
+            }
             WM_TIMER => {
                 if with(|d| d.step()) == Some(false) {
                     crate::beat::off(hwnd, 1);
@@ -487,6 +531,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if d.mouse.is_none() {
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         _ = TrackMouseEvent(&mut track);
+                    }
+                    if hot != d.hot {
+                        d.rested = ticks();
+                        SetTimer(Some(hwnd), 9, 100, None);
                     }
                     (d.mouse, d.hot, d.out) = (Some(x), hot, true);
                     d.animate();
@@ -547,7 +595,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { hwnd, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         with(|d| d.read());
     }
