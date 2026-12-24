@@ -478,6 +478,8 @@ $shell = New-Object -ComObject Shell.Application
 foreach ($scene in "aurora", "datums", "datums light", "drift", "tide", "ember") {
   Settings "look=Black glass`r`nlive=$scene`r`n"; Start-Bar; Start-Sleep 3
   $ls = LiveState
+  # A start can be slow (the program file was just touched, and Windows looks it over again): the pictures get time.
+  if ($scene -eq "aurora") { Wait { $script:ls = LiveState; [int]((($script:ls | Where-Object { $_ -match "^drawn " }) -split " ")[1]) -gt 10 } 15 | Out-Null; $ls = $script:ls }
   "live: " + ($ls -join "; ")
   if ($scene -eq "aurora") {
     $drawn = [int]((($ls | Where-Object { $_ -match "^drawn " }) -split " ")[1])
