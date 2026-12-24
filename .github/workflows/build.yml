@@ -57,6 +57,7 @@ jobs:
             build/Dockt.exe
             build/dockt.json
             tools/*.ps1
+            tools/asks.txt
   test:
     needs: build
     strategy:
