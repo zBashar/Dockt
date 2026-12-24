@@ -67,11 +67,12 @@ Shot "before"
 # ---- the bar comes up and the taskbar goes
 Start-Bar
 Check ((Bar) -ne 0) "the bar opens"
-Check (-not (TrayShows)) "the taskbar of Windows is put away"
+Check (Wait { -not (TrayShows) } 15) "the taskbar of Windows is put away"  # a slow machine takes a moment at its first start
 Check (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") "what it was set to is written down first"
 $r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
 Check ($r.b -eq $screen.Height -and $r.l -eq 0 -and $r.r -eq $screen.Width -and ($r.b - $r.t) -ge 40) "the bar lies along the bottom: $($r.l) $($r.t) $($r.r) $($r.b)"
 $area = [W]::WorkArea(); Check ($area.b -le $r.t) "windows keep clear of it: the work area ends at $($area.b)"
+Wait { (State | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1 } 15 | Out-Null
 $state = State; $state
 $task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1
 Check ($null -ne $task) "an open program is on the bar"
