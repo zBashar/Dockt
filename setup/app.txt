@@ -1,0 +1,17 @@
+# What the installer needs to know about this program. The code in src/ is the same for all our programs: only this
+# file, the icon and build.sh differ.
+name = Dockt
+exe = Dockt.exe
+publisher = Bashar
+about = https://github.com/zBashar/Dockt
+# The window that is asked to close before files are replaced or removed.
+class = Dockt
+# The value under "Run" in the registry that starts the program with Windows, and whether the box starts ticked.
+run = Dockt
+start = yes
+# Where the settings are. They stay through updates and removal, unless the person asks otherwise.
+settings = %LOCALAPPDATA%\Dockt
+# The program is started once with this before it is removed.
+before removal = --restore
+removed = The taskbar of Windows is back.
+removed ar = عاد شريط مهام Windows.
