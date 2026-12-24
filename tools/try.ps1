@@ -64,8 +64,8 @@ $stateBefore = [W]::TaskbarState(); $areaBefore = [W]::WorkArea()
 $map = Start-Process charmap.exe -PassThru; Start-Sleep 3
 Shot "before"
 
-# ---- the bar comes up and the taskbar goes
-Start-Bar
+# ---- the bar comes up and the taskbar goes (first the bar alone, at the bottom, with the programs on it)
+Settings "top=0`r`ndock=0`r`n"; Start-Bar
 Check ((Bar) -ne 0) "the bar opens"
 Check (Wait { -not (TrayShows) } 15) "the taskbar of Windows is put away"  # a slow machine takes a moment at its first start
 Check (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") "what it was set to is written down first"
@@ -333,6 +333,35 @@ Check ($area.b -eq $areaBefore.b -and $area.t -eq $areaBefore.t) "the work area 
 Shot "after-kill"
 
 # ---- quit as a person does
+# ---- the dock: the programs in a shelf at the bottom, the bar at the top without them
+Settings "look=Glass`r`n"; Start-Bar
+function DockState {
+  Remove-Item "$env:DOCKT_FOLDER\dock.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW([W]::FindWindowW("DocktDock", [NullString]::Value), 0x8047, 0, 0) | Out-Null
+  Wait { Test-Path "$env:DOCKT_FOLDER\dock.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  Get-Content "$env:DOCKT_FOLDER\dock.txt" -ErrorAction SilentlyContinue
+}
+$note = Start-Process notepad.exe -PassThru; Start-Sleep 4
+$d = DockState; $d
+Check (($d | Where-Object { $_ -eq "visible 1" }).Count -eq 1) "the dock is there"
+Check (($d | Where-Object { $_ -match "^item \d+ \d+ Task" }).Count -ge 1 -and ($d | Where-Object { $_ -match "^item \d+ \d+ Bin" }).Count -eq 1) "with the programs and the Recycle Bin on it"
+Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Task" }).Count -eq 0) "and the bar shows no program twice"
+$r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null; $area = [W]::WorkArea()
+Check ($r.t -eq 0 -and $area.t -ge $r.b -and $area.b -le $screen.Height - 50) "bar at the top, dock at the bottom, windows between them: $($area.t) to $($area.b)"
+Shot "dock"
+if (-not $env:DOCKT_COVERED) {
+  $i = ($d | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -First 1) -split " "
+  [W]::SetCursorPos([int]$i[1] - 3, [int]$i[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($i[1], $i[2]) | Out-Null; Start-Sleep 2
+  $big = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | ForEach-Object { [int](($_ -split " ")[4]) } | Measure-Object -Maximum).Maximum
+  Check ($big -ge 60) "a sign grows under the mouse: $big"
+  Shot "dock-grown"
+  $i = (DockState | Where-Object { $_ -match "^item \d+ \d+ Sign" }) -split " "
+  Click $i[1] $i[2] 1500
+  Check ([W]::IsWindowVisible([W]::FindWindowW("DocktFind", [NullString]::Value))) "the sign on the dock opens the menu"
+  Shot "dock-menu"; Tap 0x1B; Start-Sleep 1
+  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
+}
+Stop-Process -Id $note.Id -ErrorAction SilentlyContinue
 Settings "look=Windows`r`n"; Start-Bar
 Check (-not (TrayShows)) "started again: the taskbar is away"
 [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null

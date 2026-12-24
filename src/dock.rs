@@ -1,0 +1,611 @@
+//! The dock: the programs in a shelf at the bottom of the screen, as on a Mac, while the bar keeps the top. The signs
+//! grow under the mouse and settle again, a program that is started hops until its window is there, a dot marks what
+//! is open. Beside the programs: the program's own sign for the menu, the Downloads folder and the Recycle Bin.
+//!
+//! The bar hands over the list of programs (`set`), so both always agree, and with the dock on the bar shows none.
+use crate::base::*;
+use crate::look::*;
+use crate::settings::Settings;
+use crate::tasks::{self, Task};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktDock");
+const WM_ICON: u32 = WM_APP + 70;
+/// Writes what the dock shows into `dock.txt`, for the tests.
+pub const WM_STATE: u32 = WM_APP + 71;
+const WM_APPBAR: u32 = WM_APP + 72;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Room under the shelf, around the signs in it, between them, and above everything for a name.
+const UNDER: f32 = 8.;
+const AROUND: f32 = 9.;
+const GAP: f32 = 8.;
+const NAME: f32 = 40.;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum What {
+    Sign,
+    Task(usize),
+    Line,
+    Downloads,
+    Bin,
+}
+
+struct Item {
+    what: What,
+    name: String,
+    /// What gives the picture. Empty: drawn by hand.
+    icon: String,
+    /// How big it is right now, and when it began to hop (in `ticks`, 0: it does not).
+    size: f32,
+    hop: u64,
+}
+
+struct Dock {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    theme: Theme,
+    settings: Settings,
+    tasks: Vec<Task>,
+    front: isize,
+    items: Vec<Item>,
+    pictures: HashMap<String, Picture>,
+    icons: HashMap<String, ID2D1Bitmap>,
+    zones: Vec<(Rect, usize)>,
+    /// Where the mouse is over the dock, from the left of the window.
+    mouse: Option<f32>,
+    hot: Option<usize>,
+    /// How far the shelf is out of the edge of the screen: 0 sunk, 1 there. And where it is going.
+    shown: f32,
+    out: bool,
+    left: u64,
+    registered: bool,
+    /// The whole window takes the mouse, not only the shelf: while signs are grown.
+    open: bool,
+    /// A film or a game fills the screen, or the taskbar of Windows is out for its icons.
+    below: bool,
+    aside: bool,
+    /// Where the window is on the screen, in pixels.
+    at: RECT,
+}
+
+thread_local! {
+    static THE: RefCell<Option<Dock>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+impl Dock {
+    fn base(&self) -> f32 {
+        (self.settings.dock_size as f32).clamp(32., 72.)
+    }
+
+    fn grows(&self) -> f32 {
+        if self.settings.dock_zoom { 1.6 } else { 1. }
+    }
+
+    fn shelf(&self) -> f32 {
+        self.base() + 2. * AROUND
+    }
+
+    /// How tall the window is: the shelf, the room the signs grow into, and a name above them.
+    fn tall(&self) -> f32 {
+        UNDER + self.shelf() + self.base() * (self.grows() - 1.) + NAME
+    }
+
+    fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+
+    fn animate(&self) {
+        unsafe { SetTimer(Some(self.hwnd), 1, 15, None) };
+    }
+
+    /// Reads the settings and takes its place at the bottom of the screen, or goes.
+    fn read(&mut self) {
+        self.settings = Settings::load();
+        self.theme = self.settings.theme();
+        self.look = Look::read(&self.theme);
+        _ = self.canvas.set_fonts(&self.theme);
+        unsafe {
+            let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
+            let keeps_room = self.settings.dock && !self.settings.dock_hide;
+            if !keeps_room && self.registered {
+                SHAppBarMessage(ABM_REMOVE, &mut data);
+                self.registered = false;
+            }
+            if !self.settings.dock {
+                _ = ShowWindow(self.hwnd, SW_HIDE);
+                return;
+            }
+            let scale = self.canvas.scale();
+            let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let high = (self.tall() * scale).round() as i32;
+            let mut bottom = tall;
+            if keeps_room {
+                // The windows of other programs end above the shelf.
+                if !self.registered {
+                    SHAppBarMessage(ABM_NEW, &mut data);
+                    self.registered = true;
+                }
+                let room = ((UNDER + self.shelf() + 4.) * scale).round() as i32;
+                data.uEdge = ABE_BOTTOM;
+                data.rc = RECT { left: 0, top: tall - room, right: wide, bottom: tall };
+                SHAppBarMessage(ABM_QUERYPOS, &mut data);
+                data.rc.top = data.rc.bottom - room;
+                SHAppBarMessage(ABM_SETPOS, &mut data);
+                bottom = data.rc.bottom;
+            }
+            self.at = RECT { left: 0, top: bottom - high, right: wide, bottom };
+            self.out = !self.settings.dock_hide || self.mouse.is_some();
+            _ = SetWindowPos(self.hwnd, Some(if self.below { HWND_BOTTOM } else { HWND_TOPMOST }), 0, bottom - high, wide, high, SWP_NOACTIVATE | if self.aside { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
+            self.canvas.resize();
+            self.open = true; // so that `reach` sets the part that takes the mouse anew
+            self.reach();
+        }
+        self.items.iter_mut().for_each(|i| i.size = 0.);
+        self.fill();
+        self.animate();
+    }
+
+    /// The things on the shelf, for the programs there are now. What was there keeps its size, so nothing jumps.
+    fn fill(&mut self) {
+        let base = self.base();
+        let old: HashMap<String, (f32, u64)> = self.items.drain(..).map(|i| (format!("{:?}{}", std::mem::discriminant(&i.what), i.icon), (i.size, i.hop))).collect();
+        let mut items = vec![Item { what: What::Sign, name: crate::NAME.into(), icon: String::new(), size: base, hop: 0 }];
+        for (n, t) in self.tasks.iter().enumerate() {
+            items.push(Item { what: What::Task(n), name: t.name.clone(), icon: t.path.clone(), size: base, hop: 0 });
+        }
+        items.push(Item { what: What::Line, name: String::new(), icon: String::new(), size: base, hop: 0 });
+        items.push(Item { what: What::Downloads, name: "Downloads".into(), icon: known_folder(&FOLDERID_Downloads), size: base, hop: 0 });
+        items.push(Item { what: What::Bin, name: "Recycle Bin".into(), icon: "shell:RecycleBinFolder".into(), size: base, hop: 0 });
+        for i in &mut items {
+            match old.get(&format!("{:?}{}", std::mem::discriminant(&i.what), i.icon)) {
+                Some(&(size, hop)) if size > 0. => (i.size, i.hop) = (size, hop),
+                // New on the shelf: it grows into its place.
+                _ if !old.is_empty() => i.size = 4.,
+                _ => {}
+            }
+            // A program that was started has its window: the hopping ends with the hop it is in.
+            if let What::Task(n) = i.what
+                && i.hop > 0
+                && !self.tasks[n].windows.is_empty()
+            {
+                i.hop = 0;
+            }
+        }
+        self.items = items;
+        let size = (72. * self.canvas.scale()).round() as i32;
+        let wanted: Vec<String> = self.items.iter().map(|i| i.icon.clone()).filter(|p| !p.is_empty() && !self.pictures.contains_key(p)).collect();
+        for p in &wanted {
+            self.pictures.insert(p.clone(), Picture::default());
+        }
+        tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, size);
+        self.animate();
+        self.redraw();
+    }
+
+    /// How big each thing wants to be: bigger the nearer the mouse is to its place at rest.
+    fn wanted(&self) -> Vec<f32> {
+        let (base, grows) = (self.base(), self.grows());
+        let wide = self.at.right as f32 / self.canvas.scale();
+        let total: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + GAP * (self.items.len() as f32 - 1.);
+        let mut x = (wide - total) / 2.;
+        let reach = base * 2.6;
+        self.items
+            .iter()
+            .map(|i| {
+                let w = self.width(i, base);
+                let middle = x + w / 2.;
+                x += w + GAP;
+                match self.mouse {
+                    Some(mouse) if i.what != What::Line && (mouse - middle).abs() < reach => {
+                        let near = (std::f32::consts::FRAC_PI_2 * (mouse - middle).abs() / reach).cos();
+                        base * (1. + (grows - 1.) * near * near)
+                    }
+                    _ => base,
+                }
+            })
+            .collect()
+    }
+
+    fn width(&self, item: &Item, size: f32) -> f32 {
+        if item.what == What::Line { 9. } else { size }
+    }
+
+    /// One step of every movement. False: all is at rest.
+    fn step(&mut self) -> bool {
+        let mut moving = false;
+        let wanted = self.wanted();
+        for (i, want) in self.items.iter_mut().zip(wanted) {
+            if (i.size - want).abs() > 0.15 {
+                i.size += (want - i.size) * 0.26;
+                moving = true;
+            } else {
+                i.size = want;
+            }
+            moving |= i.hop > 0;
+            // A program that never opened a window stops hopping after a while.
+            if i.hop > 0 && ticks() - i.hop > 12_000 {
+                i.hop = 0;
+            }
+        }
+        // Hidden until the mouse comes: it sinks a moment after the mouse has left.
+        if self.settings.dock_hide && self.mouse.is_none() && self.out && ticks() - self.left > 700 {
+            self.out = false;
+        }
+        let goal = if self.out { 1. } else { 0. };
+        if (self.shown - goal).abs() > 0.004 {
+            self.shown += (goal - self.shown) * 0.2;
+            moving = true;
+        } else {
+            self.shown = goal;
+        }
+        moving |= self.settings.dock_hide && self.out && self.mouse.is_none();
+        self.reach();
+        self.redraw();
+        moving
+    }
+
+    /// Only the shelf takes the mouse while nothing is grown, so what is above it stays within reach of the windows
+    /// behind. Sunk into the edge, a thin strip waits for the mouse.
+    fn reach(&mut self) {
+        let grown = self.mouse.is_some() || self.items.iter().any(|i| i.size > self.base() + 0.5 || i.hop > 0);
+        if grown == self.open && self.shown > 0.99 {
+            return;
+        }
+        self.open = grown;
+        unsafe {
+            let scale = self.canvas.scale();
+            let (wide, high) = (self.at.right - self.at.left, self.at.bottom - self.at.top);
+            let part = if grown {
+                CreateRectRgn(0, 0, wide, high)
+            } else if self.shown < 0.5 {
+                CreateRectRgn(wide / 4, high - (3. * scale) as i32, wide * 3 / 4, high)
+            } else {
+                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + GAP * (self.items.len() as f32 - 1.) + 2. * AROUND + 8.;
+                let (l, r) = ((wide as f32 - total * scale) / 2., (wide as f32 + total * scale) / 2.);
+                CreateRectRgn(l as i32, high - ((UNDER + self.shelf()) * scale) as i32, r as i32, high)
+            };
+            SetWindowRgn(self.hwnd, Some(part), false);
+        }
+    }
+
+    fn picture(&mut self, path: &str) -> Option<ID2D1Bitmap> {
+        if !self.icons.contains_key(path)
+            && let Some(made) = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
+        {
+            self.icons.insert(path.to_string(), made);
+        }
+        self.icons.get(path).cloned()
+    }
+
+    fn paint(&mut self) {
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if self.canvas.lost.replace(false) {
+            self.icons.clear();
+        }
+        let scale = self.canvas.scale();
+        let (wide, high) = ((self.at.right - self.at.left) as f32 / scale, (self.at.bottom - self.at.top) as f32 / scale);
+        self.canvas.mirror(crate::words::arabic(), wide);
+        let (look, base) = (self.look, self.base());
+        let kashkool = self.theme.style == Style::Kashkool;
+        let sunk = (1. - self.shown) * (UNDER + self.shelf() + 6.);
+        let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + GAP * (self.items.len() as f32 - 1.);
+        let floor = high - UNDER + sunk;
+        let shelf = rect((wide - total) / 2. - AROUND - 4., floor - self.shelf(), (wide + total) / 2. + AROUND + 4., floor);
+
+        // ---- the shelf, in the way of the look
+        let round = match self.theme.style {
+            Style::Kashkool => 0.,
+            Style::Mac => self.shelf() * 0.32,
+            Style::Aero => 9.,
+            Style::Windows => 12.,
+        };
+        let through = match self.theme.back {
+            3 => 0.42,
+            2 => 0.72,
+            _ => 0.92,
+        };
+        self.canvas.fill(shelf, if kashkool { look.base } else { alpha(look.card, through) }, round);
+        if self.theme.back == 3 && !kashkool {
+            self.canvas.sheen(shelf, round, look.dark);
+        } else if kashkool {
+            self.canvas.stroke(shelf, look.text, 0., 1.5);
+        } else {
+            self.canvas.stroke(shelf, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.12 } else { 0.14 }), round, 1.);
+        }
+        if look.gloss > 0. {
+            self.canvas.push(rect(shelf.l, shelf.t, shelf.r, shelf.t + shelf.h() / 2.));
+            self.canvas.fill(shelf, rgb(0xFFFFFF, look.gloss * 0.5), round);
+            self.canvas.pop();
+        }
+
+        // ---- what stands on it
+        let mut zones = Vec::new();
+        let mut x = (wide - total) / 2.;
+        let mut name: Option<(String, f32, f32)> = None;
+        for n in 0..self.items.len() {
+            let (what, size, icon, hop) = (self.items[n].what, self.items[n].size, self.items[n].icon.clone(), self.items[n].hop);
+            let w = self.width(&self.items[n], size);
+            if what == What::Line {
+                self.canvas.fill(rect(x + 4., shelf.t + 12., x + 5., shelf.b - 12.), look.line, 0.);
+                x += w + GAP;
+                continue;
+            }
+            // A program that is starting hops, each hop a little lower than the one before would be on a hard floor.
+            let up = if hop > 0 { ((ticks() - hop) as f32 / 620. * std::f32::consts::PI).sin().abs() * base * 0.42 } else { 0. };
+            let spot = rect(x, floor - AROUND - size - up, x + size, floor - AROUND - up);
+            zones.push((rect(x - GAP / 2., shelf.t - (size - base), x + size + GAP / 2., high), n));
+            match what {
+                What::Sign => {
+                    // The program's own sign: a square and a pill on a plate.
+                    let unit = size / 44.;
+                    let (mx, my) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
+                    self.canvas.fill(spot.inset(2. * unit, 2. * unit), if kashkool { look.base } else { alpha(look.text, 0.09) }, if kashkool { 0. } else { size * 0.26 });
+                    if kashkool {
+                        self.canvas.stroke(spot.inset(2. * unit, 2. * unit), look.text, 0., 1.5);
+                    }
+                    let round = if kashkool { 0. } else { 3.2 * unit };
+                    self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
+                    self.canvas.fill(rect(mx - 1.5 * unit, my - 6. * unit, mx + 12. * unit, my + 6. * unit), look.text, round);
+                }
+                _ => match self.picture(&icon) {
+                    Some(bitmap) => self.canvas.image(&bitmap, spot.inset(size * 0.04, size * 0.04), 1.),
+                    None => self.canvas.fill(spot.inset(size * 0.12, size * 0.12), look.line, size * 0.2),
+                },
+            }
+            if let What::Task(t) = what
+                && let Some(task) = self.tasks.get(t)
+                && !task.windows.is_empty()
+            {
+                let in_front = task.windows.contains(&self.front);
+                let half = if in_front { 6. } else { 2. };
+                let (cx, y) = ((spot.l + spot.r) / 2., floor - 6.);
+                self.canvas.fill(rect(cx - half, y, cx + half, y + 3.5), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
+            }
+            if self.hot == Some(n) && self.mouse.is_some() {
+                name = Some((self.items[n].name.clone(), (spot.l + spot.r) / 2., spot.t));
+            }
+            x += w + GAP;
+        }
+
+        // ---- the name of what is under the mouse, above it
+        if let Some((name, middle, top)) = name.filter(|n| !n.0.is_empty()) {
+            let w = self.canvas.measure(&name, Font::Small) + 22.;
+            let middle = middle.clamp(w / 2. + 4., wide - w / 2. - 4.);
+            let plate = rect(middle - w / 2., (top - 34.).max(2.), middle + w / 2., (top - 34.).max(2.) + 26.);
+            self.canvas.fill(plate, if kashkool { look.base } else { alpha(look.card, 0.97) }, if kashkool { 0. } else { 13. });
+            self.canvas.stroke(plate, if kashkool { look.text } else { look.line }, if kashkool { 0. } else { 13. }, 1.);
+            self.canvas.text_in(&name, plate, Font::Small, look.text, Align::Center, false);
+        }
+        self.zones = zones;
+        self.canvas.end();
+    }
+
+    fn at(&self, l: LPARAM) -> (f32, Option<usize>) {
+        let scale = self.canvas.scale();
+        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        (p.x, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1))
+    }
+
+    fn press(&mut self, n: usize, new: bool) {
+        let Some(item) = self.items.get(n) else { return };
+        match item.what {
+            What::Sign => crate::find::toggle(),
+            What::Task(t) => {
+                let Some(task) = self.tasks.get(t).cloned() else { return };
+                if task.windows.is_empty() || new {
+                    self.items[n].hop = ticks();
+                    open(&task.path, "");
+                } else {
+                    tasks::press(&task);
+                }
+            }
+            What::Downloads => _ = open(&item.icon, ""),
+            What::Bin => _ = open("shell:RecycleBinFolder", ""),
+            What::Line => {}
+        }
+        self.animate();
+    }
+
+    fn menu(&mut self, n: Option<usize>) {
+        let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
+            Some(What::Task(t)) => self.tasks.get(t).cloned(),
+            _ => None,
+        });
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let add = |id: usize, words: &str| _ = AppendMenuW(menu, MF_STRING, id, &h(&crate::words::said(words)));
+            if let Some(task) = &task {
+                add(1, "New window");
+                if !task.windows.is_empty() {
+                    add(2, if task.windows.len() > 1 { "Close all its windows" } else { "Close the window" });
+                }
+                _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
+            add(3, "Make it yours: looks, widgets, the dock...");
+            add(4, if self.settings.dock_hide { "Keep the dock in sight" } else { "Hide the dock until the mouse comes" });
+            add(5, if self.settings.dock_zoom { "Signs stay as they are under the mouse" } else { "Signs grow under the mouse" });
+            let mut at = POINT::default();
+            _ = GetCursorPos(&mut at);
+            _ = SetForegroundWindow(self.hwnd);
+            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.x, at.y, None, self.hwnd, None).0;
+            _ = DestroyMenu(menu);
+            match chosen {
+                1 => {
+                    if let (Some(n), Some(task)) = (n, &task) {
+                        self.items[n].hop = ticks();
+                        open(&task.path, "");
+                    }
+                }
+                2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
+                3 => crate::edit::open(),
+                4 | 5 => {
+                    if chosen == 4 { self.settings.dock_hide = !self.settings.dock_hide } else { self.settings.dock_zoom = !self.settings.dock_zoom }
+                    self.settings.save();
+                    self.read();
+                    if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                        _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(0), LPARAM(0));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.animate();
+    }
+
+    fn state(&self) {
+        let scale = self.canvas.scale();
+        let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
+        let mut out = format!("on {}\r\nvisible {}\r\nshown {:.2}\r\ntop {}\r\nbottom {}\r\n", self.settings.dock as u8, visible as u8, self.shown, self.at.top, self.at.bottom);
+        for (r, n) in &self.zones {
+            let i = &self.items[*n];
+            let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - UNDER - self.shelf() / 2.);
+            out += &format!("item {} {} {:?} {:.0} {}\r\n", (x * scale) as i32, (y * scale) as i32, i.what, i.size, i.name);
+        }
+        _ = std::fs::write(join(&crate::settings::folder(), "dock.txt"), out);
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|d| d.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_TIMER => {
+                if with(|d| d.step()) == Some(false) {
+                    _ = KillTimer(Some(hwnd), 1);
+                }
+            }
+            WM_MOUSEMOVE => {
+                with(|d| {
+                    let (x, hot) = d.at(l);
+                    if d.mouse.is_none() {
+                        let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        _ = TrackMouseEvent(&mut track);
+                    }
+                    (d.mouse, d.hot, d.out) = (Some(x), hot, true);
+                    d.animate();
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|d| {
+                    (d.mouse, d.hot, d.left) = (None, None, ticks());
+                    d.animate();
+                });
+            }
+            WM_LBUTTONUP | WM_MBUTTONUP => {
+                with(|d| {
+                    if let (_, Some(n)) = d.at(l) {
+                        d.press(n, message == WM_MBUTTONUP);
+                    }
+                });
+            }
+            WM_RBUTTONUP => {
+                with(|d| {
+                    let n = d.at(l).1;
+                    d.menu(n);
+                });
+            }
+            WM_ICON => {
+                let picture = take::<Picture>(l);
+                with(|d| {
+                    d.pictures.insert(picture.key.clone(), *picture);
+                    d.redraw();
+                });
+            }
+            WM_APPBAR => {
+                if w.0 as u32 == ABN_POSCHANGED {
+                    with(|d| d.read());
+                }
+            }
+            WM_STATE => {
+                with(|d| d.state());
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                with(|d| d.read());
+            }
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+/// Makes the dock. On the thread that handles the messages.
+pub fn start() {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+        RegisterClassW(&class);
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE;
+        let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        let settings = Settings::load();
+        let theme = settings.theme();
+        let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
+        let dock = Dock { hwnd, canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: false, below: false, aside: false, at: RECT::default() };
+        THE.with(|s| *s.borrow_mut() = Some(dock));
+        with(|d| d.read());
+    }
+}
+
+/// The programs as the bar knows them now, and the window in front.
+pub fn set(tasks: &[Task], front: isize) {
+    with(|d| {
+        if !d.settings.dock {
+            return;
+        }
+        let same = d.tasks.len() == tasks.len() && d.tasks.iter().zip(tasks).all(|(a, b)| a.key == b.key && a.windows == b.windows);
+        if !same {
+            d.tasks = tasks.to_vec();
+            d.fill();
+        }
+        if d.front != front {
+            d.front = front;
+            d.redraw();
+        }
+    });
+}
+
+/// The settings have changed.
+pub fn read() {
+    with(|d| d.read());
+}
+
+/// A film or a game fills the screen (it goes above the dock), or the taskbar of Windows is out (the dock makes room).
+pub fn give_way(below: bool, aside: bool) {
+    with(|d| {
+        if (d.below, d.aside) != (below, aside) {
+            (d.below, d.aside) = (below, aside);
+            d.read();
+        }
+    });
+}
+
+/// Before the program ends: the room at the bottom is given back.
+pub fn leave() {
+    with(|d| {
+        if d.registered {
+            let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: d.hwnd, ..Default::default() };
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+            d.registered = false;
+        }
+    });
+}

@@ -196,6 +196,17 @@ pub fn show(window: isize) {
     }
 }
 
+/// A press on a program that has windows: the one in front goes down, of several the next one comes, another
+/// comes to the front.
+pub fn press(task: &Task) {
+    let now = front();
+    if let Some(at) = task.windows.iter().position(|&w| w == now) {
+        if task.windows.len() == 1 { minimize(task.windows[0]) } else { show(task.windows[(at + 1) % task.windows.len()]) }
+    } else if let Some(&last) = task.windows.last() {
+        show(last);
+    }
+}
+
 pub fn minimize(window: isize) {
     unsafe { _ = ShowWindow(HWND(window as *mut _), SW_MINIMIZE) }
 }

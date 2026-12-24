@@ -368,6 +368,7 @@ impl Bar {
             self.pictures.insert(p.clone(), Picture::default());
         }
         tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, size);
+        crate::dock::set(&self.tasks, self.front);
         self.redraw();
     }
 
@@ -743,8 +744,9 @@ impl Bar {
         // ---- the programs, from the other edge up to the pill, or to what stands on the right when there is none
         let free = if out > 0. { place.l } else { right - 240. };
         let room = free - GAP - EDGE - SLOT - 14.;
-        let shown = self.tasks.len().min((room / SLOT).max(0.) as usize);
-        let r = rect(EDGE, top, EDGE + SLOT + 10. + shown as f32 * SLOT + 4., bottom);
+        // With the dock on, the programs are there and the bar keeps only its own sign.
+        let shown = if self.settings.dock { 0 } else { self.tasks.len().min((room / SLOT).max(0.) as usize) };
+        let r = rect(EDGE, top, EDGE + SLOT + if shown == 0 { 2. } else { 10. + shown as f32 * SLOT + 4. }, bottom);
         self.island(r);
         let start = rect(r.l + 3., r.t + 3., r.l + SLOT + 1., r.b - 3.);
         self.under(start, Act::Start);
@@ -754,7 +756,9 @@ impl Bar {
         self.canvas.fill(rect(mx - 9., my - 4.5, mx - 3., my + 4.5), look.accent, round);
         self.canvas.fill(rect(mx - 1., my - 4.5, mx + 9., my + 4.5), look.text, round);
         zones.push((start, Act::Start));
-        self.canvas.fill(rect(start.r + 3., r.t + 10., start.r + 4., r.b - 10.), look.line, 0.);
+        if shown > 0 {
+            self.canvas.fill(rect(start.r + 3., r.t + 10., start.r + 4., r.b - 10.), look.line, 0.);
+        }
         for i in 0..shown {
             let slot = rect(start.r + 7. + i as f32 * SLOT, r.t + 3., start.r + 7. + (i + 1) as f32 * SLOT, r.b - 3.);
             let (path, open, in_front) = {
@@ -1246,6 +1250,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let out = taskbar::glimpsing();
                     if out != b.aside {
                         b.aside = out;
+                        crate::dock::give_way(b.full_screen, out);
                         _ = ShowWindow(hwnd, if out { SW_HIDE } else { SW_SHOWNOACTIVATE });
                         if !out {
                             taskbar::keep_hidden();
@@ -1438,6 +1443,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.read_look();
                     b.taskbar();
                     b.place();
+                    crate::dock::read();
+                    crate::dock::set(&b.tasks, b.front);
                 });
             }
             WM_WEATHER => {
@@ -1490,6 +1497,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     ABN_FULLSCREENAPP => {
                         // A film or a game over the whole screen goes above the bar.
                         b.full_screen = l.0 != 0;
+                        crate::dock::give_way(b.full_screen, b.aside);
                         _ = SetWindowPos(hwnd, Some(if b.full_screen { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
                     _ => {}
@@ -1515,6 +1523,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CLOSE => _ = DestroyWindow(hwnd),
             WM_DESTROY => {
+                crate::dock::leave();
                 let leaving = with(|b| {
                     b.unplace();
                     b.leaving
@@ -1646,6 +1655,7 @@ pub fn run() {
             reg_write(installed, "DisplayVersion", crate::VERSION);
         }
         crate::find::start();
+        crate::dock::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);
