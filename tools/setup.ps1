@@ -98,6 +98,8 @@ Check ((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -e
 Check (Task) "a task of Windows keeps it up to date"
 $acl = (Get-Acl $home_).Access | Where-Object { $_.IdentityReference -match "Users|Everyone|Authenticated" -and $_.FileSystemRights -match "Write|Modify|FullControl" }
 Check ($null -eq $acl) "ordinary programs cannot change its folder"
+$open = (Get-Acl "$env:ProgramData\$Name").Access | Where-Object { $_.IdentityReference -match "Users" -and $_.FileSystemRights -match "Modify|FullControl" }
+Check ($null -ne $open) "but its shared folder takes a note from anyone, such as wanting test versions"
 Start-Sleep 2; Shot "installed"
 
 # ---- updates, the way the task does them, from a server on this machine

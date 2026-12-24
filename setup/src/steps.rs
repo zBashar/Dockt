@@ -367,7 +367,9 @@ pub fn machine_install(files: &[(String, Vec<u8>)], keep: bool) -> Done {
     let (program, remover) = (home.join(about("exe")), home.join("Uninstall.exe"));
     put(&remover, &alone().ok_or("the installer cannot read itself")?).map_err(|e| told("Uninstall.exe", &e))?;
     sweep();
+    // The shared folder holds nothing but a note of what the person wants, so everyone who uses the PC may write there.
     _ = std::fs::create_dir_all(shared());
+    _ = std::process::Command::new("icacls.exe").arg(shared()).args(["/grant", "*S-1-5-32-545:(OI)(CI)M"]).creation_flags(NO_WINDOW).status();
     // From here on little is worth failing for: the program is there and works.
     _ = make_shortcut(&program, &shortcut("ProgramData"));
     let (key, at, remover_text) = (listed(), program.to_string_lossy().into_owned(), remover.to_string_lossy().into_owned());
