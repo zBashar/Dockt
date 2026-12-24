@@ -279,6 +279,21 @@ Shot "widgets-sky"
 $notes = Start-Process $Exe "--notes" -PassThru; if (-not $notes.WaitForExit(20000)) { "notes: no answer in 20 s"; $notes.Kill() }
 Get-Content "$env:DOCKT_FOLDER\notes.txt" -ErrorAction SilentlyContinue | ForEach-Object { "notes $_" }
 
+# ---- a notification with a login code shows in the pill (where Windows lets the program read them)
+Settings "look=Windows`r`n"; Start-Bar; Start-Sleep 3
+$toast = @'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Sign in</text><text>Your verification code is 482913</text></binding></visual></toast>')
+$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show((New-Object Windows.UI.Notifications.ToastNotification $x))
+'@
+powershell.exe -NoProfile -Command $toast
+$came = Wait { (State | Where-Object { $_ -match 'note Some.*code: "482913"' }).Count -eq 1 } 10
+"notification read: $came"; State | Where-Object { $_ -match "^note" }
+if ($came) { Shot "note-code" } else { "skipped: this Windows does not hand notifications to the program" }
+
 # ---- Arabic: the words, and everything the other way round
 Settings "language=ar`r`nmeters=0`r`nmore=date,week,disk`r`n"; Start-Bar
 $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Start" }) -split " "

@@ -299,7 +299,7 @@ fn uses_file() -> String {
     join(&folder(), "uses.txt")
 }
 
-fn copy(text: &str) {
+pub fn copy(text: &str) {
     unsafe {
         let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
         if OpenClipboard(None).is_err() {

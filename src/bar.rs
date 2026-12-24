@@ -43,6 +43,7 @@ pub const WM_PANEL: u32 = WM_APP + 10;
 pub const WM_READ: u32 = WM_APP + 11;
 const WM_WEATHER: u32 = WM_APP + 12;
 const WM_RATE: u32 = WM_APP + 13;
+const WM_NOTE: u32 = WM_APP + 14;
 const WM_DROPFILES: u32 = 0x0233;
 /// Marks the keys this program presses itself.
 const OURS: usize = 0x446F_636B;
@@ -129,6 +130,8 @@ struct Bar {
     screen: (String, u32),
     /// The bar has stepped aside while the taskbar of Windows is out for its icons.
     aside: bool,
+    /// The notification the pill shows, until when (`ticks`), and whether its code was copied.
+    note: Option<(crate::notes::Note, u64, bool)>,
 }
 
 thread_local! {
@@ -452,6 +455,7 @@ impl Bar {
     fn wants(&mut self) {
         use crate::system::*;
         weather::PRAYERS.store(self.settings.has("prayer"), std::sync::atomic::Ordering::Relaxed);
+        crate::notes::ON.store(self.settings.notes, std::sync::atomic::Ordering::Relaxed);
         crate::lyrics::ON.store(self.settings.lyrics, std::sync::atomic::Ordering::Relaxed);
         let s = &self.settings;
         let wanted = if s.has("ping") { PING } else { 0 } | if s.has("bin") { BIN } else { 0 } | if s.has("address") { ADDRESS } else { 0 };
@@ -725,7 +729,29 @@ impl Bar {
         self.island(pill);
         self.under(pill.inset(3., 3.), Act::Pill);
         let inner = pill.inset(12., 0.);
-        if let Some(end) = self.timer {
+        if self.note.as_ref().is_some_and(|n| ticks() >= n.1) {
+            self.note = None;
+        }
+        if let Some((note, _, copied)) = self.note.clone() {
+            // A notification that just came in: who it is from and what it says, or the login code in it.
+            let cy = (pill.t + pill.b) / 2.;
+            let tile = rect(inner.l - 5., cy - 13., inner.l + 21., cy + 13.);
+            self.canvas.fill(tile, alpha(look.accent, 0.22), if look.radius == 0. { 0. } else { 6. });
+            self.canvas.icon(if note.code.is_empty() { 0xE8BD } else { 0xE72E }, tile, 13., look.accent);
+            let x = tile.r + 10.;
+            if note.code.is_empty() {
+                let from = if note.app.is_empty() { note.title.clone() } else { note.app.clone() };
+                let says = if note.app.is_empty() { note.body.clone() } else { format!("{}  {}", note.title, note.body) };
+                let w = self.canvas.measure(&from, Font::Strong).min((inner.r - x) * 0.4);
+                self.canvas.text(&from, rect(x, pill.t, x + w + 1., pill.b), Font::Strong, look.text);
+                self.canvas.text(&says, rect(x + w + 9., pill.t, inner.r, pill.b), Font::Small, look.dim);
+            } else {
+                let code = crate::words::with("Code {}", &[&note.code]);
+                let w = self.canvas.measure(&code, Font::Strong);
+                self.canvas.text(&code, rect(x, pill.t, x + w + 1., pill.b), Font::Strong, look.text);
+                self.canvas.text_in(if copied { "copied" } else { "press to copy" }, rect(x + w + 9., pill.t, inner.r, pill.b), Font::Small, look.dim, Align::Right, false);
+            }
+        } else if let Some(end) = self.timer {
             let left = end.saturating_sub(ticks()).div_ceil(1000);
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.warn);
             self.canvas.text("Timer", rect(inner.l + 18., pill.t, inner.r - 70., pill.b), Font::Strong, look.text);
@@ -814,6 +840,16 @@ impl Bar {
                     if t.windows.len() == 1 { tasks::minimize(t.windows[0]) } else { tasks::show(t.windows[(at + 1) % t.windows.len()]) }
                 } else {
                     tasks::show(*t.windows.last().unwrap());
+                }
+            }
+            Act::Pill if self.note.is_some() => {
+                // A press copies the code and keeps it a moment longer; without a code it puts the notification away.
+                match &mut self.note {
+                    Some((note, until, copied)) if !note.code.is_empty() && !*copied => {
+                        crate::find::copy(&note.code);
+                        (*until, *copied) = (ticks() + 4000, true);
+                    }
+                    _ => self.note = None,
                 }
             }
             Act::Pill => {
@@ -1085,7 +1121,7 @@ impl Bar {
         for (i, (_, name, value, which)) in self.widgets().iter().enumerate() {
             out += &format!("widget {i} {which} {name} {value}\r\n");
         }
-        out += &format!("weather {:?}\r\nrate {:?}\r\n", self.weather, self.rate);
+        out += &format!("weather {:?}\r\nrate {:?}\r\nnote {:?}\r\n", self.weather, self.rate, self.note.as_ref().map(|n| &n.0));
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
         out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
         _ = std::fs::write(join(&folder(), "state.txt"), out);
@@ -1327,6 +1363,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_NOTE => {
+                let note = take::<crate::notes::Note>(l);
+                with(|b| {
+                    let long = if note.code.is_empty() { 8_000 } else { 20_000 };
+                    b.note = Some((*note, ticks() + long, false));
+                    b.redraw();
+                });
+            }
             WM_RATE => {
                 let rate = take::<Rate>(l);
                 with(|b| {
@@ -1495,6 +1539,7 @@ pub fn run() {
             wall: crate::settings::wallpaper(),
             screen: screen_read(),
             aside: false,
+            note: None,
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);
@@ -1519,6 +1564,7 @@ pub fn run() {
         media::watch(window, WM_SONG, WM_COVER, key_end);
         weather::watch(window, WM_WEATHER, towns_end);
         rate::watch(window, WM_RATE, pairs_end);
+        crate::notes::watch(window, WM_NOTE);
         std::thread::spawn(move || {
             let _com = Com::start();
             let mut meter = Meter::new();
