@@ -72,7 +72,7 @@ $task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-O
 Check ($null -ne $task) "an open program is on the bar"
 Check (($state | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1) "the meters read the PC"
 Shot "bar"
-if ($task) {
+if ($env:DOCKT_COVERED) { "skipped the clicks: a welcome screen of Windows covers this desktop" } elseif ($task) {
   $x, $y = ($task -split " ")[1, 2]
   $map.Refresh(); $h = $map.MainWindowHandle
   [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
@@ -94,7 +94,7 @@ Shot "look-Sand-top"
 # ---- killed without a word: the taskbar must come back by itself
 $id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
 Stop-Process -Id $id -Force
-Check (Wait { TrayShows }) "killed: the taskbar of Windows is back"
+Check (Wait { (TrayShows) -and -not (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") }) "killed: the taskbar of Windows is back"
 Check ([W]::TaskbarState() -eq $stateBefore) "and set as it was: $([W]::TaskbarState())"
 Check (-not (Test-Path "$env:DOCKT_FOLDER\taskbar.txt")) "the note is gone"
 Start-Sleep 2; $area = [W]::WorkArea()
@@ -114,7 +114,7 @@ $id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
 Get-Process Dockt | Where-Object { $_.Id -ne $id } | Stop-Process -Force; Start-Sleep 1
 Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 "taskbar showing after both were killed: $(TrayShows)"
-& $Exe --restore; Start-Sleep 2
+Start-Process $Exe "--restore" -Wait; Start-Sleep 2
 Check (TrayShows) "--restore brings the taskbar back when nothing else could"
 Check ([W]::TaskbarState() -eq $stateBefore) "and set as it was: $([W]::TaskbarState())"
 
