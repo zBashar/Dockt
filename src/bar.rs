@@ -60,6 +60,8 @@ enum Act {
     Start,
     Task(usize),
     Pill,
+    /// The small card by the clock.
+    Card,
     Meters,
     Widget(usize),
     Status,
@@ -95,6 +97,9 @@ struct Bar {
     /// When the timer rings, in `ticks`.
     timer: Option<u64>,
     rang: u64,
+    /// The small card by the clock (a timer, a notification, a login code) is out, and since when that is so.
+    card: bool,
+    card_woke: u64,
     keys: Sender<Key>,
     sound: Sender<Sound>,
     shell_message: u32,
@@ -694,6 +699,62 @@ impl Bar {
         zones.push((r, Act::Status));
         right = r.l - GAP;
 
+        // ---- the small card by the clock: a notification, a login code or a timer. The pill is for a song alone,
+        // unless the settings give it these too. The card slides out from the clock's side and back into it.
+        if self.note.as_ref().is_some_and(|n| ticks() >= n.1) {
+            self.note = None;
+        }
+        let aside = !self.settings.pill_all;
+        let card = aside && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang);
+        if card != self.card {
+            (self.card, self.card_woke) = (card, ticks());
+            crate::beat::on(self.hwnd, 4);
+        }
+        let come = crate::peek::ease((ticks() - self.card_woke) as f32 / 260.);
+        let out = if card { come } else { 1. - come };
+        if aside && out > 0.02 {
+            let full = match &self.note {
+                Some((note, _, _)) if note.code.is_empty() => 300f32.min(wide * 0.24),
+                Some(_) => 250.,
+                None if self.timer.is_some() => 104.,
+                None => 176.,
+            };
+            let r = rect(right - full * out, top, right, bottom);
+            self.island(r);
+            self.under(r.inset(3., 3.), Act::Card);
+            let inner = rect(right - full + 12., top, right - 12., bottom);
+            let cy = (top + bottom) / 2.;
+            self.canvas.push(rect(r.l + 2., top, r.r - 2., bottom));
+            if let Some((note, _, copied)) = self.note.clone() {
+                let tile = rect(inner.l - 4., cy - 12., inner.l + 20., cy + 12.);
+                self.canvas.fill(tile, alpha(look.accent, 0.18), if look.radius == 0. { 0. } else { 6. });
+                self.canvas.icon(if note.code.is_empty() { 0xE8BD } else { 0xE72E }, tile, 13., look.accent);
+                let x = inner.l + 30.;
+                if note.code.is_empty() {
+                    let from = if note.app.is_empty() { note.title.clone() } else { note.app.clone() };
+                    let says = if note.app.is_empty() { note.body.clone() } else { format!("{}  {}", note.title, note.body) };
+                    let w = self.canvas.measure(&from, Font::Strong).min(110.);
+                    self.canvas.text(&from, rect(x, top, x + w + 1., bottom), Font::Strong, look.text);
+                    self.canvas.text(&says, rect(x + w + 9., top, inner.r, bottom), Font::Small, look.dim);
+                } else {
+                    let code = crate::words::with("Code {}", &[&note.code]);
+                    let w = self.canvas.measure(&code, Font::Strong);
+                    self.canvas.text(&code, rect(x, top, x + w + 1., bottom), Font::Strong, look.text);
+                    self.canvas.text_in(if copied { "copied" } else { "press to copy" }, rect(x + w + 9., top, inner.r, bottom), Font::Small, look.dim, Align::Left, false);
+                }
+            } else if let Some(end) = self.timer {
+                let left = end.saturating_sub(ticks()).div_ceil(1000);
+                self.canvas.icon(0xE916, rect(inner.l - 4., top, inner.l + 18., bottom), 13., look.warn);
+                self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, look.text, Align::Right, false);
+            } else {
+                self.canvas.circle(dot(inner.l + 4., cy), 4., look.danger);
+                self.canvas.text("The timer is done", rect(inner.l + 16., top, inner.r, bottom), Font::Strong, look.text);
+            }
+            self.canvas.pop();
+            zones.push((r, Act::Card));
+            right = r.l - GAP * out;
+        }
+
         // On a narrow screen the meters make room for the programs and the pill.
         if self.settings.meters && wide >= 1200. {
             let texts = [("CPU", now.processor), ("RAM", now.memory)];
@@ -737,10 +798,7 @@ impl Bar {
         let place = rect(pill_right - pill_wide, top, pill_right, bottom);
         // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
         // when that starts, and draws back into it when it is over.
-        if self.note.as_ref().is_some_and(|n| ticks() >= n.1) {
-            self.note = None;
-        }
-        let busy = self.note.is_some() || self.timer.is_some() || ticks() < self.rang || self.song.is_some();
+        let busy = self.song.is_some() || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
         if busy != self.busy {
             self.busy = busy;
             self.woke = ticks();
@@ -824,7 +882,8 @@ impl Bar {
         let inner = place.inset(12., 0.);
         let pill = place;
         self.canvas.push(rect(mid - place.w() / 2. * out + 2., top, mid + place.w() / 2. * out - 2., bottom));
-        if let Some((note, _, copied)) = self.note.clone() {
+        let all = self.settings.pill_all;
+        if let Some((note, _, copied)) = self.note.clone().filter(|_| all) {
             // A notification that just came in: who it is from and what it says, or the login code in it.
             let cy = (pill.t + pill.b) / 2.;
             let tile = rect(inner.l - 5., cy - 13., inner.l + 21., cy + 13.);
@@ -843,12 +902,12 @@ impl Bar {
                 self.canvas.text(&code, rect(x, pill.t, x + w + 1., pill.b), Font::Strong, look.text);
                 self.canvas.text_in(if copied { "copied" } else { "press to copy" }, rect(x + w + 9., pill.t, inner.r, pill.b), Font::Small, look.dim, Align::Right, false);
             }
-        } else if let Some(end) = self.timer {
+        } else if let Some(end) = self.timer.filter(|_| all) {
             let left = end.saturating_sub(ticks()).div_ceil(1000);
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.warn);
             self.canvas.text("Timer", rect(inner.l + 18., pill.t, inner.r - 70., pill.b), Font::Strong, look.text);
             self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.r - 80., pill.t, inner.r, pill.b), Font::Strong, look.text, Align::Right, false);
-        } else if ticks() < self.rang {
+        } else if all && ticks() < self.rang {
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.danger);
             self.canvas.text("The timer is done", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
         } else if let Some(song) = self.song.clone() {
@@ -936,7 +995,8 @@ impl Bar {
                     tasks::show(*t.windows.last().unwrap());
                 }
             }
-            Act::Pill if self.note.is_some() => {
+            Act::Card if self.note.is_none() => self.rang = 0,
+            Act::Pill | Act::Card if self.note.is_some() && (matches!(act, Act::Card) || self.settings.pill_all) => {
                 // A press copies the code and keeps it a moment longer; without a code it puts the notification away.
                 match &mut self.note {
                     Some((note, until, copied)) if !note.code.is_empty() && !*copied => {
@@ -947,11 +1007,12 @@ impl Bar {
                 }
             }
             Act::Pill => {
-                if self.timer.is_none() && self.song.is_some() {
+                if (self.timer.is_none() || !self.settings.pill_all) && self.song.is_some() {
                     _ = self.keys.send(Key::PlayPause);
                 }
                 self.rang = 0;
             }
+            Act::Card => {}
             Act::Meters => _ = open("taskmgr.exe", ""),
             Act::Widget(i) => match self.widgets().get(i).map(|w| w.3) {
                 Some("todo" | "shelf") => {
@@ -1271,7 +1332,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 4 => {
                 // The pill comes or goes.
                 with(|b| {
-                    if ticks() - b.woke > 300 {
+                    if ticks() - b.woke > 300 && ticks() - b.card_woke > 300 {
                         crate::beat::off(hwnd, 4);
                     }
                     b.redraw();
@@ -1680,6 +1741,8 @@ pub fn run() {
             zones: Vec::new(),
             hot: None,
             timer: None,
+            card: false,
+            card_woke: 0,
             rang: 0,
             keys,
             sound,

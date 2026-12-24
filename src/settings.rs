@@ -146,6 +146,9 @@ pub struct Settings {
     pub lyrics: bool,
     /// Notifications show in the pill for a moment, with login codes picked out.
     pub notes: bool,
+    /// Timers, notifications and login codes use the pill too. Without it the pill is for a song alone and they
+    /// show in a small card by the clock.
+    pub pill_all: bool,
     /// The town whose weather is shown. Empty: none. Set by typing "weather" and a town in the search.
     pub town: String,
     /// One of `WORLD`, a second clock. Empty: none.
@@ -206,7 +209,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -240,6 +243,7 @@ impl Settings {
                 "win_key" => s.win_key = on,
                 "lyrics" => s.lyrics = on,
                 "notes" => s.notes = on,
+                "pill_all" => s.pill_all = on,
                 "language" => s.language = value.trim().into(),
                 // How these three were kept before there was one list.
                 "disk" | "network" | "uptime" if on => old.push(name.to_string()),
@@ -299,8 +303,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
-            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }

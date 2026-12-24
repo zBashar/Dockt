@@ -211,7 +211,14 @@ if (-not $env:DOCKT_COVERED) {
   Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
   Keys "^{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
   Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
-  Check ((State | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer in the pill"
+  $st = State
+  Check (($st | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer"
+  Check ((($st | Where-Object { $_ -match "^zone \d+ \d+ Card" }).Count -eq 1) -and (($st | Where-Object { $_ -match "^zone \d+ \d+ Pill" }).Count -eq 0)) "it shows in the small card by the clock, and the pill stays away: that one is for a song"
+  Shot "timer-card"
+  # With the switch for it, the pill takes timers and notifications too.
+  Settings "top=0`r`ndock=0`r`npill_all=1`r`n"; [W]::PostMessageW((Bar), 0x800b, 0, 0) | Out-Null; Start-Sleep 2
+  $st = State
+  Check ((($st | Where-Object { $_ -match "^zone \d+ \d+ Pill" }).Count -eq 1) -and (($st | Where-Object { $_ -match "^zone \d+ \d+ Card" }).Count -eq 0)) "with the switch on, the timer is in the pill"
   Shot "timer-in-pill"
   # ---- a thing to do is typed into the search, shows on the bar, and is ticked off in the pill
   Tap 0x5B; Start-Sleep 1; Keys "todo buy milk"; Shot "search-todo"; Keys "{ENTER}" 1500
