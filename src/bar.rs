@@ -1357,7 +1357,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     // An installed copy: the setup's task has put a newer program in place. It takes over at once.
                     if b.beat % 20 == 0 && update::installed() && update::replaced() {
-                        open(own_path(), "");
+                        // Once only: a slow machine may need longer than this to bring the new one up.
+                        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                        if !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            open(own_path(), "");
+                        }
                     }
                 });
             }

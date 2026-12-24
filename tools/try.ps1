@@ -431,7 +431,7 @@ $was = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$was) | Out-Null
 (Get-Item $Exe).LastWriteTime = (Get-Date).AddMinutes(-3)
 $new = Wait { $now = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$now) | Out-Null; $now -ne 0 -and $now -ne $was } 25
 Check $new "an installed bar starts anew when its program was replaced"
-Check (-not (TrayShows)) "and the taskbar stays away through it"
+Check (Wait { -not (TrayShows) -and [W]::IsWindowVisible((Bar)) } 12) "and the taskbar is away again under the new one"
 Remove-Item Env:DOCKT_INSTALLED; Start-Sleep 2
 # ---- wallpapers that move: behind the icons of the desktop, drawn as they go
 function LiveState {
