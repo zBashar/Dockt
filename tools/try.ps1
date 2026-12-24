@@ -197,6 +197,39 @@ if (-not $env:DOCKT_COVERED) {
 foreach ($look in "Mac", "Liquid", "Aero", "Kashkool") {
   Settings "look=$look`r`ndark=1`r`n"; Start-Bar; Shot "look-$look"
 }
+# ---- only while pictures are chosen for the kinds of wallpaper: every kind asked for, shown and listed
+if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
+  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
+  function WS {
+    Remove-Item "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($walls, 0x805E, 0, 0) | Out-Null
+    Wait { Test-Path "$env:DOCKT_FOLDER\walls.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    Get-Content "$env:DOCKT_FOLDER\walls.txt" -ErrorAction SilentlyContinue
+  }
+  [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 6
+  $asks = @(
+    "abstract colorful background", "geometric pattern background", "minimal architecture facade lines", "landscape scenery",
+    "mountain lake", "nebula", "futuristic", "arcade neon", "illustration art", "pastel sky", "neon lights",
+    "dark black background", "black and white", "minimal", "city skyline night", "modern architecture building")
+  $n = 0
+  foreach ($more in "extension=jpg", "source=stocksnap") {
+    foreach ($ask in $asks) {
+      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\ask.txt", "ov:$more|$ask"); WS | Out-Null
+      Wait { @(WS | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 16 }).Count -gt 0 } 20 | Out-Null
+      $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
+      foreach ($part in "a", "b", "c") {
+        [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
+        Shot "ask-$n-$part"
+        [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
+        [W]::mouse_event(0x0800, 0, 0, -480, 0); Start-Sleep -Milliseconds 1500
+      }
+      WS | Where-Object { $_ -match "^pick |^found |^note " } | ForEach-Object { "PICK $n $_" }
+      $n++
+    }
+  }
+  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
+  "survey done"; exit 0
+}
 Settings "look=Sand`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
 [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
 Check ($r.t -eq 0) "the bar can lie along the top: $($r.l) $($r.t) $($r.r) $($r.b)"
@@ -454,23 +487,6 @@ foreach ($scene in "aurora", "datums", "datums light", "drift", "tide", "ember")
 Settings "look=Windows`r`n"; Start-Bar; Start-Sleep 2
 Check ((LiveState) -contains "visible 0") "without one the desktop is as it was"
 # ---- a look at every kind of wallpaper, to choose the good ones by eye (only when asked for)
-if ($env:DOCKT_PICK -and -not $env:DOCKT_COVERED) {
-  $walls = [W]::FindWindowW("DocktWalls", [NullString]::Value)
-  if (-not [W]::IsWindowVisible($walls)) { [W]::PostMessageW($walls, 0x805A, 0, 0) | Out-Null; Start-Sleep 2 }
-  foreach ($k in 0..15) {
-    WallPress "Kind($k)" 600
-    Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 14 }).Count -gt 0 } 25 | Out-Null
-    [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
-    Shot "kind-$k-a"
-    $wr = New-Object W+RECT; [W]::GetWindowRect($walls, [ref]$wr) | Out-Null
-    [W]::SetCursorPos($wr.l + 500, $wr.t + 300) | Out-Null
-    [W]::mouse_event(0x0800, 0, 0, -360, 0); Start-Sleep 2
-    [W]::SetCursorPos(20, 400) | Out-Null; Start-Sleep -Milliseconds 300
-    Shot "kind-$k-b"
-    WallState | Where-Object { $_ -match "^pick " } | ForEach-Object { "PICK $k $_" }
-  }
-  Tap 0x1B; Start-Sleep 1
-}
 # How long each step of what moves took, by window (milliseconds; "late" = longer than a picture at 120 a second).
 State | Out-Null; Get-Content "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue | ForEach-Object { "frames $_" }
 Stop-Process -Id $note.Id -ErrorAction SilentlyContinue

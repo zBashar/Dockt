@@ -100,7 +100,12 @@ fn decent(w: &Wall) -> bool {
 }
 
 fn from_openverse(words: &str, page: u32) -> Vec<Wall> {
-    let place = format!("https://api.openverse.org/v1/images/?q={}&aspect_ratio=wide&size=large&mature=false&page_size=20&page={page}", escaped(words));
+    // "ov:source=stocksnap|waves" asks Openverse alone, with something more said to it.
+    let (more, words) = match words.strip_prefix("ov:").and_then(|rest| rest.split_once('|')) {
+        Some((more, words)) => (format!("&{more}"), words),
+        None => (String::new(), words),
+    };
+    let place = format!("https://api.openverse.org/v1/images/?q={}&aspect_ratio=wide&size=large&mature=false&page_size=20&page={page}{more}", escaped(words));
     let Some(answer) = crate::update::fetch(&place, 4 << 20) else { return Vec::new() };
     let Some(json) = Json::read(&String::from_utf8_lossy(&answer)) else { return Vec::new() };
     json.get("results")
@@ -137,7 +142,7 @@ fn from_openverse(words: &str, page: u32) -> Vec<Wall> {
 fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
     let ask = format!("{words} filetype:bitmap filew:>2500{}", if best { " incategory:Featured_pictures_on_Wikimedia_Commons" } else { "" });
     let place = format!(
-        "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12&gsroffset={}&gsrsearch={}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=640&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl",
+        "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12&gsroffset={}&gsrsearch={}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=500&iiextmetadatafilter=Artist%7CLicenseShortName%7CLicenseUrl",
         (page - 1) * 12,
         escaped(&ask)
     );
@@ -181,7 +186,11 @@ fn good(w: &Wall) -> bool {
 
 /// Pictures for these words from one of the two places (0 Openverse, 1 Wikimedia Commons). Page 1 is the first.
 pub fn search(place: usize, words: &str, page: u32, best: bool) -> Vec<Wall> {
-    let mut all = if place == 0 { from_openverse(words, page) } else { from_commons(words, page, best) };
+    let mut all = match place {
+        0 => from_openverse(words, page),
+        _ if words.starts_with("ov:") => Vec::new(),
+        _ => from_commons(words, page, best),
+    };
     all.retain(good);
     all
 }
@@ -991,7 +1000,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_STATE => {
-                with(|s| s.state());
+                with(|s| {
+                    // Only while pictures are being chosen for the kinds: a word is asked for through a small file.
+                    let asking = join(&crate::settings::folder(), "ask.txt");
+                    if s.numbered && let Ok(words) = std::fs::read_to_string(&asking) {
+                        _ = std::fs::remove_file(&asking);
+                        s.ask(words.trim().to_string());
+                    }
+                    s.state()
+                });
             }
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
