@@ -361,7 +361,8 @@ if (-not $env:DOCKT_COVERED) {
   $big = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | ForEach-Object { [int](($_ -split " ")[4]) } | Measure-Object -Maximum).Maximum
   Check ($big -ge 60) "a sign grows under the mouse: $big"
   Shot "dock-grown"
-  Start-Sleep 1
+  $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -Last 1) -split " "
+  [W]::SetCursorPos([int]$last[1] - 3, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep 2
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) "resting on a program in the dock shows its windows"
   Shot "dock-peek"
   $i = (DockState | Where-Object { $_ -match "^item \d+ \d+ Sign" }) -split " "
