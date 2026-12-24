@@ -1,0 +1,16 @@
+//! Dockt, a bar for Windows in place of the taskbar. The README says what each file does.
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
+
+pub mod bar;
+pub mod base;
+pub mod look;
+pub mod media;
+pub mod settings;
+pub mod system;
+pub mod taskbar;
+pub mod tasks;
+pub mod update;
+
+/// The name is not decided yet. It is written here and in res/app.rc, Cargo.toml and the build files, nowhere else.
+pub const NAME: &str = "Dockt";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

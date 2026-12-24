@@ -1,0 +1,252 @@
+//! The programs on the bar: the ones pinned to Windows' own taskbar, and every open window, grouped by program.
+use crate::base::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::PropertiesSystem::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+/// One place on the bar.
+#[derive(Clone, Default, Debug)]
+pub struct Task {
+    /// What tells one program from another: the name Windows knows it by, or else its path, in small letters.
+    pub key: String,
+    pub name: String,
+    /// What gives the icon, and what starts another window of it.
+    pub path: String,
+    /// The shortcut on Windows' taskbar, when it is pinned there.
+    pub pin: String,
+    /// Open windows, the oldest first.
+    pub windows: Vec<isize>,
+}
+
+/// System.AppUserModel.ID
+const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
+
+fn app_id(window: HWND) -> String {
+    unsafe {
+        let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(window) else { return String::new() };
+        let Ok(mut value) = store.GetValue(&APP_ID) else { return String::new() };
+        let id = PropVariantToStringAlloc(&value).map_or(String::new(), owned);
+        _ = PropVariantClear(&mut value);
+        id
+    }
+}
+
+fn program_of(window: HWND) -> String {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, Some(&mut id));
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { return String::new() };
+        let mut out = [0u16; 1024];
+        let mut size = out.len() as u32;
+        let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(out.as_mut_ptr()), &mut size);
+        _ = CloseHandle(process);
+        if got.is_ok() { text(&out) } else { String::new() }
+    }
+}
+
+fn class_of(window: HWND) -> String {
+    let mut out = [0u16; 128];
+    unsafe { GetClassNameW(window, &mut out) };
+    text(&out)
+}
+
+pub fn title_of(window: HWND) -> String {
+    let mut out = [0u16; 512];
+    unsafe { GetWindowTextW(window, &mut out) };
+    text(&out)
+}
+
+/// A window that Windows' own taskbar would show.
+fn on_taskbar(window: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(window).as_bool() {
+            return false;
+        }
+        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        if style & WS_EX_TOOLWINDOW.0 != 0 {
+            return false;
+        }
+        if GetWindow(window, GW_OWNER).is_ok_and(|o| !o.is_invalid()) && style & WS_EX_APPWINDOW.0 == 0 {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        if cloaked != 0 || GetWindowTextLengthW(window) == 0 {
+            return false;
+        }
+        let class = class_of(window);
+        class != "Progman" && class != "WorkerW" && class != "Windows.UI.Core.CoreWindow" && !class.starts_with(crate::NAME)
+    }
+}
+
+unsafe extern "system" fn each(window: HWND, l: LPARAM) -> BOOL {
+    let all = unsafe { &mut *(l.0 as *mut Vec<HWND>) };
+    if on_taskbar(window) {
+        all.push(window);
+    }
+    true.into()
+}
+
+/// What Windows' taskbar has pinned: the shortcut, its name and where it leads.
+fn pins() -> Vec<Task> {
+    let folder = join(&known_folder(&FOLDERID_RoamingAppData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
+    let mut found = Vec::new();
+    let Ok(files) = std::fs::read_dir(&folder) else { return found };
+    let mut files: Vec<_> = files.flatten().filter(|f| f.file_name().to_string_lossy().to_lowercase().ends_with(".lnk")).collect();
+    files.sort_by_key(|f| f.metadata().and_then(|m| m.created()).ok());
+    for f in files {
+        let pin = f.path().to_string_lossy().into_owned();
+        let name = leaf(&pin).trim_end_matches(".lnk").trim_end_matches(".LNK").to_string();
+        let mut target = String::new();
+        unsafe {
+            if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                && let Ok(file) = link.cast::<IPersistFile>()
+                && file.Load(&h(&pin), STGM_READ).is_ok()
+            {
+                let mut out = [0u16; 1024];
+                if link.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
+                    target = text(&out);
+                }
+            }
+        }
+        let key = if target.is_empty() { pin.to_lowercase() } else { target.to_lowercase() };
+        found.push(Task { key, name, path: pin.clone(), pin, windows: Vec::new() });
+    }
+    found
+}
+
+/// Everything for the bar, pinned programs first, then the others in the order their first window opened.
+/// `before` keeps that order steady from one look to the next.
+pub fn list(before: &[Task]) -> Vec<Task> {
+    let mut windows: Vec<HWND> = Vec::new();
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut windows as *mut _ as isize)) }
+    let mut tasks = pins();
+    let pinned = tasks.len();
+    // Places from before, so that nothing jumps about. EnumWindows goes from front to back, which changes all the time.
+    for old in before.iter().filter(|t| t.pin.is_empty()) {
+        tasks.push(Task { windows: Vec::new(), ..old.clone() });
+    }
+    for window in windows {
+        let program = program_of(window);
+        let frame = class_of(window) == "ApplicationFrameWindow";
+        let id = if frame { app_id(window) } else { String::new() };
+        let key = if id.is_empty() { program.to_lowercase() } else { id.to_lowercase() };
+        let at = tasks.iter().position(|t| t.key == key).or_else(|| {
+            // A pinned Store program is known by its shortcut, an open one by its name with Windows.
+            let name = leaf(&program).to_lowercase();
+            tasks[..pinned].iter().position(|t| !name.is_empty() && leaf(&t.key) == name)
+        });
+        let raw = window.0 as isize;
+        match at {
+            Some(at) => tasks[at].windows.push(raw),
+            None => {
+                let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
+                let name = if frame { title_of(window) } else { leaf(&program).trim_end_matches(".exe").trim_end_matches(".EXE").to_string() };
+                tasks.push(Task { key, name, path, pin: String::new(), windows: vec![raw] });
+            }
+        }
+    }
+    tasks.retain(|t| !t.pin.is_empty() || !t.windows.is_empty());
+    for t in &mut tasks {
+        // The order of opening: a window's number never changes, its place in front of others does.
+        let old = before.iter().find(|b| b.key == t.key);
+        t.windows.sort_by_key(|w| old.and_then(|o| o.windows.iter().position(|x| x == w)).unwrap_or(usize::MAX));
+    }
+    tasks
+}
+
+/// Brings a window to the front, as a click on Windows' taskbar does.
+pub fn show(window: isize) {
+    let window = HWND(window as *mut _);
+    unsafe {
+        if IsIconic(window).as_bool() {
+            _ = ShowWindow(window, SW_RESTORE);
+        }
+        if !SetForegroundWindow(window).as_bool() {
+            // Windows gives the front only to the program that was last used. A key that means nothing counts as use.
+            let key = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } } };
+            SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32);
+            _ = SetForegroundWindow(window);
+        }
+    }
+}
+
+pub fn minimize(window: isize) {
+    unsafe { _ = ShowWindow(HWND(window as *mut _), SW_MINIMIZE) }
+}
+
+pub fn close(window: isize) {
+    unsafe { _ = PostMessageW(Some(HWND(window as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+}
+
+/// The window in front, when it is one of the bar's.
+pub fn front() -> isize {
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+// ---------------------------------------------------------------- icons
+
+fn pixels(bitmap: HBITMAP, p: &mut Picture) -> bool {
+    unsafe {
+        let mut info = BITMAP::default();
+        if GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _)) == 0 || info.bmWidth <= 0 || info.bmHeight == 0 {
+            return false;
+        }
+        let (width, height) = (info.bmWidth, info.bmHeight.abs());
+        let mut want = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut out = vec![0u8; width as usize * height as usize * 4];
+        let dc = GetDC(None);
+        let ok = GetDIBits(dc, bitmap, 0, height as u32, Some(out.as_mut_ptr() as *mut _), &mut want, DIB_RGB_COLORS) == height;
+        ReleaseDC(None, dc);
+        if !ok {
+            return false;
+        }
+        let clear = info.bmBitsPixel != 32 || out.iter().skip(3).step_by(4).all(|&a| a == 0);
+        for c in out.as_chunks_mut::<4>().0 {
+            if clear {
+                c[3] = 255; // no transparency at all means it was left out
+            }
+            for i in 0..3 {
+                c[i] = c[i].min(c[3]);
+            }
+        }
+        (p.width, p.height, p.pixels) = (width, height, out);
+        true
+    }
+}
+
+fn icon(path: &str, size: i32) -> Picture {
+    let mut p = Picture { key: path.into(), ..Default::default() };
+    unsafe {
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)
+            && let Ok(factory) = item.cast::<IShellItemImageFactory>()
+            && let Ok(bitmap) = factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY)
+        {
+            pixels(bitmap, &mut p);
+            _ = DeleteObject(bitmap.into());
+        }
+    }
+    p
+}
+
+/// Fetches icons away from the window. Answers with `message` and a `Picture` for each path.
+pub fn want_icons(window: Win, message: u32, paths: Vec<String>, size: i32) {
+    if paths.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        for path in paths {
+            window.send(message, 0, icon(&path, size));
+        }
+    });
+}

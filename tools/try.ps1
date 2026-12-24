@@ -1,0 +1,129 @@
+# Starts the bar on a real Windows desktop, uses it as a person would, kills it, and checks every time that Windows'
+# own taskbar is back. Pictures of the screen go into the log as text: SHOT <name> <base64 png>.
+param([string]$Exe = ".\Dockt.exe")
+$ErrorActionPreference = "Continue"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class W {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int l, t, r, b; }
+  [StructLayout(LayoutKind.Sequential)] public struct BAR { public int size; public IntPtr hwnd; public uint msg; public uint edge; public RECT rc; public IntPtr lParam; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint a, uint b, out RECT r, uint c);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint m, ref BAR d);
+  public static int TaskbarState() { BAR d = new BAR(); d.size = Marshal.SizeOf(d); return (int)SHAppBarMessage(4, ref d); }
+  public static RECT WorkArea() { RECT r; SystemParametersInfoW(48, 0, out r, 0); return r; }
+}
+"@
+[W]::SetProcessDPIAware() | Out-Null
+$fails = 0
+function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
+function Shot($name) {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $s.Width, $s.Height
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
+  $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+  "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+}
+function Click($x, $y, $wait = 1200) { [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 150; [W]::mouse_event(2,0,0,0,0); [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds $wait }
+function Tray { [W]::FindWindowW("Shell_TrayWnd", $null) }
+function TrayShows { [W]::IsWindowVisible((Tray)) }
+function Bar { [W]::FindWindowW("Dockt", $null) }
+function Wait($test, $seconds = 8) { foreach ($n in 1..($seconds * 4)) { if (& $test) { return $true }; Start-Sleep -Milliseconds 250 }; return $false }
+function State {
+  Remove-Item "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW((Bar), 0x8006, 0, 0) | Out-Null
+  Wait { Test-Path "$env:DOCKT_FOLDER\state.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  Get-Content "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue
+}
+function Settings($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", $text) }
+function Start-Bar { Start-Process $Exe; Wait { (Bar) -ne 0 } | Out-Null; Start-Sleep 3 }
+
+$env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
+"Windows " + [Environment]::OSVersion.Version
+$screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+Check ((Tray) -ne 0) "this machine has a taskbar to begin with"
+Check (TrayShows) "and it shows"
+$stateBefore = [W]::TaskbarState(); $areaBefore = [W]::WorkArea()
+"taskbar state $stateBefore, work area $($areaBefore.l) $($areaBefore.t) $($areaBefore.r) $($areaBefore.b) of $($screen.Width) x $($screen.Height)"
+$map = Start-Process charmap.exe -PassThru; Start-Sleep 3
+Shot "before"
+
+# ---- the bar comes up and the taskbar goes
+Start-Bar
+Check ((Bar) -ne 0) "the bar opens"
+Check (-not (TrayShows)) "the taskbar of Windows is put away"
+Check (Test-Path "$env:DOCKT_FOLDER\taskbar.txt") "what it was set to is written down first"
+$r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
+Check ($r.b -eq $screen.Height -and $r.l -eq 0 -and $r.r -eq $screen.Width -and ($r.b - $r.t) -ge 40) "the bar lies along the bottom: $($r.l) $($r.t) $($r.r) $($r.b)"
+$area = [W]::WorkArea(); Check ($area.b -le $r.t) "windows keep clear of it: the work area ends at $($area.b)"
+$state = State; $state
+$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1
+Check ($null -ne $task) "an open program is on the bar"
+Check (($state | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1) "the meters read the PC"
+Shot "bar"
+if ($task) {
+  $x, $y = ($task -split " ")[1, 2]
+  $map.Refresh(); $h = $map.MainWindowHandle
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+  Click $x $y; Check ([W]::IsIconic($h)) "a click on the program in front puts it down"
+  Click $x $y; Check ((-not [W]::IsIconic($h)) -and [W]::GetForegroundWindow() -eq $h) "another click brings it back to the front"
+}
+
+# ---- other looks and the top of the screen. A second start takes the place of the first.
+foreach ($look in "Mac", "Liquid", "Aero", "Kashkool") {
+  Settings "look=$look`r`ndark=1`r`n"; Start-Bar; Shot "look-$look"
+}
+Settings "look=Sand`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
+[W]::GetWindowRect((Bar), [ref]$r) | Out-Null
+Check ($r.t -eq 0) "the bar can lie along the top: $($r.l) $($r.t) $($r.r) $($r.b)"
+Check (-not (TrayShows)) "the taskbar stays away through all of this"
+Check (@(Get-Process Dockt).Count -le 3) "old runs have ended: $(@(Get-Process Dockt).Count) left"
+Shot "look-Sand-top"
+
+# ---- killed without a word: the taskbar must come back by itself
+$id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
+Stop-Process -Id $id -Force
+Check (Wait { TrayShows }) "killed: the taskbar of Windows is back"
+Check ([W]::TaskbarState() -eq $stateBefore) "and set as it was: $([W]::TaskbarState())"
+Check (-not (Test-Path "$env:DOCKT_FOLDER\taskbar.txt")) "the note is gone"
+Start-Sleep 2; $area = [W]::WorkArea()
+Check ($area.b -eq $areaBefore.b -and $area.t -eq $areaBefore.t) "the work area is as before: $($area.t) to $($area.b)"
+Shot "after-kill"
+
+# ---- quit as a person does
+Settings "look=Windows`r`n"; Start-Bar
+Check (-not (TrayShows)) "started again: the taskbar is away"
+[W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null
+Check (Wait { TrayShows }) "quit: the taskbar is back"
+Check (Wait { @(Get-Process Dockt -ErrorAction SilentlyContinue).Count -eq 0 } 6) "nothing of the program is left running"
+
+# ---- the guard killed too, then the bar: the next start or --restore puts it right
+Start-Bar
+$id = 0; [W]::GetWindowThreadProcessId((Bar), [ref]$id) | Out-Null
+Get-Process Dockt | Where-Object { $_.Id -ne $id } | Stop-Process -Force; Start-Sleep 1
+Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+"taskbar showing after both were killed: $(TrayShows)"
+& $Exe --restore; Start-Sleep 2
+Check (TrayShows) "--restore brings the taskbar back when nothing else could"
+Check ([W]::TaskbarState() -eq $stateBefore) "and set as it was: $([W]::TaskbarState())"
+
+# ---- left on: the taskbar is not touched at all
+Settings "replace=0`r`n"; Start-Bar
+Check (TrayShows) "with the switch off the taskbar stays"
+Shot "beside-the-taskbar"
+[W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+Check (TrayShows) "and is still there after quitting"
+Stop-Process -Id $map.Id -Force -ErrorAction SilentlyContinue
+if ($fails) { "$fails FAILED"; exit 1 }
+"all good"

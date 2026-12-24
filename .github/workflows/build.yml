@@ -1,0 +1,93 @@
+# Builds every push, then tries the bar on a real Windows desktop: it must come up, show the open programs, and above
+# all give Windows its own taskbar back when it quits or is killed. Publishes from two branches:
+#   test  a test version, for copies with "Get test versions too" on. It replaces the test version before it.
+#   main  a release for everyone, when the version in Cargo.toml is new and does not start with "0.". Otherwise nothing.
+# Copies can only find updates while the repository is public.
+name: build
+on:
+  push:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No version in Cargo.toml"; exit 1; }
+          if gh release view "v$v" >/dev/null 2>&1; then new=false; else new=true; fi
+          publish=false
+          if [ "$GITHUB_REF" = refs/heads/main ] && [[ $v != 0.* ]]; then publish=$new; fi
+          if [ "$GITHUB_REF" = refs/heads/test ]; then
+            [ $new = true ] || { echo "$v is already released. Raise the version in Cargo.toml first, or nobody will see this as newer."; exit 1; }
+            publish=true
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            v=$v-test.$GITHUB_RUN_NUMBER
+            sed -i "0,/^version/s/^version = .*/version = \"$v\"/" Cargo.toml
+          fi
+          echo "version=$v" | tee -a "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: rust-
+      - run: ./build.sh
+      - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ steps.version.outputs.version }}" "$(sha256sum build/Dockt.exe | cut -d' ' -f1)" | tee build/dockt.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dockt
+          path: |
+            build/Dockt.exe
+            build/dockt.json
+            tools/*.ps1
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, windows-11-arm]
+    name: on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        env:
+          DOCKT_QUIET: 1 # no looking for updates
+        run: ./tools/try.ps1 build\Dockt.exe
+  publish:
+    needs: [build, test]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      V: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - if: github.ref == 'refs/heads/main'
+        run: gh release create "v$V" build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Dockt $V" --generate-notes --latest
+      - if: github.ref == 'refs/heads/test'
+        run: |
+          gh release delete test --yes --cleanup-tag || true
+          gh release create test build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Test version $V" --notes "For trying changes before they are released." --prerelease
