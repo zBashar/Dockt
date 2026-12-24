@@ -426,9 +426,8 @@ if (-not $env:DOCKT_COVERED) {
 }
 # ---- wallpapers that move: behind the icons of the desktop, drawn as they go
 function LiveState {
-  $live = [W]::FindWindowW("DocktLive", [NullString]::Value)
   Remove-Item "$env:DOCKT_FOLDER\live.txt" -ErrorAction SilentlyContinue
-  [W]::PostMessageW($live, 0x8065, 0, 0) | Out-Null
+  [W]::PostMessageW((Bar), 0x8006, 0, 0) | Out-Null
   Wait { Test-Path "$env:DOCKT_FOLDER\live.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
   Get-Content "$env:DOCKT_FOLDER\live.txt" -ErrorAction SilentlyContinue
 }

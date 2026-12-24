@@ -562,11 +562,19 @@ impl Canvas {
     /// A picture that can be see-through, so that Mica shows behind it.
     fn compose(&self) -> Result<()> {
         unsafe {
-            let mut d3d: Option<ID3D11Device> = None;
-            for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
-                    break;
+            // One device for all the windows of the program: making one takes a moment and a good deal of memory,
+            // and there are many windows. A device that the graphics card took away is made anew.
+            thread_local! {
+                static SHARED: RefCell<Option<ID3D11Device>> = const { RefCell::new(None) };
+            }
+            let mut d3d: Option<ID3D11Device> = SHARED.with(|s| s.borrow().clone()).filter(|d| d.GetDeviceRemovedReason().is_ok());
+            if d3d.is_none() {
+                for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+                    if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
+                        break;
+                    }
                 }
+                SHARED.with(|s| *s.borrow_mut() = d3d.clone());
             }
             let d3d = d3d.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
             let dxgi: IDXGIDevice1 = d3d.cast()?;

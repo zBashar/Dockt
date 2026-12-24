@@ -133,6 +133,8 @@ struct Live {
     refused: bool,
     began: u64,
     drawn: u64,
+    /// How long the last picture took to draw, in thousandths of a second.
+    cost: u64,
     /// Pictures drawn since the scene was set.
     count: u64,
     /// A program fills the screen: nothing is drawn or played.
@@ -270,11 +272,14 @@ impl Live {
 
     /// One beat of the screen. The scenes are slow, so thirty pictures a second are plenty for them.
     fn step(&mut self) {
-        if self.resting || self.player.is_some() || ticks() - self.drawn < 30 {
+        // A picture never takes more than a quarter of the time: on a PC that draws slowly there are fewer of them,
+        // and everything else stays quick.
+        if self.resting || self.player.is_some() || ticks() - self.drawn < (self.cost * 4).max(33) {
             return;
         }
         self.drawn = ticks();
         self.paint();
+        self.cost = ticks() - self.drawn;
     }
 
     fn paint(&mut self) {
@@ -345,7 +350,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Moving wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::plainly(hwnd, &theme) else { return };
-        let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, count: 0, resting: false, behind: false };
+        let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, cost: 0, count: 0, resting: false, behind: false };
         THE.with(|s| *s.borrow_mut() = Some(live));
         with(|s| s.set());
     }
@@ -353,11 +358,13 @@ pub fn start() {
 
 /// The setting was changed: show what it says now.
 pub fn read() {
-    unsafe {
-        if let Ok(window) = FindWindowW(CLASS, None) {
-            _ = PostMessageW(Some(window), WM_SET, WPARAM(0), LPARAM(0));
-        }
-    }
+    with(|s| s.set());
+}
+
+/// Writes how it stands into `live.txt`, for the tests. (The window lies inside the desktop, so it cannot be found
+/// from outside to be asked itself.)
+pub fn state() {
+    with(|s| s.state());
 }
 
 /// A program fills the screen, or stopped doing so.

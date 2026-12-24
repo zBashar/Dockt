@@ -1474,6 +1474,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_STATE => {
                 with(|b| b.state());
                 _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told());
+                crate::live::state();
             }
             WM_PANEL => {
                 with(|b| {
