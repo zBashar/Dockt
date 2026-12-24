@@ -1326,7 +1326,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             b.read_look();
                         }
                     }
-                    if b.beat % 7200 == 0 {
+                    if b.beat % 7200 == 0 || (b.beat % 1200 == 0 && update::installed()) {
                         update::look(Win::of(b.hwnd), WM_UPDATE, b.settings.tests, false);
                     }
                 });
@@ -1432,6 +1432,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let ready = with(|b| {
                     b.update = match answer.what {
                         update::What::Latest => crate::words::with("This is the newest version ({})", &[crate::VERSION]),
+                        update::What::Ready if answer.version.is_empty() => "A new version is ready".into(),
                         update::What::Ready => crate::words::with("Version {} is ready", &[&answer.version]),
                         update::What::Unreachable => "The update page could not be reached".into(),
                         update::What::Refused => "The update was damaged and was not used".into(),
@@ -1688,11 +1689,6 @@ pub fn run() {
         bar.refresh();
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
-        // Installed by the setup program: Windows' list of programs shows the version that runs now.
-        let installed = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Dockt";
-        if reg_text(installed, "DisplayName").is_some() {
-            reg_write(installed, "DisplayVersion", crate::VERSION);
-        }
         crate::find::start();
         crate::dock::start();
         crate::sheet::start();

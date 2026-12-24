@@ -73,6 +73,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Looking for updates...", "جارٍ البحث عن تحديثات..."),
     ("This is the newest version ({})", "هذه أحدث نسخة ({})"),
     ("Version {} is ready", "النسخة {} جاهزة"),
+    ("A new version is ready", "نسخة جديدة جاهزة"),
+    ("Care for an OLED screen", "العناية بشاشة OLED"),
     ("The update page could not be reached", "تعذّر الوصول إلى صفحة التحديث"),
     ("The update was damaged and was not used", "التحديث تالف ولم يُستخدم"),
     ("The update could not be put in place", "تعذّر تثبيت التحديث"),
