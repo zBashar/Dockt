@@ -1406,7 +1406,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     // A new picture on the desktop: glass shows what is behind it, so it is drawn anew.
                     if b.beat % 8 == 0 && b.look.back >= 2 {
-                        let seen = crate::glass::wall().0;
+                        let seen = crate::glass::wall_of(b.look.back == 5).0;
                         if seen != b.wall_seen {
                             b.wall_seen = seen;
                             b.redraw();

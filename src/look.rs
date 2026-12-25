@@ -805,7 +805,12 @@ impl Canvas {
     /// dark one outside.
     /// Fills a shape with what is behind the window, blurred: the piece of the desktop's picture that lies there.
     pub fn backdrop(&self, r: Rect, radius: f32) {
-        let (id, picture) = crate::glass::wall();
+        self.backdrop_of(r, radius, false)
+    }
+
+    /// The same, and for clear glass the picture that is blurred less.
+    pub fn backdrop_of(&self, r: Rect, radius: f32, clear: bool) {
+        let (id, picture) = crate::glass::wall_of(clear);
         if self.wall.borrow().as_ref().is_none_or(|w| w.0 != id) {
             *self.wall.borrow_mut() = self.bitmap(&picture).map(|b| (id, b));
         }
@@ -839,7 +844,7 @@ impl Canvas {
         }
         match look.back {
             4 | 5 => {
-                self.backdrop(r, radius);
+                self.backdrop_of(r, radius, look.back == 5);
                 let tint = match (look.back, look.dark) {
                     (4, true) => 0.5,
                     (4, false) => 0.56,

@@ -132,6 +132,9 @@ struct Switch {
     all: Vec<Card>,
     shown: Vec<usize>,
     chosen: usize,
+    /// Where the frame of the chosen card is right now: it glides to the chosen one.
+    glide: Option<[f32; 4]>,
+    glide_at: u64,
     typed: String,
     thumbs: Vec<isize>,
     pictures: HashMap<String, Picture>,
@@ -173,6 +176,7 @@ impl Switch {
         self.filter();
         // The window before this one is one press away.
         self.chosen = if self.shown.len() > 1 { 1 } else { 0 };
+        self.glide = None;
         let size = (32. * self.canvas.scale()).round() as i32;
         let wanted: Vec<String> = self.all.iter().map(|c| c.path.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
         for p in &wanted {
@@ -185,6 +189,7 @@ impl Switch {
         let words: Vec<&str> = self.typed.split_whitespace().collect();
         self.shown = (0..self.all.len()).filter(|&i| words.iter().all(|w| self.all[i].lower.contains(w))).collect();
         self.chosen = 0;
+        self.glide = None;
         self.lay_out();
     }
 
@@ -297,13 +302,31 @@ impl Switch {
         if self.shown.is_empty() {
             c.text_in("No window with that name", whole.inset(PAD, PAD + 20.), Font::Body, look.dim, Align::Center, false);
         }
+        // The frame of the chosen card glides from the one before: quick at first, soft at the end.
+        if let Some(aim) = self.zones.get(self.chosen).map(|z| [z.l, z.t, z.r, z.b]) {
+            let now = ticks();
+            let passed = now.saturating_sub(self.glide_at).min(100) as f32;
+            self.glide_at = now;
+            let mut at = self.glide.unwrap_or(aim);
+            let part = 1. - (-passed / 30.).exp();
+            let mut far = 0f32;
+            for k in 0..4 {
+                at[k] += (aim[k] - at[k]) * part;
+                far = far.max((aim[k] - at[k]).abs());
+            }
+            if far < 0.4 {
+                at = aim;
+                crate::beat::off(self.hwnd, 9);
+            } else {
+                crate::beat::on(self.hwnd, 9);
+            }
+            self.glide = Some(at);
+            let (frame, round) = (rect(at[0], at[1], at[2], at[3]), if self.square { 0. } else { 10. });
+            self.canvas.fill(frame, look.selected, round);
+            self.canvas.stroke(frame, look.accent, round, 2.);
+        }
         for (n, zone) in self.zones.clone().iter().enumerate() {
             let card = &self.all[self.shown[n]];
-            let round = if self.square { 0. } else { 10. };
-            if n == self.chosen {
-                self.canvas.fill(*zone, look.selected, round);
-                self.canvas.stroke(*zone, look.accent, round, 2.);
-            }
             let path = card.path.clone();
             if !self.icons.contains_key(&path)
                 && let Some(made) = self.pictures.get(&path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
@@ -335,6 +358,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_PAINT => {
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_TIMER if w.0 == 9 => {
+                if IsWindowVisible(hwnd).as_bool() {
+                    _ = InvalidateRect(Some(hwnd), None, false);
+                } else {
+                    crate::beat::off(hwnd, 9);
+                }
             }
             WM_STEP => {
                 with(|s| {
@@ -400,7 +430,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, card: 208., shot: 124. };
+        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, card: 208., shot: 124. };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);

@@ -469,6 +469,9 @@ struct Find {
     uses: HashMap<String, u32>,
     found: Vec<Found>,
     chosen: usize,
+    /// Where the bright ground of the chosen line is right now, in lines: it slides to the chosen one.
+    slid: f32,
+    slid_at: u64,
     armed: bool,
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
@@ -553,7 +556,7 @@ impl Find {
             _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
         }
         self.redraw();
-        self.gone > 0 || risen < 1. || ticks() - self.turned.1 < 240
+        self.gone > 0 || risen < 1. || ticks() - self.turned.1 < 240 || self.slid != self.chosen as f32
     }
 
     /// The programs the grid shows: all of them by name, or the ones opened most from here.
@@ -786,6 +789,7 @@ impl Find {
         found.truncate(ROWS);
         self.found = found;
         self.chosen = 0;
+        self.slid = 0.;
         let mut wanted: Vec<String> = self.found.iter().map(|f| f.icon.clone()).collect();
         if typed.is_empty() {
             wanted.extend(self.grid().iter().map(|&i| format!("shell:AppsFolder\\{}", self.all[i].id)));
@@ -998,11 +1002,22 @@ impl Find {
         if self.found.is_empty() {
             self.canvas.text_in("Nothing with that name", rect(0., FIELD, whole.r, FIELD + ROW), Font::Body, look.dim, Align::Center, false);
         }
+        // The ground of the chosen line slides to it: quick at first, soft at the end.
+        let (now, aim) = (ticks(), self.chosen as f32);
+        let passed = now.saturating_sub(self.slid_at).min(100) as f32;
+        self.slid_at = now;
+        self.slid += (aim - self.slid) * (1. - (-passed / 32.).exp());
+        if (aim - self.slid).abs() < 0.01 {
+            self.slid = aim;
+        } else {
+            crate::beat::on(self.hwnd, 1);
+        }
+        if !self.found.is_empty() {
+            let t = FIELD + 6. + self.slid * ROW;
+            self.canvas.fill(rect(8., t, whole.r - 8., t + ROW), look.selected, if self.square { 0. } else { 10. });
+        }
         for (i, f) in self.found.clone().iter().enumerate() {
             let row = rect(8., FIELD + 6. + i as f32 * ROW, whole.r - 8., FIELD + 6. + (i + 1) as f32 * ROW);
-            if i == self.chosen {
-                self.canvas.fill(row, look.selected, if self.square { 0. } else { 10. });
-            }
             let spot = rect(row.l + 10., row.t + (ROW - 28.) / 2., row.l + 38., row.t + (ROW + 28.) / 2.);
             match self.picture(&f.icon) {
                 Some(icon) => self.canvas.image(&icon, spot, 1.),
@@ -1406,7 +1421,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

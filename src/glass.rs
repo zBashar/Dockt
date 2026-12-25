@@ -12,7 +12,8 @@ struct Kept {
     picture: Arc<Picture>,
 }
 
-static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+/// The far blurred picture, and the one for clear glass: blurred less, so one still knows what is behind.
+static KEPT: [Mutex<Option<Kept>>; 2] = [Mutex::new(None), Mutex::new(None)];
 
 /// One pass of a blur along the rows: each pixel becomes the mean of those within `reach` of it.
 pub fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bool) {
@@ -37,8 +38,8 @@ pub fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bo
     }
 }
 
-fn make(path: &str, screen: (i32, i32)) -> Picture {
-    let wide = 384usize;
+fn make(path: &str, screen: (i32, i32), clear: bool) -> Picture {
+    let wide = if clear { 768usize } else { 384 };
     let tall = ((wide as i64 * screen.1 as i64 / screen.0.max(1) as i64) as usize).max(1);
     let mut pixels = vec![0u8; wide * tall * 4];
     let source = std::fs::read(path).ok().and_then(|bytes| crate::media::decode(&bytes, 1024));
@@ -63,9 +64,10 @@ fn make(path: &str, screen: (i32, i32)) -> Picture {
             pixels.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[b, g, r, 255]));
         }
     }
+    let reach = if clear { 4 } else { 7 };
     for _ in 0..3 {
-        smear(&mut pixels, wide, tall, 7, false);
-        smear(&mut pixels, wide, tall, 7, true);
+        smear(&mut pixels, wide, tall, reach, false);
+        smear(&mut pixels, wide, tall, reach, true);
     }
     // A little more colour, as glass gives what lies behind it.
     for p in pixels.chunks_exact_mut(4) {
@@ -90,29 +92,36 @@ fn key_now() -> (String, String, (i32, i32)) {
 /// blurred away from the window, and this goes on giving the old one until the new one is ready: so no step of
 /// something that moves ever waits for it.
 pub fn wall() -> (u64, Arc<Picture>) {
-    static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    wall_of(false)
+}
+
+/// The same for clear glass when `clear`. Its numbers are odd, the others even, so the two are never taken for one another.
+pub fn wall_of(clear: bool) -> (u64, Arc<Picture>) {
+    static LOOKING: [std::sync::atomic::AtomicBool; 2] = [std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)];
+    let which = clear as usize;
+    let first = 2 + which as u64;
+    let mut kept = KEPT[which].lock().unwrap_or_else(|e| e.into_inner());
     match kept.as_mut() {
         None => {
             let (key, path, screen) = key_now();
-            let picture = Arc::new(make(&path, screen));
-            *kept = Some(Kept { key, looked: ticks(), id: 1, picture: picture.clone() });
-            (1, picture)
+            let picture = Arc::new(make(&path, screen, clear));
+            *kept = Some(Kept { key, looked: ticks(), id: first, picture: picture.clone() });
+            (first, picture)
         }
         Some(k) => {
-            if ticks() - k.looked >= 3000 && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if ticks() - k.looked >= 3000 && !LOOKING[which].swap(true, std::sync::atomic::Ordering::Relaxed) {
                 k.looked = ticks();
                 let had = k.key.clone();
                 std::thread::spawn(move || {
                     let _com = Com::start();
                     let (key, path, screen) = key_now();
                     if key != had {
-                        let picture = Arc::new(make(&path, screen));
-                        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-                        let id = kept.as_ref().map_or(1, |k| k.id + 1);
+                        let picture = Arc::new(make(&path, screen, clear));
+                        let mut kept = KEPT[which].lock().unwrap_or_else(|e| e.into_inner());
+                        let id = kept.as_ref().map_or(first, |k| k.id + 2);
                         *kept = Some(Kept { key, looked: ticks(), id, picture });
                     }
-                    LOOKING.store(false, std::sync::atomic::Ordering::Relaxed);
+                    LOOKING[which].store(false, std::sync::atomic::Ordering::Relaxed);
                 });
             }
             (k.id, k.picture.clone())
