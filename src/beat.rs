@@ -4,7 +4,7 @@
 use std::sync::{Condvar, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_TIMER};
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, IsWindow, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_TIMER};
 
 static MOVING: Mutex<Vec<(isize, usize)>> = Mutex::new(Vec::new());
 static WAKE: Condvar = Condvar::new();
@@ -29,7 +29,8 @@ fn run() {
         for (window, id) in moving {
             let began = std::time::Instant::now();
             let heard = unsafe { SendMessageTimeoutW(HWND(window as _), WM_TIMER, WPARAM(id), LPARAM(0), SMTO_ABORTIFHUNG, 200, None) };
-            if heard.0 == 0 {
+            // A window that is gone is let go. One that only took long over a step keeps its beat.
+            if heard.0 == 0 && !unsafe { IsWindow(Some(HWND(window as _))) }.as_bool() {
                 MOVING.lock().unwrap_or_else(|e| e.into_inner()).retain(|m| *m != (window, id));
                 continue;
             }
