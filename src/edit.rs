@@ -18,11 +18,11 @@ const WM_OPEN: u32 = WM_APP + 60;
 pub const WM_STATE: u32 = WM_APP + 61;
 
 const WIDE: f32 = 900.;
-const TALL: f32 = 668.;
+const TALL: f32 = 690.;
 const SIDE: f32 = 22.;
 const HEAD: f32 = 56.;
 const ROW: f32 = 34.;
-const ROWS: usize = 8;
+const ROWS: usize = 7;
 const LIST: f32 = 258.;
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
@@ -119,8 +119,12 @@ impl Edit {
         self.group = GROUPS.iter().rposition(|g| g.1 <= self.settings.look).unwrap_or(0);
         unsafe {
             let scale = self.canvas.scale();
-            let (w, h) = ((WIDE * scale) as i32, (TALL * scale) as i32);
-            let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2, ((GetSystemMetrics(SM_CYSCREEN) - h) / 2 - (24. * scale) as i32).max(0));
+            // Inside the room the bar and the dock leave, with a little to spare.
+            let mut area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
+            let gap = (rules::GAP * scale) as i32;
+            let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left - 2 * gap), ((TALL * scale) as i32).min(area.bottom - area.top - 2 * gap));
+            let (x, y) = (area.left + (area.right - area.left - w) / 2, (area.top + (area.bottom - area.top - h) / 2).max(area.top + gap));
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = SetForegroundWindow(self.hwnd);
@@ -231,8 +235,9 @@ impl Edit {
         let r = rect(x, y, x + w, y + 28.);
         let round = if self.square { 0. } else { 14. };
         let hot = self.hot == Some(hit) && !asleep;
-        self.canvas.fill(r, if on { look.accent } else if hot { look.selected } else { look.hover }, round);
-        self.canvas.text_in(words, r, Font::Small, if on { look.on_accent } else if asleep { look.faint } else { look.text }, Align::Center, false);
+        // What is chosen is a brighter ground with full text, never the accent: colour is kept for what one does.
+        self.canvas.fill(r, if on { alpha(look.text, if hot { 0.22 } else { 0.16 }) } else if hot { look.selected } else { look.hover }, round);
+        self.canvas.text_in(words, r, Font::Small, if asleep { look.faint } else { look.text }, Align::Center, false);
         if !asleep {
             self.zones.push((r, hit));
         }
@@ -333,7 +338,7 @@ impl Edit {
         }
 
         // ---- what is on the bar, in its order
-        let middle = 392.;
+        let middle = 456.;
         self.canvas.part(rules::content(since, 1), 6.);
         self.canvas.fill(rect(SIDE - 10., 230., middle - 12., below), ground, card);
         self.canvas.fill(rect(middle - 6., 230., WIDE - SIDE + 10., below), ground, card);
@@ -402,7 +407,7 @@ impl Edit {
         let (mut x, mut y) = (SIDE, top + 26.);
         for (i, words) in SWITCHES.into_iter().enumerate() {
             if x + self.canvas.measure(words, Font::Small) + 24. > WIDE - SIDE {
-                (x, y) = (SIDE, y + 36.);
+                (x, y) = (SIDE, y + 34.);
             }
             let on = self.switched(i);
             x = self.chip(x, y, words, Hit::Switch(i), on, false);

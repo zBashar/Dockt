@@ -52,7 +52,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const BAR: f32 = 42.;
 const ISLAND: f32 = 32.;
 const EDGE: f32 = 8.;
-const GAP: f32 = 6.;
+const GAP: f32 = crate::rules::GAP;
 const SLOT: f32 = 36.;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -534,7 +534,7 @@ impl Bar {
     fn widget_width(&self, sign: u16, name: &str, value: &str) -> f32 {
         let lead = if sign != 0 { 24. } else { self.canvas.measure(name, Font::Small) + 8. };
         // The answer time has its small line after it.
-        12. + lead + self.canvas.measure(value, Font::Small) + 14. + if name == "Ping" { 34. } else { 0. }
+        12. + lead + self.canvas.measure(value, Font::Small) + 14. + if name == "Ping" && self.ping_past.len() > 1 { 34. } else { 0. }
     }
 
     fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
@@ -546,7 +546,8 @@ impl Bar {
             draw_moon(&self.canvas, dot(x + 8., (r.t + r.b) / 2.), 8., moon_round(), &self.look);
             x += 24.;
         } else if sign != 0 {
-            self.canvas.icon(sign, rect(x - 4., r.t, x + 20., r.b), 15., self.look.accent);
+            // A sign only says what the reading is: the accent is kept for what one does.
+            self.canvas.icon(sign, rect(x - 4., r.t, x + 20., r.b), 15., alpha(self.look.text, 0.7));
             x += 24.;
         } else {
             let w = self.canvas.measure(name, Font::Small);
@@ -840,7 +841,7 @@ impl Bar {
                 }
             } else if let Some(end) = self.timer {
                 let left = end.saturating_sub(ticks()).div_ceil(1000);
-                self.canvas.icon(0xE916, rect(inner.l - 4., top, inner.l + 18., bottom), 13., alpha(look.warn, there(0)));
+                self.canvas.icon(0xE916, rect(inner.l - 4., top, inner.l + 18., bottom), 13., alpha(look.text, 0.7 * there(0)));
                 self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, alpha(look.text, there(0)), Align::Right, false);
             } else if card {
                 self.canvas.circle(dot(inner.l + 4., cy), 4., alpha(look.danger, there(0)));
@@ -896,7 +897,14 @@ impl Bar {
         // ---- the pill, in the middle of the screen
         // It gives way to the islands at the side, and never takes the room of the first few programs.
         let least = EDGE + SLOT + 14. + 4. * SLOT + GAP;
-        let pill_wide = 320f32.min(wide * 0.3).min(right - least).max(120.);
+        let mut pill_wide = 320f32.min(wide * 0.3).min(right - least).max(120.);
+        // With only a timer in it the pill is as wide as what it says, and no wider.
+        if self.song.is_none() && self.settings.pill_all && self.note.is_none() {
+            let says = if self.timer.is_some() { Some(self.canvas.measure("Timer", Font::Strong) + 14. + self.canvas.measure("00:00", Font::Strong)) } else if ticks() < self.rang { Some(self.canvas.measure("The timer is done", Font::Strong)) } else { None };
+            if let Some(says) = says {
+                pill_wide = pill_wide.min((says + 18. + 28.).min(220.));
+            }
+        }
         let pill_right = ((wide + pill_wide) / 2.).min(right);
         let place = rect(pill_right - pill_wide, top, pill_right, bottom);
         // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
@@ -973,8 +981,11 @@ impl Bar {
         let title = tasks::title_of(HWND(self.front as *mut _));
         let end = if out > 0. { place.l } else { right } - GAP - 6.;
         if !title.is_empty() && self.tasks.iter().any(|t| t.windows.contains(&self.front)) && end - left >= 80. {
-            let w = self.canvas.measure(&title, Font::Body).min(end - left - 10.).min(460.);
-            self.canvas.text(&title, rect(left + 8., top, left + 10. + w, bottom), Font::Body, look.dim);
+            // On an island of its own, so that it reads on any picture.
+            let w = self.canvas.measure(&title, Font::Body).min(end - left - 28.).min(320.);
+            let r = rect(left, top, left + w + 28., bottom);
+            self.island(r);
+            self.canvas.text(&title, rect(r.l + 14., top, r.r - 12., bottom), Font::Body, look.dim);
         }
 
         // ---- what the pill shows: a notification, the timer, or the song
@@ -1007,8 +1018,9 @@ impl Bar {
             }
         } else if let Some(end) = self.timer.filter(|_| all) {
             let left = end.saturating_sub(ticks()).div_ceil(1000);
-            self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.warn);
-            self.canvas.text("Timer", rect(inner.l + 18., pill.t, inner.r - 70., pill.b), Font::Strong, look.text);
+            self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., alpha(look.text, 0.7));
+            let clock_w = self.canvas.measure("00:00", Font::Strong);
+            self.canvas.text("Timer", rect(inner.l + 18., pill.t, inner.r - clock_w - 8., pill.b), Font::Strong, look.text);
             self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.r - 80., pill.t, inner.r, pill.b), Font::Strong, look.text, Align::Right, false);
         } else if all && ticks() < self.rang {
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.danger);

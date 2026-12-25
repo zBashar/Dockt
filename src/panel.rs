@@ -1,5 +1,6 @@
 //! What opens when the mouse rests on the pill, one dashboard made of cards: a greeting with the day and the time,
-//! the song with its cover and keys, the timer and what there is to do, the week, and the two lists.
+//! the song with its cover and keys, the timer and what there is to do, the week, the newest notification, and the
+//! two lists. Nothing is said twice: one thing to do stands in its tile only, the list comes from two on.
 //! It grows out of the pill, its parts come one after another from the top, and it goes back the same way.
 //! The bar says what to show and where; a press here goes back to the bar as a message.
 use crate::base::*;
@@ -46,8 +47,9 @@ pub const CHANGED: usize = 10;
 const DONE: usize = 1000;
 const OPEN: usize = 2000;
 const OFF: usize = 3000;
-/// No more lines than this of each list are shown.
+/// No more lines than this of the shelf are shown, and no more than this of the things to do.
 const LINES: usize = 6;
+const FEW: usize = 3;
 const LINE: f32 = 30.;
 /// Above this: a timer of so many minutes more than it.
 pub const MINUTES: usize = 100;
@@ -60,6 +62,7 @@ const SONG: f32 = 84.;
 const WORDS: f32 = 26.;
 const TILES: f32 = 68.;
 const WEEK: f32 = 86.;
+const NOTE: f32 = 62.;
 /// How long it takes to be gone: what is on it fades first, then it draws back into the pill.
 const GONE: u64 = (crate::rules::LEAVE * 1.35) as u64;
 
@@ -75,6 +78,9 @@ struct Panel {
     hot: Option<usize>,
     todo: Vec<String>,
     shelf: Vec<String>,
+    /// How many notifications wait in Windows, and the newest: whose it is and its first line.
+    notes: usize,
+    note: (String, String),
     had_words: bool,
     badge: Option<ID2D1Bitmap>,
     /// When it began to grow out of the pill and, if it is drawing back, since when. In `ticks`.
@@ -140,20 +146,25 @@ fn faded(look: &Look, much: f32) -> Look {
 }
 
 impl Panel {
-    /// The parts it has now, from the top, and how tall each is: 0 greeting, 1 song, 2 tiles, 3 week, 4 to do, 5 shelf.
+    /// The parts it has now, from the top, and how tall each is: 0 greeting, 1 song, 2 tiles, 3 week, 4 to do,
+    /// 5 shelf, 6 notifications.
     fn parts(&self) -> Vec<(usize, f32)> {
-        let list = |n: usize| 2. * crate::rules::CARD_PAD + 20. + n.min(LINES) as f32 * LINE;
+        let list = |n: usize, most: usize| 2. * crate::rules::CARD_PAD + 20. + n.min(most) as f32 * LINE;
         let mut parts = vec![(0, HEAD)];
         if self.about.song.is_some() {
             parts.push((1, SONG + if self.words().is_some() { WORDS } else { 0. }));
         }
         parts.push((2, TILES));
         parts.push((3, WEEK));
-        if !self.todo.is_empty() {
-            parts.push((4, list(self.todo.len())));
+        if self.notes > 0 {
+            parts.push((6, NOTE));
+        }
+        // One thing to do is in its tile already.
+        if self.todo.len() >= 2 {
+            parts.push((4, list(self.todo.len(), FEW)));
         }
         if !self.shelf.is_empty() {
-            parts.push((5, list(self.shelf.len())));
+            parts.push((5, list(self.shelf.len(), LINES)));
         }
         parts
     }
@@ -174,13 +185,14 @@ impl Panel {
 
     /// One of the two lists as a card: a heading, then a line each with something to press at its start.
     fn list(&mut self, card: Rect, heading: &str, lines: &[String], shelf: bool, look: &Look) {
+        let most = if shelf { LINES } else { FEW };
         self.card(card, look);
         let p = crate::rules::CARD_PAD;
-        let more = if lines.len() > LINES { crate::words::with("{}  ·  {} more", &[&crate::words::said(heading), &(lines.len() - LINES).to_string()]) } else { heading.to_string() };
+        let more = if lines.len() > most { crate::words::with("{}  ·  {} more", &[&crate::words::said(heading), &(lines.len() - most).to_string()]) } else { heading.to_string() };
         self.canvas.text(&more, rect(card.l + p, card.t + p - 4., card.r - p, card.t + p + 16.), Font::Small, look.dim);
         let mut y = card.t + p + 20.;
         let round = if self.square { 0. } else { crate::rules::ROW };
-        for (i, line) in lines.iter().take(LINES).enumerate() {
+        for (i, line) in lines.iter().take(most).enumerate() {
             let row = rect(card.l + p - 6., y, card.r - p + 6., y + LINE - 2.);
             let (main, side) = if shelf { (OPEN + i, OFF + i) } else { (DONE + i, DONE + i) };
             if self.hot == Some(main) || self.hot == Some(side) {
@@ -229,7 +241,8 @@ impl Panel {
         self.hello = match now.wHour {
             5..12 => "Good morning",
             12..18 => "Good afternoon",
-            _ => "Good evening",
+            18..22 => "Good evening",
+            _ => "Good night",
         };
         self.month = written(&now, w!("MMMM yyyy"));
         let first = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - now.wDayOfWeek as i64;
@@ -242,8 +255,19 @@ impl Panel {
             .collect();
     }
 
+    /// Looks at the notifications that wait. Only a copy of what is already read: nothing is asked of Windows here.
+    fn noted(&mut self) {
+        let notes = if crate::notes::ON.load(std::sync::atomic::Ordering::Relaxed) && crate::notes::allowed() { crate::notes::recent() } else { Vec::new() };
+        self.notes = notes.len();
+        self.note = notes.into_iter().next().map(|n| {
+            let line = if n.title.is_empty() { n.body } else { n.title };
+            (n.app, line.lines().next().unwrap_or_default().to_string())
+        }).unwrap_or_default();
+    }
+
     fn show(&mut self) {
         self.had_words = self.words().is_some();
+        self.noted();
         self.todo = lists::read(lists::TODO);
         self.shelf = lists::read(lists::SHELF);
         self.today();
@@ -288,7 +312,7 @@ impl Panel {
 
     /// False: everything is at rest and nothing has to be drawn for the next picture of the screen.
     fn moving(&self) -> bool {
-        self.gone > 0 || (ticks() - self.born) as f32 <= crate::rules::GROW + crate::rules::SETTLE + 6. * crate::rules::AFTER + crate::rules::CONTENT || (self.tall - self.height()).abs() > 0.3
+        self.gone > 0 || (ticks() - self.born) as f32 <= crate::rules::GROW + crate::rules::SETTLE + 7. * crate::rules::AFTER + crate::rules::CONTENT || (self.tall - self.height()).abs() > 0.3
     }
 
     fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str, look: &Look) {
@@ -305,10 +329,20 @@ impl Panel {
     /// The greeting with the day under it, and the time large at the other end.
     fn head(&mut self, r: Rect, look: &Look) {
         let (time, _) = crate::bar::clock_now(false);
-        let w = self.canvas.measure(&time, Font::Title);
+        // With a clock of twelve hours, the part after the figures is smaller and quieter, on the same line.
+        let (figures, half) = match time.rsplit_once(' ') {
+            Some((figures, half)) if !half.chars().any(|c| c.is_ascii_digit()) && figures.chars().any(|c| c.is_ascii_digit()) => (figures, half),
+            _ => (time.as_str(), ""),
+        };
+        let small = if half.is_empty() { 0. } else { self.canvas.measure(half, Font::Small) + 4. };
+        let w = self.canvas.measure(figures, Font::Title) + small;
         self.canvas.text(self.hello, rect(r.l + 4., r.t, r.r - w - 12., r.t + 22.), Font::Strong, look.text);
         self.canvas.text(&day(), rect(r.l + 4., r.t + 21., r.r - w - 12., r.t + 40.), Font::Small, look.dim);
-        self.canvas.text_in(&time, rect(r.r - w - 6., r.t, r.r - 4., r.t + 40.), Font::Title, look.text, Align::Right, false);
+        self.canvas.text_in(figures, rect(r.r - w - 6., r.t, r.r - 4. - small, r.t + 40.), Font::Title, look.text, Align::Right, false);
+        if !half.is_empty() {
+            // Lower by what the smaller letters are shorter, so both stand on one line.
+            self.canvas.text_in(half, rect(r.r - 4. - small, r.t + 6., r.r - 4., r.t + 40.), Font::Small, alpha(look.text, look.text.a * crate::rules::SECOND), Align::Right, false);
+        }
     }
 
     fn song(&mut self, card: Rect, song: &Song, look: &Look) {
@@ -390,10 +424,39 @@ impl Panel {
             Some(first) => {
                 let left = crate::words::with("{} left", &[&self.todo.len().to_string()]);
                 self.canvas.text_in(&left, rect(todo.l + 70., todo.t + p - 5., todo.r - p, todo.t + p + 15.), Font::Small, look.faint, Align::Right, false);
-                self.canvas.text(first, low, Font::Strong, look.text);
+                if self.todo.len() == 1 {
+                    // The only one has no line below, so it is ticked off here.
+                    let mark = rect(low.l - 4., low.t, low.l + 20., low.b);
+                    self.canvas.icon(if self.hot == Some(DONE) { 0xE73A } else { 0xE739 }, mark, 15., look.accent);
+                    self.canvas.text(first, rect(mark.r + 4., low.t, low.r, low.b), Font::Strong, look.text);
+                    self.zones.push((low, DONE));
+                } else {
+                    self.canvas.text(first, low, Font::Strong, look.text);
+                }
             }
             None => self.canvas.text("Nothing to do", low, Font::Body, look.faint),
         }
+    }
+
+    /// The newest notification: whose it is and its first line, and how many wait.
+    fn note(&mut self, card: Rect, look: &Look) {
+        self.card(card, look);
+        let p = crate::rules::CARD_PAD;
+        self.canvas.icon(0xEA8F, rect(card.l + p - 3., card.t + p - 4., card.l + p + 15., card.t + p + 14.), 13., look.dim);
+        let count = crate::words::with("{} waiting", &[&self.notes.to_string()]);
+        let wide = self.canvas.measure(&count, Font::Small);
+        self.canvas.text("Notifications", rect(card.l + p + 20., card.t + p - 5., card.r - p - wide - 8., card.t + p + 15.), Font::Small, look.dim);
+        self.canvas.text_in(&count, rect(card.r - p - wide - 2., card.t + p - 5., card.r - p, card.t + p + 15.), Font::Small, look.faint, Align::Right, false);
+        let low = rect(card.l + p, card.b - p - 22., card.r - p, card.b - p + 2.);
+        let (app, line) = (self.note.0.clone(), self.note.1.clone());
+        let mut x = low.l;
+        if !app.is_empty() && !line.is_empty() {
+            let w = self.canvas.measure(&app, Font::Strong).min(low.w() * 0.4);
+            self.canvas.text(&app, rect(x, low.t, x + w + 2., low.b), Font::Strong, look.text);
+            x += w + 10.;
+        }
+        let rest = if line.is_empty() { &app } else { &line };
+        self.canvas.text(rest, rect(x, low.t, low.r, low.b), if line.is_empty() { Font::Strong } else { Font::Body }, if line.is_empty() { look.text } else { alpha(look.text, look.text.a * crate::rules::SECOND) });
     }
 
     /// The seven days of this week, today in a circle of the accent.
@@ -467,6 +530,7 @@ impl Panel {
                     2 => self.tiles(at, &its),
                     3 => self.week(at, &its),
                     4 => self.list(at, "To do", &todo, false, &its),
+                    6 => self.note(at, &its),
                     _ => self.list(at, "Shelf", &shelf, true, &its),
                 }
             }
@@ -530,7 +594,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The seconds of the timer, and the words of the song as they come.
                 with(|p| {
                     let words = p.words();
-                    if words.is_some() != p.had_words {
+                    let waited = p.notes > 0;
+                    p.noted();
+                    if words.is_some() != p.had_words || waited != (p.notes > 0) {
                         p.had_words = words.is_some();
                         p.show(); // another height
                     } else {
@@ -579,7 +645,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new() };
+        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }
