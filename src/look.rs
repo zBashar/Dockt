@@ -460,6 +460,8 @@ pub struct Canvas {
     nudge: Cell<(f32, f32)>,
     /// How big everything is drawn, and around which point: a pane that comes or goes grows out of where it comes from.
     grown: Cell<(f32, f32, f32)>,
+    /// How much of what is drawn right now is there, and how far below its place it still is: for parts that arrive.
+    arriving: Cell<(f32, f32)>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
     wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
 }
@@ -514,6 +516,7 @@ impl Canvas {
                 veiled: Cell::new(false),
                 nudge: Cell::new((0., 0.)),
                 grown: Cell::new((1., 0., 0.)),
+                arriving: Cell::new((1., 0.)),
                 wall: RefCell::new(None),
                 wide: Cell::new(0.),
             };
@@ -732,6 +735,7 @@ impl Canvas {
 
     /// False: it could not be shown and has to be painted again.
     pub fn end(&self) -> bool {
+        self.arriving.set((1., 0.));
         if self.veiled.replace(false) {
             unsafe { self.t().PopLayer() }
         }
@@ -750,6 +754,7 @@ impl Canvas {
     }
 
     fn brush(&self, t: &ID2D1RenderTarget, color: Color) -> ID2D1SolidColorBrush {
+        let color = Color { a: color.a * self.arriving.get().0, ..color };
         let mut slot = self.brush.borrow_mut();
         match &*slot {
             Some(b) => {
@@ -768,7 +773,16 @@ impl Canvas {
     fn home(&self) -> Matrix3x2 {
         let (x, y) = self.nudge.get();
         let (s, ox, oy) = self.grown.get();
-        Matrix3x2 { m11: s, m12: 0., m21: 0., m22: s, m31: x + ox * (1. - s), m32: y + oy * (1. - s) }
+        Matrix3x2 { m11: s, m12: 0., m21: 0., m22: s, m31: x + ox * (1. - s), m32: y + oy * (1. - s) + self.arriving.get().1 * s }
+    }
+    /// What is drawn from now on is a part that arrives: `much` of it is there (0 to 1), and it still lies
+    /// `(1 - much) * rise` below its place. `part(1., 0.)` ends it. Grounds made with `backdrop` are not touched.
+    pub fn part(&self, much: f32, rise: f32) {
+        let much = much.clamp(0., 1.);
+        self.arriving.set((much, (1. - much) * rise));
+        if self.target.borrow().is_some() {
+            unsafe { self.t().SetTransform(&self.home()) }
+        }
     }
     /// From the next picture on the pane is drawn a little smaller the less of it is there (0 to 1), around the middle
     /// of the edge it comes from: its top or its bottom.
@@ -1045,7 +1059,7 @@ impl Canvas {
 
     pub fn image(&self, bitmap: &ID2D1Bitmap, r: Rect, opacity: f32) {
         let r = self.flip(r);
-        unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
+        unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity * self.arriving.get().0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
     /// A picture that fills a rounded shape: made as large as the shape needs, what does not fit is cut off evenly.
@@ -1059,7 +1073,7 @@ impl Canvas {
             }
             let scale = (r.w() / size.width).max(r.h() / size.height);
             let (x, y) = (r.l + (r.w() - size.width * scale) / 2., r.t + (r.h() - size.height * scale) / 2.);
-            let lay = D2D1_BRUSH_PROPERTIES { opacity, transform: Matrix3x2 { m11: scale, m12: 0., m21: 0., m22: scale, m31: x, m32: y } };
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: opacity * self.arriving.get().0, transform: Matrix3x2 { m11: scale, m12: 0., m21: 0., m22: scale, m31: x, m32: y } };
             let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
             let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
             if radius > 0. {
