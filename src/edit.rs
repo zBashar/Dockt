@@ -118,12 +118,18 @@ impl Edit {
         self.read();
         self.group = GROUPS.iter().rposition(|g| g.1 <= self.settings.look).unwrap_or(0);
         unsafe {
+            self.canvas.fit(1.);
+            self.canvas.resize();
             let scale = self.canvas.scale();
             // Inside the room the bar and the dock leave, with a little to spare.
             let mut area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
             _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
             let gap = (rules::GAP * scale) as i32;
             let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left - 2 * gap), ((TALL * scale) as i32).min(area.bottom - area.top - 2 * gap));
+            // With less room than it wants, all of it is drawn smaller, so that nothing is cut off.
+            let fit = (h as f32 / (TALL * scale)).min(w as f32 / (WIDE * scale)).min(1.);
+            self.canvas.fit(fit);
+            let (w, h) = ((WIDE * scale * fit) as i32, (TALL * scale * fit) as i32);
             let (x, y) = (area.left + (area.right - area.left - w) / 2, (area.top + (area.bottom - area.top - h) / 2).max(area.top + gap));
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             self.canvas.resize();

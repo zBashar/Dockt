@@ -481,7 +481,7 @@ impl Bar {
                     all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
                 }
                 "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(PCWSTR::null(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
-                "hijri" => all.push((0, "Hijri".into(), date_in(w!("ar-SA"), w!("d MMMM yyyy")), "hijri")),
+                "hijri" => all.push((0, "Hijri".into(), format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy"))), "hijri")),
                 "year" => {
                     // How far the day and the year have gone, side by side.
                     let clock = local_clock();

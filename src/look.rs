@@ -462,6 +462,8 @@ pub struct Canvas {
     grown: Cell<(f32, f32, f32)>,
     /// How much of what is drawn right now is there, and how far below its place it still is: for parts that arrive.
     arriving: Cell<(f32, f32)>,
+    /// How much smaller than the screen's scale all is drawn, for a window that has less room than it wants.
+    fit: Cell<f32>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
     wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
 }
@@ -517,6 +519,7 @@ impl Canvas {
                 nudge: Cell::new((0., 0.)),
                 grown: Cell::new((1., 0., 0.)),
                 arriving: Cell::new((1., 0.)),
+                fit: Cell::new(1.),
                 wall: RefCell::new(None),
                 wide: Cell::new(0.),
             };
@@ -663,8 +666,13 @@ impl Canvas {
         self.lost.set(true);
     }
 
+    /// Draws all smaller by this much from the next `resize` on: 1 is as the screen says.
+    pub fn fit(&self, by: f32) {
+        self.fit.set(by.clamp(0.5, 1.));
+    }
+
     pub fn resize(&self) {
-        self.dpi.set(unsafe { GetDpiForWindow(self.window) } as f32);
+        self.dpi.set(unsafe { GetDpiForWindow(self.window) } as f32 * self.fit.get());
         let (width, height) = self.size();
         let ok = unsafe {
             match &*self.surface.borrow() {
