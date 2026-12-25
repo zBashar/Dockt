@@ -51,7 +51,8 @@ function State {
   Wait { Test-Path "$env:DOCKT_FOLDER\state.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
   Get-Content "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue
 }
-function Settings($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", $text) }
+# Every settings file of the tests says that the move to the starting look has happened, so each keeps the look it names.
+function Settings($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`n" + $text) }
 function Start-Bar { Start-Process $Exe; Wait { (Bar) -ne 0 } | Out-Null; Start-Sleep 3 }
 
 $env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
@@ -458,6 +459,14 @@ if (-not $env:DOCKT_COVERED) {
   } else { Shot "walls-none"; WallState | Select-Object -First 9 | ForEach-Object { "walls $_" } }
   if (-not $env:DOCKT_PICK) { Tap 0x1B; Tap 0x1B; Start-Sleep 1 }
 }
+# ---- a copy from before the starting look moves to it once, remembers the look it had, and keeps all else
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Mac`r`nmore=date,ping`r`ndock=1`r`n"); Start-Bar
+$kept = Get-Content "$env:DOCKT_FOLDER\settings.txt"
+Check ((State | Where-Object { $_ -eq "look Island" }).Count -eq 1) "a copy from before starts in the new look"
+Check (($kept -contains "before=Mac") -and ($kept -contains "island=1") -and ($kept -contains "more=date,ping")) "it remembers the look it had and keeps the widgets"
+Shot "look-Island"
+Settings "before=Mac`r`nlook=Sand`r`nmore=date,ping`r`n"; Start-Bar
+Check ((State | Where-Object { $_ -eq "look Sand" }).Count -eq 1) "and a look chosen afterwards stays"
 # ---- frosted glass, over the picture that was just put on the desktop
 foreach ($look in "Frosted", "Clear smoke", "Milk glass", "Ocean glass", "Neon glass") { Settings "look=$look`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-$look" }
 Check ((State | Where-Object { $_ -eq "look Neon glass" }).Count -eq 1) "the frosted glass looks are there"

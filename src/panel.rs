@@ -1,4 +1,6 @@
-//! What opens when the mouse rests on the pill: the song with its cover and keys, the timer, and the day.
+//! What opens when the mouse rests on the pill, one dashboard made of cards: a greeting with the day and the time,
+//! the song with its cover and keys, the timer and what there is to do, the week, and the two lists.
+//! It grows out of the pill, its parts come one after another from the top, and it goes back the same way.
 //! The bar says what to show and where; a press here goes back to the bar as a message.
 use crate::base::*;
 use crate::lists;
@@ -50,8 +52,16 @@ const LINE: f32 = 30.;
 /// Above this: a timer of so many minutes more than it.
 pub const MINUTES: usize = 100;
 
-const WIDTH: f32 = 340.;
-const PAD: f32 = 14.;
+const WIDTH: f32 = 360.;
+const PAD: f32 = crate::rules::PAD;
+/// How tall the parts are: the greeting, the song, the two tiles, the week.
+const HEAD: f32 = 46.;
+const SONG: f32 = 84.;
+const WORDS: f32 = 26.;
+const TILES: f32 = 68.;
+const WEEK: f32 = 86.;
+/// How long it takes to be gone: what is on it fades first, then it draws back into the pill.
+const GONE: u64 = (crate::rules::LEAVE * 1.35) as u64;
 
 struct Panel {
     hwnd: HWND,
@@ -72,6 +82,14 @@ struct Panel {
     gone: u64,
     /// The pill in the window: left, top, right, bottom.
     from: [f32; 4],
+    /// How tall the surface is right now: it follows the height the parts need, so nothing jumps when a song starts
+    /// or a timer ends. And when it was last moved.
+    tall: f32,
+    tall_at: u64,
+    /// The greeting, the month, and the seven days of this week: short name, day of the month, whether it is today.
+    hello: &'static str,
+    month: String,
+    week: Vec<(String, u16, bool)>,
 }
 
 thread_local! {
@@ -88,25 +106,82 @@ fn day() -> String {
     text(&date)
 }
 
+fn written(when: &SYSTEMTIME, shape: PCWSTR) -> String {
+    let mut out = [0u16; 96];
+    unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), Some(when), shape, Some(&mut out), None) };
+    text(&out)
+}
+
+/// The number of a day, counted from one far back, and the day of such a number: to step over the ends of months.
+fn day_number(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy
+}
+fn day_of(n: i64) -> (i64, i64, i64) {
+    let era = n.div_euclid(146097);
+    let doe = n - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    (yoe + era * 400 + (m <= 2) as i64, m, d)
+}
+
+/// The same look with everything on it only this much there: for a part that is still coming or already going.
+fn faded(look: &Look, much: f32) -> Look {
+    let mut f = *look;
+    for c in [&mut f.text, &mut f.dim, &mut f.faint, &mut f.hover, &mut f.selected, &mut f.accent, &mut f.on_accent, &mut f.line, &mut f.warn] {
+        c.a *= much;
+    }
+    f
+}
+
 impl Panel {
-    fn height(&self) -> f32 {
-        let list = |n: usize| if n == 0 { 0. } else { 26. + n.min(LINES) as f32 * LINE + 8. };
-        PAD + if self.about.song.is_some() { 84. + if self.words().is_some() { 30. } else { 0. } } else { 0. } + 44. + list(self.todo.len()) + list(self.shelf.len()) + 30. + 4.
+    /// The parts it has now, from the top, and how tall each is: 0 greeting, 1 song, 2 tiles, 3 week, 4 to do, 5 shelf.
+    fn parts(&self) -> Vec<(usize, f32)> {
+        let list = |n: usize| 2. * crate::rules::CARD_PAD + 20. + n.min(LINES) as f32 * LINE;
+        let mut parts = vec![(0, HEAD)];
+        if self.about.song.is_some() {
+            parts.push((1, SONG + if self.words().is_some() { WORDS } else { 0. }));
+        }
+        parts.push((2, TILES));
+        parts.push((3, WEEK));
+        if !self.todo.is_empty() {
+            parts.push((4, list(self.todo.len())));
+        }
+        if !self.shelf.is_empty() {
+            parts.push((5, list(self.shelf.len())));
+        }
+        parts
     }
 
-    /// One of the two lists: a heading, then a line each with something to press at its start.
-    fn list(&mut self, y: &mut f32, heading: &str, lines: &[String], shelf: bool) {
-        if lines.is_empty() {
-            return;
+    fn height(&self) -> f32 {
+        let parts = self.parts();
+        2. * PAD - 6. + parts.iter().map(|p| p.1).sum::<f32>() + (parts.len() - 1) as f32 * crate::rules::GAP
+    }
+
+    /// The ground of a card.
+    fn card(&self, r: Rect, look: &Look) {
+        if self.square {
+            self.canvas.stroke(r, look.line, 0., 1.);
+        } else {
+            self.canvas.fill(r, alpha(look.text, look.text.a * 0.06), crate::rules::CARD);
         }
-        let look = self.look;
-        self.canvas.fill(rect(PAD, *y - 7., WIDTH - PAD, *y - 6.), look.line, 0.);
+    }
+
+    /// One of the two lists as a card: a heading, then a line each with something to press at its start.
+    fn list(&mut self, card: Rect, heading: &str, lines: &[String], shelf: bool, look: &Look) {
+        self.card(card, look);
+        let p = crate::rules::CARD_PAD;
         let more = if lines.len() > LINES { crate::words::with("{}  ·  {} more", &[&crate::words::said(heading), &(lines.len() - LINES).to_string()]) } else { heading.to_string() };
-        self.canvas.text(&more, rect(PAD, *y - 2., WIDTH - PAD, *y + 20.), Font::Small, look.dim);
-        *y += 26.;
-        let round = if self.square { 0. } else { 7. };
+        self.canvas.text(&more, rect(card.l + p, card.t + p - 4., card.r - p, card.t + p + 16.), Font::Small, look.dim);
+        let mut y = card.t + p + 20.;
+        let round = if self.square { 0. } else { crate::rules::ROW };
         for (i, line) in lines.iter().take(LINES).enumerate() {
-            let row = rect(PAD - 4., *y, WIDTH - PAD + 4., *y + LINE - 2.);
+            let row = rect(card.l + p - 6., y, card.r - p + 6., y + LINE - 2.);
             let (main, side) = if shelf { (OPEN + i, OFF + i) } else { (DONE + i, DONE + i) };
             if self.hot == Some(main) || self.hot == Some(side) {
                 self.canvas.fill(row, look.hover, round);
@@ -123,9 +198,8 @@ impl Panel {
             let words = if shelf { leaf(line) } else { line.as_str() };
             self.canvas.text(words, rect(mark.r + 4., row.t, row.r - if shelf { 32. } else { 6. }, row.b), Font::Body, look.text);
             self.zones.push((row, main));
-            *y += LINE;
+            y += LINE;
         }
-        *y += 8.;
     }
 
     /// Does what a line of a list was pressed for. True: the lists changed.
@@ -149,10 +223,30 @@ impl Panel {
         crate::lyrics::line(crate::media::place())
     }
 
+    /// The greeting for this time of day, the month, and the week around today, beginning on Sunday.
+    fn today(&mut self) {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        self.hello = match now.wHour {
+            5..12 => "Good morning",
+            12..18 => "Good afternoon",
+            _ => "Good evening",
+        };
+        self.month = written(&now, w!("MMMM yyyy"));
+        let first = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - now.wDayOfWeek as i64;
+        self.week = (0..7)
+            .map(|i| {
+                let (y, m, d) = day_of(first + i);
+                let when = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, ..Default::default() };
+                (written(&when, w!("ddd")), d as u16, i == now.wDayOfWeek as i64)
+            })
+            .collect();
+    }
+
     fn show(&mut self) {
         self.had_words = self.words().is_some();
         self.todo = lists::read(lists::TODO);
         self.shelf = lists::read(lists::SHELF);
+        self.today();
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
         self.square = theme.style == Style::Kashkool;
@@ -161,35 +255,44 @@ impl Panel {
             let scale = self.canvas.scale();
             let (w, h) = ((WIDTH * scale) as i32, (self.height() * scale) as i32);
             let [l, t, r, b] = self.about.pill;
-            let gap = (8. * scale) as i32;
             let x = ((l + r - w) / 2).clamp(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
-            _ = gap;
             // It lies over the pill and reaches down from it (or up, at the bottom of the screen), as if the pill grew.
             let y = if self.about.top { t } else { b - h };
             self.from = [(l - x) as f32 / scale, (t - y) as f32 / scale, (r - x) as f32 / scale, (b - y) as f32 / scale];
             if !IsWindowVisible(self.hwnd).as_bool() || self.gone > 0 {
                 (self.born, self.gone) = (ticks(), 0);
-                crate::beat::on(self.hwnd, 2);
+                (self.tall, self.tall_at) = (self.height(), ticks());
             }
+            // Also when it only got another height: the surface follows it step by step.
+            crate::beat::on(self.hwnd, 2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
 
-    /// How far it has grown out of the pill: 0 the pill itself, 1 all of it. It runs a little past and settles.
+    /// How far the surface has grown out of the pill: 0 the pill itself, 1 all of it.
     fn grown(&self) -> f32 {
         if self.gone > 0 {
-            return 1. - crate::peek::ease((ticks() - self.gone) as f32 / 220.);
+            // What is on it fades first, then the surface goes back.
+            return 1. - crate::rules::ease(((ticks() - self.gone) as f32 - crate::rules::LEAVE * 0.35) / crate::rules::LEAVE);
         }
-        let part = ((ticks() - self.born) as f32 / 380.).clamp(0., 1.);
-        let left = part - 1.;
-        1. + 2.2 * left * left * left + 1.2 * left * left
+        crate::rules::grown(ticks() - self.born)
     }
 
-    fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str) {
-        let look = self.look;
-        let round = if self.square { 0. } else { 7. };
+    /// How much of the part at this place from the top is there.
+    fn there(&self, place: usize) -> f32 {
+        let came = crate::rules::content(ticks() - self.born, place);
+        if self.gone > 0 { came * (1. - crate::rules::ease((ticks() - self.gone) as f32 / (crate::rules::LEAVE * 0.5))) } else { came }
+    }
+
+    /// False: everything is at rest and nothing has to be drawn for the next picture of the screen.
+    fn moving(&self) -> bool {
+        self.gone > 0 || (ticks() - self.born) as f32 <= crate::rules::GROW + crate::rules::SETTLE + 6. * crate::rules::AFTER + crate::rules::CONTENT || (self.tall - self.height()).abs() > 0.3
+    }
+
+    fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str, look: &Look) {
+        let round = if self.square { 0. } else { crate::rules::ROW };
         self.canvas.fill(r, if self.hot == Some(id) { look.selected } else { look.hover }, round);
         if sign != 0 {
             self.canvas.icon(sign, r, 15., look.text);
@@ -199,95 +302,176 @@ impl Panel {
         self.zones.push((r, id));
     }
 
+    /// The greeting with the day under it, and the time large at the other end.
+    fn head(&mut self, r: Rect, look: &Look) {
+        let (time, _) = crate::bar::clock_now(false);
+        let w = self.canvas.measure(&time, Font::Title);
+        self.canvas.text(self.hello, rect(r.l + 4., r.t, r.r - w - 12., r.t + 22.), Font::Strong, look.text);
+        self.canvas.text(&day(), rect(r.l + 4., r.t + 21., r.r - w - 12., r.t + 40.), Font::Small, look.dim);
+        self.canvas.text_in(&time, rect(r.r - w - 6., r.t, r.r - 4., r.t + 40.), Font::Title, look.text, Align::Right, false);
+    }
+
+    fn song(&mut self, card: Rect, song: &Song, look: &Look) {
+        self.card(card, look);
+        let p = crate::rules::CARD_PAD;
+        let side = SONG - 2. * p;
+        let spot = rect(card.l + p, card.t + p, card.l + p + side, card.t + p + side);
+        if self.bitmap.is_none() && !self.cover.pixels.is_empty() {
+            self.bitmap = self.canvas.bitmap(&self.cover);
+        }
+        match &self.bitmap {
+            Some(cover) => {
+                let (w, h) = (self.cover.width as f32, self.cover.height as f32);
+                let (cw, ch) = if w >= h { (side, side * h / w) } else { (side * w / h, side) };
+                let (cx, cy) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
+                self.canvas.image(cover, rect(cx - cw / 2., cy - ch / 2., cx + cw / 2., cy + ch / 2.), look.text.a / self.look.text.a.max(0.01));
+            }
+            None => {
+                self.canvas.fill(spot, look.hover, if self.square { 0. } else { crate::rules::ROW });
+                self.canvas.icon(0xE8D6, spot, 22., look.dim);
+            }
+        }
+        // The keys at the far end, the names between.
+        let keys = card.r - p - 3. * 32. - 2. * 4.;
+        for (i, (id, sign)) in [(PREVIOUS, 0xE892u16), (PLAY, if song.playing { 0xE769 } else { 0xE768 }), (NEXT, 0xE893)].into_iter().enumerate() {
+            let l = keys + i as f32 * 36.;
+            self.button(rect(l, card.t + p, l + 32., card.t + p + 30.), id, sign, "", look);
+        }
+        let x = spot.r + 12.;
+        self.canvas.text(&song.title, rect(x, card.t + p - 3., keys - 8., card.t + p + 17.), Font::Strong, look.text);
+        let by = if self.about.site.is_empty() || song.artist.is_empty() { format!("{}{}", song.artist, self.about.site) } else { format!("{}  ·  {}", song.artist, self.about.site) };
+        self.canvas.text(&by, rect(x, card.t + p + 16., keys - 8., card.t + p + 34.), Font::Small, look.dim);
+        // The sign of the program that plays, and in a browser the site.
+        if self.badge.is_none() && let Some(source) = &self.about.source {
+            self.badge = self.canvas.bitmap(source);
+        }
+        let mut end = card.r - p;
+        if let Some(badge) = &self.badge {
+            self.canvas.image(badge, rect(end - 18., card.t + p + 38., end, card.t + p + 56.), look.text.a / self.look.text.a.max(0.01));
+            end -= 26.;
+        }
+        // How far the song is.
+        let length = crate::media::length();
+        if length > 0 {
+            let part = (crate::media::place() as f32 / length as f32).clamp(0., 1.);
+            let line = rect(x, card.t + p + 46., end, card.t + p + 49.);
+            self.canvas.fill(line, look.line, 1.5);
+            self.canvas.fill(rect(line.l, line.t, line.l + line.w() * part, line.b), look.accent, 1.5);
+        }
+        if let Some(words) = self.words() {
+            self.canvas.text_in(if words.is_empty() { "♪" } else { &words }, rect(card.l + p, card.t + SONG - 8., card.r - p, card.b - 6.), Font::Body, look.accent, Align::Center, false);
+        }
+    }
+
+    /// Two tiles side by side: the timer, and how much there is to do.
+    fn tiles(&mut self, r: Rect, look: &Look) {
+        let p = crate::rules::CARD_PAD;
+        let half = (r.w() - crate::rules::GAP) / 2.;
+        let (timer, todo) = (rect(r.l, r.t, r.l + half, r.b), rect(r.r - half, r.t, r.r, r.b));
+        for (tile, sign, name) in [(timer, 0xE916u16, "Timer"), (todo, 0xE73A, "To do")] {
+            self.card(tile, look);
+            self.canvas.icon(sign, rect(tile.l + p - 3., tile.t + p - 4., tile.l + p + 15., tile.t + p + 14.), 13., look.dim);
+            self.canvas.text(name, rect(tile.l + p + 20., tile.t + p - 5., tile.r - p, tile.t + p + 15.), Font::Small, look.dim);
+        }
+        let low = rect(timer.l + p, timer.b - p - 26., timer.r - p, timer.b - p + 2.);
+        if let Some(end) = self.about.timer {
+            let left = end.saturating_sub(ticks()).div_ceil(1000);
+            self.canvas.text(&format!("{:02}:{:02}", left / 60, left % 60), rect(low.l, low.t, low.r - 60., low.b), Font::Strong, look.text);
+            self.button(rect(low.r - 54., low.t + 1., low.r, low.b - 1.), STOP, 0, "Stop", look);
+        } else {
+            let each = (low.w() - 6.) / 2.;
+            for (i, minutes) in [10usize, 25].into_iter().enumerate() {
+                let l = low.l + i as f32 * (each + 6.);
+                self.button(rect(l, low.t + 1., l + each, low.b - 1.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]), look);
+            }
+        }
+        let low = rect(todo.l + p, todo.b - p - 26., todo.r - p, todo.b - p + 2.);
+        match self.todo.first() {
+            Some(first) => {
+                let left = crate::words::with("{} left", &[&self.todo.len().to_string()]);
+                self.canvas.text_in(&left, rect(todo.l + 70., todo.t + p - 5., todo.r - p, todo.t + p + 15.), Font::Small, look.faint, Align::Right, false);
+                self.canvas.text(first, low, Font::Strong, look.text);
+            }
+            None => self.canvas.text("Nothing to do", low, Font::Body, look.faint),
+        }
+    }
+
+    /// The seven days of this week, today in a circle of the accent.
+    fn week(&mut self, card: Rect, look: &Look) {
+        self.card(card, look);
+        let p = crate::rules::CARD_PAD;
+        self.canvas.text(&self.month, rect(card.l + p, card.t + p - 5., card.r - p, card.t + p + 15.), Font::Small, look.dim);
+        let each = (card.w() - 2. * p) / 7.;
+        for (i, (name, day, today)) in self.week.iter().enumerate() {
+            let c = rect(card.l + p + i as f32 * each, card.t + p + 18., card.l + p + (i + 1) as f32 * each, card.b - p + 4.);
+            self.canvas.text_in(name, rect(c.l, c.t, c.r, c.t + 18.), Font::Small, if *today { look.text } else { look.faint }, Align::Center, false);
+            let number = rect(c.l, c.t + 19., c.r, c.b);
+            if *today {
+                if self.square {
+                    self.canvas.fill(number.inset((each - 26.) / 2., (number.h() - 26.) / 2.), look.accent, 0.);
+                } else {
+                    self.canvas.circle(dot((c.l + c.r) / 2., (number.t + number.b) / 2.), 13., look.accent);
+                }
+            }
+            self.canvas.text_in(&day.to_string(), number, if *today { Font::Strong } else { Font::Body }, if *today { look.on_accent } else { look.text }, Align::Center, false);
+        }
+    }
+
     fn paint(&mut self) {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
         if self.canvas.lost.replace(false) {
             self.bitmap = None;
+            self.badge = None;
         }
         self.zones.clear();
         self.canvas.mirror(crate::words::arabic(), WIDTH);
         let look = self.look;
+        // The surface follows the height its parts need.
+        let now = ticks();
+        self.tall = crate::rules::follow(self.tall, self.height(), now.saturating_sub(self.tall_at).min(100) as f32);
+        self.tall_at = now;
+        let mut client = RECT::default();
+        unsafe { _ = GetClientRect(self.hwnd, &mut client) }
+        let high = client.bottom as f32 / self.canvas.scale();
         let grown = self.grown();
-        let full = rect(0., 0., WIDTH, self.height());
+        let full = if self.about.top { rect(0., 0., WIDTH, self.tall) } else { rect(0., high - self.tall, WIDTH, high) };
         let pill = self.canvas.flip(rect(self.from[0], self.from[1], self.from[2], self.from[3]));
         let between = |a: f32, b: f32| a + (b - a) * grown;
         let whole = rect(between(pill.l, full.l), between(pill.t, full.t), between(pill.r, full.r), between(pill.b, full.b));
-        let round = if self.square { 0. } else { between(pill.h() / 2., 20.) };
+        let round = if self.square { 0. } else { between(pill.h() / 2., crate::rules::PANEL) };
         self.canvas.surface(whole, round, &look);
-        // What is in it comes into sight as the room for it opens.
+        // What is on it comes when the room for it is there: one part after another from the top, each rising a
+        // little into its place, and all of it settles softly.
         self.canvas.push(whole);
-        self.canvas.veil(((grown - 0.3) / 0.7).clamp(0., 1.));
-        let mut y = PAD;
-        if let Some(song) = self.about.song.clone() {
-            let side = 72.;
-            let spot = rect(PAD, y, PAD + side, y + side);
-            if self.bitmap.is_none() && !self.cover.pixels.is_empty() {
-                self.bitmap = self.canvas.bitmap(&self.cover);
-            }
-            match &self.bitmap {
-                Some(cover) => {
-                    let (w, h) = (self.cover.width as f32, self.cover.height as f32);
-                    let (cw, ch) = if w >= h { (side, side * h / w) } else { (side * w / h, side) };
-                    let (cx, cy) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
-                    self.canvas.image(cover, rect(cx - cw / 2., cy - ch / 2., cx + cw / 2., cy + ch / 2.), 1.);
-                }
-                None => {
-                    self.canvas.fill(spot, look.hover, if self.square { 0. } else { 8. });
-                    self.canvas.icon(0xE8D6, spot, 24., look.dim);
-                }
-            }
-            let x = spot.r + 14.;
-            // The sign of the program that plays, and in a browser the site.
-            if self.badge.is_none() && let Some(source) = &self.about.source {
-                self.badge = self.canvas.bitmap(source);
-            }
-            let mut end = WIDTH - PAD;
-            if let Some(badge) = &self.badge {
-                self.canvas.image(badge, rect(end - 20., y, end, y + 20.), 1.);
-                end -= 26.;
-            }
-            self.canvas.text(&song.title, rect(x, y - 2., end, y + 20.), Font::Strong, look.text);
-            let by = if self.about.site.is_empty() || song.artist.is_empty() { format!("{}{}", song.artist, self.about.site) } else { format!("{}  ·  {}", song.artist, self.about.site) };
-            self.canvas.text(&by, rect(x, y + 19., WIDTH - PAD, y + 38.), Font::Small, look.dim);
-            // How far the song is.
-            let length = crate::media::length();
-            if length > 0 {
-                let part = (crate::media::place() as f32 / length as f32).clamp(0., 1.);
-                let line = rect(PAD, y + 79., WIDTH - PAD, y + 82.);
-                self.canvas.fill(line, look.line, 1.5);
-                self.canvas.fill(rect(line.l, line.t, line.l + line.w() * part, line.b), look.accent, 1.5);
-            }
-            for (i, (id, sign)) in [(PREVIOUS, 0xE892u16), (PLAY, if song.playing { 0xE769 } else { 0xE768 }), (NEXT, 0xE893)].into_iter().enumerate() {
-                self.button(rect(x + i as f32 * 48., y + 42., x + i as f32 * 48. + 42., y + 72.), id, sign, "");
-            }
-            y += 84.;
-            if let Some(words) = self.words() {
-                self.canvas.text_in(if words.is_empty() { "♪" } else { &words }, rect(PAD, y - 6., WIDTH - PAD, y + 20.), Font::Body, look.accent, Align::Center, false);
-                y += 30.;
-            }
-        }
-        // The timer: what is left of it, or a few lengths to start one.
-        if let Some(end) = self.about.timer {
-            let left = end.saturating_sub(ticks()).div_ceil(1000);
-            self.canvas.circle(dot(PAD + 6., y + 16.), 4., look.warn);
-            self.canvas.text("Timer", rect(PAD + 18., y, 120., y + 32.), Font::Body, look.dim);
-            self.canvas.text(&format!("{:02}:{:02}", left / 60, left % 60), rect(120., y, 220., y + 32.), Font::Title, look.text);
-            self.button(rect(WIDTH - PAD - 72., y + 1., WIDTH - PAD, y + 31.), STOP, 0, "Stop");
-        } else {
-            let each = (WIDTH - 2. * PAD - 3. * 8.) / 4.;
-            for (i, minutes) in [5usize, 10, 25, 60].into_iter().enumerate() {
-                let l = PAD + i as f32 * (each + 8.);
-                self.button(rect(l, y + 1., l + each, y + 31.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]));
-            }
-        }
-        y += 44.;
+        let from = if self.about.top { -1. } else { 1. };
+        let settle = if self.gone > 0 { 0. } else { crate::rules::settling(now - self.born) * 4. * from };
+        let (l, r) = (PAD - 4., WIDTH - PAD + 4.);
+        let mut y = full.t + PAD - 4.;
+        let song = self.about.song.clone();
         let (todo, shelf) = (self.todo.clone(), self.shelf.clone());
-        self.list(&mut y, "To do", &todo, false);
-        self.list(&mut y, "Shelf", &shelf, true);
-        self.canvas.fill(rect(PAD, y - 7., WIDTH - PAD, y - 6.), look.line, 0.);
-        self.canvas.text(&day(), rect(PAD, y - 2., WIDTH - PAD, y + 24.), Font::Small, look.dim);
+        for (place, (part, tall)) in self.parts().into_iter().enumerate() {
+            let there = self.there(place);
+            if there > 0.01 {
+                let its = faded(&look, there);
+                let top = y + (1. - there) * 7. * from + settle;
+                let at = rect(l, top, r, top + tall);
+                match part {
+                    0 => self.head(at, &its),
+                    1 => {
+                        if let Some(song) = &song {
+                            self.song(at, song, &its);
+                        }
+                    }
+                    2 => self.tiles(at, &its),
+                    3 => self.week(at, &its),
+                    4 => self.list(at, "To do", &todo, false, &its),
+                    _ => self.list(at, "Shelf", &shelf, true, &its),
+                }
+            }
+            y += tall + crate::rules::GAP;
+        }
         self.canvas.pop();
         self.canvas.end();
     }
@@ -332,11 +516,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_TIMER if w.0 == 2 => {
                 with(|p| {
-                    if p.gone > 0 && ticks() - p.gone >= 220 {
+                    if p.gone > 0 && ticks() - p.gone >= GONE {
                         p.gone = 0;
                         crate::beat::off(hwnd, 2);
                         _ = ShowWindow(hwnd, SW_HIDE);
-                    } else if p.gone == 0 && ticks() - p.born > 400 {
+                    } else if !p.moving() {
                         crate::beat::off(hwnd, 2);
                     }
                     _ = InvalidateRect(Some(hwnd), None, false);
@@ -349,7 +533,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if words.is_some() != p.had_words {
                         p.had_words = words.is_some();
                         p.show(); // another height
-                    } else if p.about.timer.is_some() || words.is_some() {
+                    } else {
+                        // The seconds of the timer, the place in the song, the clock.
                         _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 });
@@ -394,7 +579,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4] };
+        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

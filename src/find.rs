@@ -8,6 +8,7 @@
 //! it works as always, and when this program is not running the Start of Windows is back.
 use crate::base::*;
 use crate::look::*;
+use crate::rules;
 use crate::settings::{Settings, folder};
 use crate::tasks;
 use std::cell::RefCell;
@@ -45,6 +46,10 @@ const STRIP: f32 = 52.;
 const FIELD: f32 = 52.;
 const ROW: f32 = 44.;
 const ROWS: usize = 8;
+/// The card at the right that says what can be done with the chosen result, and the line of key hints at the foot.
+const SIDE: f32 = 256.;
+const FOOT: f32 = 36.;
+const WAY: f32 = 34.;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Do {
@@ -123,6 +128,43 @@ fn lately() -> Vec<(String, String)> {
         }
     }
     found
+}
+
+/// What the card offers for the chosen result.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    /// What Enter does.
+    Enter,
+    /// Start the program with the rights of an administrator. Windows asks first.
+    Admin,
+    /// Show the file in its folder.
+    Where,
+    /// Put the file's whole path on the clipboard.
+    Path,
+}
+
+/// What can be done with a result: a sign, the words, the keys for it.
+fn ways(found: &Found) -> Vec<(u16, &'static str, &'static str, Way)> {
+    match &found.act {
+        Do::Open(what) if what.starts_with("shell:AppsFolder\\") => vec![(0xE8A7, "Open", "Enter", Way::Enter), (0xE7EF, "Open as administrator", "Ctrl Shift Enter", Way::Admin)],
+        Do::Open(what) if what.contains(":\\") || what.starts_with("\\\\") => vec![(0xE8A7, "Open", "Enter", Way::Enter), (0xE838, "Open file location", "Ctrl Enter", Way::Where), (glyph::COPY, "Copy path", "", Way::Path)],
+        Do::Open(_) => vec![(0xE8A7, "Open", "Enter", Way::Enter)],
+        Do::Copy(_) => vec![(glyph::COPY, "Copy", "Enter", Way::Enter)],
+        Do::Timer(_) => vec![(0xE916, "Start", "Enter", Way::Enter)],
+        _ => vec![(glyph::CHECK, "Choose", "Enter", Way::Enter)],
+    }
+}
+
+/// Starts a program as an administrator. Windows shows its own question first.
+fn open_as_administrator(what: &str) {
+    let (file, verb) = (h(what), h("runas"));
+    let mut info = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_ASYNCOK | SEE_MASK_FLAG_NO_UI, lpVerb: PCWSTR(verb.as_ptr()), lpFile: PCWSTR(file.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+    unsafe { _ = ShellExecuteExW(&mut info) }
+}
+
+/// A colour, this much there.
+fn faded(color: Color, much: f32) -> Color {
+    Color { a: color.a * much.clamp(0., 1.), ..color }
 }
 
 #[derive(Clone, Debug)]
@@ -472,6 +514,16 @@ struct Find {
     /// Where the bright ground of the chosen line is right now, in lines: it slides to the chosen one.
     slid: f32,
     slid_at: u64,
+    /// Since when the results are listed (they come one after another), which result the card shows and since when.
+    listed: u64,
+    carded: String,
+    card_at: u64,
+    /// Where the results end and the card begins, where a press on the card does what, and which is under the mouse.
+    split: f32,
+    acts: Vec<(Rect, Way)>,
+    hot_way: Option<usize>,
+    /// The chip that closes the window.
+    esc: Rect,
     armed: bool,
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
@@ -556,7 +608,9 @@ impl Find {
             _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
         }
         self.redraw();
-        self.gone > 0 || risen < 1. || ticks() - self.turned.1 < 240 || self.slid != self.chosen as f32
+        let now = ticks();
+        let coming = !self.typed.is_empty() && (now.saturating_sub(self.listed) < 700 || now.saturating_sub(self.card_at) < 200);
+        self.gone > 0 || risen < 1. || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || coming
     }
 
     /// The programs the grid shows: all of them by name, or the ones opened most from here.
@@ -787,7 +841,13 @@ impl Find {
         scored.sort_by(|a, b| b.0.cmp(&a.0));
         found.extend(scored.into_iter().map(|f| f.1));
         found.truncate(ROWS);
+        // Results that take the place of the menu or of nothing come one after another.
+        if self.found.is_empty() && !found.is_empty() && !typed.is_empty() {
+            self.listed = ticks();
+            crate::beat::on(self.hwnd, 1);
+        }
         self.found = found;
+        self.hot_way = None;
         self.chosen = 0;
         self.slid = 0.;
         let mut wanted: Vec<String> = self.found.iter().map(|f| f.icon.clone()).collect();
@@ -869,6 +929,28 @@ impl Find {
                 _ = KillTimer(Some(self.hwnd), 2);
                 crate::beat::on(self.hwnd, 1);
             }
+        }
+    }
+
+    /// One of the things the card offers for a result.
+    fn way(&mut self, index: usize, way: Way) {
+        let Some(found) = self.found.get(index).cloned() else { return };
+        match (way, &found.act) {
+            (Way::Admin, Do::Open(what)) if what.starts_with("shell:AppsFolder\\") => {
+                self.hide();
+                open_as_administrator(what);
+            }
+            (Way::Where, Do::Open(what)) if what.contains(":\\") || what.starts_with("\\\\") => {
+                self.hide();
+                open("explorer.exe", &format!("/select,\"{what}\""));
+            }
+            (Way::Path, Do::Open(what)) => {
+                copy(what);
+                self.copied = true;
+                self.redraw();
+            }
+            (Way::Enter, _) => self.act(index),
+            _ => {}
         }
     }
 
@@ -981,7 +1063,12 @@ impl Find {
         self.canvas.veil(self.risen());
         self.canvas.surface(whole, round, &look);
         self.canvas.icon(glyph::SEARCH, rect(PAD - 6., 0., PAD + 28., FIELD), 16., look.dim);
-        let field = rect(PAD + 34., 0., whole.r - PAD, FIELD);
+        // A chip that says which key closes it. A press on it does the same.
+        let esc_w = self.canvas.measure("esc", Font::Small) + 14.;
+        self.esc = rect(whole.r - PAD - esc_w, FIELD / 2. - 10., whole.r - PAD, FIELD / 2. + 10.);
+        self.canvas.fill(self.esc, alpha(look.text, 0.08), if self.square { 0. } else { rules::CHIP });
+        self.canvas.text_in("esc", self.esc, Font::Small, alpha(look.text, rules::SECOND), Align::Center, false);
+        let field = rect(PAD + 34., 0., self.esc.l - 10., FIELD);
         if self.typed.is_empty() {
             self.canvas.text("Programs, files, settings, a sum, or \"timer 10 min\"", field, Font::Body, look.faint);
         } else {
@@ -998,42 +1085,123 @@ impl Find {
         self.canvas.end();
     }
 
+    /// A small chip for a key, its right edge at `right`. Gives back where it begins.
+    fn key(&self, right: f32, middle: f32, words: &str, much: f32) -> f32 {
+        let look = self.look;
+        let w = self.canvas.measure(words, Font::Small) + 12.;
+        let r = rect(right - w, middle - 10., right, middle + 10.);
+        self.canvas.fill(r, faded(alpha(look.text, 0.08), much), if self.square { 0. } else { rules::CHIP });
+        self.canvas.text_in(words, r, Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Center, false);
+        r.l
+    }
+
     fn results(&mut self, whole: Rect) {
         let look = self.look;
+        let now = ticks();
+        self.acts.clear();
         if self.found.is_empty() {
+            self.split = whole.r;
             self.canvas.text_in("Nothing with that name", rect(0., FIELD, whole.r, FIELD + ROW), Font::Body, look.dim, Align::Center, false);
+            return;
         }
+        let square = self.square;
+        let round = move |r: f32| if square { 0. } else { r };
+        self.split = whole.r - SIDE - 10.;
         // The ground of the chosen line slides to it: quick at first, soft at the end.
-        let (now, aim) = (ticks(), self.chosen as f32);
+        let aim = self.chosen as f32;
         let passed = now.saturating_sub(self.slid_at).min(100) as f32;
         self.slid_at = now;
-        self.slid += (aim - self.slid) * (1. - (-passed / 32.).exp());
+        self.slid = rules::follow(self.slid, aim, passed);
         if (aim - self.slid).abs() < 0.01 {
             self.slid = aim;
         } else {
             crate::beat::on(self.hwnd, 1);
         }
-        if !self.found.is_empty() {
-            let t = FIELD + 6. + self.slid * ROW;
-            self.canvas.fill(rect(8., t, whole.r - 8., t + ROW), look.selected, if self.square { 0. } else { 10. });
-        }
+        let since = now.saturating_sub(self.listed) as f32;
+        let t = FIELD + 6. + self.slid * ROW;
+        self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.selected, rules::ease(since / rules::CONTENT)), round(rules::ROW));
+        let chosen = self.found[self.chosen].clone();
         for (i, f) in self.found.clone().iter().enumerate() {
-            let row = rect(8., FIELD + 6. + i as f32 * ROW, whole.r - 8., FIELD + 6. + (i + 1) as f32 * ROW);
+            // The lines come one after another, each from a little lower.
+            let much = rules::ease((since - i as f32 * rules::AFTER) / rules::CONTENT);
+            let low = (1. - much) * 6.;
+            let row = rect(8., FIELD + 6. + i as f32 * ROW + low, self.split - rules::GAP, FIELD + 6. + (i + 1) as f32 * ROW + low);
             let spot = rect(row.l + 10., row.t + (ROW - 28.) / 2., row.l + 38., row.t + (ROW + 28.) / 2.);
             match self.picture(&f.icon) {
-                Some(icon) => self.canvas.image(&icon, spot, 1.),
-                None if f.sign != 0 => self.canvas.icon(f.sign, spot, 17., look.accent),
+                Some(icon) => self.canvas.image(&icon, spot, much),
+                None if f.sign != 0 => self.canvas.icon(f.sign, spot, 17., faded(look.accent, much)),
                 None => {}
             }
             let mut kind = f.kind.clone();
-            if i == self.chosen && self.armed {
-                kind = "Enter again to do it".into();
-            } else if i == self.chosen && self.copied {
-                kind = "Copied".into();
+            let mut right = row.r - 12.;
+            if i == self.chosen {
+                if self.armed {
+                    kind = "Enter again to do it".into();
+                } else if self.copied {
+                    kind = "Copied".into();
+                }
+                // What Enter does with the chosen one, and the key for it.
+                let words = ways(f).first().map_or("Open", |w| w.1);
+                right = self.key(right, (row.t + row.b) / 2., "Enter", much) - 8.;
+                let w = self.canvas.measure(words, Font::Small);
+                self.canvas.text_in(words, rect(right - w - 2., row.t, right, row.b), Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Right, false);
+                right -= w + 12.;
             }
-            let kind_w = self.canvas.measure(&kind, Font::Small).min(row.w() * 0.45);
-            self.canvas.text(&f.name, rect(spot.r + 12., row.t, row.r - kind_w - 26., row.b), if matches!(f.act, Do::Copy(_)) { Font::Strong } else { Font::Body }, look.text);
-            self.canvas.text_in(&kind, rect(row.r - kind_w - 14., row.t, row.r - 12., row.b), Font::Small, look.faint, Align::Right, false);
+            let words = rect(spot.r + 12., row.t, right, row.b);
+            self.canvas.text(&f.name, rect(words.l, row.t + 4., words.r, row.t + 25.), if matches!(f.act, Do::Copy(_)) { Font::Strong } else { Font::Body }, faded(look.text, much));
+            self.canvas.text(&kind, rect(words.l, row.t + 22., words.r, row.b - 4.), Font::Small, faded(alpha(look.text, rules::LABEL + 0.1), much));
+        }
+
+        // The card of the chosen result: what it is, and what can be done with it. It fades over when another is chosen.
+        if self.carded != chosen.name {
+            self.carded = chosen.name.clone();
+            self.card_at = now;
+            crate::beat::on(self.hwnd, 1);
+        }
+        let much = rules::ease(now.saturating_sub(self.card_at) as f32 / rules::CONTENT).min(rules::ease((since - rules::AFTER) / rules::CONTENT));
+        // As tall as the list beside it, and at least as tall as what it offers.
+        let tall = (self.found.len() as f32 * ROW - 4.).max(150. + ways(&chosen).len() as f32 * WAY + 10.);
+        let card = rect(self.split, FIELD + 8., whole.r - 10., (FIELD + 8. + tall).min(whole.b - FOOT - 6.));
+        self.canvas.fill(card, faded(alpha(look.text, 0.05), rules::ease(since / rules::CONTENT)), round(rules::CARD));
+        let middle = (card.l + card.r) / 2.;
+        let spot = rect(middle - 28., card.t + 26., middle + 28., card.t + 82.);
+        match self.picture(&chosen.icon) {
+            Some(icon) => self.canvas.image(&icon, spot, much),
+            None if chosen.sign != 0 => {
+                self.canvas.circle(dot(middle, card.t + 54.), 28., faded(alpha(look.accent, 0.16), much));
+                self.canvas.icon(chosen.sign, spot, 24., faded(look.accent, much));
+            }
+            None => {}
+        }
+        self.canvas.text_in(&chosen.name, rect(card.l + rules::CARD_PAD, card.t + 92., card.r - rules::CARD_PAD, card.t + 116.), Font::Strong, faded(look.text, much), Align::Center, false);
+        self.canvas.text_in(&chosen.kind, rect(card.l + rules::CARD_PAD, card.t + 114., card.r - rules::CARD_PAD, card.t + 134.), Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Center, false);
+        for (n, (sign, words, keys, way)) in ways(&chosen).into_iter().enumerate() {
+            let row = rect(card.l + 8., card.t + 150. + n as f32 * WAY, card.r - 8., card.t + 150. + (n + 1) as f32 * WAY);
+            if self.hot_way == Some(n) {
+                self.canvas.fill(row, look.hover, round(rules::ROW));
+            }
+            self.canvas.icon(sign, rect(row.l + 6., row.t, row.l + 30., row.b), 14., faded(alpha(look.text, rules::SECOND), much));
+            let mut right = row.r - 8.;
+            for key in keys.split_whitespace().rev() {
+                right = self.key(right, (row.t + row.b) / 2., key, much) - 4.;
+            }
+            self.canvas.text(words, rect(row.l + 36., row.t, right - 4., row.b), Font::Small, faded(look.text, much));
+            self.acts.push((row, way));
+        }
+
+        // The keys, at the foot.
+        let foot = (whole.b - FOOT + whole.b) / 2.;
+        self.canvas.fill(rect(0., whole.b - FOOT, whole.r, whole.b - FOOT + 1.), look.line, 0.);
+        let mut x = PAD;
+        for (keys, words) in [("\u{2191} \u{2193}", "move"), ("Enter", "choose")] {
+            for key in keys.split_whitespace() {
+                let w = self.canvas.measure(key, Font::Small) + 12.;
+                self.key(x + w, foot, key, 1.);
+                x += w + 4.;
+            }
+            let w = self.canvas.measure(words, Font::Small);
+            self.canvas.text(words, rect(x + 4., whole.b - FOOT, x + w + 8., whole.b), Font::Small, alpha(look.text, rules::LABEL + 0.1));
+            x += w + 22.;
         }
     }
 
@@ -1266,6 +1434,15 @@ impl Find {
         for f in &self.found {
             out += &format!("found {}\t{}\t{:?}\r\n", f.name, f.kind, f.act);
         }
+        // The card of the chosen result and what it offers, with where a press lands.
+        out += &format!("esc {:.0} {:.0}\r\n", (self.esc.l + self.esc.r) / 2., (self.esc.t + self.esc.b) / 2.);
+        if !self.typed.is_empty() && let Some(f) = self.found.get(self.chosen) {
+            out += &format!("card {}\r\n", f.name);
+            for (n, (r, way)) in self.acts.iter().enumerate() {
+                let words = ways(f).get(n).map_or("", |w| w.1);
+                out += &format!("action {n} {way:?} {:.0} {:.0} {words}\r\n", (r.l + r.r) / 2., (r.t + r.b) / 2.);
+            }
+        }
         _ = std::fs::write(join(&folder(), "find.txt"), out);
     }
 }
@@ -1296,7 +1473,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_KEYDOWN => {
                 with(|s| match VIRTUAL_KEY(w.0 as u16) {
                     VK_ESCAPE => s.hide(),
-                    VK_RETURN => s.act(s.chosen),
+                    VK_RETURN => {
+                        let (ctrl, shift) = (GetKeyState(VK_CONTROL.0 as i32) < 0, GetKeyState(VK_SHIFT.0 as i32) < 0);
+                        let offered: Vec<Way> = s.found.get(s.chosen).map(|f| ways(f).into_iter().map(|w| w.3).collect()).unwrap_or_default();
+                        if ctrl && shift && offered.contains(&Way::Admin) {
+                            s.way(s.chosen, Way::Admin);
+                        } else if ctrl && !shift && offered.contains(&Way::Where) {
+                            s.way(s.chosen, Way::Where);
+                        } else {
+                            s.act(s.chosen);
+                        }
+                    }
                     VK_DOWN | VK_TAB if !s.found.is_empty() => {
                         s.chosen = (s.chosen + 1) % s.found.len();
                         (s.armed, s.copied) = (false, false);
@@ -1340,6 +1527,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| {
                     let scale = s.canvas.scale();
                     let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    if message == WM_LBUTTONUP && s.esc.has(p) {
+                        return s.hide();
+                    }
                     let hit = s.zones.iter().find(|z| z.0.has(p)).map(|z| z.1);
                     if message == WM_LBUTTONUP {
                         if let Some(hit) = hit {
@@ -1357,8 +1547,22 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 with(|s| {
                     let scale = s.canvas.scale();
-                    let y = (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale - FIELD - 6.;
-                    if y >= 0. && ((y / ROW) as usize) < s.found.len() {
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    if message == WM_LBUTTONUP && s.esc.has(p) {
+                        return s.hide();
+                    }
+                    // The card: what can be done with the chosen result.
+                    let on = s.acts.iter().position(|a| a.0.has(p));
+                    if let (WM_LBUTTONUP, Some(n)) = (message, on) {
+                        let way = s.acts[n].1;
+                        return s.way(s.chosen, way);
+                    }
+                    if on != s.hot_way {
+                        s.hot_way = on;
+                        s.redraw();
+                    }
+                    let y = p.y - FIELD - 6.;
+                    if p.x < s.split && y >= 0. && ((y / ROW) as usize) < s.found.len() {
                         let row = (y / ROW) as usize;
                         if message == WM_LBUTTONUP {
                             s.chosen = row;
@@ -1422,7 +1626,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, power: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

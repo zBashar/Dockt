@@ -90,7 +90,7 @@ pub struct Theme {
     /// 0: the colours of Windows, else a place in PALETTES.
     pub palette: usize,
     pub accent: Option<u32>,
-    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred), 4 frosted glass with one thin line, 5 the same but clearer.
+    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred), 4 frosted glass with one thin line, 5 the same but clearer, 6 dark glass whatever Windows is set to.
     pub back: usize,
     /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
     pub folder: usize,
@@ -238,7 +238,8 @@ impl Look {
         let asked = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, high.cbSize, Some(&mut high as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok();
         let contrast = asked && high.dwFlags.contains(HCF_HIGHCONTRASTON);
         let windows_dark = registry(themes, w!("AppsUseLightTheme"), 1) == 0;
-        let dark = theme.dark.unwrap_or(windows_dark);
+        // Dark glass is dark, whatever was chosen for the other looks.
+        let dark = theme.back == 6 || theme.dark.unwrap_or(windows_dark);
         let transparent = registry(themes, w!("EnableTransparency"), 1) != 0;
         // Mica takes its colour from the wallpaper, so a palette of one's own is painted instead.
         let glass = transparent && !contrast && match theme.back { 0 => theme.palette == 0, 1 => false, _ => true };
@@ -331,6 +332,13 @@ impl Look {
             look.selected_hover = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.26 } else { 0.14 });
             look.radius = look.radius.max(8.);
             look.panel_radius = look.panel_radius.max(14.);
+        }
+        if look.back == 6 {
+            look.panel_line = rgb(0xFFFFFF, 0.1);
+            look.selected = rgb(0xFFFFFF, 0.16);
+            look.selected_hover = rgb(0xFFFFFF, 0.22);
+            look.radius = crate::rules::ROW;
+            look.panel_radius = crate::rules::PANEL;
         }
         if aero {
             look.panel_line = alpha(accent, 0.35);
@@ -858,6 +866,12 @@ impl Canvas {
             return;
         }
         match look.back {
+            6 => {
+                // Dark glass: the desktop far blurred, nearly black over it, and one thin line of light.
+                self.backdrop(r, radius);
+                self.fill(r, rgb(0, 0.74), radius);
+                self.stroke(r.inset(0.5, 0.5), rgb(0xFFFFFF, 0.1), (radius - 0.5).max(0.), 1.);
+            }
             4 | 5 => {
                 self.backdrop_of(r, radius, look.back == 5);
                 let tint = match (look.back, look.dark) {

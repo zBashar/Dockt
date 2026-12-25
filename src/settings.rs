@@ -17,7 +17,7 @@ pub fn folder() -> String {
 }
 
 /// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 64] = [
+pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, None, 0),
     ("Liquid", Style::Mac, 5, None, 3),
@@ -87,7 +87,12 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 64] = [
     ("Midnight glass", Style::Mac, 7, Some(true), 4),
     ("Neon glass", Style::Mac, 15, Some(true), 5),
     ("Gold glass", Style::Mac, 18, Some(true), 4),
+    // The look Dockt starts with: dark glass capsules, whatever Windows is set to.
+    ("Island", Style::Mac, 35, Some(true), 6),
 ];
+
+/// Where the look Dockt starts with stands in `LOOKS`.
+pub const ISLAND: usize = LOOKS.len() - 1;
 
 /// The strongest colour of the picture on the desktop. None: there is no picture, or it is all grey.
 /// Looked at again only when the picture is another one, or was changed.
@@ -145,6 +150,8 @@ pub struct Settings {
     pub replace: bool,
     /// Which of `LOOKS`.
     pub look: usize,
+    /// The look this copy had before it was moved to the starting look, once. Empty: none to go back to.
+    pub before: String,
     /// None: as Windows is set.
     pub dark: Option<bool>,
     /// Test versions too.
@@ -232,7 +239,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -245,6 +252,8 @@ impl Settings {
         let mut s = Settings::default();
         let mut old: Vec<String> = Vec::new();
         let Ok(bytes) = std::fs::read(file()) else { return s };
+        // A file from before there was the starting look names the look in the old way: none meant the first.
+        let (mut moved, mut named) = (false, false);
         for line in String::from_utf8_lossy(&bytes).lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
             let on = value == "1";
@@ -257,7 +266,12 @@ impl Settings {
                 "oled" => s.oled = on,
                 "live" => s.live = value.trim().into(),
                 "dock_size" => s.dock_size = value.trim().parse().unwrap_or(46),
-                "look" => s.look = LOOKS.iter().position(|l| l.0 == value).unwrap_or(0),
+                "look" => {
+                    s.look = LOOKS.iter().position(|l| l.0 == value.trim()).unwrap_or(0);
+                    named = true;
+                }
+                "island" => moved = true,
+                "before" => s.before = value.trim().into(),
                 "dark" => s.dark = match value { "1" => Some(true), "0" => Some(false), _ => None },
                 "tests" => s.tests = on,
                 "meters" => s.meters = on,
@@ -293,6 +307,17 @@ impl Settings {
         }
         s.more.extend(old);
         s.settle();
+        if !moved {
+            // Once: a copy from before moves to the starting look and remembers the one it had. All else stays.
+            if !named {
+                s.look = 0;
+            }
+            if s.look != ISLAND {
+                s.before = LOOKS[s.look].0.into();
+                s.look = ISLAND;
+            }
+            s.save();
+        }
         s
     }
 
@@ -333,8 +358,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
-            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }

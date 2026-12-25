@@ -24,7 +24,7 @@ const ROW: f32 = 34.;
 const ROWS: usize = 8;
 const LIST: f32 = 258.;
 /// The kinds of looks, and the first look of each.
-const GROUPS: [(&str, usize); 5] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48)];
+const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
 const SWITCHES: [&str; 14] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -33,6 +33,8 @@ enum Hit {
     Look(usize),
     /// A kind of looks: colours, black, white, other desktops.
     Group(usize),
+    /// Back to the look this copy had before it was moved to the starting look.
+    Before,
     /// 0 as Windows, 1 light, 2 dark.
     Shade(usize),
     /// 0 as Windows, 1 English, 2 Arabic.
@@ -148,7 +150,19 @@ impl Edit {
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
                 return;
             }
-            Hit::Look(i) => s.look = i,
+            Hit::Look(i) => {
+                s.look = i;
+                if LOOKS[i].0 == s.before {
+                    s.before.clear();
+                }
+            }
+            Hit::Before => {
+                if let Some(i) = LOOKS.iter().position(|l| l.0 == s.before) {
+                    s.look = i;
+                    self.group = GROUPS.iter().rposition(|g| g.1 <= i).unwrap_or(0);
+                }
+                s.before.clear();
+            }
             Hit::Group(i) => {
                 self.group = i;
                 self.redraw();
@@ -250,6 +264,15 @@ impl Edit {
             self.canvas.text_in(words, r, Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
             self.zones.push((r, Hit::Group(g)));
             x += w + 4.;
+        }
+        if !self.settings.before.is_empty() {
+            // One press brings back the look this copy had before it was moved to the starting look.
+            let words = "Back to the look before";
+            let w = self.canvas.measure(words, Font::Small) + 18.;
+            let r = rect(x + 10., 58., x + 10. + w, 80.);
+            self.canvas.fill(r, if self.hot == Some(Hit::Before) { look.selected } else { look.hover }, if self.square { 0. } else { 11. });
+            self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
+            self.zones.push((r, Hit::Before));
         }
         let each = (WIDE - 2. * SIDE - 10. * 6.) / 11.;
         let from = GROUPS[self.group].1;

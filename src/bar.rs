@@ -49,11 +49,11 @@ const WM_DROPFILES: u32 = 0x0233;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// The height of the bar and of an island on it, in units that Windows scales with the screen.
-const BAR: f32 = 48.;
-const ISLAND: f32 = 38.;
+const BAR: f32 = 42.;
+const ISLAND: f32 = 32.;
 const EDGE: f32 = 8.;
 const GAP: f32 = 6.;
-const SLOT: f32 = 40.;
+const SLOT: f32 = 36.;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
@@ -89,6 +89,9 @@ struct Bar {
     icons: HashMap<String, Option<ID2D1Bitmap>>,
     front: isize,
     now: Now,
+    /// The last readings of the processor and of the answer time, oldest first, for the small graphs.
+    cpu_past: Vec<f32>,
+    ping_past: Vec<f32>,
     song: Option<Song>,
     cover: Picture,
     cover_bitmap: Option<ID2D1Bitmap>,
@@ -523,7 +526,8 @@ impl Bar {
 
     fn widget_width(&self, sign: u16, name: &str, value: &str) -> f32 {
         let lead = if sign != 0 { 24. } else { self.canvas.measure(name, Font::Small) + 8. };
-        12. + lead + self.canvas.measure(value, Font::Small) + 14.
+        // The answer time has its small line after it.
+        12. + lead + self.canvas.measure(value, Font::Small) + 14. + if name == "Ping" { 34. } else { 0. }
     }
 
     fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
@@ -543,6 +547,21 @@ impl Bar {
             x += w + 8.;
         }
         self.canvas.text(value, rect(x, r.t, r.r - 6., r.b), Font::Small, self.look.text);
+        if name == "Ping" && self.ping_past.len() > 1 {
+            self.graph(rect(r.r - 40., (r.t + r.b) / 2. - 6., r.r - 12., (r.t + r.b) / 2. + 6.), &self.ping_past, 0., self.look.accent);
+        }
+    }
+
+    /// A small calm line of readings, oldest at the left. `most`: the reading that reaches the top, or 0 for the
+    /// highest of them.
+    fn graph(&self, r: Rect, past: &[f32], most: f32, color: Color) {
+        let most = if most > 0. { most } else { past.iter().copied().fold(1., f32::max) };
+        let step = r.w() / 19.;
+        let first = r.r - step * (past.len() - 1) as f32;
+        let at = |i: usize| dot(first + i as f32 * step, r.b - 1. - (past[i] / most).clamp(0., 1.) * (r.h() - 2.));
+        for i in 1..past.len() {
+            self.canvas.line(at(i - 1), at(i), color, 1.5);
+        }
     }
 
     /// How far the small movement under the mouse has come for this place: 0 at rest, 1 fully there.
@@ -760,6 +779,11 @@ impl Bar {
                 let x = r.l + 12. + i as f32 * 104.;
                 self.canvas.text(name, rect(x, r.t, x + 30., r.b), Font::Small, look.dim);
                 self.canvas.text_in(&format!("{part}%"), rect(x + 28., r.t, x + 62., r.b), Font::Small, look.text, Align::Right, false);
+                if i == 0 && self.cpu_past.len() > 1 {
+                    // The processor's last readings as a small line.
+                    self.graph(rect(x + 68., (r.t + r.b) / 2. - 6., x + 96., (r.t + r.b) / 2. + 6.), &self.cpu_past, 100., if *part > 90 { look.danger } else { look.accent });
+                    continue;
+                }
                 let meter = rect(x + 68., (r.t + r.b) / 2. - 2., x + 96., (r.t + r.b) / 2. + 2.);
                 let round = if look.radius == 0. { 0. } else { 2. };
                 self.canvas.fill(meter, look.line, round);
@@ -908,7 +932,7 @@ impl Bar {
         } else if let Some(song) = self.song.clone() {
             let cy = (pill.t + pill.b) / 2.;
             let round = if look.radius == 0. { 0. } else { 6. };
-            let side = 26.;
+            let side = 22.;
             let tile = rect(inner.l - 5., cy - side / 2., inner.l - 5. + side, cy + side / 2.);
             if self.cover_bitmap.is_none() && !self.cover.pixels.is_empty() {
                 self.cover_bitmap = self.canvas.bitmap(&self.cover);
@@ -1498,10 +1522,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_NOW => {
                 let now = take::<Now>(l);
                 with(|b| {
-                    if b.now != *now {
-                        b.now = *now;
-                        b.redraw();
+                    // Every reading goes into the small graphs, also one that says the same as the last.
+                    b.cpu_past.push(now.processor as f32);
+                    if let Some(p) = now.ping {
+                        b.ping_past.push(p as f32);
                     }
+                    for past in [&mut b.cpu_past, &mut b.ping_past] {
+                        if past.len() > 20 {
+                            past.remove(0);
+                        }
+                    }
+                    b.now = *now;
+                    b.redraw();
                 });
             }
             WM_SONG => {
@@ -1743,6 +1775,8 @@ pub fn run() {
             icons: HashMap::new(),
             front: 0,
             now: Now::default(),
+            cpu_past: Vec::new(),
+            ping_past: Vec::new(),
             song: None,
             cover: Picture::default(),
             cover_bitmap: None,
