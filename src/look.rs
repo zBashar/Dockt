@@ -326,6 +326,9 @@ impl Look {
             look.press = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.06 } else { 0.04 });
             look.field = rgb(0xFFFFFF, if dark { 0.08 } else { 0.5 });
             look.panel_line = rgb(0xFFFFFF, if dark { 0.14 } else { 0.7 });
+            // What is chosen is a bright pane, not a coloured one.
+            look.selected = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.2 } else { 0.1 });
+            look.selected_hover = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.26 } else { 0.14 });
             look.radius = look.radius.max(8.);
             look.panel_radius = look.panel_radius.max(14.);
         }
@@ -447,6 +450,8 @@ pub struct Canvas {
     veiled: Cell<bool>,
     /// Everything is drawn this far from its place: an OLED screen is spared by moving still things a little.
     nudge: Cell<(f32, f32)>,
+    /// How big everything is drawn, and around which point: a pane that comes or goes grows out of where it comes from.
+    grown: Cell<(f32, f32, f32)>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
     wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
 }
@@ -500,6 +505,7 @@ impl Canvas {
                 rtl: Cell::new(false),
                 veiled: Cell::new(false),
                 nudge: Cell::new((0., 0.)),
+                grown: Cell::new((1., 0., 0.)),
                 wall: RefCell::new(None),
                 wide: Cell::new(0.),
             };
@@ -753,7 +759,16 @@ impl Canvas {
     /// From now on everything is drawn the other way round, in a window of this width. Answers what it was.
     fn home(&self) -> Matrix3x2 {
         let (x, y) = self.nudge.get();
-        Matrix3x2 { m11: 1., m12: 0., m21: 0., m22: 1., m31: x, m32: y }
+        let (s, ox, oy) = self.grown.get();
+        Matrix3x2 { m11: s, m12: 0., m21: 0., m22: s, m31: x + ox * (1. - s), m32: y + oy * (1. - s) }
+    }
+    /// From the next picture on the pane is drawn a little smaller the less of it is there (0 to 1), around the middle
+    /// of the edge it comes from: its top or its bottom.
+    pub fn grow_from(&self, much: f32, top: bool) {
+        let (w, h) = self.size();
+        let scale = self.scale();
+        let s = 0.95 + 0.05 * much.clamp(0., 1.);
+        self.grown.set((s, w as f32 / scale / 2., if top { 0. } else { h as f32 / scale }));
     }
     /// From the next picture on, everything is drawn this far from its place.
     pub fn nudge(&self, x: f32, y: f32) {
@@ -1004,7 +1019,8 @@ impl Canvas {
         let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
         unsafe {
             if turn {
-                t.SetTransform(&Matrix3x2 { m11: -1., m12: 0., m21: 0., m22: 1., m31: r.l + r.r + self.nudge.get().0, m32: self.nudge.get().1 });
+                let home = self.home();
+                t.SetTransform(&Matrix3x2 { m11: -home.m11, m12: 0., m21: 0., m22: home.m22, m31: home.m11 * (r.l + r.r) + home.m31, m32: home.m32 });
             }
             t.DrawText(&[glyph], &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
             if turn {

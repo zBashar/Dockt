@@ -308,6 +308,7 @@ impl Sheet {
     }
 
     fn paint(&mut self) {
+        self.canvas.grow_from(self.risen(), self.top);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }

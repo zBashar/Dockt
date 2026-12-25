@@ -157,6 +157,7 @@ impl Stack {
     }
 
     fn paint(&mut self) {
+        self.canvas.grow_from(self.risen(), false);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
