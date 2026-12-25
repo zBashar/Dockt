@@ -90,7 +90,7 @@ pub struct Theme {
     /// 0: the colours of Windows, else a place in PALETTES.
     pub palette: usize,
     pub accent: Option<u32>,
-    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred).
+    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred), 4 frosted glass with one thin line, 5 the same but clearer.
     pub back: usize,
     /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
     pub folder: usize,
@@ -108,7 +108,7 @@ impl Default for Theme {
 }
 
 /// Name, then the window and the panel in light, then in dark, then the accent in light and dark.
-pub const PALETTES: [(&str, [u32; 6]); 35] = [
+pub const PALETTES: [(&str, [u32; 6]); 36] = [
     ("Windows", [0xF3F3F3, 0xFBFBFB, 0x202020, 0x272727, 0, 0]),
     ("Graphite", [0xE9EAEC, 0xF6F7F8, 0x1A1B1E, 0x222327, 0x4B5563, 0xA9B1BD]),
     ("Sand", [0xF1EADF, 0xFAF6EF, 0x25201A, 0x2E2820, 0xA8672A, 0xE0A66A]),
@@ -146,6 +146,8 @@ pub const PALETTES: [(&str, [u32; 6]); 35] = [
     ("Tokyo Night", [0xE1E2E7, 0xF0F1F5, 0x1A1B26, 0x24283B, 0x2E7DE9, 0x7AA2F7]),
     ("Solarized", [0xFDF6E3, 0xFFFBEF, 0x002B36, 0x073642, 0x268BD2, 0x2AA198]),
     ("Rose Pine", [0xFAF4ED, 0xFFFAF3, 0x191724, 0x26233A, 0xD7827E, 0xEBBCBA]),
+    // Neutral, for frosted glass: nearly black or nearly white, with one soft blue.
+    ("Smoke", [0xF1F2F4, 0xFFFFFF, 0x111214, 0x17181B, 0x2F6FED, 0x7AA7FF]),
 ];
 
 #[derive(Clone, Copy, Default)]
@@ -317,6 +319,15 @@ impl Look {
             look.radius = look.radius.max(9.);
             look.panel_radius = look.panel_radius.max(18.);
             look.gloss = look.gloss.max(if dark { 0.05 } else { 0.3 });
+        }
+        if look.back >= 4 {
+            // Frosted glass: everything on it is a faint lighter fill, and one thin bright line holds it together.
+            look.hover = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.09 } else { 0.06 });
+            look.press = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.06 } else { 0.04 });
+            look.field = rgb(0xFFFFFF, if dark { 0.08 } else { 0.5 });
+            look.panel_line = rgb(0xFFFFFF, if dark { 0.14 } else { 0.7 });
+            look.radius = look.radius.max(8.);
+            look.panel_radius = look.panel_radius.max(14.);
         }
         if aero {
             look.panel_line = alpha(accent, 0.35);
@@ -827,6 +838,22 @@ impl Canvas {
             return;
         }
         match look.back {
+            4 | 5 => {
+                self.backdrop(r, radius);
+                let tint = match (look.back, look.dark) {
+                    (4, true) => 0.5,
+                    (4, false) => 0.56,
+                    (_, true) => 0.28,
+                    _ => 0.3,
+                };
+                self.fill(r, alpha(look.base, tint), radius);
+                if look.dark {
+                    self.stroke(r.inset(0.5, 0.5), rgb(0xFFFFFF, 0.14), (radius - 0.5).max(0.), 1.);
+                } else {
+                    self.stroke(r, rgb(0, 0.1), radius, 1.);
+                    self.stroke(r.inset(1., 1.), rgb(0xFFFFFF, 0.7), (radius - 1.).max(0.), 1.);
+                }
+            }
             2 | 3 => {
                 self.backdrop(r, radius);
                 let tint = match (look.back, look.dark) {

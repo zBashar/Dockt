@@ -17,7 +17,7 @@ pub fn folder() -> String {
 }
 
 /// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 48] = [
+pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 64] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, None, 0),
     ("Liquid", Style::Mac, 5, None, 3),
@@ -70,6 +70,23 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 48] = [
     ("Tokyo Night", Style::Mac, 32, Some(true), 2),
     ("Solarized", Style::Windows, 33, None, 1),
     ("Rose Pine", Style::Mac, 34, Some(true), 1),
+    // Frosted glass: the desktop far blurred behind a dark or light pane with one thin bright line. Clear lets more through.
+    ("Frosted", Style::Mac, 35, None, 4),
+    ("Clear", Style::Mac, 35, None, 5),
+    ("Smoke", Style::Mac, 35, Some(true), 4),
+    ("Clear smoke", Style::Mac, 35, Some(true), 5),
+    ("Milk glass", Style::Mac, 35, Some(false), 4),
+    ("Clear milk", Style::Mac, 35, Some(false), 5),
+    ("Wall frost", Style::Mac, 35, None, 4),
+    ("Ocean glass", Style::Mac, 5, None, 4),
+    ("Rose glass", Style::Mac, 3, None, 4),
+    ("Forest glass", Style::Mac, 4, None, 4),
+    ("Lavender glass", Style::Mac, 6, None, 4),
+    ("Sunset glass", Style::Mac, 12, None, 4),
+    ("Mint glass", Style::Mac, 13, None, 4),
+    ("Midnight glass", Style::Mac, 7, Some(true), 4),
+    ("Neon glass", Style::Mac, 15, Some(true), 5),
+    ("Gold glass", Style::Mac, 18, Some(true), 4),
 ];
 
 /// The strongest colour of the picture on the desktop. None: there is no picture, or it is all grey.

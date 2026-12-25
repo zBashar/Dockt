@@ -458,6 +458,9 @@ if (-not $env:DOCKT_COVERED) {
   } else { Shot "walls-none"; WallState | Select-Object -First 9 | ForEach-Object { "walls $_" } }
   if (-not $env:DOCKT_PICK) { Tap 0x1B; Tap 0x1B; Start-Sleep 1 }
 }
+# ---- frosted glass, over the picture that was just put on the desktop
+foreach ($look in "Frosted", "Clear smoke", "Milk glass", "Ocean glass", "Neon glass") { Settings "look=$look`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-$look" }
+Check ((State | Where-Object { $_ -eq "look Neon glass" }).Count -eq 1) "the frosted glass looks are there"
 # ---- an installed copy: the setup's task puts a newer program in place, and the bar starts anew by itself
 $env:DOCKT_INSTALLED = "1"
 Settings "look=Windows`r`n"; Start-Bar

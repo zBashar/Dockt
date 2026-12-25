@@ -24,7 +24,7 @@ const ROW: f32 = 34.;
 const ROWS: usize = 8;
 const LIST: f32 = 258.;
 /// The kinds of looks, and the first look of each.
-const GROUPS: [(&str, usize); 4] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37)];
+const GROUPS: [(&str, usize); 5] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48)];
 const SWITCHES: [&str; 14] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -265,7 +265,8 @@ impl Edit {
                 Style::Mac => 14.,
                 _ => 8.,
             };
-            self.canvas.fill(tile, alpha(its.card, 1.), round);
+            // A glass look shows its glass: the desktop behind this very tile.
+            if its.back >= 2 && !its.square { self.canvas.surface(tile, round, &its) } else { self.canvas.fill(tile, alpha(its.card, 1.), round) }
             self.canvas.stroke(tile, if self.settings.look == i { look.accent } else { look.line }, round, if self.settings.look == i { 2.5 } else { 1. });
             self.canvas.fill(rect(tile.l + 10., tile.b - 9., tile.l + 26., tile.b - 6.), its.accent, 1.5);
             self.canvas.text_in(LOOKS[i].0, rect(tile.l + 2., tile.t + 2., tile.r - 2., tile.b - 10.), Font::Small, its.text, Align::Center, false);
