@@ -36,7 +36,7 @@ const WM_FILES: u32 = WM_APP + 33;
 pub const WM_STATE: u32 = WM_APP + 34;
 
 const WM_LATELY: u32 = WM_APP + 35;
-const WIDTH: f32 = 720.;
+const WIDTH: f32 = 780.;
 const TALL: f32 = 664.;
 const PAD: f32 = 18.;
 const TILE: f32 = 86.;
@@ -49,7 +49,7 @@ const FIELD: f32 = 52.;
 const ROW: f32 = 44.;
 const ROWS: usize = 8;
 /// The card at the right that says what can be done with the chosen result, and the line of key hints at the foot.
-const SIDE: f32 = 256.;
+const SIDE: f32 = 304.;
 const FOOT: f32 = 36.;
 const WAY: f32 = 34.;
 
