@@ -147,7 +147,7 @@ pub const PALETTES: [(&str, [u32; 6]); 36] = [
     ("Solarized", [0xFDF6E3, 0xFFFBEF, 0x002B36, 0x073642, 0x268BD2, 0x2AA198]),
     ("Rose Pine", [0xFAF4ED, 0xFFFAF3, 0x191724, 0x26233A, 0xD7827E, 0xEBBCBA]),
     // Neutral, for frosted glass: nearly black or nearly white, with one soft blue.
-    ("Smoke", [0xF1F2F4, 0xFFFFFF, 0x111214, 0x17181B, 0x2F6FED, 0x7AA7FF]),
+    ("Smoke", [0xF1F2F4, 0xFFFFFF, 0x111214, 0x17181B, 0x0A6CFF, 0x1A84FF]),
 ];
 
 #[derive(Clone, Copy, Default)]
