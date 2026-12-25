@@ -161,6 +161,7 @@ const ARABIC: &[(&str, &str)] = &[
     // ---- "Make it yours"
     ("Make it yours", "خصّصه"),
     ("Back to the look before", "العودة إلى المظهر السابق"),
+    ("Login code", "رمز الدخول"),
     ("move", "تنقّل"),
     ("choose", "اختيار"),
     ("Open as administrator", "فتح كمسؤول"),

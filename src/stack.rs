@@ -78,7 +78,7 @@ impl Stack {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 150.) } else { crate::peek::ease((ticks() - self.born) as f32 / 280.) }
+        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
     }
 
     fn size(&self) -> (f32, f32) {
@@ -169,12 +169,12 @@ impl Stack {
         self.canvas.mirror(crate::words::arabic(), w);
         let risen = self.risen();
         self.canvas.veil(risen);
-        let round = if self.square { 0. } else { 16. };
+        let round = if self.square { 0. } else { crate::rules::PANEL };
         let whole = rect(0., 0., w, h);
         self.canvas.surface(whole, round, &look);
         self.canvas.text(&self.name, rect(PAD + 4., 0., w - 130., HEAD), Font::Strong, look.text);
         let all = rect(w - PAD - 112., 9., w - PAD, HEAD - 9.);
-        self.canvas.fill(all, if self.hot == Some(usize::MAX) { look.selected } else { look.hover }, if self.square { 0. } else { 13. });
+        self.canvas.fill(all, if self.hot == Some(usize::MAX) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
         self.canvas.text_in("Open the folder", all, Font::Small, look.text, Align::Center, false);
         if self.things.is_empty() {
             self.canvas.text_in("Nothing in it yet", rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
@@ -182,11 +182,11 @@ impl Stack {
         for i in 0..self.things.len() {
             // Each card comes a little after the one before it, from a little lower: like a fan that opens.
             let late = i as f32 * 22.;
-            let come = if self.gone > 0 { 1. } else { crate::peek::ease(((ticks() - self.born) as f32 - late) / 260.) };
+            let come = if self.gone > 0 { 1. } else { crate::rules::ease(((ticks() - self.born) as f32 - crate::rules::GROW / 2. - late) / crate::rules::CONTENT) };
             let cell = self.cell(i);
             let cell = rect(cell.l, cell.t + (1. - come) * 14., cell.r, cell.b + (1. - come) * 14.);
             if self.hot == Some(i) {
-                self.canvas.fill(cell.inset(3., 3.), look.hover, if self.square { 0. } else { 10. });
+                self.canvas.fill(cell.inset(3., 3.), look.hover, if self.square { 0. } else { crate::rules::ROW });
             }
             let size = if self.hot == Some(i) { 50. } else { 46. };
             let mid = (cell.l + cell.r) / 2.;

@@ -22,7 +22,7 @@ const NAME: f32 = 30.;
 const PAD: f32 = 10.;
 const GAP: f32 = 8.;
 /// How long the cards take to come up, in thousandths of a second.
-const RISE: u64 = 150;
+const RISE: u64 = crate::rules::GROW as u64;
 
 /// What the bar hands over.
 pub struct About {
@@ -169,6 +169,7 @@ impl Peek {
     }
 
     fn paint(&mut self) {
+        self.canvas.grow_from(self.risen(), self.about.top);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -179,11 +180,11 @@ impl Peek {
         let scale = self.canvas.scale();
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), whole.r);
-        let round = if self.square { 0. } else { 14. };
+        let round = if self.square { 0. } else { crate::rules::PANEL - 4. };
         self.canvas.veil(risen);
         self.canvas.surface(whole, round, &look);
         for (n, (card, cross)) in self.zones.iter().enumerate() {
-            let round = if self.square { 0. } else { 9. };
+            let round = if self.square { 0. } else { crate::rules::CARD };
             let hot = self.hot.filter(|h| h.0 == n);
             if hot.is_some() {
                 self.canvas.fill(*card, look.hover, round);
@@ -192,7 +193,7 @@ impl Peek {
             self.canvas.text(title, rect(card.l + 10., card.t, cross.l - 4., card.t + NAME), Font::Small, alpha(if hot.is_some() { look.text } else { look.dim }, risen));
             if let Some((_, on_cross)) = hot {
                 if on_cross {
-                    self.canvas.fill(cross.inset(2., 3.), look.danger, if self.square { 0. } else { 6. });
+                    self.canvas.fill(cross.inset(2., 3.), look.danger, if self.square { 0. } else { crate::rules::CHIP });
                 }
                 self.canvas.icon(0xE711, *cross, 10., if on_cross { rgb(0xFFFFFF, 1.) } else { look.dim });
             }

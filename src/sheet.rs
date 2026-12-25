@@ -224,7 +224,7 @@ impl Sheet {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 140.) } else { crate::peek::ease((ticks() - self.born) as f32 / 260.) }
+        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
     }
 
     /// One step of coming out of the bar or going back into it. False: nothing moves any more.
@@ -319,7 +319,7 @@ impl Sheet {
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), whole.r);
         let look = self.look;
-        let round = if self.square { 0. } else { 18. };
+        let round = if self.square { 0. } else { crate::rules::PANEL };
         self.canvas.veil(self.risen());
         self.canvas.surface(whole, round, &look);
         self.zones.clear();
@@ -339,7 +339,7 @@ impl Sheet {
         for (n, (name, sign, state, hit)) in [("Wi-Fi", 0xE701u16, self.facts.wifi, Hit::Wifi), ("Bluetooth", 0xE702, self.facts.bluetooth, Hit::Bluetooth)].into_iter().enumerate() {
             let tile = rect(l + n as f32 * (half + 10.), y, l + n as f32 * (half + 10.) + half, y + 64.);
             let on = state == Some(true);
-            self.plate(tile, Some(hit), 14., on);
+            self.plate(tile, Some(hit), crate::rules::CARD, on);
             let ink = if on { look.on_accent } else { look.text };
             self.canvas.icon(sign, rect(tile.l + 8., tile.t, tile.l + 44., tile.b), 18., ink);
             self.canvas.text(name, rect(tile.l + 48., tile.t + 10., tile.r - 8., tile.t + 34.), Font::Strong, ink);
@@ -358,7 +358,7 @@ impl Sheet {
         // ---- how loud
         let (volume, muted) = (glance.now.volume, glance.now.muted);
         let spot = rect(l, y, l + 36., y + 36.);
-        self.plate(spot, Some(Hit::Mute), 10., false);
+        self.plate(spot, Some(Hit::Mute), crate::rules::ROW, false);
         self.canvas.icon(if muted || volume == Some(0) { 0xE74F } else { 0xE767 }, spot, 16., if volume.is_some() { look.text } else { look.faint });
         self.zones.push((spot, Hit::Mute));
         let track = rect(spot.r + 14., y + 15., r - 44., y + 21.);
@@ -375,7 +375,7 @@ impl Sheet {
         // ---- what plays
         if let Some(song) = &glance.song {
             let card = rect(l, y, r, y + 58.);
-            self.plate(card, None, 14., false);
+            self.plate(card, None, crate::rules::CARD, false);
             self.canvas.text(&song.title, rect(card.l + 14., card.t + 8., card.r - 126., card.t + 32.), Font::Strong, look.text);
             self.canvas.text(&song.artist, rect(card.l + 14., card.t + 30., card.r - 126., card.b - 8.), Font::Small, look.dim);
             for (n, sign) in [0xE892u16, if song.playing { 0xE769 } else { 0xE768 }, 0xE893].into_iter().enumerate() {
@@ -401,7 +401,7 @@ impl Sheet {
         for (n, net) in self.facts.nets.clone().iter().enumerate() {
             let row = rect(l - 6., y, r + 6., y + 34.);
             if self.hot == Some(Hit::Net(n)) {
-                self.canvas.fill(row, look.hover, if self.square { 0. } else { 9. });
+                self.canvas.fill(row, look.hover, if self.square { 0. } else { crate::rules::ROW });
             }
             self.canvas.icon(0xE701, rect(l, y, l + 28., y + 34.), 14., if net.connected { look.accent } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
             self.canvas.text(&net.name, rect(l + 36., y, r - 110., y + 34.), if net.connected { Font::Strong } else { Font::Body }, look.text);
@@ -417,7 +417,7 @@ impl Sheet {
         let rows_top = y.max(whole.b - PAD - 2. * 44. - 8.);
         for (n, (name, sign, _)) in PAGES.iter().enumerate() {
             let b = rect(l + (n % 3) as f32 * (each + 8.), rows_top + (n / 3) as f32 * 52., l + (n % 3) as f32 * (each + 8.) + each, rows_top + (n / 3) as f32 * 52. + 44.);
-            self.plate(b, Some(Hit::Page(n)), 11., false);
+            self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, false);
             self.canvas.icon(*sign, rect(b.l + 4., b.t, b.l + 34., b.b), 14., look.accent);
             self.canvas.text(name, rect(b.l + 36., b.t, b.r - 4., b.b), Font::Small, look.text);
             self.zones.push((b, Hit::Page(n)));
@@ -484,7 +484,7 @@ impl Sheet {
         self.canvas.text("Notifications", rect(l, y, r - 90., y + 28.), Font::Strong, look.text);
         if !notes.is_empty() {
             let b = rect(r - 84., y + 2., r, y + 26.);
-            self.plate(b, Some(Hit::Clear), 12., false);
+            self.plate(b, Some(Hit::Clear), crate::rules::ROW, false);
             self.canvas.text_in("Clear all", b, Font::Small, look.text, Align::Center, false);
             self.zones.push((b, Hit::Clear));
         }

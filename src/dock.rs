@@ -364,7 +364,7 @@ impl Dock {
             Style::Kashkool => 0.,
             Style::Mac => self.shelf() * 0.32,
             Style::Aero => 9.,
-            Style::Windows => 12.,
+            Style::Windows => crate::rules::CARD,
         };
         self.canvas.surface(shelf, round, &look);
 

@@ -421,7 +421,7 @@ impl Walls {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 160.) } else { crate::peek::ease((ticks() - self.born) as f32 / 240.) }
+        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
     }
 
     /// One step of everything that moves here. False: all is at rest.
@@ -639,6 +639,7 @@ impl Walls {
     }
 
     fn paint(&mut self) {
+        self.canvas.grow_from(self.risen(), false);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -652,7 +653,7 @@ impl Walls {
         self.canvas.veil(self.risen());
         self.zones.clear();
         let whole = rect(0., 0., WIDE, self.tall);
-        let round = if self.square { 0. } else { 14. };
+        let round = if self.square { 0. } else { crate::rules::PANEL };
         self.canvas.surface(whole, round, &look);
 
         // ---- the top: the name, the field for a word, the cross
@@ -668,7 +669,7 @@ impl Walls {
         self.zones.push((field, Hit::Field));
         let close = rect(WIDE - 52., 13., WIDE - 20., 45.);
         if self.hot == Some(Hit::Close) {
-            self.canvas.fill(close, look.hover, if self.square { 0. } else { 8. });
+            self.canvas.fill(close, look.hover, if self.square { 0. } else { crate::rules::ROW });
         }
         self.canvas.icon(0xE711, close, 12., look.dim);
         self.zones.push((close, Hit::Close));
@@ -676,7 +677,7 @@ impl Walls {
         // ---- the kinds: first the ones that move
         let first = rect(12., HEAD + 4., SIDE, HEAD + 32.);
         if self.moving || self.hot == Some(Hit::Moving) {
-            self.canvas.fill(first, if self.moving { look.selected } else { look.hover }, if self.square { 0. } else { 8. });
+            self.canvas.fill(first, if self.moving { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::ROW });
         }
         if self.moving {
             self.canvas.fill(rect(first.l, first.t + 8., first.l + 3., first.b - 8.), look.accent, 1.5);
@@ -688,7 +689,7 @@ impl Walls {
             let r = rect(12., HEAD + 35. + i as f32 * 31., SIDE, HEAD + 35. + i as f32 * 31. + 28.);
             let on = !self.moving && self.typed.is_empty() && self.kind == i && self.asked == KINDS[i].1;
             if on || self.hot == Some(Hit::Kind(i)) {
-                self.canvas.fill(r, if on { look.selected } else { look.hover }, if self.square { 0. } else { 8. });
+                self.canvas.fill(r, if on { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::ROW });
             }
             if on {
                 self.canvas.fill(rect(r.l, r.t + 8., r.l + 3., r.b - 8.), look.accent, 1.5);
@@ -713,7 +714,7 @@ impl Walls {
             let w = self.canvas.measure("Open the folder", Font::Small) + 20.;
             let r = rect(foot.r - w, foot.t + 2., foot.r, foot.b - 2.);
             if self.note.starts_with("Saved") || self.note.starts_with("It is") {
-                self.canvas.fill(r, if self.hot == Some(Hit::Folder) { look.selected } else { look.hover }, if self.square { 0. } else { 12. });
+                self.canvas.fill(r, if self.hot == Some(Hit::Folder) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
                 self.canvas.text_in("Open the folder", r, Font::Small, look.text, Align::Center, false);
                 self.zones.push((r, Hit::Folder));
             }
@@ -730,7 +731,7 @@ impl Walls {
     fn paint_all(&mut self, room: Rect) {
         let look = self.look;
         let (w, h) = Self::tile(room);
-        let round = if self.square { 0. } else { 10. };
+        let round = if self.square { 0. } else { crate::rules::CARD };
         self.canvas.push(room);
         for i in 0..self.found.len() {
             let (col, row) = (i % 3, i / 3);
@@ -769,7 +770,7 @@ impl Walls {
     fn paint_moving(&mut self, room: Rect) {
         let look = self.look;
         let (w, h) = Self::tile(room);
-        let round = if self.square { 0. } else { 10. };
+        let round = if self.square { 0. } else { crate::rules::CARD };
         let now = Settings::load().live;
         let t = (ticks() - self.born) as f32 / 1000. + 40.;
         let count = crate::live::SCENES.len();
@@ -815,7 +816,7 @@ impl Walls {
         let look = self.look;
         let wall = self.found[i].clone();
         let come = crate::peek::ease((ticks() - self.opened) as f32 / 240.);
-        let round = if self.square { 0. } else { 12. };
+        let round = if self.square { 0. } else { crate::rules::CARD };
         self.chip(room.l, room.t, "‹  All pictures", Hit::Back, false, false);
 
         // ---- how it will lie on this screen, in the shape of this screen

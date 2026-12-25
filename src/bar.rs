@@ -103,6 +103,13 @@ struct Bar {
     /// The small card by the clock (a timer, a notification, a login code) is out, and since when that is so.
     card: bool,
     card_woke: u64,
+    /// How wide the card is right now (it follows its aim), when that was last moved on, what it shows and since
+    /// when, and when its code was copied (0: not yet).
+    card_wide: f32,
+    card_at: u64,
+    card_what: String,
+    card_shown: u64,
+    card_copied: u64,
     keys: Sender<Key>,
     sound: Sender<Sound>,
     shell_message: u32,
@@ -724,49 +731,126 @@ impl Bar {
             (self.card, self.card_woke) = (card, ticks());
             crate::beat::on(self.hwnd, 4);
         }
-        let come = crate::peek::ease((ticks() - self.card_woke) as f32 / 260.);
-        let out = if card { come } else { 1. - come };
-        if aside && out > 0.02 {
-            let full = match &self.note {
-                Some((note, _, _)) if note.code.is_empty() => 300f32.min(wide * 0.24),
-                Some(_) => 250.,
-                None if self.timer.is_some() => 104.,
-                None => 176.,
-            };
-            let r = rect(right - full * out, top, right, bottom);
+        // What it shows: when that changes, what is on it comes anew, one thing after another.
+        let what = match &self.note {
+            Some((note, _, _)) => format!("{} {} {}", note.app, note.title, note.code),
+            None if self.timer.is_some() => "timer".into(),
+            None if card => "rang".into(),
+            None => String::new(),
+        };
+        if card && what != self.card_what {
+            (self.card_what, self.card_shown, self.card_copied) = (what, ticks(), 0);
+            crate::beat::on(self.hwnd, 4);
+        }
+        let green = rgb(0x30B85A, 1.);
+        let mix = |a: Color, b: Color, much: f32| Color { r: a.r + (b.r - a.r) * much, g: a.g + (b.g - a.g) * much, b: a.b + (b.b - a.b) * much, a: a.a + (b.a - a.a) * much };
+        let code = self.note.as_ref().map(|n| n.0.code.clone()).filter(|c| !c.is_empty());
+        let copied_for = if self.card_copied > 0 { ticks().saturating_sub(self.card_copied) } else { 0 };
+        // A while after the code was copied the card folds to the code and a tick.
+        let folded = self.card_copied > 0 && copied_for > 1200;
+        let cell = 15.;
+        let figures = code.as_ref().map_or(0., |c| c.chars().count() as f32 * cell);
+        let (label, from) = match (&code, &self.note) {
+            (Some(_), Some((note, _, _))) => (crate::words::said("Login code").to_string(), note.app.clone()),
+            _ => (String::new(), String::new()),
+        };
+        let label_w = if code.is_some() { self.canvas.measure(&label, Font::Strong) + if from.is_empty() { 0. } else { self.canvas.measure(&from, Font::Small).min(90.) + 8. } } else { 0. };
+        let button_w = self.canvas.measure("Copied", Font::Small).max(self.canvas.measure("Copy", Font::Small)) + 34.;
+        let full = match &self.note {
+            Some(_) if code.is_some() && folded => 12. + 30. + figures + 30.,
+            Some(_) if code.is_some() => (12. + 30. + label_w + 14. + figures + 12. + button_w + 6.).min(wide * 0.4),
+            Some(_) => 300f32.min(wide * 0.24),
+            None if self.timer.is_some() => 104.,
+            None => 176.,
+        };
+        // The surface first: its width follows where it should be, quick first and soft at the end.
+        let moment = ticks();
+        let passed = moment.saturating_sub(self.card_at).min(100) as f32;
+        self.card_at = moment;
+        let aim = if card { full } else { 0. };
+        self.card_wide = crate::rules::follow(self.card_wide, aim, passed);
+        if (aim - self.card_wide).abs() < 0.5 {
+            self.card_wide = aim;
+        } else {
+            crate::beat::on(self.hwnd, 4);
+        }
+        if aside && self.card_wide > 2. {
+            let since = moment.saturating_sub(self.card_shown.max(self.card_woke));
+            // What is on it: nothing while it goes away, else each part in its turn.
+            let there = |place: usize| if card { crate::rules::content(since, place) } else { 0. };
+            let rise = |place: usize| (1. - there(place)) * 5.;
+            let r = rect(right - self.card_wide, top, right, bottom);
             self.island(r);
             self.under(r.inset(3., 3.), Act::Card);
-            let inner = rect(right - full + 12., top, right - 12., bottom);
+            let inner = rect(r.l + 12., top, right - 12., bottom);
             let cy = (top + bottom) / 2.;
+            let round = |r: f32| if look.radius == 0. { 0. } else { r };
             self.canvas.push(rect(r.l + 2., top, r.r - 2., bottom));
             if let Some((note, _, copied)) = self.note.clone() {
-                let tile = rect(inner.l - 4., cy - 12., inner.l + 20., cy + 12.);
-                self.canvas.fill(tile, alpha(look.accent, 0.18), if look.radius == 0. { 0. } else { 6. });
-                self.canvas.icon(if note.code.is_empty() { 0xE8BD } else { 0xE72E }, tile, 13., look.accent);
-                let x = inner.l + 30.;
+                let sign = if copied && !note.code.is_empty() { mix(look.accent, green, crate::rules::ease(copied_for as f32 / crate::rules::CONTENT)) } else { look.accent };
+                self.canvas.circle(dot(inner.l + 8., cy), 11., alpha(sign, 0.2 * there(0)));
+                self.canvas.icon(if note.code.is_empty() { 0xE8BD } else { 0xE72E }, rect(inner.l - 4., cy - 12., inner.l + 20., cy + 12.), 12., alpha(sign, there(0)));
+                let mut x = inner.l + 28.;
                 if note.code.is_empty() {
                     let from = if note.app.is_empty() { note.title.clone() } else { note.app.clone() };
                     let says = if note.app.is_empty() { note.body.clone() } else { format!("{}  {}", note.title, note.body) };
                     let w = self.canvas.measure(&from, Font::Strong).min(110.);
-                    self.canvas.text(&from, rect(x, top, x + w + 1., bottom), Font::Strong, look.text);
-                    self.canvas.text(&says, rect(x + w + 9., top, inner.r, bottom), Font::Small, look.dim);
+                    self.canvas.text(&from, rect(x, top + rise(0), x + w + 1., bottom + rise(0)), Font::Strong, alpha(look.text, there(0)));
+                    self.canvas.text(&says, rect(x + w + 9., top + rise(1), inner.r, bottom + rise(1)), Font::Small, alpha(look.dim, look.dim.a * there(1)));
                 } else {
-                    let code = crate::words::with("Code {}", &[&note.code]);
-                    let w = self.canvas.measure(&code, Font::Strong);
-                    self.canvas.text(&code, rect(x, top, x + w + 1., bottom), Font::Strong, look.text);
-                    self.canvas.text_in(if copied { "copied" } else { "press to copy" }, rect(x + w + 9., top, inner.r, bottom), Font::Small, look.dim, Align::Left, false);
+                    // Folding and unfolding: the words and the button fade as the room for them goes.
+                    let open = if folded { 1. - crate::rules::ease(copied_for.saturating_sub(1200) as f32 / crate::rules::LEAVE) } else { 1. };
+                    if open > 0.02 {
+                        let lw = self.canvas.measure(&label, Font::Strong);
+                        self.canvas.text(&label, rect(x, top + rise(0), x + lw + 1., bottom + rise(0)), Font::Strong, alpha(look.text, there(0) * open));
+                        if !from.is_empty() {
+                            self.canvas.text(&from, rect(x + lw + 8., top + rise(0), x + label_w + 1., bottom + rise(0)), Font::Small, alpha(look.text, crate::rules::SECOND * there(0) * open));
+                        }
+                    }
+                    x += (label_w + 14.) * open;
+                    // The figures, one after another; once copied each gets a green tile, one after another too.
+                    for (n, figure) in note.code.chars().enumerate() {
+                        let spot = rect(x + n as f32 * cell, cy - 11., x + (n + 1) as f32 * cell, cy + 11.);
+                        if copied {
+                            let tile = crate::rules::ease((copied_for as f32 - n as f32 * crate::rules::AFTER) / crate::rules::CONTENT);
+                            self.canvas.fill(spot.inset(1., 0.), alpha(green, 0.3 * tile * there(1 + n)), round(crate::rules::CHIP));
+                        }
+                        let up = rise(1 + n);
+                        self.canvas.text_in(&figure.to_string(), rect(spot.l - 2., spot.t + up, spot.r + 2., spot.b + up), Font::Strong, alpha(look.text, there(1 + n)), Align::Center, false);
+                    }
+                    let end = x + figures;
+                    if folded {
+                        self.canvas.icon(0xE73E, rect(end + 2., top, end + 24., bottom), 12., alpha(green, 1. - open));
+                    }
+                    if open > 0.02 {
+                        // The button keeps its place and changes its colour and words.
+                        let turned = if copied { crate::rules::ease(copied_for as f32 / crate::rules::GROW) } else { 0. };
+                        let b = rect(inner.r - button_w + 6., cy - 11., inner.r + 6., cy + 11.);
+                        let at = there(note.code.chars().count() + 1) * open;
+                        self.canvas.fill(b, alpha(mix(look.accent, green, turned), at), round(11.));
+                        let ink = mix(look.on_accent, rgb(0xFFFFFF, 1.), turned);
+                        if turned < 1. {
+                            self.canvas.text_in("Copy", b, Font::Small, alpha(ink, at * (1. - turned)), Align::Center, false);
+                        }
+                        if turned > 0. {
+                            self.canvas.icon(0xE73E, rect(b.l + 5., b.t, b.l + 21., b.b), 10., alpha(ink, at * turned));
+                            self.canvas.text_in("Copied", rect(b.l + 16., b.t, b.r, b.b), Font::Small, alpha(ink, at * turned), Align::Center, false);
+                        }
+                    }
                 }
             } else if let Some(end) = self.timer {
                 let left = end.saturating_sub(ticks()).div_ceil(1000);
-                self.canvas.icon(0xE916, rect(inner.l - 4., top, inner.l + 18., bottom), 13., look.warn);
-                self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, look.text, Align::Right, false);
-            } else {
-                self.canvas.circle(dot(inner.l + 4., cy), 4., look.danger);
-                self.canvas.text("The timer is done", rect(inner.l + 16., top, inner.r, bottom), Font::Strong, look.text);
+                self.canvas.icon(0xE916, rect(inner.l - 4., top, inner.l + 18., bottom), 13., alpha(look.warn, there(0)));
+                self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, alpha(look.text, there(0)), Align::Right, false);
+            } else if card {
+                self.canvas.circle(dot(inner.l + 4., cy), 4., alpha(look.danger, there(0)));
+                self.canvas.text("The timer is done", rect(inner.l + 16., top + rise(0), inner.r, bottom + rise(0)), Font::Strong, alpha(look.text, there(0)));
             }
             self.canvas.pop();
-            zones.push((r, Act::Card));
-            right = r.l - GAP * out;
+            if card {
+                zones.push((r, Act::Card));
+            }
+            right = r.l - GAP * (self.card_wide / full.max(1.)).min(1.);
         }
 
         // On a narrow screen the meters make room for the programs and the pill.
@@ -1021,6 +1105,8 @@ impl Bar {
                     Some((note, until, copied)) if !note.code.is_empty() && !*copied => {
                         crate::find::copy(&note.code);
                         (*until, *copied) = (ticks() + 4000, true);
+                        self.card_copied = ticks();
+                        crate::beat::on(self.hwnd, 4);
                     }
                     _ => self.note = None,
                 }
@@ -1364,7 +1450,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 4 => {
                 // The pill comes or goes.
                 with(|b| {
-                    if ticks() - b.woke > 300 && ticks() - b.card_woke > 300 {
+                    // The card's parts come one after another, and a copied code goes on moving for a while.
+                    if ticks() - b.woke > 300 && ticks() - b.card_woke > 300 && ticks().saturating_sub(b.card_shown) > 900 && ticks().saturating_sub(b.card_copied) > 1700 {
                         crate::beat::off(hwnd, 4);
                     }
                     b.redraw();
@@ -1785,6 +1872,11 @@ pub fn run() {
             timer: None,
             card: false,
             card_woke: 0,
+            card_wide: 0.,
+            card_at: 0,
+            card_what: String::new(),
+            card_shown: 0,
+            card_copied: 0,
             rang: 0,
             keys,
             sound,

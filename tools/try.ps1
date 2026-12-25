@@ -63,6 +63,9 @@ Check (TrayShows) "and it shows"
 $stateBefore = [W]::TaskbarState(); $areaBefore = [W]::WorkArea()
 "taskbar state $stateBefore, work area $($areaBefore.l) $($areaBefore.t) $($areaBefore.r) $($areaBefore.b) of $($screen.Width) x $($screen.Height)"
 $map = Start-Process charmap.exe -PassThru; Start-Sleep 3
+# A file on the desktop for the search to find later (the search reads the folders when the bar starts).
+$paper = Join-Path ([Environment]::GetFolderPath("Desktop")) "Dockt card paper.txt"
+[IO.File]::WriteAllText($paper, "for the search")
 Shot "before"
 
 # ---- the bar comes up and the taskbar goes (first the bar alone, at the bottom, with the programs on it)
@@ -105,6 +108,26 @@ if (-not $env:DOCKT_COVERED) {
   Check ([W]::GetForegroundWindow() -eq $h) "typing a few letters of a name goes to that window"
   Key 0x12; Tap 0x09; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
   Check ([W]::GetForegroundWindow() -eq $h) "Esc leaves everything as it was"
+  # ---- the cards lie in a row just above the bar; a number goes straight to a window; Del closes one and the cards stay
+  Key 0x12; Tap 0x09; Start-Sleep 1
+  $sr = New-Object W+RECT; $br = New-Object W+RECT
+  [W]::GetWindowRect([W]::FindWindowW("DocktSwitch", [NullString]::Value), [ref]$sr) | Out-Null; [W]::GetWindowRect((Bar), [ref]$br) | Out-Null
+  Check ((Cards) -and $sr.b -le $br.t -and ($br.t - $sr.b) -le 40) "the cards sit just above the bar: they end at $($sr.b), the bar begins at $($br.t)"
+  Shot "alt-tab-row"
+  Tap 0x32; Start-Sleep 1; Key 0x12 $true; Start-Sleep 1
+  $now = [W]::GetForegroundWindow()
+  Check ((-not (Cards)) -and $now -ne $h -and $now -ne 0) "a number goes straight to that window"
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+  $away = Start-Process cmd.exe "/k title Throwaway" -PassThru; Start-Sleep 3
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+  Key 0x12; Tap 0x09; Tap 0x54; Tap 0x48; Tap 0x52; Tap 0x4F; Tap 0x57; Start-Sleep 1
+  Tap 0x2E; $gone = Wait { $away.Refresh(); $away.HasExited } 6
+  Check $gone "Del closes the chosen window"
+  Check (Cards) "and the cards stay open"
+  Tap 0x1B; Key 0x12 $true; Start-Sleep 1
+  Check (-not (Cards)) "Esc puts them away again"
+  if (-not $away.HasExited) { Stop-Process -Id $away.Id -Force -ErrorAction SilentlyContinue }
+  [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
   # ---- windows that are put down keep their picture, as in Windows' own Alt+Tab
   $cmd.Refresh(); [W]::ShowWindow($h, 6) | Out-Null; [W]::ShowWindow($cmd.MainWindowHandle, 6) | Out-Null; Start-Sleep 2
   Key 0x12; Tap 0x09; Start-Sleep 1; Shot "alt-tab-put-down"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
@@ -150,6 +173,19 @@ if (-not $env:DOCKT_COVERED) {
   Keys "^{BS}" 300; Keys "char"; $f = Found; $f
   Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
   Shot "search-program"
+  Check (($f | Where-Object { $_ -eq "card Character Map" }).Count -eq 1) "the chosen result has a card of its own"
+  Check ((($f | Where-Object { $_ -match "^action 0 Enter \d+ \d+ Open$" }).Count -eq 1) -and (($f | Where-Object { $_ -match "^action \d+ Admin " }).Count -eq 1)) "the card of a program offers to open it, also as administrator"
+  # A file: where it lies, and its path for the clipboard. (The press for an administrator is never tried: Windows would ask.)
+  Keys "^{BS}" 300; Keys "card paper"; $f = Found
+  if (($f | Where-Object { $_ -like "card Dockt card paper*" }).Count -eq 1) {
+    Check ((($f | Where-Object { $_ -match "^action \d+ Where " }).Count -eq 1) -and (($f | Where-Object { $_ -match "^action \d+ Path " }).Count -eq 1)) "the card of a file offers its place and its path"
+    $z = ($f | Where-Object { $_ -match "^action \d+ Path " } | Select-Object -First 1) -split " "
+    Set-Clipboard "nothing yet"
+    Click ($fr.l + [int]$z[3]) ($fr.t + [int]$z[4]) 1000
+    Check ((Get-Clipboard -Raw) -eq $paper) "a press on Copy path puts the path on the clipboard"
+    Shot "search-card"
+    [W]::SetCursorPos(300, 300) | Out-Null
+  } else { "the file on the desktop was not listed, so its card was not tried"; $f | Select-Object -First 8; Shot "search-card" }
   Keys "^{BS}" 300; Keys "display"; $f = Found
   Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
   Keys "^{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
@@ -177,6 +213,14 @@ if (-not $env:DOCKT_COVERED) {
     Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a second press folds it up"
   } else { Check $false "the to-do widget has a place on the bar" }
   Tap 0x5B; Start-Sleep 1; Keys "{ESC}"; Check (-not [W]::IsWindowVisible((Finder))) "Esc closes the search"
+  Tap 0x5B; Start-Sleep 1
+  $z = (Found | Where-Object { $_ -match "^esc \d+ \d+$" } | Select-Object -First 1) -split " "
+  if ($z) {
+    [W]::GetWindowRect((Finder), [ref]$fr) | Out-Null
+    Click ($fr.l + [int]$z[1]) ($fr.t + [int]$z[2]) 1000
+    Check (-not [W]::IsWindowVisible((Finder))) "a press on the esc chip closes the search too"
+  } else { Check $false "the search has an esc chip" }
+  if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
   Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 1
@@ -184,7 +228,7 @@ if (-not $env:DOCKT_COVERED) {
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
   [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
   Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "resting on the pill opens it"
-  Shot "pill-open"
+  Shot "dashboard"
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
   Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "moving away folds it up"
   # What the islands open: the bar's own panels for the PC and for the day.
@@ -465,6 +509,11 @@ $kept = Get-Content "$env:DOCKT_FOLDER\settings.txt"
 Check ((State | Where-Object { $_ -eq "look Island" }).Count -eq 1) "a copy from before starts in the new look"
 Check (($kept -contains "before=Mac") -and ($kept -contains "island=1") -and ($kept -contains "more=date,ping")) "it remembers the look it had and keeps the widgets"
 Shot "look-Island"
+if (-not $env:DOCKT_COVERED) {
+  Tap 0x5B; Start-Sleep 2; Shot "island-search"
+  if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
+  Key 0x12; Tap 0x09; Start-Sleep 1; Shot "island-alt-tab"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
+}
 Settings "before=Mac`r`nlook=Sand`r`nmore=date,ping`r`n"; Start-Bar
 Check ((State | Where-Object { $_ -eq "look Sand" }).Count -eq 1) "and a look chosen afterwards stays"
 # ---- frosted glass, over the picture that was just put on the desktop
@@ -557,5 +606,6 @@ if ($asks.Count -gt 0 -and -not $env:DOCKT_COVERED -and -not $fails) {
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
 }
 Stop-Process -Id $map.Id -Force -ErrorAction SilentlyContinue
+Remove-Item $paper -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 }
 "all good"
