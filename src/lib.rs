@@ -18,6 +18,7 @@ pub mod notes;
 pub mod panel;
 pub mod peek;
 pub mod rate;
+pub mod rules;
 pub mod settings;
 pub mod stack;
 pub mod sheet;
