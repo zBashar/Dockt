@@ -2,6 +2,7 @@
 //! Every press is saved and shown on the bar at once; there is nothing to confirm.
 use crate::base::*;
 use crate::look::*;
+use crate::rules;
 use crate::settings::{LOOKS, MORE, Settings, WORLD};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
@@ -23,6 +24,8 @@ const HEAD: f32 = 56.;
 const ROW: f32 = 34.;
 const ROWS: usize = 8;
 const LIST: f32 = 258.;
+/// After this long everything has arrived and the window is at rest.
+const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
 const SWITCHES: [&str; 14] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows"];
@@ -66,6 +69,8 @@ struct Edit {
     first: usize,
     /// Which kind of looks is shown.
     group: usize,
+    /// When it was opened: it grows first, then its parts arrive from the top.
+    born: u64,
 }
 
 thread_local! {
@@ -120,6 +125,8 @@ impl Edit {
             self.canvas.resize();
             _ = SetForegroundWindow(self.hwnd);
         }
+        self.born = ticks();
+        crate::beat::on(self.hwnd, 5);
         self.redraw();
     }
 
@@ -233,6 +240,9 @@ impl Edit {
     }
 
     fn paint(&mut self) {
+        // The pane grows out of its top edge first, then its groups arrive one after another.
+        let since = ticks().saturating_sub(self.born);
+        self.canvas.grow_from(rules::grown(since), true);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -240,7 +250,11 @@ impl Edit {
         self.canvas.mirror(crate::words::arabic(), WIDE);
         let look = self.look;
         let whole = rect(0., 0., WIDE, TALL);
-        let round = if self.square { 0. } else { 14. };
+        let round = if self.square { 0. } else { rules::PANEL };
+        let card = if self.square { 0. } else { rules::CARD };
+        let ground = alpha(look.text, 0.06);
+        let below = LIST + ROWS as f32 * ROW + 20.;
+        self.canvas.veil(rules::grown(since));
         self.canvas.fill(whole, alpha(look.card, 1.), round);
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
         self.canvas.text("Make it yours", rect(SIDE, 12., 400., HEAD), Font::Title, look.text);
@@ -252,9 +266,13 @@ impl Edit {
         self.zones.push((close, Hit::Close));
 
         // ---- the look: one tile each, in its own colours
+        self.canvas.part(rules::content(since, 0), 6.);
+        self.canvas.fill(rect(SIDE - 10., 52., WIDE - SIDE + 10., 226.), ground, card);
         self.canvas.text("Look", rect(SIDE, 58., 300., 80.), Font::Small, look.dim);
         let mut x = SIDE + self.canvas.measure("Look", Font::Small) + 18.;
-        for (g, (words, _)) in GROUPS.into_iter().enumerate() {
+        // The kind the program starts with comes first in the row, though its look is the last in the list.
+        let order = std::iter::once(GROUPS.len() - 1).chain(0..GROUPS.len() - 1);
+        for (g, (words, _)) in order.map(|g| (g, GROUPS[g])) {
             let w = self.canvas.measure(words, Font::Small) + 18.;
             let r = rect(x, 58., x + w, 80.);
             let on = self.group == g;
@@ -316,6 +334,9 @@ impl Edit {
 
         // ---- what is on the bar, in its order
         let middle = 392.;
+        self.canvas.part(rules::content(since, 1), 6.);
+        self.canvas.fill(rect(SIDE - 10., 230., middle - 12., below), ground, card);
+        self.canvas.fill(rect(middle - 6., 230., WIDE - SIDE + 10., below), ground, card);
         self.canvas.text("On the bar  ·  pull a line to move it", rect(SIDE, 232., middle - 12., 254.), Font::Small, look.dim);
         let more = self.settings.more.clone();
         if more.is_empty() {
@@ -324,7 +345,7 @@ impl Edit {
         for (n, name) in more.iter().enumerate().skip(self.first).take(ROWS) {
             let t = LIST + (n - self.first) as f32 * ROW;
             let row = rect(SIDE - 6., t, middle - 16., t + ROW - 3.);
-            let round = if self.square { 0. } else { 8. };
+            let round = if self.square { 0. } else { rules::ROW };
             let pulled = self.pulled == Some(n);
             if pulled || matches!(self.hot, Some(Hit::Row(i) | Hit::Side(i) | Hit::Off(i)) if i == n) {
                 self.canvas.fill(row, if pulled { look.selected } else { look.hover }, round);
@@ -357,8 +378,8 @@ impl Edit {
         }
 
         // ---- what can be added
-        self.canvas.text("Add to the bar", rect(middle, 232., WIDE - SIDE, 254.), Font::Small, look.dim);
-        let (mut x, mut y) = (middle, LIST);
+        self.canvas.text("Add to the bar", rect(middle + 6., 232., WIDE - SIDE, 254.), Font::Small, look.dim);
+        let (mut x, mut y) = (middle + 6., LIST);
         for (i, (name, words)) in MORE.iter().enumerate() {
             if self.settings.has(name) {
                 continue;
@@ -366,7 +387,7 @@ impl Edit {
             // Weather and money need a word that is typed into the search.
             let asleep = matches!(*name, "weather" | "rate") || matches!(*name, "sun" | "prayer") && self.settings.town.is_empty();
             if x + self.canvas.measure(words, Font::Small) + 24. > WIDE - SIDE {
-                (x, y) = (middle, y + 34.);
+                (x, y) = (middle + 6., y + 34.);
             }
             x = self.chip(x, y, words, Hit::Add(i), false, asleep);
         }
@@ -375,7 +396,8 @@ impl Edit {
 
         // ---- the switches
         let top = LIST + ROWS as f32 * ROW + 28.;
-        self.canvas.fill(rect(SIDE, top - 8., WIDE - SIDE, top - 7.), look.line, 0.);
+        self.canvas.part(rules::content(since, 2), 6.);
+        self.canvas.fill(rect(SIDE - 10., top - 4., WIDE - SIDE + 10., TALL - 10.), ground, card);
         self.canvas.text("Switches", rect(SIDE, top, 300., top + 22.), Font::Small, look.dim);
         let (mut x, mut y) = (SIDE, top + 26.);
         for (i, words) in SWITCHES.into_iter().enumerate() {
@@ -419,6 +441,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => _ = with(|e| e.open()),
+            WM_TIMER if w.0 == 5 => {
+                // Only while it arrives: after that nothing here moves by itself.
+                let still = with(|e| {
+                    e.redraw();
+                    ticks().saturating_sub(e.born) < ARRIVED && IsWindowVisible(e.hwnd).as_bool()
+                });
+                if still != Some(true) {
+                    crate::beat::off(hwnd, 5);
+                }
+            }
             WM_STATE => _ = with(|e| e.state()),
             WM_NCHITTEST => {
                 // The top of the window moves it, as a title bar does.
@@ -490,7 +522,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0 };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0 };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

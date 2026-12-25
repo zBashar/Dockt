@@ -238,7 +238,8 @@ impl Sheet {
         let far = ((1. - risen) * 22. * self.canvas.scale()) as i32;
         unsafe { _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
         self.redraw();
-        self.gone > 0 || risen < 1.
+        // The beat goes on until the last part has arrived.
+        self.gone > 0 || risen < 1. || ((ticks() - self.born) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
 
     fn show(&mut self, kind: usize) {
@@ -297,6 +298,16 @@ impl Sheet {
         }
     }
 
+    /// What is drawn from now on is the part at this place from the top: the parts arrive one after another once
+    /// the surface has grown. Going away, everything fades together with the surface.
+    fn group(&self, place: usize) {
+        if self.gone > 0 {
+            self.canvas.part(1., 0.);
+        } else {
+            self.canvas.part(crate::rules::content(ticks() - self.born, place), 6.);
+        }
+    }
+
     fn plate(&self, r: Rect, hit: Option<Hit>, round: f32, on: bool) {
         let look = self.look;
         let hot = hit.is_some() && self.hot == hit;
@@ -324,6 +335,7 @@ impl Sheet {
         self.canvas.surface(whole, round, &look);
         self.zones.clear();
         if self.kind == 0 { self.pc(whole) } else { self.day(whole) }
+        self.canvas.part(1., 0.);
         self.canvas.end();
     }
 
@@ -335,20 +347,23 @@ impl Sheet {
         let mut y = PAD;
 
         // ---- Wi-Fi and Bluetooth
-        let half = (r - l - 10.) / 2.;
+        self.group(0);
+        let half = (r - l - crate::rules::GAP) / 2.;
         for (n, (name, sign, state, hit)) in [("Wi-Fi", 0xE701u16, self.facts.wifi, Hit::Wifi), ("Bluetooth", 0xE702, self.facts.bluetooth, Hit::Bluetooth)].into_iter().enumerate() {
-            let tile = rect(l + n as f32 * (half + 10.), y, l + n as f32 * (half + 10.) + half, y + 64.);
+            let tile = rect(l + n as f32 * (half + crate::rules::GAP), y, l + n as f32 * (half + crate::rules::GAP) + half, y + 64.);
             let on = state == Some(true);
             self.plate(tile, Some(hit), crate::rules::CARD, on);
             let ink = if on { look.on_accent } else { look.text };
-            self.canvas.icon(sign, rect(tile.l + 8., tile.t, tile.l + 44., tile.b), 18., ink);
-            self.canvas.text(name, rect(tile.l + 48., tile.t + 10., tile.r - 8., tile.t + 34.), Font::Strong, ink);
             let says = match state {
                 None => "Not on this PC",
                 Some(true) => "On",
                 Some(false) => "Off",
             };
-            self.canvas.text(says, rect(tile.l + 48., tile.t + 32., tile.r - 8., tile.b - 8.), Font::Small, if on { look.on_accent } else { look.dim });
+            // A small label with its sign at the top, and under it what it says.
+            let pad = crate::rules::CARD_PAD;
+            self.canvas.icon(sign, rect(tile.l + pad - 4., tile.t + 8., tile.l + pad + 16., tile.t + 30.), 13., if on { look.on_accent } else { look.dim });
+            self.canvas.text(name, rect(tile.l + pad + 20., tile.t + 8., tile.r - 8., tile.t + 30.), Font::Small, if on { look.on_accent } else { look.dim });
+            self.canvas.text(says, rect(tile.l + pad, tile.t + 30., tile.r - 8., tile.b - 8.), Font::Strong, ink);
             if state.is_some() {
                 self.zones.push((tile, hit));
             }
@@ -356,6 +371,7 @@ impl Sheet {
         y += 64. + 14.;
 
         // ---- how loud
+        self.group(1);
         let (volume, muted) = (glance.now.volume, glance.now.muted);
         let spot = rect(l, y, l + 36., y + 36.);
         self.plate(spot, Some(Hit::Mute), crate::rules::ROW, false);
@@ -373,6 +389,7 @@ impl Sheet {
         y += 36. + 14.;
 
         // ---- what plays
+        self.group(2);
         if let Some(song) = &glance.song {
             let card = rect(l, y, r, y + 58.);
             self.plate(card, None, crate::rules::CARD, false);
@@ -390,6 +407,7 @@ impl Sheet {
         }
 
         // ---- the networks around
+        self.group(3);
         self.canvas.text("Networks", rect(l, y, r, y + 22.), Font::Small, look.dim);
         y += 24.;
         if self.facts.nets.is_empty() {
@@ -413,6 +431,7 @@ impl Sheet {
         y += 8.;
 
         // ---- the pages of the settings people go to
+        self.group(5);
         let each = (r - l - 2. * 8.) / 3.;
         let rows_top = y.max(whole.b - PAD - 2. * 44. - 8.);
         for (n, (name, sign, _)) in PAGES.iter().enumerate() {
@@ -435,6 +454,7 @@ impl Sheet {
         let mut y = PAD;
 
         // ---- today, in both calendars
+        self.group(0);
         let (time, _) = crate::bar::clock_now(false);
         self.canvas.text(&time, rect(l, y, r, y + 40.), Font::Title, look.text);
         self.canvas.text(&written(year, month, today, names, w!("dddd d MMMM yyyy")), rect(l, y + 40., r, y + 62.), Font::Body, look.text);
@@ -443,6 +463,7 @@ impl Sheet {
         self.canvas.fill(rect(0., y - 6., whole.r, y - 5.), look.line, 0.);
 
         // ---- the month
+        self.group(1);
         let count = year * 12 + month - 1 + self.month;
         let (shown_year, shown_month) = (count.div_euclid(12), count.rem_euclid(12) + 1);
         self.canvas.text(&written(shown_year, shown_month, 1, names, w!("MMMM yyyy")), rect(l, y, r - 80., y + 32.), Font::Strong, look.text);
@@ -461,6 +482,7 @@ impl Sheet {
             self.canvas.text_in(name, rect(l + n as f32 * cell, y, l + (n + 1) as f32 * cell, y + 24.), Font::Small, look.faint, Align::Center, false);
         }
         y += 26.;
+        self.group(2);
         let (first, length) = month_of(shown_year, shown_month);
         for day in 1..=length {
             let place = first + day - 1;
@@ -480,6 +502,7 @@ impl Sheet {
         self.canvas.fill(rect(0., y - 4., whole.r, y - 3.), look.line, 0.);
 
         // ---- the notifications that wait
+        self.group(4);
         let notes = crate::notes::recent();
         self.canvas.text("Notifications", rect(l, y, r - 90., y + 28.), Font::Strong, look.text);
         if !notes.is_empty() {

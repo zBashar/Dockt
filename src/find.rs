@@ -43,6 +43,8 @@ const TILE: f32 = 86.;
 const CELL: f32 = 80.;
 const COLUMNS: usize = 6;
 const STRIP: f32 = 52.;
+/// How tall a line of the files opened lately is: a name and under it the folder.
+const LATELY: f32 = 40.;
 const FIELD: f32 = 52.;
 const ROW: f32 = 44.;
 const ROWS: usize = 8;
@@ -146,6 +148,10 @@ enum Way {
 /// What can be done with a result: a sign, the words, the keys for it.
 fn ways(found: &Found) -> Vec<(u16, &'static str, &'static str, Way)> {
     match &found.act {
+        // A program whose name in the list of Windows is the path of its file can also show where that file lies.
+        Do::Open(what) if what.starts_with("shell:AppsFolder\\") && program_file(what).is_some() => {
+            vec![(0xE8A7, "Open", "Enter", Way::Enter), (0xE7EF, "Open as administrator", "Ctrl Shift Enter", Way::Admin), (0xE838, "Open file location", "Ctrl Enter", Way::Where)]
+        }
         Do::Open(what) if what.starts_with("shell:AppsFolder\\") => vec![(0xE8A7, "Open", "Enter", Way::Enter), (0xE7EF, "Open as administrator", "Ctrl Shift Enter", Way::Admin)],
         Do::Open(what) if what.contains(":\\") || what.starts_with("\\\\") => vec![(0xE8A7, "Open", "Enter", Way::Enter), (0xE838, "Open file location", "Ctrl Enter", Way::Where), (glyph::COPY, "Copy path", "", Way::Path)],
         Do::Open(_) => vec![(0xE8A7, "Open", "Enter", Way::Enter)],
@@ -178,6 +184,13 @@ struct Found {
 }
 
 /// A program as Windows lists it: desktop programs and the ones from the Store alike.
+/// The file of a program from the list of Windows, when its name there is the path of that file and the file is there.
+fn program_file(what: &str) -> Option<&str> {
+    let path = what.strip_prefix("shell:AppsFolder\\")?;
+    let whole = path.len() > 3 && path.as_bytes()[1] == b':' && path.as_bytes()[2] == b'\\';
+    (whole && std::path::Path::new(path).is_file()).then_some(path)
+}
+
 #[derive(Clone, Default)]
 pub struct Program {
     pub name: String,
@@ -610,7 +623,9 @@ impl Find {
         self.redraw();
         let now = ticks();
         let coming = !self.typed.is_empty() && (now.saturating_sub(self.listed) < 700 || now.saturating_sub(self.card_at) < 200);
-        self.gone > 0 || risen < 1. || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || coming
+        // At the start the groups go on arriving a little after the window has come up.
+        let arriving = self.typed.is_empty() && now.saturating_sub(self.born) < 450;
+        self.gone > 0 || risen < 1. || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || coming || arriving
     }
 
     /// The programs the grid shows: all of them by name, or the ones opened most from here.
@@ -942,6 +957,7 @@ impl Find {
             }
             (Way::Where, Do::Open(what)) if what.contains(":\\") || what.starts_with("\\\\") => {
                 self.hide();
+                let what = program_file(what).unwrap_or(what.as_str());
                 open("explorer.exe", &format!("/select,\"{what}\""));
             }
             (Way::Path, Do::Open(what)) => {
@@ -1224,8 +1240,13 @@ impl Find {
         let glance = crate::bar::glance().unwrap_or_default();
         let (l, r) = (PAD, whole.r - PAD);
 
+        // Each group arrives after the one above it, once the window has begun to grow.
+        let since = ticks().saturating_sub(self.born);
+        let arrive = |c: &Canvas, place: usize| c.part(rules::content(since, place), 6.);
+
         // ---- four tiles: the time, the weather, what plays, the PC
         let mut y = FIELD + 14.;
+        arrive(&self.canvas, 0);
         let tile_w = (r - l - 3. * 10.) / 4.;
         for n in 0..4 {
             let t = rect(l + n as f32 * (tile_w + 10.), y, l + n as f32 * (tile_w + 10.) + tile_w, y + TILE);
@@ -1323,10 +1344,11 @@ impl Find {
         y += TILE + 14.;
 
         // ---- the programs: the ones used most, or all of them
+        arrive(&self.canvas, 1);
         let strip = whole.b - STRIP;
         let head = rect(l, y, r, y + 26.);
-        self.canvas.text(if self.every { "All programs" } else { "Used most" }, head, Font::Strong, look.text);
-        let words = if self.every { "Used most" } else { "All programs" };
+        self.canvas.text(if self.every { "All programs" } else { "Pinned" }, head, Font::Small, alpha(look.text, rules::SECOND));
+        let words = if self.every { "Pinned" } else { "All programs" };
         let chip_w = self.canvas.measure(words, Font::Small) + 22.;
         let chip = rect(r - chip_w, y + 1., r, y + 25.);
         self.plate(chip, Hit::Every, 12., 0.07);
@@ -1336,7 +1358,7 @@ impl Find {
         let grid = self.grid();
         let cell_w = (r - l) / COLUMNS as f32;
         // Below the grid of the most used there is room for the files and the folders, when the window is tall enough.
-        let below = if self.lately.is_empty() { 44. } else { 26. + 3. * 34. + 8. + 44. };
+        let below = if self.lately.is_empty() { 44. } else { 26. + 3. * LATELY + 8. + 44. };
         let rows = if self.every { ((strip - 8. - y) / CELL).max(1.) as usize } else if strip - y - below >= 3. * CELL { 3 } else { ((strip - y - 44.) / CELL).max(1.) as usize };
         let all_rows = grid.len().div_ceil(COLUMNS);
         self.first = self.first.min(all_rows.saturating_sub(rows));
@@ -1368,25 +1390,30 @@ impl Find {
         if !self.every {
             // ---- the files opened last
             if !self.lately.is_empty() && strip - y >= below - 8. {
-                self.canvas.text("Opened lately", rect(l, y, r, y + 26.), Font::Strong, look.text);
+                arrive(&self.canvas, 2);
+                self.canvas.text("Recent", rect(l, y, r, y + 26.), Font::Small, alpha(look.text, rules::SECOND));
                 y += 28.;
                 let half = (r - l) / 2.;
                 for (n, (name, path)) in self.lately.clone().iter().enumerate() {
-                    let row = rect(l + (n % 2) as f32 * half, y + (n / 2) as f32 * 34., l + (n % 2 + 1) as f32 * half, y + (n / 2 + 1) as f32 * 34.);
+                    let row = rect(l + (n % 2) as f32 * half, y + (n / 2) as f32 * LATELY, l + (n % 2 + 1) as f32 * half, y + (n / 2 + 1) as f32 * LATELY);
                     let hit = Hit::File(n);
-                    self.plate(row.inset(2., 1.), hit, 9., 0.);
+                    self.plate(row.inset(2., 1.), hit, rules::ROW, 0.);
                     zones.push((row, hit));
-                    let spot = rect(row.l + 10., row.t + 6., row.l + 32., row.b - 6.);
+                    let spot = rect(row.l + 10., row.t + 8., row.l + 32., row.b - 8.);
                     match self.picture(path) {
                         Some(icon) => self.canvas.image(&icon, spot, 1.),
                         None => self.canvas.icon(0xE8A5, spot, 15., look.dim),
                     }
-                    self.canvas.text(name, rect(spot.r + 10., row.t, row.r - 10., row.b), Font::Small, look.text);
+                    // Under the name: the folder it lies in.
+                    let folder = std::path::Path::new(path).parent().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.canvas.text(name, rect(spot.r + 10., row.t + 2., row.r - 10., row.t + 21.), Font::Small, look.text);
+                    self.canvas.text(&folder, rect(spot.r + 10., row.t + 18., row.r - 10., row.b - 2.), Font::Small, alpha(look.text, rules::LABEL));
                 }
-                y += 3. * 34. + 8.;
+                y += 3. * LATELY + 8.;
             }
             // ---- the folders people keep their things in
             if strip - y >= 40. {
+                arrive(&self.canvas, 3);
                 let each = (r - l - 5. * 8.) / 6.;
                 for (n, (name, sign, _)) in PLACES.iter().enumerate() {
                     let chip = rect(l + n as f32 * (each + 8.), y, l + n as f32 * (each + 8.) + each, y + 34.);
@@ -1399,6 +1426,7 @@ impl Find {
         }
 
         // ---- the strip at the bottom: who is at the PC, and the buttons
+        arrive(&self.canvas, 4);
         self.canvas.fill(rect(0., strip, whole.r, strip + 1.), look.line, 0.);
         let cy = strip + STRIP / 2.;
         let user = std::env::var("USERNAME").unwrap_or_default();
@@ -1422,6 +1450,7 @@ impl Find {
             _ => user.clone(),
         };
         self.canvas.text(&says, rect(l + 38., strip, x, whole.b), Font::Body, if self.power.is_some() { look.danger } else { look.text });
+        self.canvas.part(1., 0.);
         self.zones = zones;
     }
 

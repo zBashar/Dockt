@@ -435,7 +435,7 @@ impl Walls {
         self.moved = if far.abs() < 0.5 { self.aim } else { self.moved + far * 0.22 };
         let young = self.small.iter().flatten().any(|s| ticks() - s.1 < 260);
         self.redraw();
-        self.gone > 0 || (self.moving && self.visible()) || ticks() - self.born < 260 || ticks() - self.opened < 260 || self.moved != self.aim || young
+        self.gone > 0 || (self.moving && self.visible()) || ((ticks() - self.born) as f32) < crate::rules::GROW / 2. + 4. * crate::rules::AFTER + crate::rules::CONTENT || ticks() - self.opened < 260 || self.moved != self.aim || young
     }
 
     fn stir(&self) {
@@ -638,6 +638,16 @@ impl Walls {
         r.r + 8.
     }
 
+    /// What is drawn from now on is the part at this place from the top: the parts arrive one after another once
+    /// the surface has grown. Going away, everything fades together with the surface.
+    fn group(&self, place: usize) {
+        if self.gone > 0 {
+            self.canvas.part(1., 0.);
+        } else {
+            self.canvas.part(crate::rules::content(ticks() - self.born, place), 6.);
+        }
+    }
+
     fn paint(&mut self) {
         self.canvas.grow_from(self.risen(), false);
         if !self.canvas.begin(rgb(0, 0.)) {
@@ -657,6 +667,7 @@ impl Walls {
         self.canvas.surface(whole, round, &look);
 
         // ---- the top: the name, the field for a word, the cross
+        self.group(0);
         self.canvas.text("Wallpapers", rect(20., 0., SIDE, HEAD), Font::Title, look.text);
         let field = rect(SIDE + 16., 13., WIDE - 70., 45.);
         self.canvas.fill(field, look.hover, if self.square { 0. } else { 16. });
@@ -675,6 +686,7 @@ impl Walls {
         self.zones.push((close, Hit::Close));
 
         // ---- the kinds: first the ones that move
+        self.group(1);
         let first = rect(12., HEAD + 4., SIDE, HEAD + 32.);
         if self.moving || self.hot == Some(Hit::Moving) {
             self.canvas.fill(first, if self.moving { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::ROW });
@@ -698,6 +710,7 @@ impl Walls {
             self.zones.push((r, Hit::Kind(i)));
         }
 
+        self.group(2);
         let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., self.tall - FOOT - 6.);
         match self.open.filter(|i| *i < self.found.len()) {
             _ if self.moving => self.paint_moving(room),
@@ -706,6 +719,7 @@ impl Walls {
         }
 
         // ---- the bottom: where the pictures come from, and how the last thing went
+        self.group(3);
         let foot = rect(20., self.tall - FOOT, WIDE - 20., self.tall - 6.);
         if self.note.is_empty() {
             self.canvas.text("Free pictures, by their makers' licences, from Wikimedia Commons", foot, Font::Small, look.faint);
@@ -719,6 +733,7 @@ impl Walls {
                 self.zones.push((r, Hit::Folder));
             }
         }
+        self.canvas.part(1., 0.);
         self.canvas.end();
     }
 
