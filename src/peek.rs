@@ -19,7 +19,7 @@ const WM_HIDE: u32 = WM_APP + 51;
 const CARD: f32 = 216.;
 const SHOT: f32 = 128.;
 const NAME: f32 = 30.;
-const PAD: f32 = 10.;
+const PAD: f32 = 12.;
 const GAP: f32 = 8.;
 /// How long the cards take to come up, in thousandths of a second.
 const RISE: u64 = crate::rules::GROW as u64;
@@ -35,6 +35,16 @@ pub struct About {
 /// A live picture of `source` inside `room` of the window `on`, as large as fits and never larger than the window
 /// itself. 0: Windows has no picture of it.
 pub fn picture(on: HWND, source: isize, room: Rect, scale: f32, opacity: u8) -> isize {
+    picture_of(on, source, room, scale, opacity, false)
+}
+
+/// The same, filling the room: what of the window does not have the room's shape is cut away evenly on both
+/// sides, up to two fifths of it. A window of a very different shape keeps the rest and leaves room free.
+pub fn filling(on: HWND, source: isize, room: Rect, scale: f32, opacity: u8) -> isize {
+    picture_of(on, source, room, scale, opacity, true)
+}
+
+fn picture_of(on: HWND, source: isize, room: Rect, scale: f32, opacity: u8, fill: bool) -> isize {
     unsafe {
         let Ok(thumb) = DwmRegisterThumbnail(on, HWND(source as *mut _)) else { return 0 };
         let size = DwmQueryThumbnailSourceSize(thumb).unwrap_or_default();
@@ -44,16 +54,27 @@ pub fn picture(on: HWND, source: isize, room: Rect, scale: f32, opacity: u8) -> 
             return 0;
         }
         let (sw, sh) = (size.cx as f32, size.cy as f32);
-        let part = (room.w() / sw).min(room.h() / sh).min(1. / scale);
-        let (tw, th) = (sw * part, sh * part);
+        // What of the window is shown, in its own pixels.
+        let (mut cw, mut ch) = (sw, sh);
+        if fill {
+            let shape = room.w() / room.h().max(1.);
+            if sw / sh > shape {
+                cw = (sh * shape).max(sw * 0.6);
+            } else {
+                ch = (sw / shape).max(sh * 0.6);
+            }
+        }
+        let part = (room.w() / cw).min(room.h() / ch).min(1. / scale);
+        let (tw, th) = (cw * part, ch * part);
         let (cx, cy) = ((room.l + room.r) / 2., (room.t + room.b) / 2.);
+        let (sl, st) = (((sw - cw) / 2.) as i32, ((sh - ch) / 2.) as i32);
         let about = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY | if fill { DWM_TNP_RECTSOURCE } else { 0 },
             rcDestination: RECT { left: ((cx - tw / 2.) * scale) as i32, top: ((cy - th / 2.) * scale) as i32, right: ((cx + tw / 2.) * scale) as i32, bottom: ((cy + th / 2.) * scale) as i32 },
+            rcSource: RECT { left: sl, top: st, right: sl + cw as i32, bottom: st + ch as i32 },
             opacity,
             fVisible: true.into(),
             fSourceClientAreaOnly: false.into(),
-            ..Default::default()
         };
         _ = DwmUpdateThumbnailProperties(thumb, &about);
         thumb
@@ -133,7 +154,7 @@ impl Peek {
                 let card = rect(l, PAD, l + CARD, PAD + NAME + SHOT);
                 self.zones.push((card, rect(card.r - 28., card.t + 2., card.r - 2., card.t + NAME - 2.)));
                 self.canvas.mirror(crate::words::arabic(), w);
-                self.thumbs.push(picture(self.hwnd, window, self.canvas.flip(rect(l + 6., PAD + NAME, l + CARD - 6., PAD + NAME + SHOT - 6.)), scale, 0));
+                self.thumbs.push(filling(self.hwnd, window, self.canvas.flip(rect(l, PAD + NAME, l + CARD, PAD + NAME + SHOT)), scale, 0));
             }
             crate::beat::on(self.hwnd, 1);
             _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -190,7 +211,7 @@ impl Peek {
                 self.canvas.fill(*card, look.hover, round);
             }
             let title = self.titles.get(n).map_or("", String::as_str);
-            self.canvas.text(title, rect(card.l + 10., card.t, cross.l - 4., card.t + NAME), Font::Small, alpha(if hot.is_some() { look.text } else { look.dim }, risen));
+            self.canvas.text(title, rect(card.l + 4., card.t, cross.l - 4., card.t + NAME), Font::Small, alpha(if hot.is_some() { look.text } else { look.dim }, risen));
             if let Some((_, on_cross)) = hot {
                 if on_cross {
                     self.canvas.fill(cross.inset(2., 3.), look.danger, if self.square { 0. } else { crate::rules::CHIP });

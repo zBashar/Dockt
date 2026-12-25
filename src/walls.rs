@@ -670,7 +670,7 @@ impl Walls {
         self.group(0);
         self.canvas.text("Wallpapers", rect(20., 0., SIDE, HEAD), Font::Title, look.text);
         let field = rect(SIDE + 16., 13., WIDE - 70., 45.);
-        self.canvas.fill(field, look.hover, if self.square { 0. } else { 16. });
+        self.canvas.fill(field, look.hover, if self.square { 0. } else { crate::rules::CARD });
         self.canvas.icon(0xE721, rect(field.l + 6., field.t, field.l + 34., field.b), 13., look.dim);
         if self.typed.is_empty() {
             self.canvas.text("Type a word and press Enter: forest, neon, waves…", rect(field.l + 38., field.t, field.r - 10., field.b), Font::Body, look.faint);
@@ -694,8 +694,8 @@ impl Walls {
         if self.moving {
             self.canvas.fill(rect(first.l, first.t + 8., first.l + 3., first.b - 8.), look.accent, 1.5);
         }
-        self.canvas.icon(0xE768, rect(first.l + 8., first.t, first.l + 30., first.b), 10., look.accent);
-        self.canvas.text("Moving", rect(first.l + 34., first.t, first.r - 6., first.b), Font::Body, if self.moving { look.text } else { look.dim });
+        self.canvas.icon(0xE768, rect(first.r - 30., first.t, first.r - 8., first.b), 10., if self.moving { look.text } else { look.dim });
+        self.canvas.text("Moving", rect(first.l + 14., first.t, first.r - 32., first.b), Font::Body, if self.moving { look.text } else { look.dim });
         self.zones.push((first, Hit::Moving));
         for (i, (name, _)) in KINDS.into_iter().enumerate() {
             let r = rect(12., HEAD + 35. + i as f32 * 31., SIDE, HEAD + 35. + i as f32 * 31. + 28.);
@@ -747,7 +747,18 @@ impl Walls {
         let look = self.look;
         let (w, h) = Self::tile(room);
         let round = if self.square { 0. } else { crate::rules::CARD };
-        self.canvas.push(room);
+        // The pictures leave softly at the pane's edge: full in the middle, thinning out over the last stretch
+        // below, and above too once they have been moved.
+        const SOFT: f32 = 24.;
+        let above = if self.moved > 0.5 { SOFT } else { 0. };
+        let mut bands = vec![(rect(room.l - 4., room.t + above, room.r + 4., room.b - SOFT), 1.)];
+        for k in 0..6 {
+            let (from, much) = (k as f32 * SOFT / 6., 1. - (k as f32 + 0.5) / 6.);
+            bands.push((rect(room.l - 4., room.b - SOFT + from, room.r + 4., room.b - SOFT + from + SOFT / 6.), much));
+            if above > 0. {
+                bands.push((rect(room.l - 4., room.t + SOFT - from - SOFT / 6., room.r + 4., room.t + SOFT - from), much));
+            }
+        }
         for i in 0..self.found.len() {
             let (col, row) = (i % 3, i / 3);
             let t = room.t + row as f32 * (h + GAP) - self.moved;
@@ -755,26 +766,29 @@ impl Walls {
             if r.b < room.t || r.t > room.b {
                 continue;
             }
-            self.canvas.fill(r, look.hover, round);
-            if let Some((bitmap, since)) = self.small.get(i).and_then(|s| s.as_ref()) {
-                self.canvas.picture(bitmap, r, round, crate::peek::ease((ticks() - since) as f32 / 240.));
-            }
-            if self.hot == Some(Hit::Tile(i)) {
-                self.canvas.stroke(r, look.accent, round, 2.);
-                let band = rect(r.l, r.b - 30., r.r, r.b);
+            for &(band, much) in bands.iter().filter(|(band, _)| band.b > r.t - 2. && band.t < r.b + 2.) {
                 self.canvas.push(band);
-                self.canvas.fill(r, rgb(0, 0.62), round);
+                self.canvas.fill(r, fade(look.hover, much), round);
+                if let Some((bitmap, since)) = self.small.get(i).and_then(|s| s.as_ref()) {
+                    self.canvas.picture(bitmap, r, round, much * crate::peek::ease((ticks() - since) as f32 / 240.));
+                }
+                if self.hot == Some(Hit::Tile(i)) {
+                    self.canvas.stroke(r, fade(look.text, much), round, 2.);
+                    let band = rect(r.l, r.b - 30., r.r, r.b);
+                    self.canvas.push(band);
+                    self.canvas.fill(r, rgb(0, 0.62 * much), round);
+                    self.canvas.pop();
+                    let by = if self.found[i].author.is_empty() { self.found[i].title.clone() } else { format!("{}  ·  {}", self.found[i].title, self.found[i].author) };
+                    self.canvas.text(&by, rect(band.l + 10., band.t, band.r - 10., band.b), Font::Small, rgb(0xFFFFFF, 0.95 * much));
+                }
+                if self.numbered {
+                    self.canvas.fill(rect(r.l, r.t, r.l + 34., r.t + 22.), rgb(0, 0.8), 0.);
+                    self.canvas.text_in(&i.to_string(), rect(r.l, r.t, r.l + 34., r.t + 22.), Font::Small, rgb(0xFFFFFF, 1.), Align::Center, false);
+                }
                 self.canvas.pop();
-                let by = if self.found[i].author.is_empty() { self.found[i].title.clone() } else { format!("{}  ·  {}", self.found[i].title, self.found[i].author) };
-                self.canvas.text(&by, rect(band.l + 10., band.t, band.r - 10., band.b), Font::Small, rgb(0xFFFFFF, 0.95));
-            }
-            if self.numbered {
-                self.canvas.fill(rect(r.l, r.t, r.l + 34., r.t + 22.), rgb(0, 0.8), 0.);
-                self.canvas.text_in(&i.to_string(), rect(r.l, r.t, r.l + 34., r.t + 22.), Font::Small, rgb(0xFFFFFF, 1.), Align::Center, false);
             }
             self.zones.push((rect(r.l, r.t.max(room.t), r.r, r.b.min(room.b)), Hit::Tile(i)));
         }
-        self.canvas.pop();
         if self.found.is_empty() {
             let words = if self.waiting { "Looking for pictures…" } else { "No pictures for this. Try another word." };
             self.canvas.text_in(words, room, Font::Body, look.dim, Align::Center, false);
@@ -805,7 +819,7 @@ impl Walls {
                 self.canvas.icon(if i == count { 0xE714 } else { 0xE71A }, r, 26., look.dim);
             }
             let hot = self.hot == Some(hit);
-            self.canvas.stroke(r, if on || hot { look.accent } else { look.line }, if i < count { 0. } else { round }, if on { 2.5 } else if hot { 2. } else { 1. });
+            self.canvas.stroke(r, if on { look.text } else if hot { alpha(look.text, 0.6) } else { look.line }, if i < count { 0. } else { round }, if on || hot { 2. } else { 1. });
             self.canvas.text(name, rect(r.l + 2., r.b + 4., r.r, r.b + 28.), Font::Small, if on { look.text } else { look.dim });
             self.zones.push((r, hit));
         }

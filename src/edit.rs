@@ -366,7 +366,10 @@ impl Edit {
                 "world" => crate::words::with("Clock of {}  ·  press for the next town", &[&self.settings.world]),
                 other => words_of(other).to_string(),
             };
-            self.canvas.text(&words, rect(row.l + 34., row.t, side.l - 6., row.b), Font::Body, look.text);
+            // A long name takes the smaller letters before it is cut.
+            let room = rect(row.l + 34., row.t, side.l - 6., row.b);
+            let font = if self.canvas.measure(&words, Font::Body) > room.w() - 2. { Font::Small } else { Font::Body };
+            self.canvas.text(&words, room, font, look.text);
             self.canvas.fill(side, if self.hot == Some(Hit::Side(n)) { look.selected } else { look.hover }, if self.square { 0. } else { 10. });
             self.canvas.text_in(if left != crate::words::arabic() { "Left" } else { "Right" }, side, Font::Small, look.dim, Align::Center, false);
             self.canvas.icon(0xE711, off, 10., if self.hot == Some(Hit::Off(n)) { look.text } else { look.dim });

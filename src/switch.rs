@@ -269,7 +269,7 @@ impl Switch {
                 let source = HWND(self.all[i].window as *mut _);
                 // A window that is put down keeps the picture Windows drew of it last. It comes into sight with its card.
                 self.canvas.mirror(crate::words::arabic(), w);
-                self.thumbs.push(crate::peek::picture(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + 8., t + HEAD, l + card - 8., t + HEAD + shot - 2.)), scale, 0));
+                self.thumbs.push(crate::peek::filling(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + 8., t + HEAD, l + card - 8., t + HEAD + shot - 2.)), scale, 0));
             }
             self.bright = vec![0.; self.zones.len()];
             self.told = vec![0; self.zones.len()];

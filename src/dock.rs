@@ -362,7 +362,8 @@ impl Dock {
         // ---- the shelf, in the way of the look
         let round = match self.theme.style {
             Style::Kashkool => 0.,
-            Style::Mac => self.shelf() * 0.32,
+            // A full capsule, as the bar's islands are.
+            Style::Mac => self.shelf() / 2.,
             Style::Aero => 9.,
             Style::Windows => crate::rules::CARD,
         };
