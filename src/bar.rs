@@ -1494,6 +1494,25 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER => {
                 with(|b| {
                     b.beat += 1;
+                    // Windows can forget the strip the bar keeps (its shell started anew, the PC slept, the bar was there
+                    // first): then windows would lie under the bar, so the strip is asked for again.
+                    // Showing the desktop (Windows+D) puts the desktop above everything: the bar comes back above it.
+                    if b.beat % 4 == 0 && !b.aside && !b.leaving && !b.full_screen && IsWindowVisible(b.hwnd).as_bool() {
+                        let mut own = RECT::default();
+                        _ = GetWindowRect(b.hwnd, &mut own);
+                        if tasks::desktop_over(own.right - 30, (own.top + own.bottom) / 2) {
+                            _ = SetWindowPos(b.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        }
+                    }
+                    if b.beat % 12 == 0 && b.registered && !b.aside && !b.leaving && IsWindowVisible(b.hwnd).as_bool() {
+                        let (mut area, mut own) = (RECT::default(), RECT::default());
+                        _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
+                        _ = GetWindowRect(b.hwnd, &mut own);
+                        if (b.settings.top && area.top < own.bottom - 2) || (!b.settings.top && area.bottom > own.top + 2) {
+                            b.unplace();
+                            b.place();
+                        }
+                    }
                     // While the taskbar of Windows is out for its icons, the bar makes room for it.
                     let out = taskbar::glimpsing();
                     if out != b.aside {

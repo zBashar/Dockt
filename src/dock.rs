@@ -79,6 +79,8 @@ struct Dock {
     out: bool,
     left: u64,
     registered: bool,
+    /// Where the room it keeps from the other windows begins, from the top of the screen. 0: it keeps none.
+    room_top: i32,
     /// The whole window takes the mouse, not only the shelf: while signs are grown.
     open: (bool, usize, bool),
     /// A film or a game fills the screen, or the taskbar of Windows is out for its icons.
@@ -157,6 +159,32 @@ impl Dock {
         crate::beat::on(self.hwnd, 1);
     }
 
+    /// Windows can forget the room the dock keeps: when its shell starts anew, after sleep, or when the dock was there
+    /// before the shell was. Then windows would lie under the dock, so the room is asked for again.
+    fn guard(&mut self) {
+        // Showing the desktop (Windows+D) puts the desktop above everything. The dock belongs to the desktop, so it
+        // comes back above it.
+        if self.settings.dock && !self.below && !self.aside && self.out && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+            let scale = self.canvas.scale();
+            if tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((UNDER + self.shelf() / 2.) * scale) as i32) {
+                unsafe { _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+        }
+        if self.room_top == 0 || self.aside || !self.registered {
+            return;
+        }
+        unsafe {
+            let mut area = RECT::default();
+            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
+            if area.bottom > self.room_top + 2 {
+                let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
+                SHAppBarMessage(ABM_REMOVE, &mut data);
+                self.registered = false;
+                self.read();
+            }
+        }
+    }
+
     /// Reads the settings and takes its place at the bottom of the screen, or goes.
     fn read(&mut self) {
         self.settings = Settings::load();
@@ -178,6 +206,8 @@ impl Dock {
             let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let high = (self.tall() * scale).round() as i32;
             let mut bottom = tall;
+            self.room_top = 0;
+            SetTimer(Some(self.hwnd), 7, 1000, None);
             if keeps_room {
                 // The windows of other programs end above the shelf.
                 if !self.registered {
@@ -191,6 +221,7 @@ impl Dock {
                 data.rc.top = data.rc.bottom - room;
                 SHAppBarMessage(ABM_SETPOS, &mut data);
                 bottom = data.rc.bottom;
+                self.room_top = data.rc.top;
             }
             self.at = RECT { left: 0, top: bottom - high, right: wide, bottom };
             self.out = !self.settings.dock_hide || self.mouse.is_some();
@@ -609,6 +640,8 @@ impl Dock {
         let scale = self.canvas.scale();
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut out = format!("on {}\r\nvisible {}\r\nshown {:.2}\r\ntop {}\r\nbottom {}\r\n", self.settings.dock as u8, visible as u8, self.shown, self.at.top, self.at.bottom);
+        let covered = tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((UNDER + self.shelf() / 2.) * self.canvas.scale()) as i32);
+        out += &format!("covered {}\r\n", covered as u8);
         for (r, n) in &self.zones {
             let i = &self.items[*n];
             let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - UNDER - self.shelf() / 2.);
@@ -624,6 +657,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_PAINT => {
                 with(|d| d.paint());
                 _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_TIMER if w.0 == 7 => {
+                with(|d| d.guard());
             }
             WM_TIMER if w.0 == 9 => {
                 if with(|d| d.peek()) == Some(false) {
@@ -771,7 +807,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         with(|d| d.read());

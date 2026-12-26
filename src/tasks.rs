@@ -53,7 +53,7 @@ fn program_of(window: HWND) -> String {
     }
 }
 
-fn class_of(window: HWND) -> String {
+pub fn class_of(window: HWND) -> String {
     let mut out = [0u16; 128];
     unsafe { GetClassNameW(window, &mut out) };
     text(&out)
@@ -369,4 +369,14 @@ pub fn want_icons(window: Win, message: u32, paths: Vec<String>, size: i32) {
             window.send(message, 0, icon(&path, size));
         }
     });
+}
+
+/// True when the desktop lies over this place of the screen: Windows was told to show the desktop, which puts it above
+/// everything, also above what is meant to stay.
+pub fn desktop_over(x: i32, y: i32) -> bool {
+    unsafe {
+        let under = WindowFromPoint(POINT { x, y });
+        let root = GetAncestor(under, GA_ROOT);
+        matches!(class_of(root).as_str(), "Progman" | "WorkerW")
+    }
 }

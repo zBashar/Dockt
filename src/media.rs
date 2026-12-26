@@ -159,8 +159,24 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
         let mut before: Option<Song> = None;
         let mut covered = String::new();
         let mut first = true;
+        let (mut gap, mut bare) = (0, 0);
         loop {
-            let session = manager.GetCurrentSession().ok();
+            // Which player is listened to: one that plays, else the one listened to before, else the one Windows names.
+            // Windows' own choice jumps to any program that only opens a player, and the song would go away.
+            let session = {
+                let playing = |s: &GlobalSystemMediaTransportControlsSession| {
+                    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                };
+                let from = |s: &GlobalSystemMediaTransportControlsSession| s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy());
+                let all: Vec<GlobalSystemMediaTransportControlsSession> = manager.GetSessions().map(|l| l.into_iter().collect()).unwrap_or_default();
+                let current = manager.GetCurrentSession().ok();
+                let kept = before.as_ref().map(|b| b.source.clone()).unwrap_or_default();
+                current.clone().filter(|s| playing(s))
+                    .or_else(|| all.iter().find(|s| playing(s) && from(s) == kept).cloned())
+                    .or_else(|| all.iter().find(|s| playing(s)).cloned())
+                    .or_else(|| all.iter().find(|s| !kept.is_empty() && from(s) == kept).cloned())
+                    .or(current)
+            };
             match keys.recv_timeout(std::time::Duration::from_millis(700)) {
                 Ok(key) => {
                     if let Some(s) = &session {
@@ -197,6 +213,22 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
             if let Some(s) = &now {
                 crate::lyrics::song(&s.artist, &s.title);
             }
+            // Between two songs many players say nothing for a moment, or close and open again: the song stays that long.
+            if now.is_none() && before.is_some() && !first {
+                gap += 1;
+                if gap < 6 {
+                    continue;
+                }
+            }
+            gap = 0;
+            // A cover that comes late is asked for again, for about ten seconds.
+            if now.is_some() && now.as_ref().map(|s| (&s.title, &s.artist)) == before.as_ref().map(|s| (&s.title, &s.artist)) && bare > 0 {
+                bare -= 1;
+                if let Some(found) = about.as_ref().and_then(cover) {
+                    bare = 0;
+                    window.send(picture, 0, found);
+                }
+            }
             if now != before || first {
                 first = false;
                 let name = now.as_ref().map_or(String::new(), |s| format!("{}\n{}", s.title, s.artist));
@@ -207,6 +239,7 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                         std::thread::sleep(std::time::Duration::from_millis(400));
                         found = session.as_ref().and_then(|s| s.TryGetMediaPropertiesAsync().ok()?.join().ok()).as_ref().and_then(cover);
                     }
+                    bare = if found.is_none() && now.is_some() { 14 } else { 0 };
                     window.send(picture, 0, found.unwrap_or_default());
                     covered = name;
                 }

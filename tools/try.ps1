@@ -438,6 +438,12 @@ Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Task" }).Count -eq 0) "a
 $r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null; $area = [W]::WorkArea()
 Check ($r.t -eq 0 -and $area.t -ge $r.b -and $area.b -le $screen.Height - 50) "bar at the top, dock at the bottom, windows between them: $($area.t) to $($area.b)"
 Shot "dock"
+# Windows+D shows the desktop: the dock and the bar belong to it and stay
+Key 0x5B; Key 0x44; Key 0x44 $true; Key 0x5B $true; Start-Sleep 4
+$d = DockState
+Check (($d | Where-Object { $_ -eq "visible 1" }).Count -eq 1 -and ($d | Where-Object { $_ -eq "covered 0" }).Count -eq 1) "after Windows+D the dock is still there, above the desktop"
+Shot "show-desktop"
+Key 0x5B; Key 0x44; Key 0x44 $true; Key 0x5B $true; Start-Sleep 2
 if (-not $env:DOCKT_COVERED) {
   $i = ($d | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -First 1) -split " "
   [W]::SetCursorPos([int]$i[1] - 3, [int]$i[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($i[1], $i[2]) | Out-Null; Start-Sleep 2
