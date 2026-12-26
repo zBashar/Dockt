@@ -11,6 +11,10 @@ run = Dockt
 start = yes
 # Where the settings are. They stay through updates and removal, unless the person asks otherwise.
 settings = %LOCALAPPDATA%\Dockt
+# A second box in the installer, at a first installing only: the program in place of a part of Windows. Ticked, the
+# program is run once with "default on", unticked with "default off", and does the switching itself.
+default = Use Dockt in place of the Windows taskbar
+default ar = استخدام Dockt بدلًا من شريط مهام Windows
 # The program is started once with this before it is removed.
 before removal = --restore
 removed = The taskbar of Windows is back.
