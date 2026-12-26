@@ -25,6 +25,11 @@ const WM_OPEN: u32 = WM_APP + 80;
 const WM_FACTS: u32 = WM_APP + 81;
 /// Writes what the panel shows into `sheet.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 82;
+const WM_APPS: u32 = WM_APP + 83;
+const WM_ICON: u32 = WM_APP + 84;
+/// How many programs the two lists show, and how tall a line of them is.
+const APPS: usize = 10;
+const APP: f32 = 40.;
 
 const WIDE: f32 = 380.;
 const PAD: f32 = 16.;
@@ -67,6 +72,11 @@ enum Hit {
     Month(i32),
     Clear,
     Allow,
+    /// A program in one of the lists, the chip that ends it, Task Manager, and the icons Windows keeps by its clock.
+    App(usize),
+    End(usize),
+    Manager,
+    Icons,
 }
 
 const PAGES: [(&str, u16, &str); 6] = [
@@ -83,8 +93,15 @@ struct Sheet {
     canvas: Canvas,
     look: Look,
     square: bool,
-    /// 0: the PC. 1: the day.
+    /// 0: the PC. 1: the day. 2: what runs in the background. 3: what takes the processor and the memory.
     kind: usize,
+    /// The programs that run, when they were read, and their signs.
+    apps: Vec<crate::procs::App>,
+    apps_at: u64,
+    pictures: std::collections::HashMap<String, Picture>,
+    icons: std::collections::HashMap<String, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>,
+    /// The program whose end was asked for once, by its path: a second press ends it.
+    ending: String,
     facts: Facts,
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
@@ -281,6 +298,10 @@ impl Sheet {
     /// How tall the panel has to be for what is on it, and nothing more.
     fn needed(&self) -> f32 {
         let gap = crate::rules::GAP;
+        if self.kind >= 2 {
+            let rows = self.listed().len();
+            return 2. * PAD + if self.kind == 3 { 74. } else { 30. } + 2. * crate::rules::CARD_PAD - 8. + rows.max(1) as f32 * APP + gap + 36.;
+        }
         if self.kind == 0 {
             let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
             let nets = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
@@ -314,6 +335,10 @@ impl Sheet {
         self.tall = self.aim;
         self.place();
         gather(Win::of(self.hwnd));
+        if kind >= 2 {
+            self.ending.clear();
+            self.read_apps();
+        }
         unsafe {
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -386,7 +411,6 @@ impl Sheet {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
-        self.canvas.lost.set(false);
         let mut client = RECT::default();
         unsafe { _ = GetClientRect(self.hwnd, &mut client) }
         let scale = self.canvas.scale();
@@ -401,10 +425,133 @@ impl Sheet {
         self.canvas.surface(whole, round, &look);
         self.zones.clear();
         self.canvas.push(whole);
-        if self.kind == 0 { self.pc(whole) } else { self.day(whole) }
+        if self.canvas.lost.replace(false) {
+            self.icons.clear();
+        }
+        match self.kind {
+            0 => self.pc(whole),
+            1 => self.day(whole),
+            _ => self.running(whole),
+        }
         self.canvas.part(1., 0.);
         self.canvas.pop();
         self.canvas.end();
+    }
+
+    /// Reads the programs again, away from the window.
+    fn read_apps(&mut self) {
+        let (window, before, passed) = (Win::of(self.hwnd), self.apps.clone(), if self.apps_at > 0 { ticks() - self.apps_at } else { 0 });
+        self.apps_at = ticks();
+        std::thread::spawn(move || window.send(WM_APPS, 0, crate::procs::look(&before, passed)));
+    }
+
+    /// The programs the open list shows: the ones in the background, or the ones that take most.
+    fn listed(&self) -> Vec<crate::procs::App> {
+        let mut all = if self.kind == 2 { crate::procs::background(&self.apps) } else { self.apps.clone() };
+        all.truncate(APPS);
+        all
+    }
+
+    fn sign(&mut self, path: &str) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap> {
+        if !self.icons.contains_key(path)
+            && let Some(made) = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
+        {
+            self.icons.insert(path.to_string(), made);
+        }
+        self.icons.get(path).cloned()
+    }
+
+    /// The two lists of programs: what runs in the background, and what takes the processor and the memory.
+    fn running(&mut self, whole: Rect) {
+        let look = self.look;
+        let (l, r) = (PAD, whole.r - PAD);
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let label = alpha(look.text, look.text.a * crate::rules::LABEL);
+        let square = self.square;
+        let round = move |v: f32| if square { 0. } else { v };
+        let rows = self.listed();
+        let mut y = whole.t + PAD;
+        self.group(0);
+        if self.kind == 3 {
+            // The two meters, large: how busy the processor is, and how much of the memory is held.
+            let now = crate::bar::glance().unwrap_or_default().now;
+            let half = (r - l - crate::rules::GAP) / 2.;
+            for (n, (name, part, more)) in [("Processor", now.processor, String::new()), ("Memory", now.memory, crate::procs::size(now.memory_used))].into_iter().enumerate() {
+                let card = rect(l + n as f32 * (half + crate::rules::GAP), y, l + n as f32 * (half + crate::rules::GAP) + half, y + 62.);
+                self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+                self.canvas.text(name, rect(card.l + 12., card.t + 6., card.r - 8., card.t + 26.), Font::Small, label);
+                let figure = format!("{part}%");
+                let w = self.canvas.measure(&figure, Font::Title);
+                self.canvas.text(&figure, rect(card.l + 12., card.t + 22., card.r, card.b - 4.), Font::Title, look.text);
+                self.canvas.text(&more, rect(card.l + 18. + w, card.t + 30., card.r - 6., card.b - 6.), Font::Small, second);
+                let meter = rect(card.l + 12., card.b - 7., card.r - 12., card.b - 4.);
+                self.canvas.fill(meter, look.line, 1.5);
+                self.canvas.fill(rect(meter.l, meter.t, meter.l + meter.w() * part.min(100) as f32 / 100., meter.b), if part > 90 { look.danger } else { look.accent }, 1.5);
+            }
+            y += 74.;
+        } else {
+            self.canvas.text("In the background", rect(l + 2., y, r, y + 22.), Font::Strong, look.text);
+            let count = crate::procs::background(&self.apps).len();
+            if count > 0 {
+                self.canvas.text_in(&count.to_string(), rect(r - 60., y, r - 2., y + 22.), Font::Small, label, Align::Right, false);
+            }
+            y += 30.;
+        }
+
+        // ---- the programs, on one card
+        self.group(1);
+        let pad = crate::rules::CARD_PAD - 4.;
+        let card = rect(l, y, r, y + 2. * pad + rows.len().max(1) as f32 * APP);
+        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        if rows.is_empty() {
+            let says = if self.apps.is_empty() { "Looking..." } else { "Nothing runs in the background" };
+            self.canvas.text_in(says, rect(card.l, card.t, card.r, card.b), Font::Small, second, Align::Center, false);
+        }
+        for (n, app) in rows.iter().enumerate() {
+            let row = rect(card.l + 4., card.t + pad + n as f32 * APP, card.r - 4., card.t + pad + (n + 1) as f32 * APP);
+            let hot = matches!(self.hot, Some(Hit::App(i) | Hit::End(i)) if i == n);
+            if hot {
+                self.canvas.fill(row, look.hover, round(crate::rules::ROW));
+            }
+            let spot = rect(row.l + 8., row.t + 8., row.l + 32., row.b - 8.);
+            match self.sign(&app.path) {
+                Some(icon) => self.canvas.image(&icon, spot, 1.),
+                None => self.canvas.fill(spot.inset(2., 2.), look.line, 5.),
+            }
+            let mut right = row.r - 10.;
+            if hot {
+                // Under the mouse: the chip that ends it. It asks once more before it does.
+                let sure = self.ending == app.path;
+                let words = if sure { "Sure?" } else { "End" };
+                let w = self.canvas.measure(&crate::words::said(words), Font::Small) + 20.;
+                let chip = rect(right - w, row.t + 8., right, row.b - 8.);
+                self.canvas.fill(chip, if sure { look.danger } else { alpha(look.text, if self.hot == Some(Hit::End(n)) { 0.2 } else { 0.1 }) }, round(crate::rules::ROW));
+                self.canvas.text_in(words, chip, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
+                self.zones.push((chip, Hit::End(n)));
+                right = chip.l - 10.;
+            }
+            let memory = crate::procs::size(app.memory);
+            let w = self.canvas.measure(&memory, Font::Small).max(54.);
+            self.canvas.text_in(&memory, rect(right - w, row.t, right, row.b), Font::Small, second, Align::Right, false);
+            right -= w + 8.;
+            if self.kind == 3 {
+                let cpu = if app.cpu >= 10. { format!("{:.0}%", app.cpu) } else { format!("{:.1}%", app.cpu) };
+                self.canvas.text_in(&cpu, rect(right - 44., row.t, right, row.b), Font::Small, if app.cpu > 50. { look.danger } else { look.text }, Align::Right, false);
+                right -= 52.;
+            }
+            self.canvas.text(&app.name, rect(spot.r + 10., row.t, right, row.b), Font::Body, look.text);
+            self.zones.push((row, Hit::App(n)));
+        }
+        y = card.b + crate::rules::GAP;
+
+        // ---- the way on: Task Manager, or the icons Windows itself keeps by its clock
+        self.group(2);
+        let (hit, words, sign) = if self.kind == 3 { (Hit::Manager, "Task Manager", 0xE9D9u16) } else { (Hit::Icons, "Icons of Windows", 0xE70E) };
+        let button = rect(l, y, r, y + 36.);
+        self.plate(button, Some(hit), crate::rules::ROW + 2., false);
+        self.canvas.icon(sign, rect(button.l + 6., button.t, button.l + 36., button.b), 14., second);
+        self.canvas.text(words, rect(button.l + 38., button.t, button.r - 8., button.b), Font::Small, look.text);
+        self.zones.push((button, hit));
     }
 
     /// The panel for the PC.
@@ -694,6 +841,34 @@ impl Sheet {
                 self.hide();
                 open("ms-settings:privacy-notifications", "");
             }
+            Hit::App(n) => {
+                // In the background: a press brings the program out, as starting it again does for most.
+                if self.kind == 2 && let Some(app) = self.listed().get(n) {
+                    self.hide();
+                    open(&app.path, "");
+                }
+            }
+            Hit::End(n) => {
+                if let Some(app) = self.listed().get(n).cloned() {
+                    if self.ending == app.path {
+                        crate::procs::end(&app);
+                        self.ending.clear();
+                        self.apps.retain(|a| a.path != app.path);
+                        self.fit();
+                        self.read_apps();
+                    } else {
+                        self.ending = app.path;
+                    }
+                }
+            }
+            Hit::Manager => {
+                self.hide();
+                open("taskmgr.exe", "");
+            }
+            Hit::Icons => {
+                self.hide();
+                crate::taskbar::glimpse();
+            }
         }
         self.redraw();
     }
@@ -729,12 +904,37 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_TIMER => {
                 with(|s| {
+                    if s.kind >= 2 && s.visible() && ticks() - s.apps_at >= 1900 {
+                        s.read_apps();
+                    }
                     // The radios and the networks are looked at again every few seconds.
                     if ticks() / 1000 % 4 == 0 {
                         gather(Win::of(s.hwnd));
                     }
                     // A song began or ended, a notification came: the panel is as tall as what it holds.
                     s.fit();
+                    s.redraw();
+                });
+            }
+            WM_APPS => {
+                let apps = take::<Vec<crate::procs::App>>(l);
+                with(|s| {
+                    s.apps = *apps;
+                    let wanted: Vec<String> = s.listed().iter().map(|a| a.path.clone()).filter(|p| !s.pictures.contains_key(p)).collect();
+                    for p in &wanted {
+                        s.pictures.insert(p.clone(), Picture::default());
+                    }
+                    crate::tasks::want_icons(Win::of(s.hwnd), WM_ICON, wanted, (32. * s.canvas.scale()).round() as i32);
+                    if s.visible() {
+                        s.fit();
+                    }
+                    s.redraw();
+                });
+            }
+            WM_ICON => {
+                let picture = take::<Picture>(l);
+                with(|s| {
+                    s.pictures.insert(picture.key.clone(), *picture);
                     s.redraw();
                 });
             }
@@ -769,6 +969,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if s.held {
                         s.slide(x);
                     } else if hit != s.hot {
+                        if !matches!(hit, Some(Hit::End(_))) {
+                            s.ending.clear();
+                        }
                         s.hot = hit;
                         s.redraw();
                     }
@@ -790,6 +993,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let up = (w.0 >> 16) as i16 > 0;
                     if s.kind == 1 {
                         s.month += if up { -1 } else { 1 };
+                    } else if s.kind >= 2 {
                     } else if let Some(v) = crate::bar::glance().and_then(|g| g.now.volume) {
                         crate::system::set_volume((v as f32 + if up { 2. } else { -2. }) / 100.);
                         crate::bar::look_again();
@@ -816,7 +1020,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, facts: Facts::default(), zones: Vec::new(), hot: None, held: false, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

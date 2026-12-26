@@ -44,6 +44,8 @@ pub const WM_READ: u32 = WM_APP + 11;
 const WM_WEATHER: u32 = WM_APP + 12;
 const WM_RATE: u32 = WM_APP + 13;
 const WM_NOTE: u32 = WM_APP + 14;
+/// Lets the icons by the clock of Windows out for a moment, as the bar's menu does. For the tests.
+pub const WM_TRAY: u32 = WM_APP + 15;
 const WM_DROPFILES: u32 = 0x0233;
 /// Marks the keys this program presses itself.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -689,7 +691,8 @@ impl Bar {
         right = r.l - GAP;
 
         let now = self.now;
-        let mut parts: Vec<(u16, String)> = vec![(if now.online { 0xE774 } else { 0xF384 }, String::new())];
+        // How this PC is on its network: by cable, by Wi-Fi, some other way, or not at all.
+        let mut parts: Vec<(u16, String)> = vec![(if now.cable { 0xE839 } else if now.wifi { 0xE701 } else if now.online { 0xE774 } else { 0xF384 }, String::new())];
         if let Some(v) = now.volume {
             parts.push((if now.muted || v == 0 { 0xE74F } else { 0xE767 }, v.to_string()));
         }
@@ -697,14 +700,14 @@ impl Bar {
             parts.push((if now.charging { 0xE85A } else { 0xE850 } + (b / 10).min(9) as u16, format!("{b}%")));
         }
         let width: f32 = parts.iter().map(|(_, t)| 24. + if t.is_empty() { 0. } else { self.canvas.measure(t, Font::Small) + 8. }).sum::<f32>() + 16.;
-        // With the taskbar of Windows away, an arrow lets its hidden icons out for a moment.
-        let arrow = if self.settings.replace { 24. } else { 0. };
+        // An arrow towards where the panel comes: the programs that run in the background.
+        let arrow = 24.;
         let r = rect(right - width - arrow, top, right, bottom);
         self.island(r);
         if arrow > 0. {
             let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
             self.under(spot, Act::Tray);
-            self.canvas.icon(0xE70E, spot, 10., look.dim);
+            self.canvas.icon(if self.settings.top { 0xE70D } else { 0xE70E }, spot, 10., look.dim);
             zones.push((spot, Act::Tray));
         }
         self.under(rect(r.l + 3. + arrow, r.t + 3., r.r - 3., r.b - 3.), Act::Status);
@@ -925,15 +928,16 @@ impl Bar {
         let room = free - GAP - EDGE - SLOT - 14.;
         // With the dock on, the programs are there and the bar keeps only its own sign.
         let shown = if self.settings.dock { 0 } else { self.tasks.len().min((room / SLOT).max(0.) as usize) };
-        let r = rect(EDGE, top, EDGE + SLOT + if shown == 0 { 2. } else { 10. + shown as f32 * SLOT + 4. }, bottom);
+        // First on the bar: the way to the search and the menu, as a looking glass and a word.
+        let search_w = if shown == 0 { self.canvas.measure(&crate::words::said("Search"), Font::Small) + 12. } else { 0. };
+        let r = rect(EDGE, top, EDGE + SLOT + search_w + if shown == 0 { 2. } else { 10. + shown as f32 * SLOT + 4. }, bottom);
         self.island(r);
-        let start = rect(r.l + 3., r.t + 3., r.l + SLOT + 1., r.b - 3.);
+        let start = rect(r.l + 3., r.t + 3., r.l + SLOT + 1. + search_w, r.b - 3.);
         self.under(start, Act::Start);
-        // The program's own sign: a square and a pill, as on the bar.
-        let (mx, my) = ((start.l + start.r) / 2., (start.t + start.b) / 2.);
-        let round = if look.radius == 0. { 0. } else { 2.5 };
-        self.canvas.fill(rect(mx - 9., my - 4.5, mx - 3., my + 4.5), look.accent, round);
-        self.canvas.fill(rect(mx - 1., my - 4.5, mx + 9., my + 4.5), look.text, round);
+        self.canvas.icon(glyph::SEARCH, rect(start.l, start.t, start.l + SLOT - 2., start.b), 14., look.text);
+        if search_w > 0. {
+            self.canvas.text("Search", rect(start.l + SLOT - 4., start.t, start.r, start.b), Font::Small, look.dim);
+        }
         zones.push((start, Act::Start));
         if shown > 0 {
             self.canvas.fill(rect(start.r + 3., r.t + 10., start.r + 4., r.b - 10.), look.line, 0.);
@@ -980,7 +984,7 @@ impl Bar {
         // ---- the window in front, by its name, beside the programs
         let title = tasks::title_of(HWND(self.front as *mut _));
         let end = if out > 0. { place.l } else { right } - GAP - 6.;
-        if !title.is_empty() && self.tasks.iter().any(|t| t.windows.contains(&self.front)) && end - left >= 80. {
+        if self.settings.title && !title.is_empty() && self.tasks.iter().any(|t| t.windows.contains(&self.front)) && end - left >= 80. {
             // On an island of its own, so that it reads on any picture.
             let w = self.canvas.measure(&title, Font::Body).min(end - left - 28.).min(320.);
             let r = rect(left, top, left + w + 28., bottom);
@@ -1093,6 +1097,10 @@ impl Bar {
     }
 
     fn click(&mut self, act: Act) {
+        // A press anywhere else on the bar sends the menu away.
+        if act != Act::Start {
+            crate::find::close();
+        }
         match act {
             Act::Start => crate::find::toggle(),
             Act::Task(i) => {
@@ -1130,7 +1138,7 @@ impl Bar {
                 self.rang = 0;
             }
             Act::Card => {}
-            Act::Meters => _ = open("taskmgr.exe", ""),
+            Act::Meters => crate::sheet::toggle(3),
             Act::Widget(i) => match self.widgets().get(i).map(|w| w.3) {
                 Some("todo" | "shelf") => {
                     if self.panel_open {
@@ -1146,7 +1154,7 @@ impl Bar {
                 Some("awake") => self.keep_awake(false),
                 _ => {}
             },
-            Act::Tray => taskbar::glimpse(),
+            Act::Tray => crate::sheet::toggle(2),
             Act::Status => crate::sheet::toggle(0),
             Act::Clock => crate::sheet::toggle(1),
         }
@@ -1220,6 +1228,9 @@ impl Bar {
                     _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, &h(&crate::words::said("Widgets")));
                     add(menu, 219, "Make it yours: looks, widgets and their order...", false);
                     add(menu, 218, "Keep the PC awake", self.awake);
+                    if s.replace {
+                        add(menu, 220, "Show the icons of Windows for a moment", false);
+                    }
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
                     add(menu, 208, "The Windows key opens the search", s.win_key);
                     line(menu);
@@ -1273,6 +1284,7 @@ impl Bar {
             }
             217 => _ = open("taskmgr.exe", ""),
             218 => self.keep_awake(!self.awake),
+            220 => taskbar::glimpse(),
             219 => crate::edit::open(),
             241..260 if id - 241 < WORLD.len() => {
                 self.settings.world = WORLD[id - 241].0.into();
@@ -1726,6 +1738,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_TRAY => taskbar::glimpse(),
             WM_NOTE => {
                 let note = take::<crate::notes::Note>(l);
                 with(|b| {

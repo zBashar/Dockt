@@ -44,7 +44,7 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
     // Black: true black, so those pixels of an OLED screen are off.
     ("Pure black", Style::Windows, 16, Some(true), 1),
     ("Black glass", Style::Mac, 16, Some(true), 3),
-    ("Onyx", Style::Mac, 16, Some(true), 1),
+    ("Charcoal", Style::Mac, 16, Some(true), 1),
     ("Black ice", Style::Windows, 17, Some(true), 1),
     ("Black gold", Style::Mac, 18, Some(true), 1),
     ("Black rose", Style::Mac, 19, Some(true), 1),
@@ -173,6 +173,10 @@ pub struct Settings {
     /// Timers, notifications and login codes use the pill too. Without it the pill is for a song alone and they
     /// show in a small card by the clock.
     pub pill_all: bool,
+    /// The name of the window in front stands on the bar, beside the programs.
+    pub title: bool,
+    /// The first sign on the dock, which opens the menu: "windows", "search", "dockt", or "none" for no sign.
+    pub dock_sign: String,
     /// The town whose weather is shown. Empty: none. Set by typing "weather" and a town in the search.
     pub town: String,
     /// One of `WORLD`, a second clock. Empty: none.
@@ -239,7 +243,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -267,7 +271,9 @@ impl Settings {
                 "live" => s.live = value.trim().into(),
                 "dock_size" => s.dock_size = value.trim().parse().unwrap_or(46),
                 "look" => {
-                    s.look = LOOKS.iter().position(|l| l.0 == value.trim()).unwrap_or(0);
+                    // A look that was given another name keeps being chosen.
+                    let name = match value.trim() { "Onyx" => "Charcoal", other => other };
+                    s.look = LOOKS.iter().position(|l| l.0 == name).unwrap_or(0);
                     named = true;
                 }
                 "island" => moved = true,
@@ -281,6 +287,8 @@ impl Settings {
                 "lyrics" => s.lyrics = on,
                 "notes" => s.notes = on,
                 "pill_all" => s.pill_all = on,
+                "title" => s.title = on,
+                "dock_sign" if ["windows", "search", "dockt", "none"].contains(&value.trim()) => s.dock_sign = value.trim().into(),
                 "language" => s.language = value.trim().into(),
                 // How these three were kept before there was one list.
                 "disk" | "network" | "uptime" if on => old.push(name.to_string()),
@@ -358,8 +366,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
-            self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
         );
         _ = std::fs::write(file(), text);
     }

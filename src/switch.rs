@@ -355,7 +355,9 @@ impl Switch {
         let now = ticks();
         let since = now.saturating_sub(self.born);
         // How much of the whole is there: it grows out of the bar, and goes quicker than it came.
-        let there = if self.gone > 0 { 1. - rules::ease(now.saturating_sub(self.gone) as f32 / rules::LEAVE) } else { rules::grown(since) };
+        // This one is used many times a minute, so it is quicker than the other surfaces: there in a twelfth of a second,
+        // gone in less.
+        let there = if self.gone > 0 { 1. - rules::ease(now.saturating_sub(self.gone) as f32 / 70.) } else { rules::ease(since as f32 / 80.) };
         if self.gone > 0 && there <= 0. {
             self.put_away();
             return;
@@ -388,7 +390,7 @@ impl Switch {
             let mut at = self.glide.unwrap_or(aim);
             let mut far = 0f32;
             for k in 0..4 {
-                at[k] = rules::follow(at[k], aim[k], passed);
+                at[k] = rules::follow(at[k], aim[k], passed * 2.4);
                 far = far.max((aim[k] - at[k]).abs());
             }
             if far < 0.4 {
@@ -397,7 +399,7 @@ impl Switch {
                 moving = true;
             }
             self.glide = Some(at);
-            let (frame, much) = (rect(at[0], at[1], at[2], at[3]), rules::content(since, self.chosen));
+            let (frame, much) = (rect(at[0], at[1], at[2], at[3]), rules::ease(since as f32 / 70.));
             self.canvas.fill(frame, alpha(look.selected, look.selected.a * much), round(rules::CARD));
             self.canvas.stroke(frame.inset(1., 1.), alpha(look.text, 0.7 * much), round(rules::CARD - 1.), 1.5);
         }
@@ -411,10 +413,10 @@ impl Switch {
             {
                 self.icons.insert(path.clone(), made);
             }
-            // The cards come one after another, and all but the chosen one stay dimmed.
-            let come = rules::content(since, n);
+            // The cards come together and at once, and all but the chosen one stay dimmed.
+            let come = rules::ease(since as f32 / 70.);
             let aim = if n == self.chosen { 1. } else { DIM };
-            let mut bright = rules::follow(self.bright.get(n).copied().unwrap_or(aim), aim, passed);
+            let mut bright = rules::follow(self.bright.get(n).copied().unwrap_or(aim), aim, passed * 2.4);
             if (bright - aim).abs() < 0.01 {
                 bright = aim;
             } else {
@@ -468,7 +470,7 @@ impl Switch {
                 }
             }
         }
-        self.foot(rect(PAD, whole.b - FOOT - PAD / 4., whole.r - PAD, whole.b - PAD / 4.), rules::content(since, 1));
+        self.foot(rect(PAD, whole.b - FOOT - PAD / 4., whole.r - PAD, whole.b - PAD / 4.), rules::ease(since as f32 / 70.));
         self.canvas.end();
         if moving {
             crate::beat::on(self.hwnd, 9);

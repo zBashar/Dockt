@@ -359,6 +359,8 @@ enum Hit {
     Scene(usize),
     Video,
     Still,
+    /// Makes the window small, out of the way of the desktop, or big again.
+    Tiny,
 }
 
 struct Walls {
@@ -389,6 +391,12 @@ struct Walls {
     open: Option<usize>,
     opened: u64,
     fit: usize,
+    /// The line a word is typed into, and where its text is.
+    line: crate::field::Field,
+    line_at: Rect,
+    /// The window is small, out of the way, and how big it was before.
+    tiny: bool,
+    full: (i32, i32),
     busy: bool,
     note: String,
     zones: Vec<(Rect, Hit)>,
@@ -449,6 +457,7 @@ impl Walls {
         self.square = theme.style == Style::Kashkool;
         _ = self.canvas.set_fonts(&theme);
         (self.born, self.gone, self.hot) = (ticks(), 0, None);
+        self.tiny = false;
         unsafe {
             let scale = self.canvas.scale();
             let mut area = RECT::default();
@@ -609,6 +618,25 @@ impl Walls {
                 self.stir();
             }
             Hit::Fit(i) => self.fit = i,
+            Hit::Tiny => {
+                // Small, it is a strip with its name where its corner was; big again, it is as it was.
+                self.tiny = !self.tiny;
+                unsafe {
+                    let mut r = RECT::default();
+                    _ = GetWindowRect(self.hwnd, &mut r);
+                    let scale = self.canvas.scale();
+                    let (w, h) = if self.tiny {
+                        self.full = (r.right - r.left, r.bottom - r.top);
+                        ((250. * scale) as i32, (HEAD * scale) as i32)
+                    } else {
+                        self.full
+                    };
+                    _ = SetWindowPos(self.hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    self.canvas.resize();
+                }
+                self.hot = None;
+                self.stir();
+            }
             Hit::Do(job) => self.act(job),
             Hit::Page => {
                 if let Some(w) = self.open.and_then(|i| self.found.get(i)).filter(|w| w.page.starts_with("https://")) {
@@ -659,6 +687,24 @@ impl Walls {
             }
         }
         let look = self.look;
+        if self.tiny {
+            // Out of the way: only its name, the way back and the cross.
+            self.canvas.mirror(crate::words::arabic(), 250.);
+            self.canvas.veil(self.risen());
+            self.zones.clear();
+            self.canvas.surface(rect(0., 0., 250., HEAD), if self.square { 0. } else { crate::rules::PANEL }, &look);
+            self.canvas.text("Wallpapers", rect(20., 0., 170., HEAD), Font::Strong, look.text);
+            for (hit, sign, x) in [(Hit::Tiny, 0xE740u16, 170.), (Hit::Close, 0xE711, 208.)] {
+                let button = rect(x, (HEAD - 32.) / 2., x + 32., (HEAD + 32.) / 2.);
+                if self.hot == Some(hit) {
+                    self.canvas.fill(button, look.hover, if self.square { 0. } else { crate::rules::ROW });
+                }
+                self.canvas.icon(sign, button, 12., look.dim);
+                self.zones.push((button, hit));
+            }
+            self.canvas.end();
+            return;
+        }
         self.canvas.mirror(crate::words::arabic(), WIDE);
         self.canvas.veil(self.risen());
         self.zones.clear();
@@ -669,15 +715,19 @@ impl Walls {
         // ---- the top: the name, the field for a word, the cross
         self.group(0);
         self.canvas.text("Wallpapers", rect(20., 0., SIDE, HEAD), Font::Title, look.text);
-        let field = rect(SIDE + 16., 13., WIDE - 70., 45.);
+        let field = rect(SIDE + 16., 13., WIDE - 108., 45.);
         self.canvas.fill(field, look.hover, if self.square { 0. } else { crate::rules::CARD });
         self.canvas.icon(0xE721, rect(field.l + 6., field.t, field.l + 34., field.b), 13., look.dim);
-        if self.typed.is_empty() {
-            self.canvas.text("Type a word and press Enter: forest, neon, waves…", rect(field.l + 38., field.t, field.r - 10., field.b), Font::Body, look.faint);
-        } else {
-            self.canvas.text(&self.typed, rect(field.l + 38., field.t, field.r - 10., field.b), Font::Body, look.text);
-        }
+        self.line_at = rect(field.l + 38., field.t, field.r - 10., field.b);
+        self.line.draw(&self.canvas, &self.typed, "Type a word and press Enter: forest, neon, waves…", self.line_at, Font::Body, &look);
         self.zones.push((field, Hit::Field));
+        // Beside the cross: out of the way, so that the desktop shows.
+        let tiny = rect(WIDE - 90., 13., WIDE - 58., 45.);
+        if self.hot == Some(Hit::Tiny) {
+            self.canvas.fill(tiny, look.hover, if self.square { 0. } else { crate::rules::ROW });
+        }
+        self.canvas.icon(0xE921, tiny, 12., look.dim);
+        self.zones.push((tiny, Hit::Tiny));
         let close = rect(WIDE - 52., 13., WIDE - 20., 45.);
         if self.hot == Some(Hit::Close) {
             self.canvas.fill(close, look.hover, if self.square { 0. } else { crate::rules::ROW });
@@ -974,8 +1024,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|s| {
-                    if let Some(c) = char::from_u32(w.0 as u32).filter(|c| !c.is_control()) {
-                        s.typed.push(c);
+                    if s.line.letter(&mut s.typed, w.0 as u32) {
                         s.redraw();
                     }
                 });
@@ -988,12 +1037,44 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.redraw();
                     }
                     VK_ESCAPE => s.hide(),
-                    VK_BACK => {
-                        s.typed.pop();
+                    VK_RETURN if !s.typed.trim().is_empty() => s.ask(s.typed.trim().to_string()),
+                    key => {
+                        if s.line.key(&mut s.typed, key) != crate::field::Did::Nothing {
+                            s.redraw();
+                        }
+                    }
+                });
+            }
+            WM_NCHITTEST => {
+                // The top of the window moves it, as a title bar does.
+                let mut at = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: (l.0 >> 16 & 0xFFFF) as i16 as i32 };
+                _ = ScreenToClient(hwnd, &mut at);
+                let caption = with(|s| {
+                    let scale = s.canvas.scale();
+                    (at.y as f32) < HEAD * scale && s.canvas.flip_x(at.x as f32 / scale) < if s.tiny { 165. } else { SIDE }
+                });
+                return LRESULT(if caption == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
+            }
+            WM_LBUTTONDOWN => {
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    if !s.tiny && s.line_at.has(p) {
+                        s.line.press(&s.canvas, &s.typed, p.x);
+                        SetCapture(hwnd);
                         s.redraw();
                     }
-                    VK_RETURN if !s.typed.trim().is_empty() => s.ask(s.typed.trim().to_string()),
-                    _ => {}
+                });
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.line.held) == Some(true) => {
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    s.line.pull(&s.canvas, &s.typed, s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale));
+                    if message == WM_LBUTTONUP {
+                        s.line.held = false;
+                        _ = ReleaseCapture();
+                    }
+                    s.redraw();
                 });
             }
             WM_MOUSEMOVE => {
@@ -1072,7 +1153,11 @@ pub fn start() {
             aim: 0.,
             open: None,
             opened: 0,
-            fit: 0,
+            fit: 1,
+            line: Default::default(),
+            line_at: Rect::default(),
+            tiny: false,
+            full: (0, 0),
             busy: false,
             note: String::new(),
             zones: Vec::new(),

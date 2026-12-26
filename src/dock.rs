@@ -208,7 +208,11 @@ impl Dock {
     fn fill(&mut self) {
         let base = self.base();
         let old: HashMap<String, (f32, u64)> = self.items.drain(..).map(|i| (format!("{:?}{}", std::mem::discriminant(&i.what), i.icon), (i.size, i.hop))).collect();
-        let mut items = vec![Item { what: What::Sign, name: crate::NAME.into(), icon: String::new(), size: base, hop: 0 }];
+        // The first sign opens the menu. People choose what it looks like, or do without it.
+        let mut items = Vec::new();
+        if self.settings.dock_sign != "none" {
+            items.push(Item { what: What::Sign, name: "Menu".into(), icon: String::new(), size: base, hop: 0 });
+        }
         for (n, t) in self.tasks.iter().enumerate() {
             items.push(Item { what: What::Task(n), name: t.name.clone(), icon: t.path.clone(), size: base, hop: 0 });
         }
@@ -394,9 +398,22 @@ impl Dock {
                     if kashkool {
                         self.canvas.stroke(spot.inset(2. * unit, 2. * unit), look.text, 0., 1.5);
                     }
-                    let round = if kashkool { 0. } else { 3.2 * unit };
-                    self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
-                    self.canvas.fill(rect(mx - 1.5 * unit, my - 6. * unit, mx + 12. * unit, my + 6. * unit), look.text, round);
+                    match self.settings.dock_sign.as_str() {
+                        "dockt" => {
+                            let round = if kashkool { 0. } else { 3.2 * unit };
+                            self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
+                            self.canvas.fill(rect(mx - 1.5 * unit, my - 6. * unit, mx + 12. * unit, my + 6. * unit), look.text, round);
+                        }
+                        "search" => self.canvas.icon(glyph::SEARCH, spot, 19. * unit, look.text),
+                        _ => {
+                            // Four panes, as the Start button of Windows has them.
+                            let (pane, gap, round) = (9.5 * unit, 1.6 * unit, if kashkool { 0. } else { 1.6 * unit });
+                            for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                                let (cx, cy) = (mx + dx * (pane + gap) / 2., my + dy * (pane + gap) / 2.);
+                                self.canvas.fill(rect(cx - pane / 2., cy - pane / 2., cx + pane / 2., cy + pane / 2.), look.accent, round);
+                            }
+                        }
+                    }
                 }
                 _ => match self.picture(&icon) {
                     Some(bitmap) => self.canvas.image(&bitmap, spot.inset(size * 0.04, size * 0.04), 1.),
@@ -527,6 +544,12 @@ impl Dock {
                 add(7, "Take it off the dock");
                 _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
+            // The first sign: what it looks like, or none at all.
+            let signs = CreatePopupMenu().unwrap_or_default();
+            for (id, name, words) in [(20, "windows", "Windows"), (21, "search", "A looking glass"), (22, "dockt", "Dockt"), (23, "none", "No sign")] {
+                _ = AppendMenuW(signs, if self.settings.dock_sign == name { MF_CHECKED } else { MF_STRING }, id, &h(&crate::words::said(words)));
+            }
+            _ = AppendMenuW(menu, MF_POPUP, signs.0 as usize, &h(&crate::words::said("The first sign")));
             add(8, "Add a folder to the dock...");
             add(3, "Make it yours: looks, widgets, the dock...");
             add(4, if self.settings.dock_hide { "Keep the dock in sight" } else { "Hide the dock until the mouse comes" });
@@ -564,8 +587,12 @@ impl Dock {
                         if tasks::kept(&task.key) { tasks::let_go(&task.key) } else { _ = tasks::place(task, usize::MAX) }
                     }
                 }
-                4 | 5 => {
-                    if chosen == 4 { self.settings.dock_hide = !self.settings.dock_hide } else { self.settings.dock_zoom = !self.settings.dock_zoom }
+                4 | 5 | 20..=23 => {
+                    match chosen {
+                        4 => self.settings.dock_hide = !self.settings.dock_hide,
+                        5 => self.settings.dock_zoom = !self.settings.dock_zoom,
+                        n => self.settings.dock_sign = ["windows", "search", "dockt", "none"][(n - 20) as usize].into(),
+                    }
                     self.settings.save();
                     self.read();
                     if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {

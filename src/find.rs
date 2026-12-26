@@ -81,7 +81,8 @@ enum Do {
 /// What a press does on the menu before anything is typed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
-    Program(usize),
+    /// One of the grid, by its place in it.
+    Grid(usize),
     File(usize),
     Place(usize),
     Tile(usize),
@@ -144,11 +145,13 @@ enum Way {
     Where,
     /// Put the file's whole path on the clipboard.
     Path,
+    /// Keep it among the pinned ones on the menu, or take it from there.
+    Pin,
 }
 
 /// What can be done with a result: a sign, the words, the keys for it.
-fn ways(found: &Found) -> Vec<(u16, &'static str, &'static str, Way)> {
-    match &found.act {
+fn ways(found: &Found, pins: &[String]) -> Vec<(u16, &'static str, &'static str, Way)> {
+    let mut ways = match &found.act {
         // A program whose name in the list of Windows is the path of its file can also show where that file lies.
         Do::Open(what) if what.starts_with("shell:AppsFolder\\") && program_file(what).is_some() => {
             vec![(0xE8A7, "Open", "Enter", Way::Enter), (0xE7EF, "Open as administrator", "Ctrl Shift Enter", Way::Admin), (0xE838, "Open file location", "Ctrl Enter", Way::Where)]
@@ -159,7 +162,12 @@ fn ways(found: &Found) -> Vec<(u16, &'static str, &'static str, Way)> {
         Do::Copy(_) => vec![(glyph::COPY, "Copy", "Enter", Way::Enter)],
         Do::Timer(_) => vec![(0xE916, "Start", "Enter", Way::Enter)],
         _ => vec![(glyph::CHECK, "Choose", "Enter", Way::Enter)],
+    };
+    // What can be opened can be kept on the menu.
+    if let Do::Open(what) = &found.act && (what.starts_with("shell:AppsFolder\\") || what.contains(":\\") || what.starts_with("\\\\")) {
+        ways.push(if pins.iter().any(|p| p.eq_ignore_ascii_case(what)) { (0xE77A, "Unpin from the menu", "Ctrl P", Way::Pin) } else { (0xE718, "Pin to the menu", "Ctrl P", Way::Pin) });
     }
+    ways
 }
 
 /// Starts a program as an administrator. Windows shows its own question first.
@@ -253,6 +261,13 @@ const PAGES: [(&str, &str, &str); 22] = [
     ("About this PC", "ms-settings:about", "system name processor memory version"),
 ];
 
+/// What the card says before each of them: the sign, the question, what will happen, the word on the button.
+const ASKS: [(u16, &str, &str, &str); 4] = [
+    (0xE72E, "Lock this PC?", "Your programs stay open. You need your password or PIN to come back.", "Lock"),
+    (0xE708, "Put this PC to sleep?", "Everything stays open and the PC uses very little power. A key or the power button wakes it.", "Sleep"),
+    (0xE777, "Restart this PC?", "Every program is closed and the PC starts again. Save your work first.", "Restart"),
+    (0xE7E8, "Shut down this PC?", "Every program is closed and the PC turns off. Save your work first.", "Shut down"),
+];
 const POWER: [(&str, u16, &str); 4] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off")];
 
 // ---------------------------------------------------------------- sums
@@ -568,8 +583,16 @@ struct Find {
     aim: f32,
     tall_at: u64,
     panel: Rect,
-    /// Restart or shut down was pressed once and waits for the second press.
+    /// Lock, sleep, restart or shut down was asked for: a card asks first. Where its two buttons are (cancel, do it).
     power: Option<usize>,
+    ask: [Rect; 2],
+    /// The line one types into, and where it is.
+    field: crate::field::Field,
+    line: Rect,
+    /// What the person pinned to the menu, in their order: programs as Windows names them, files and folders by path.
+    menu: Vec<String>,
+    /// What the grid shows right now: what a press opens.
+    shown: Vec<String>,
 }
 
 thread_local! {
@@ -651,20 +674,49 @@ impl Find {
             return self.plan().2;
         }
         // At least five lines, so that it does not jump at every letter, and room for the card with the most to offer.
-        let most = self.found.iter().map(|f| ways(f).len()).max().unwrap_or(0);
+        let most = self.found.iter().map(|f| ways(f, &self.menu).len()).max().unwrap_or(0);
         let card = if self.found.is_empty() { 0. } else { 150. + most as f32 * WAY + 12. };
         (FIELD + 8. + (self.found.len().max(5) as f32 * ROW).max(card) + 8. + FOOT).min(self.cap)
     }
 
-    /// The programs the grid shows: all of them by name, or the ones opened most from here.
-    fn grid(&self) -> Vec<usize> {
-        let mut all: Vec<usize> = (0..self.all.len()).collect();
-        if !self.every {
-            // What was opened most from here comes first; before anything was, what is pinned to the taskbar.
-            all.sort_by_key(|&i| std::cmp::Reverse((self.uses.get(&self.all[i].id).copied().unwrap_or(0), self.pinned.contains(&self.all[i].lower))));
-            all.truncate(self.plan().0 * COLUMNS);
+    /// What the grid shows, as what a press opens and its name: all programs by name, or what was pinned to the menu
+    /// and after it the programs opened most from here.
+    fn grid(&self) -> Vec<(String, String)> {
+        let program = |i: usize| (format!("shell:AppsFolder\\{}", self.all[i].id), self.all[i].name.clone());
+        if self.every {
+            return (0..self.all.len()).map(program).collect();
         }
-        all
+        let mut grid: Vec<(String, String)> = Vec::new();
+        for pin in &self.menu {
+            match pin.strip_prefix("shell:AppsFolder\\") {
+                Some(id) => {
+                    if let Some(i) = self.all.iter().position(|p| p.id.eq_ignore_ascii_case(id)) {
+                        grid.push(program(i));
+                    }
+                }
+                None => grid.push((pin.clone(), leaf(pin).to_string())),
+            }
+        }
+        // What was opened most from here comes next; before anything was, what is pinned to the taskbar.
+        let mut rest: Vec<usize> = (0..self.all.len()).collect();
+        rest.sort_by_key(|&i| std::cmp::Reverse((self.uses.get(&self.all[i].id).copied().unwrap_or(0), self.pinned.contains(&self.all[i].lower))));
+        for i in rest {
+            let item = program(i);
+            if !grid.iter().any(|g| g.0.eq_ignore_ascii_case(&item.0)) {
+                grid.push(item);
+            }
+        }
+        grid.truncate(self.plan().0 * COLUMNS);
+        grid
+    }
+
+    /// Keeps this among the pinned ones on the menu, or takes it from there.
+    fn pin(&mut self, what: &str) {
+        match self.menu.iter().position(|p| p.eq_ignore_ascii_case(what)) {
+            Some(at) => _ = self.menu.remove(at),
+            None => self.menu.push(what.to_string()),
+        }
+        _ = std::fs::write(join(&folder(), "menu.txt"), self.menu.join("\r\n"));
     }
 
     fn want(&mut self, wanted: Vec<String>) {
@@ -709,10 +761,9 @@ impl Find {
     /// A press on the menu before anything is typed.
     fn press(&mut self, hit: Hit) {
         match hit {
-            Hit::Program(i) => {
-                if let Some(p) = self.all.get(i) {
-                    let path = format!("shell:AppsFolder\\{}", p.id);
-                    self.launch(&path);
+            Hit::Grid(n) => {
+                if let Some(what) = self.shown.get(n).cloned() {
+                    self.launch(&what);
                 }
             }
             Hit::File(i) => {
@@ -727,13 +778,17 @@ impl Find {
             Hit::Tile(n) => match self.tiles.get(n).map(String::as_str) {
                 Some("weather" | "sun" | "prayer") => {
                     self.typed = crate::words::said("weather ").into_owned();
+                    self.field.end();
                     self.search();
                 }
                 Some("playing") => {
                     crate::bar::play_pause();
                     self.redraw();
                 }
-                Some("pc") => self.launch("taskmgr.exe"),
+                Some("pc") => {
+                    self.hide();
+                    crate::sheet::toggle(3);
+                }
                 Some("clock" | "date" | "hijri" | "moon" | "year") => {
                     self.hide();
                     crate::sheet::toggle(1);
@@ -744,6 +799,7 @@ impl Find {
                 }
                 Some("rate") => {
                     self.typed = "rate ".into();
+                    self.field.end();
                     self.search();
                 }
                 Some("disk") => self.launch("ms-settings:storagesense"),
@@ -775,16 +831,15 @@ impl Find {
             }
             Hit::Every => {
                 (self.every, self.first) = (!self.every, 0);
-                let wanted = self.grid().iter().map(|&i| format!("shell:AppsFolder\\{}", self.all[i].id)).collect();
+                let wanted = self.grid().into_iter().map(|g| g.0).collect();
                 self.want(wanted);
                 self.redraw();
             }
-            // Restart and shut down end everything that is open, so they ask for a second press.
-            Hit::Power(i) if i >= 2 && self.power != Some(i) => {
+            // A card asks first, and says what will happen.
+            Hit::Power(i) => {
                 self.power = Some(i);
                 self.redraw();
             }
-            Hit::Power(i) => self.power_off(i),
             Hit::Yours => {
                 self.hide();
                 crate::edit::open();
@@ -895,7 +950,7 @@ impl Find {
         self.slid = 0.;
         let mut wanted: Vec<String> = self.found.iter().map(|f| f.icon.clone()).collect();
         if typed.is_empty() {
-            wanted.extend(self.grid().iter().map(|&i| format!("shell:AppsFolder\\{}", self.all[i].id)));
+            wanted.extend(self.grid().into_iter().map(|g| g.0));
             wanted.extend(self.lately.iter().map(|f| f.1.clone()));
         }
         self.want(wanted);
@@ -935,6 +990,8 @@ impl Find {
         }).collect();
         self.shortcuts = std::fs::read_to_string(join(&folder(), "shortcuts.txt")).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(w, id)| (w.to_string(), id.to_string())).collect();
         self.typed.clear();
+        self.field = Default::default();
+        self.menu = std::fs::read_to_string(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
         (self.every, self.first, self.power, self.hot) = (false, 0, None, None);
         (self.born, self.gone) = (ticks(), 0);
         (self.tall, self.aim) = (0., 0.);
@@ -995,6 +1052,10 @@ impl Find {
             (Way::Path, Do::Open(what)) => {
                 copy(what);
                 self.copied = true;
+                self.redraw();
+            }
+            (Way::Pin, Do::Open(what)) => {
+                self.pin(what);
                 self.redraw();
             }
             (Way::Enter, _) => self.act(index),
@@ -1083,12 +1144,9 @@ impl Find {
                 }
             }
             Do::Power(i) => {
-                // Restart and shut down end everything that is open, so they ask for a second press.
-                if i >= 2 && !self.armed {
-                    self.armed = true;
-                    return self.redraw();
-                }
-                self.power_off(i);
+                // A card asks first, and says what will happen.
+                self.power = Some(i);
+                self.redraw();
             }
         }
     }
@@ -1132,21 +1190,45 @@ impl Find {
         self.canvas.fill(self.esc, alpha(look.text, 0.08), if self.square { 0. } else { rules::CHIP });
         self.canvas.text_in("esc", self.esc, Font::Small, alpha(look.text, rules::SECOND), Align::Center, false);
         let field = rect(PAD + 34., o, self.esc.l - 10., o + FIELD);
-        if self.typed.is_empty() {
-            self.canvas.text("Programs, files, settings, a sum, or \"timer 10 min\"", field, Font::Body, look.faint);
-        } else {
-            self.canvas.text(&self.typed, field, Font::Body, look.text);
-        }
-        let caret = field.l + self.canvas.measure(&self.typed, Font::Body).min(field.w()) + 1.;
-        self.canvas.fill(rect(caret, o + FIELD / 2. - 9., caret + 1.5, o + FIELD / 2. + 9.), look.accent, 0.);
+        self.line = field;
+        self.field.draw(&self.canvas, &self.typed, "Programs, files, settings, a sum, or \"timer 10 min\"", field, Font::Body, &look);
         self.canvas.fill(rect(0., o + FIELD - 1., whole.r, o + FIELD), look.line, 0.);
         if self.typed.is_empty() {
             self.home(whole);
         } else {
             self.results(whole);
         }
+        if let Some(i) = self.power {
+            self.asking(whole, i);
+        }
         self.canvas.pop();
         self.canvas.end();
+    }
+
+    /// The card that asks before the PC is locked, put to sleep, started again or turned off: what will happen, in
+    /// words, and two buttons. Everything behind it goes dark.
+    fn asking(&mut self, whole: Rect, i: usize) {
+        let look = self.look;
+        let round = |r: f32| if self.square { 0. } else { r };
+        self.canvas.part(1., 0.);
+        self.canvas.fill(whole, rgb(0, 0.5), round(rules::PANEL));
+        let (sign, title, says, does) = ASKS[i.min(3)];
+        let (w, h) = (380f32.min(whole.w() - 40.), 196.);
+        let card = rect((whole.l + whole.r - w) / 2., (whole.t + whole.b - h) / 2., (whole.l + whole.r + w) / 2., (whole.t + whole.b + h) / 2.);
+        self.canvas.surface(card, round(rules::PANEL - 4.), &look);
+        let pad = rules::PAD;
+        self.canvas.circle(dot(card.l + pad + 18., card.t + pad + 18.), 18., alpha(look.text, 0.1));
+        self.canvas.icon(sign, rect(card.l + pad, card.t + pad, card.l + pad + 36., card.t + pad + 36.), 16., look.text);
+        self.canvas.text(title, rect(card.l + pad + 48., card.t + pad, card.r - pad, card.t + pad + 36.), Font::Strong, look.text);
+        self.canvas.text_in(says, rect(card.l + pad, card.t + pad + 50., card.r - pad, card.b - 64.), Font::Body, alpha(look.text, 0.78), Align::Left, true);
+        let each = (w - 2. * pad - rules::GAP) / 2.;
+        let cancel = rect(card.l + pad, card.b - pad - 36., card.l + pad + each, card.b - pad);
+        let go = rect(cancel.r + rules::GAP, cancel.t, card.r - pad, cancel.b);
+        self.canvas.fill(cancel, alpha(look.text, 0.1), round(rules::ROW + 2.));
+        self.canvas.text_in("Cancel", cancel, Font::Strong, look.text, Align::Center, false);
+        self.canvas.fill(go, if i >= 2 { look.danger } else { look.accent }, round(rules::ROW + 2.));
+        self.canvas.text_in(does, go, Font::Strong, rgb(0xFFFFFF, 1.), Align::Center, false);
+        self.ask = [cancel, go];
     }
 
     /// A small chip for a key, its right edge at `right`. Gives back where it begins.
@@ -1207,7 +1289,7 @@ impl Find {
                     kind = "Copied".into();
                 }
                 // What Enter does with the chosen one, and the key for it.
-                let words = ways(f).first().map_or("Open", |w| w.1);
+                let words = ways(f, &self.menu).first().map_or("Open", |w| w.1);
                 right = self.key(right, (row.t + row.b) / 2., "Enter", much) - 8.;
                 let w = self.canvas.measure(words, Font::Small);
                 self.canvas.text_in(words, rect(right - w - 2., row.t, right, row.b), Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Right, false);
@@ -1240,7 +1322,7 @@ impl Find {
         }
         self.canvas.text_in(&chosen.name, rect(card.l + rules::CARD_PAD, card.t + 92., card.r - rules::CARD_PAD, card.t + 116.), Font::Strong, faded(look.text, much), Align::Center, false);
         self.canvas.text_in(&chosen.kind, rect(card.l + rules::CARD_PAD, card.t + 114., card.r - rules::CARD_PAD, card.t + 134.), Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Center, false);
-        for (n, (sign, words, keys, way)) in ways(&chosen).into_iter().enumerate() {
+        for (n, (sign, words, keys, way)) in ways(&chosen, &self.menu).into_iter().enumerate() {
             let row = rect(card.l + 8., card.t + 150. + n as f32 * WAY, card.r - 8., card.t + 150. + (n + 1) as f32 * WAY);
             if self.hot_way == Some(n) {
                 self.canvas.fill(row, look.hover, round(rules::ROW));
@@ -1417,21 +1499,25 @@ impl Find {
         let rows = if self.every { ((strip - 8. - y) / CELL).max(1.) as usize } else { pinned };
         let all_rows = grid.len().div_ceil(COLUMNS);
         self.first = self.first.min(all_rows.saturating_sub(rows));
-        for (n, &i) in grid.iter().enumerate().skip(self.first * COLUMNS).take(rows * COLUMNS) {
+        self.shown = grid.iter().map(|g| g.0.clone()).collect();
+        for (n, (path, name)) in grid.iter().enumerate().skip(self.first * COLUMNS).take(rows * COLUMNS) {
             let (col, row) = (n % COLUMNS, n / COLUMNS - self.first);
             let cell = rect(l + col as f32 * cell_w, y + row as f32 * CELL, l + (col + 1) as f32 * cell_w, y + (row + 1) as f32 * CELL);
-            let hit = Hit::Program(i);
+            let hit = Hit::Grid(n);
             self.plate(cell.inset(2., 2.), hit, 12., 0.);
             zones.push((cell, hit));
-            let (name, path) = (self.all[i].name.clone(), format!("shell:AppsFolder\\{}", self.all[i].id));
+            // Under the mouse, a small pin says that this one was pinned: the other mouse button pins and unpins.
+            if self.hot == Some(hit) && self.menu.iter().any(|p| p.eq_ignore_ascii_case(path)) {
+                self.canvas.icon(0xE718, rect(cell.r - 22., cell.t + 4., cell.r - 6., cell.t + 20.), 9., alpha(look.text, rules::SECOND));
+            }
             let lift = if self.hot == Some(hit) { 2. } else { 0. };
             let (cx, cy) = ((cell.l + cell.r) / 2., cell.t + 30. - lift);
             let half = 18. + lift / 2.;
-            match self.picture(&path) {
+            match self.picture(path) {
                 Some(icon) => self.canvas.image(&icon, rect(cx - half, cy - half, cx + half, cy + half), 1.),
                 None => self.canvas.fill(rect(cx - 16., cy - 16., cx + 16., cy + 16.), look.line, 8.),
             }
-            self.canvas.text_in(&name, rect(cell.l + 6., cell.t + 52., cell.r - 6., cell.b - 4.), Font::Small, look.text, Align::Center, false);
+            self.canvas.text_in(name, rect(cell.l + 6., cell.t + 52., cell.r - 6., cell.b - 4.), Font::Small, look.text, Align::Center, false);
         }
         if self.every && all_rows > rows {
             // A thin mark at the side for how far down the list is.
@@ -1494,19 +1580,16 @@ impl Find {
         for (hit, sign, _) in buttons {
             let b = rect(x - 36., cy - 18., x, cy + 18.);
             self.plate(b, hit, rules::ROW, 0.);
-            let armed = matches!(hit, Hit::Power(i) if self.power == Some(i));
-            self.canvas.icon(sign, b, 16., if armed { look.danger } else { look.text });
+            self.canvas.icon(sign, b, 16., look.text);
             zones.push((b, hit));
             x -= 40.;
         }
         // Beside the name: what the button under the mouse does, or what waits for a second press.
-        let says = match (self.power, self.hot) {
-            (Some(2), _) => "Press again to restart".to_string(),
-            (Some(_), _) => "Press again to shut down".to_string(),
-            (_, Some(hot)) => buttons.iter().find(|b| b.0 == hot).map_or(user.clone(), |b| b.2.to_string()),
+        let says = match self.hot {
+            Some(hot) => buttons.iter().find(|b| b.0 == hot).map_or(user.clone(), |b| b.2.to_string()),
             _ => user.clone(),
         };
-        self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, if self.power.is_some() { look.danger } else { look.text });
+        self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);
         self.zones = zones;
     }
@@ -1521,11 +1604,16 @@ impl Find {
             out += &format!("found {}\t{}\t{:?}\r\n", f.name, f.kind, f.act);
         }
         // The card of the chosen result and what it offers, with where a press lands.
+        if let Some(i) = self.power {
+            out += &format!("ask {i} {:.0} {:.0} {:.0} {:.0}\r\n", (self.ask[0].l + self.ask[0].r) / 2., (self.ask[0].t + self.ask[0].b) / 2., (self.ask[1].l + self.ask[1].r) / 2., (self.ask[1].t + self.ask[1].b) / 2.);
+        }
+        out += &format!("pins {}\r\nselected {}\r\n", self.menu.join("|"), self.field.selected(&self.typed));
+        out += &format!("line {:.0} {:.0} {:.0}\r\n", self.line.l, self.line.r, (self.line.t + self.line.b) / 2.);
         out += &format!("esc {:.0} {:.0}\r\n", (self.esc.l + self.esc.r) / 2., (self.esc.t + self.esc.b) / 2.);
         if !self.typed.is_empty() && let Some(f) = self.found.get(self.chosen) {
             out += &format!("card {}\r\n", f.name);
             for (n, (r, way)) in self.acts.iter().enumerate() {
-                let words = ways(f).get(n).map_or("", |w| w.1);
+                let words = ways(f, &self.menu).get(n).map_or("", |w| w.1);
                 out += &format!("action {n} {way:?} {:.0} {:.0} {words}\r\n", (r.l + r.r) / 2., (r.t + r.b) / 2.);
             }
         }
@@ -1550,18 +1638,37 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|s| {
-                    if let Some(c) = char::from_u32(w.0 as u32).filter(|c| !c.is_control()) {
-                        s.typed.push(c);
+                    if s.power.is_none() && s.field.letter(&mut s.typed, w.0 as u32) {
                         s.search();
                     }
+                });
+            }
+            // The card that asks takes the keys while it is there: Enter does it, Escape leaves it.
+            WM_KEYDOWN if with(|s| s.power.is_some()) == Some(true) => {
+                with(|s| match VIRTUAL_KEY(w.0 as u16) {
+                    VK_RETURN => {
+                        if let Some(i) = s.power.take() {
+                            s.power_off(i);
+                        }
+                    }
+                    VK_ESCAPE => {
+                        s.power = None;
+                        s.redraw();
+                    }
+                    _ => {}
                 });
             }
             WM_KEYDOWN => {
                 with(|s| match VIRTUAL_KEY(w.0 as u16) {
                     VK_ESCAPE => s.hide(),
+                    VK_P if GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+                        if s.found.get(s.chosen).is_some_and(|f| ways(f, &s.menu).iter().any(|w| w.3 == Way::Pin)) {
+                            s.way(s.chosen, Way::Pin);
+                        }
+                    }
                     VK_RETURN => {
                         let (ctrl, shift) = (GetKeyState(VK_CONTROL.0 as i32) < 0, GetKeyState(VK_SHIFT.0 as i32) < 0);
-                        let offered: Vec<Way> = s.found.get(s.chosen).map(|f| ways(f).into_iter().map(|w| w.3).collect()).unwrap_or_default();
+                        let offered: Vec<Way> = s.found.get(s.chosen).map(|f| ways(f, &s.menu).into_iter().map(|w| w.3).collect()).unwrap_or_default();
                         if ctrl && shift && offered.contains(&Way::Admin) {
                             s.way(s.chosen, Way::Admin);
                         } else if ctrl && !shift && offered.contains(&Way::Where) {
@@ -1580,15 +1687,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         (s.armed, s.copied) = (false, false);
                         s.redraw();
                     }
-                    VK_BACK => {
-                        if GetKeyState(VK_CONTROL.0 as i32) < 0 {
-                            s.typed.clear();
-                        } else {
-                            s.typed.pop();
-                        }
-                        s.search();
-                    }
-                    _ => {}
+                    key => match s.field.key(&mut s.typed, key) {
+                        crate::field::Did::Changed => s.search(),
+                        crate::field::Did::Moved => s.redraw(),
+                        crate::field::Did::Nothing => {}
+                    },
                 });
             }
             WM_TIMER if w.0 == 1 => {
@@ -1609,6 +1712,59 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_MOUSEMOVE | WM_LBUTTONUP | WM_LBUTTONDOWN | WM_RBUTTONUP if with(|s| s.power.is_some()) == Some(true) => {
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    if message == WM_LBUTTONUP {
+                        // The second button does it; anything else leaves the card.
+                        match s.power.take() {
+                            Some(i) if s.ask[1].has(p) => s.power_off(i),
+                            _ => s.redraw(),
+                        }
+                    }
+                });
+            }
+            WM_LBUTTONDOWN => {
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    if s.line.has(p) {
+                        s.field.press(&s.canvas, &s.typed, p.x);
+                        SetCapture(hwnd);
+                        s.redraw();
+                    }
+                });
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.field.held) == Some(true) => {
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    s.field.pull(&s.canvas, &s.typed, s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale));
+                    if message == WM_LBUTTONUP {
+                        s.field.held = false;
+                        _ = ReleaseCapture();
+                    }
+                    s.redraw();
+                });
+            }
+            WM_RBUTTONUP => {
+                // The other mouse button on one of the grid pins it to the menu, or takes it from there.
+                with(|s| {
+                    let scale = s.canvas.scale();
+                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    if !s.typed.is_empty() {
+                        return;
+                    }
+                    if let Some(Hit::Grid(n)) = s.zones.iter().find(|z| z.0.has(p)).map(|z| z.1)
+                        && let Some(what) = s.shown.get(n).cloned()
+                    {
+                        s.pin(&what);
+                        let wanted = s.grid().into_iter().map(|g| g.0).collect();
+                        s.want(wanted);
+                        s.redraw();
+                    }
+                });
+            }
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.typed.is_empty()) == Some(true) => {
                 with(|s| {
                     let scale = s.canvas.scale();
@@ -1624,9 +1780,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                     } else if hit != s.hot {
                         s.hot = hit;
-                        if !matches!(hit, Some(Hit::Power(_))) {
-                            s.power = None;
-                        }
                         s.redraw();
                     }
                 });
@@ -1714,7 +1867,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), power: None };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);
@@ -1724,6 +1877,11 @@ pub fn start() {
             window.send(WM_FILES, 0, files());
         });
     }
+}
+
+/// Sends the menu away, if it is out: something else on the bar was pressed.
+pub fn close() {
+    with(|s| s.hide());
 }
 
 pub fn toggle() {

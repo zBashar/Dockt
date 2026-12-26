@@ -166,17 +166,39 @@ if (-not $env:DOCKT_COVERED) {
   Shot "menu-all-programs"
   Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 800
   foreach ($sum in @("18{%} of 240", "= 43.2"), @("2{+}3*4", "= 14"), @("{(}1{+}2{)}/4", "= 0.75")) {
-    Keys "^{BS}" 300; Keys $sum[0]
+    Keys "^a{BS}" 300; Keys $sum[0]
     $f = Found; Check (($f | Where-Object { $_ -like "found $($sum[1])`t*" }).Count -eq 1) "a sum: $($sum[0]) $($sum[1])"
   }
   Shot "search-sum"
-  Keys "^{BS}" 300; Keys "char"; $f = Found; $f
+  Keys "^a{BS}" 300; Keys "char"; $f = Found; $f
   Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
   Shot "search-program"
   Check (($f | Where-Object { $_ -eq "card Character Map" }).Count -eq 1) "the chosen result has a card of its own"
   Check ((($f | Where-Object { $_ -match "^action 0 Enter \d+ \d+ Open$" }).Count -eq 1) -and (($f | Where-Object { $_ -match "^action \d+ Admin " }).Count -eq 1)) "the card of a program offers to open it, also as administrator"
+  # The line of text: Ctrl+A takes all of it, the mouse puts the caret, Ctrl+P pins the chosen result to the menu.
+  Keys "^a" 400; $f = Found
+  Check (($f | Where-Object { $_ -eq "selected char" }).Count -eq 1) "Ctrl+A selects what was typed"
+  $ln = ($f | Where-Object { $_ -match "^line " }) -split " "
+  Click ($fr.l + [int]$ln[1] + 1) ($fr.t + [int]$ln[3]) 500; Keys "x" 500; $f = Found
+  Check (($f | Where-Object { $_ -eq "typed xchar" }).Count -eq 1) "a press in the line puts the caret there"
+  Keys "^a{BS}" 300; Keys "char"
+  Keys "^p" 600; $f = Found
+  Check (($f | Where-Object { $_ -match "^pins .*charmap" }).Count -eq 1) "Ctrl+P pins the chosen program to the menu"
+  Check (($f | Where-Object { $_ -match "^action \d+ Pin \d+ \d+ Unpin from the menu$" }).Count -eq 1) "and its card offers to unpin it"
+  Keys "^p" 600
+  Check ((Found | Where-Object { $_ -eq "pins " }).Count -eq 1) "Ctrl+P again takes it off"
+  # Lock, sleep, restart and shut down ask first. Only the question is tried, never the answer.
+  Keys "^a{BS}" 600; $f = Found
+  $z = ($f | Where-Object { $_ -match "^zone Power\(0\)" }) -split " "
+  if ($z.Count -gt 3) {
+    Click ($fr.l + [int]$z[2]) ($fr.t + [int]$z[3]) 900
+    Check ((Found | Where-Object { $_ -match "^ask 0 " }).Count -eq 1) "a press on Lock asks first, with what will happen in words"
+    Shot "ask-lock"; Tap 0x1B; Start-Sleep 1
+    Check (((Found | Where-Object { $_ -match "^ask " }).Count -eq 0) -and [W]::IsWindowVisible((Finder))) "Escape leaves the question, and the menu stays"
+  }
+  Keys "char"
   # A file: where it lies, and its path for the clipboard. (The press for an administrator is never tried: Windows would ask.)
-  Keys "^{BS}" 300; Keys "card paper"; $f = Found
+  Keys "^a{BS}" 300; Keys "card paper"; $f = Found
   if (($f | Where-Object { $_ -like "card Dockt card paper*" }).Count -eq 1) {
     Check ((($f | Where-Object { $_ -match "^action \d+ Where " }).Count -eq 1) -and (($f | Where-Object { $_ -match "^action \d+ Path " }).Count -eq 1)) "the card of a file offers its place and its path"
     $z = ($f | Where-Object { $_ -match "^action \d+ Path " } | Select-Object -First 1) -split " "
@@ -186,9 +208,9 @@ if (-not $env:DOCKT_COVERED) {
     Shot "search-card"
     [W]::SetCursorPos(300, 300) | Out-Null
   } else { "the file on the desktop was not listed, so its card was not tried"; $f | Select-Object -First 8; Shot "search-card" }
-  Keys "^{BS}" 300; Keys "display"; $f = Found
+  Keys "^a{BS}" 300; Keys "display"; $f = Found
   Check (($f | Where-Object { $_ -like "found Display`tSettings*" }).Count -eq 1) "a page of the settings is found"
-  Keys "^{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
+  Keys "^a{BS}" 300; Keys "timer 10 min"; Shot "search-timer"; Keys "{ENTER}" 1500
   Check (-not [W]::IsWindowVisible((Finder))) "Enter does the first one and the search closes"
   $st = State
   Check (($st | Where-Object { $_ -eq "timer 1" }).Count -eq 1) "timer 10 min starts a timer"
@@ -372,8 +394,18 @@ if (-not $env:DOCKT_COVERED) {
   Shot "arabic-make-it-yours"; [W]::PostMessageW($e, 0x10, 0, 0) | Out-Null
   # ---- the arrow lets the icons by the clock of Windows out for a moment, then the taskbar goes again
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Tray" }) -split " "
-  Click $z[1] $z[2] 2000
-  Check ((TrayShows) -and -not [W]::IsWindowVisible((Bar))) "the arrow shows the taskbar of Windows for its icons, and the bar steps aside"
+  Click $z[1] $z[2] 2500
+  $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
+  Check ([W]::IsWindowVisible($sheet) -and -not (TrayShows)) "the arrow opens the bar's own list of what runs in the background, and the taskbar stays away"
+  Shot "background"; Tap 0x1B; Start-Sleep 1
+  $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Meters" }) -split " "
+  if ($z.Count -gt 2) {
+    Click $z[1] $z[2] 2500
+    Check ([W]::IsWindowVisible($sheet) -and -not (Get-Process taskmgr -ErrorAction SilentlyContinue)) "the meters open the bar's own list of programs, not Task Manager"
+    Shot "programs"; Tap 0x1B; Start-Sleep 1
+  }
+  [W]::PostMessageW((Bar), 0x800F, 0, 0) | Out-Null; Start-Sleep 2
+  Check ((TrayShows) -and -not [W]::IsWindowVisible((Bar))) "asked for, the taskbar of Windows comes for its icons, and the bar steps aside"
   Shot "tray-out"
   [W]::SetCursorPos(300, 300) | Out-Null; Tap 0x1B; [W]::SetForegroundWindow((Get-Process charmap | Select-Object -First 1).MainWindowHandle) | Out-Null
   Check (Wait { -not (TrayShows) -and [W]::IsWindowVisible((Bar)) } 12) "then the taskbar goes and the bar is back by itself"

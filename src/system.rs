@@ -20,6 +20,9 @@ pub struct Now {
     pub volume: Option<u32>,
     pub muted: bool,
     pub online: bool,
+    /// A network cable is in and up; a Wi-Fi network is joined.
+    pub cable: bool,
+    pub wifi: bool,
     /// Free room on the drive Windows is on, in bytes.
     pub disk_free: u64,
     /// Bytes a second, over every network of this PC.
@@ -93,9 +96,9 @@ fn times() -> (u64, u64) {
 }
 
 /// Bytes received and sent since Windows started, over the real networks (not the ones a program makes up).
-fn traffic() -> (u64, u64) {
+fn traffic() -> (u64, u64, bool, bool) {
     use windows::Win32::NetworkManagement::IpHelper::*;
-    let (mut down, mut up) = (0u64, 0u64);
+    let (mut down, mut up, mut cable, mut wifi) = (0u64, 0u64, false, false);
     unsafe {
         let mut table = std::ptr::null_mut();
         if GetIfTable2(&mut table).is_ok() && !table.is_null() {
@@ -105,12 +108,16 @@ fn traffic() -> (u64, u64) {
                 if matches!(row.Type, 6 | 71) && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0 && row.InterfaceAndOperStatusFlags._bitfield & 2 == 0 {
                     down += row.InOctets;
                     up += row.OutOctets;
+                    // Up and running: which way this PC is on its network.
+                    if row.OperStatus.0 == 1 {
+                        if row.Type == 6 { cable = true } else { wifi = true }
+                    }
                 }
             }
             FreeMibTable(table as *const _);
         }
     }
-    (down, up)
+    (down, up, cable, wifi)
 }
 
 fn sound() -> Option<IAudioEndpointVolume> {
@@ -199,7 +206,8 @@ impl Meter {
             if windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&windows::core::HSTRING::from(drive), Some(&mut free), None, None).is_ok() {
                 now.disk_free = free;
             }
-            let (down, up) = traffic();
+            let (down, up, cable, wifi) = traffic();
+            (now.cable, now.wifi) = (cable, wifi);
             let at = GetTickCount64();
             let (was_down, was_up, was_at) = self.traffic;
             if was_at != 0 && at > was_at + 500 {
