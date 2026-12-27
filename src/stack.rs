@@ -139,7 +139,7 @@ impl Stack {
 
     fn size(&self) -> (f32, f32) {
         let rows = self.things.len().div_ceil(COLUMNS).max(1);
-        (2. * PAD + COLUMNS as f32 * CELL, HEAD + rows as f32 * CELL + PAD + if self.folder == BIN && !self.things.is_empty() { 12. } else { 0. })
+        (2. * PAD + COLUMNS as f32 * CELL, HEAD + rows as f32 * CELL + PAD + if self.folder == BIN && !self.things.is_empty() { 18. } else { 0. })
     }
 
     fn place(&mut self, from: Option<(i32, i32)>) {
@@ -243,7 +243,7 @@ impl Stack {
         if self.things.is_empty() {
             self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "Nothing in it yet" }, rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
         } else if bin {
-            self.canvas.text_in("A press puts a thing back where it was", rect(0., h - PAD - 8., w, h - 4.), Font::Small, look.faint, Align::Center, false);
+            self.canvas.text_in("A press puts a thing back where it was", rect(0., h - PAD - 16., w, h - 8.), Font::Small, look.faint, Align::Center, false);
         }
         for i in 0..self.things.len() {
             // Each card comes a little after the one before it, from a little lower: like a fan that opens.

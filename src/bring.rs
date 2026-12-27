@@ -49,7 +49,7 @@ fn whole(path: &str) -> String {
 pub fn start_pins() -> Vec<String> {
     let file = join(&std::env::temp_dir().to_string_lossy(), "dockt-start.json");
     _ = std::fs::remove_file(&file);
-    _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Export-StartLayout", "-Path", &format!("'{file}'")]).current_dir(std::env::temp_dir()).creation_flags(0x0800_0000).status();
+    _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Export-StartLayout", "-Path", &format!("'{file}'")]).current_dir(std::env::temp_dir()).creation_flags(0x0800_4000).status();
     let bytes = std::fs::read(&file).unwrap_or_default();
     _ = std::fs::remove_file(&file);
     // Windows writes it with two bytes a letter or with one, as it likes.
@@ -97,6 +97,8 @@ pub fn bring() -> usize {
 pub fn first() {
     if !std::path::Path::new(&join(&crate::settings::folder(), "brought.txt")).exists() {
         std::thread::spawn(|| {
+            // Not in the first moments, when the bar itself is busy coming up.
+            std::thread::sleep(std::time::Duration::from_secs(20));
             let _com = Com::start();
             bring();
         });
