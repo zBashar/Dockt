@@ -82,6 +82,8 @@ struct Dock {
     /// Where the mouse is over the dock, from the left of the window.
     mouse: Option<f32>,
     hot: Option<usize>,
+    /// The sign whose panel was just opened by a press: its name is not shown again until the mouse has left it.
+    opened: Option<usize>,
     /// How far the shelf is out of the edge of the screen: 0 sunk, 1 there. And where it is going.
     shown: f32,
     out: bool,
@@ -570,7 +572,7 @@ impl Dock {
                 let (cx, y) = ((spot.l + spot.r) / 2., floor - 6.);
                 self.canvas.fill(rect(cx - half, y, cx + half, y + 3.5), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
             }
-            if self.hot == Some(n) && self.mouse.is_some() {
+            if self.hot == Some(n) && self.mouse.is_some() && self.opened != Some(n) {
                 name = Some((self.items[n].name.clone(), (spot.l + spot.r) / 2., spot.t));
             }
             x += w + self.gap();
@@ -614,6 +616,10 @@ impl Dock {
                 let s = self.canvas.scale();
                 let middle = self.zones.iter().find(|z| z.1 == n).map_or(0., |z| { let z = self.canvas.flip(z.0); (z.l + z.r) / 2. });
                 let from = (self.at.left + (middle * s) as i32, self.at.bottom - ((UNDER + self.shelf()) * s) as i32);
+                // Its name goes first: the panel takes a picture of what is behind it, and the name would be in it.
+                self.opened = Some(n);
+                self.paint();
+                unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
                 crate::stack::toggle(crate::stack::About { folder, name: crate::words::said(&name).into_owned(), from });
             }
             What::Line => {}
@@ -946,7 +952,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped });
@@ -1032,6 +1038,9 @@ fn hung(at: POINT) -> u32 {
     with(|d| {
         let (x, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
         if d.hot != n || d.mouse.is_none() {
+            if d.opened.is_some() && d.opened != n {
+                d.opened = None;
+            }
             d.hot = n;
             d.mouse = Some(x);
             d.over = n.map(|n| (n, ticks(), false));

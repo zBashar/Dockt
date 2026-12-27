@@ -968,9 +968,11 @@ impl Canvas {
                     for p in pixels.chunks_exact_mut(4) {
                         p[3] = 255;
                     }
-                    // A light blur, twice each way: soft, but what is behind can still be made out.
-                    let reach = ((6. * self.scale()) as usize).max(2);
-                    for _ in 0..2 {
+                    // A big panel blurs more than a small one, as glass does that lies further from what is behind:
+                    // a bright window behind it becomes a soft glow, not a block with edges.
+                    let big = h as f32 / self.scale() > 260.;
+                    let reach = ((if big { 16. } else { 7. } * self.scale()) as usize).max(2);
+                    for _ in 0..if big { 3 } else { 2 } {
                         crate::glass::smear(&mut pixels, w as usize, h as usize, reach, false);
                         crate::glass::smear(&mut pixels, w as usize, h as usize, reach, true);
                     }
