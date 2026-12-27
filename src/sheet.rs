@@ -80,6 +80,10 @@ enum Hit {
     Mode(usize),
     /// The slider of the brightness.
     Glow,
+    /// On the page of the sound: the level of the microphone, switching it off, a sound to try.
+    Mic,
+    MicOff,
+    Test,
     /// Dockt's own night light.
     Warm,
     Wifi,
@@ -134,6 +138,9 @@ struct Sheet {
     /// The slider of the brightness is held, and where its track is.
     bright_held: bool,
     bright_track: (f32, f32),
+    mic: Option<(u32, bool)>,
+    mic_held: bool,
+    mic_track: (f32, f32),
     /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
     sounds: Option<(Vec<(String, String, bool)>, Vec<(String, String, bool)>)>,
     track: (f32, f32),
@@ -335,7 +342,7 @@ impl Sheet {
         }
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
-                1 => self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.),
+                1 => 44. + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
                 2 => 76.,
                 3 => 44.,
                 4 => if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. },
@@ -947,6 +954,36 @@ impl Sheet {
         self.inside.set(false);
     }
 
+    /// A level to pull, with a sign at its start that can be pressed: the sound or the microphone on their page.
+    fn level(&mut self, l: f32, r: f32, y: f32, sign: u16, now: Option<u32>, off: bool, slider: Hit, mute: Hit) {
+        let look = self.look;
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let spot = rect(l, y, l + 36., y + 36.);
+        if self.hot == Some(mute) {
+            self.canvas.fill(spot, look.hover, crate::rules::ROW);
+        }
+        self.canvas.icon(sign, spot, 16., if now.is_some() { look.text } else { second });
+        self.zones.push((spot, mute));
+        let track = rect(l + 50., y + 15., r - 44., y + 21.);
+        if slider == Hit::Mic { self.mic_track = (track.l, track.r) } else { self.track = (track.l, track.r) }
+        let part = now.unwrap_or(0) as f32 / 100.;
+        self.canvas.fill(track, look.line, 3.);
+        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), if off { look.faint } else { look.accent }, 3.);
+        let held = if slider == Hit::Mic { self.mic_held } else { self.held };
+        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), if held || self.hot == Some(slider) { 9. } else { 7. }, if off { look.dim } else { look.accent });
+        if let Some(now) = now {
+            self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, r, y + 36.), Font::Strong, look.text, Align::Right, false);
+        }
+        self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), slider));
+    }
+
+    /// The level of the microphone follows the mouse.
+    fn speak(&mut self, x: f32) {
+        let part = ((x - self.mic_track.0) / (self.mic_track.1 - self.mic_track.0)).clamp(0., 1.);
+        self.mic = crate::system::mic(Some(part), false);
+        self.redraw();
+    }
+
     /// The brightness follows the mouse: the knob at once, the screen as fast as it answers, and the last value
     /// for sure.
     fn glide(&mut self, x: f32) {
@@ -1008,6 +1045,14 @@ impl Sheet {
         match self.sub {
             1 => {
                 let (outs, ins) = self.sounds.clone().unwrap_or_default();
+                // How loud, with a sound to try it; and under the inputs, how much the microphone takes in.
+                let (volume, muted) = (glance.now.volume, glance.now.muted);
+                self.level(l, r - 70., y, if muted || volume == Some(0) { 0xE74F } else { 0xE767 }, volume, muted, Hit::Slider, Hit::Mute);
+                let test = rect(r - 62., y + 3., r, y + 33.);
+                self.plate(test, Some(Hit::Test), crate::rules::ROW, false);
+                self.canvas.text_in("Test", test, Font::Small, look.text, Align::Center, false);
+                self.zones.push((test, Hit::Test));
+                y += 44.;
                 for (capture, heading, none, list) in [(false, "Output", "No output devices", outs), (true, "Input", "No input devices", ins)] {
                     self.canvas.text(heading, rect(l + 2., y, r, y + 22.), Font::Small, label);
                     y += 22.;
@@ -1027,6 +1072,9 @@ impl Sheet {
                         self.zones.push((row, hit));
                         y += 32.;
                     }
+                }
+                if let Some((level, off)) = self.mic {
+                    self.level(l, r, y, if off { 0xF781 } else { 0xE720 }, Some(level), off, Hit::Mic, Hit::MicOff);
                 }
             }
             2 => {
@@ -1274,7 +1322,10 @@ impl Sheet {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
                 self.sub = match n { 0 => 1, 1 => 2, 3 => 3, 4 => 4, _ => 5 };
                 match self.sub {
-                    1 => self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true))),
+                    1 => {
+                        self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
+                        self.mic = crate::system::mic(None, false);
+                    }
                     2 => {
                         self.bright = None;
                         let window = self.hwnd.0 as isize;
@@ -1300,6 +1351,9 @@ impl Sheet {
                 }
             }
             Hit::Glow => {}
+            Hit::Mic => {}
+            Hit::MicOff => self.mic = crate::system::mic(None, true),
+            Hit::Test => crate::system::test_sound(),
             Hit::Warm => {
                 // What the tile shows afterwards is asked of the screens, not taken from the press.
                 let on = crate::system::warm() == Some(true);
@@ -1452,6 +1506,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.bright_held = true;
                         SetCapture(hwnd);
                         s.glide(x);
+                    } else if hit == Some(Hit::Mic) {
+                        s.mic_held = true;
+                        SetCapture(hwnd);
+                        s.speak(x);
                     }
                 });
             }
@@ -1462,6 +1520,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.slide(x);
                     } else if s.bright_held {
                         s.glide(x);
+                    } else if s.mic_held {
+                        s.speak(x);
                     } else if hit != s.hot {
                         if !matches!(hit, Some(Hit::End(_))) {
                             s.ending.clear();
@@ -1498,8 +1558,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
-                    if s.held || s.bright_held {
-                        (s.held, s.bright_held) = (false, false);
+                    if s.held || s.bright_held || s.mic_held {
+                        (s.held, s.bright_held, s.mic_held) = (false, false, false);
                         _ = ReleaseCapture();
                         s.redraw();
                     } else if let (_, Some(hit)) = s.at(l) {
@@ -1541,7 +1601,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

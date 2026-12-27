@@ -431,6 +431,27 @@ pub fn set_volume(part: f32) {
     }
 }
 
+/// The microphone in use: how much it takes in, in parts of a hundred, and whether it is off. None: there is none.
+pub fn mic(set: Option<f32>, flip: bool) -> Option<(u32, bool)> {
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let m: IAudioEndpointVolume = devices.GetDefaultAudioEndpoint(eCapture, eMultimedia).ok()?.Activate(CLSCTX_ALL, None).ok()?;
+        if let Some(part) = set {
+            _ = m.SetMasterVolumeLevelScalar(part.clamp(0., 1.), std::ptr::null());
+        }
+        if flip {
+            let muted = m.GetMute().is_ok_and(|x| x.as_bool());
+            _ = m.SetMute(!muted, std::ptr::null());
+        }
+        Some(((m.GetMasterVolumeLevelScalar().ok()? * 100.).round() as u32, m.GetMute().is_ok_and(|x| x.as_bool())))
+    }
+}
+
+/// Plays the short sound of Windows, to hear where the sound goes out and how loud it is.
+pub fn test_sound() {
+    unsafe { _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
+}
+
 pub fn toggle_mute() {
     if let Some(s) = sound() {
         unsafe {
