@@ -155,6 +155,13 @@ struct Bar {
     /// Something is going on that the pill shows (a song, a timer, a notification), and since when that is so.
     busy: bool,
     woke: u64,
+    /// The song in the pill: since when it is whole, how small it is now (0 whole, 1 small), and when that was drawn.
+    whole_since: u64,
+    small: f32,
+    small_at: u64,
+    /// The colour of the cover, and the one the pill wears now on its way there.
+    tint: Option<Color>,
+    tint_now: Color,
     /// What gives the sign of the program the song comes from, and the site it plays on when that is a browser.
     source: String,
     site: String,
@@ -541,7 +548,7 @@ impl Bar {
 
     fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
         self.island(r);
-        self.under(r.inset(3., 3.), Act::Widget(index));
+        self.under(r, Act::Widget(index));
         let mut x = r.l + 12.;
         if sign == 1 {
             // The moon as it stands in the sky tonight.
@@ -589,7 +596,13 @@ impl Bar {
     fn under(&self, r: Rect, act: Act) {
         let grown = self.grown(act);
         if grown > 0. {
-            let round = if self.look.radius == 0. { 0. } else { 6. };
+            // The island itself lights up, in its own shape: never a box inside it.
+            let round = match self.settings.theme().style {
+                Style::Kashkool => 0.,
+                Style::Mac => r.h() / 2.,
+                Style::Aero => 5.,
+                Style::Windows => 7.,
+            };
             let c = self.look.hover;
             self.canvas.fill(r, alpha(c, c.a * grown), round);
         }
@@ -682,47 +695,63 @@ impl Bar {
         let mut right = wide - EDGE;
         let (time, date) = clock(self.settings.seconds);
         let (time_w, date_w) = (self.canvas.measure(&time, Font::Strong), self.canvas.measure(&date, Font::Small));
-        let r = rect(right - time_w - date_w - 34., top, right, bottom);
-        self.island(r);
-        self.under(r.inset(3., 3.), Act::Clock);
-        self.canvas.text(&time, rect(r.l + 12., r.t, r.r, r.b), Font::Strong, look.text);
-        self.canvas.text(&date, rect(r.l + 22. + time_w, r.t, r.r, r.b), Font::Small, look.dim);
-        zones.push((r, Act::Clock));
-        right = r.l - GAP;
+        let (no_time, no_date) = (self.settings.hides("clock"), self.settings.hides("date"));
+        let (time_w, date_w) = (if no_time { 0. } else { time_w }, if no_date { 0. } else { date_w });
+        if !(no_time && no_date) {
+            let r = rect(right - time_w - date_w - if no_time || no_date { 24. } else { 34. }, top, right, bottom);
+            self.island(r);
+            self.under(r, Act::Clock);
+            if !no_time {
+                self.canvas.text(&time, rect(r.l + 12., r.t, r.r, r.b), Font::Strong, look.text);
+            }
+            if !no_date {
+                self.canvas.text(&date, rect(r.l + if no_time { 12. } else { 22. + time_w }, r.t, r.r, r.b), Font::Small, look.dim);
+            }
+            zones.push((r, Act::Clock));
+            right = r.l - GAP;
+        }
 
         let now = self.now;
         // How this PC is on its network: by cable, by Wi-Fi, some other way, or not at all.
-        let mut parts: Vec<(u16, String)> = vec![(if now.cable { 0xE839 } else if now.wifi { 0xE701 } else if now.online { 0xE774 } else { 0xF384 }, String::new())];
-        if let Some(v) = now.volume {
+        let mut parts: Vec<(u16, String)> = Vec::new();
+        if !self.settings.hides("network") {
+            parts.push((if now.cable { 0xE839 } else if now.wifi { 0xE701 } else if now.online { 0xE774 } else { 0xF384 }, String::new()));
+        }
+        if let Some(v) = now.volume.filter(|_| !self.settings.hides("sound")) {
             parts.push((if now.muted || v == 0 { 0xE74F } else { 0xE767 }, v.to_string()));
         }
-        if let Some(b) = now.battery {
+        if let Some(b) = now.battery.filter(|_| !self.settings.hides("battery")) {
             parts.push((if now.charging { 0xE85A } else { 0xE850 } + (b / 10).min(9) as u16, format!("{b}%")));
         }
         let width: f32 = parts.iter().map(|(_, t)| 24. + if t.is_empty() { 0. } else { self.canvas.measure(t, Font::Small) + 8. }).sum::<f32>() + 16.;
         // An arrow towards where the panel comes: the programs that run in the background.
-        let arrow = 24.;
-        let r = rect(right - width - arrow, top, right, bottom);
-        self.island(r);
-        if arrow > 0. {
-            let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
-            self.under(spot, Act::Tray);
-            self.canvas.icon(if self.settings.top { 0xE70D } else { 0xE70E }, spot, 10., look.dim);
-            zones.push((spot, Act::Tray));
-        }
-        self.under(rect(r.l + 3. + arrow, r.t + 3., r.r - 3., r.b - 3.), Act::Status);
-        let mut x = r.l + 8. + arrow;
-        for (sign, words) in &parts {
-            self.canvas.icon(*sign, rect(x, r.t, x + 24., r.b), 15., look.text);
-            x += 24.;
-            if !words.is_empty() {
-                let w = self.canvas.measure(words, Font::Small);
-                self.canvas.text(words, rect(x, r.t, x + w + 2., r.b), Font::Small, look.text);
-                x += w + 8.;
+        let arrow = if self.settings.hides("arrow") { 0. } else { 24. };
+        let width = if parts.is_empty() { 6. } else { width };
+        if !parts.is_empty() || arrow > 0. {
+            let r = rect(right - width - arrow, top, right, bottom);
+            self.island(r);
+            if arrow > 0. {
+                let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
+                self.under(spot, Act::Tray);
+                self.canvas.icon(if self.settings.top { 0xE70D } else { 0xE70E }, spot, 10., look.dim);
+                zones.push((spot, Act::Tray));
             }
+            self.under(rect(r.l + 3. + arrow, r.t + 3., r.r - 3., r.b - 3.), Act::Status);
+            let mut x = r.l + 8. + arrow;
+            for (sign, words) in &parts {
+                self.canvas.icon(*sign, rect(x, r.t, x + 24., r.b), 15., look.text);
+                x += 24.;
+                if !words.is_empty() {
+                    let w = self.canvas.measure(words, Font::Small);
+                    self.canvas.text(words, rect(x, r.t, x + w + 2., r.b), Font::Small, look.text);
+                    x += w + 8.;
+                }
+            }
+            if !parts.is_empty() {
+                zones.push((r, Act::Status));
+            }
+            right = r.l - GAP;
         }
-        zones.push((r, Act::Status));
-        right = r.l - GAP;
 
         // ---- the small card by the clock: a notification, a login code or a timer. The pill is for a song alone,
         // unless the settings give it these too. The card slides out from the clock's side and back into it.
@@ -785,7 +814,7 @@ impl Bar {
             let rise = |place: usize| (1. - there(place)) * 5.;
             let r = rect(right - self.card_wide, top, right, bottom);
             self.island(r);
-            self.under(r.inset(3., 3.), Act::Card);
+            self.under(r, Act::Card);
             let inner = rect(r.l + 12., top, right - 12., bottom);
             let cy = (top + bottom) / 2.;
             let round = |r: f32| if look.radius == 0. { 0. } else { r };
@@ -862,7 +891,7 @@ impl Bar {
             let texts = [("CPU", now.processor), ("RAM", now.memory)];
             let r = rect(right - 2. * 104. - 12., top, right, bottom);
             self.island(r);
-            self.under(r.inset(3., 3.), Act::Meters);
+            self.under(r, Act::Meters);
             for (i, (name, part)) in texts.iter().enumerate() {
                 let x = r.l + 12. + i as f32 * 104.;
                 self.canvas.text(name, rect(x, r.t, x + 30., r.b), Font::Small, look.dim);
@@ -908,11 +937,34 @@ impl Bar {
                 pill_wide = pill_wide.min((says + 18. + 28.).min(220.));
             }
         }
+        // A song alone goes small after a while: its cover and the moving bars. It is whole again under the mouse, with
+        // its panel open, and for each new song.
+        let alone = self.song.is_some() && !(self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        if self.hot == Some(Act::Pill) || self.panel_open {
+            self.whole_since = ticks();
+        }
+        let aim = if alone && self.settings.pill_small > 0 && ticks() > self.whole_since + self.settings.pill_small as u64 * 1000 { 1. } else { 0. };
+        let passed = ticks().saturating_sub(self.small_at).min(100) as f32;
+        self.small_at = ticks();
+        self.small = if (self.small - aim).abs() < 0.004 { aim } else { crate::rules::follow(self.small, aim, passed) };
+        if self.small != aim {
+            crate::beat::on(self.hwnd, 4);
+        }
+        let small = if alone { self.small } else { 0. };
+        pill_wide += (76f32.min(pill_wide) - pill_wide) * small;
+        if let Some(tint) = self.tint {
+            let much = 1. - (-passed / 120.).exp();
+            let m = |x: f32, y: f32| x + (y - x) * much;
+            self.tint_now = Color { r: m(self.tint_now.r, tint.r), g: m(self.tint_now.g, tint.g), b: m(self.tint_now.b, tint.b), a: 1. };
+            if (self.tint_now.r - tint.r).abs() + (self.tint_now.g - tint.g).abs() + (self.tint_now.b - tint.b).abs() > 0.01 {
+                crate::beat::on(self.hwnd, 4);
+            }
+        }
         let pill_right = ((wide + pill_wide) / 2.).min(right);
         let place = rect(pill_right - pill_wide, top, pill_right, bottom);
         // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
         // when that starts, and draws back into it when it is over.
-        let busy = self.song.is_some() || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        let busy = (self.song.is_some() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
         if busy != self.busy {
             self.busy = busy;
             self.woke = ticks();
@@ -930,15 +982,20 @@ impl Bar {
         let shown = if self.settings.dock { 0 } else { self.tasks.len().min((room / SLOT).max(0.) as usize) };
         // First on the bar: the way to the search and the menu, as a looking glass and a word.
         let search_w = if shown == 0 { self.canvas.measure(&crate::words::said("Search"), Font::Small) + 12. } else { 0. };
-        let r = rect(EDGE, top, EDGE + SLOT + search_w + if shown == 0 { 2. } else { 10. + shown as f32 * SLOT + 4. }, bottom);
-        self.island(r);
+        let no_search = shown == 0 && self.settings.hides("search");
+        let r = if no_search { rect(EDGE - GAP, top, EDGE - GAP, bottom) } else { rect(EDGE, top, EDGE + SLOT + search_w + if shown == 0 { 2. } else { 10. + shown as f32 * SLOT + 4. }, bottom) };
+        if !no_search {
+            self.island(r);
+        }
         let start = rect(r.l + 3., r.t + 3., r.l + SLOT + 1. + search_w, r.b - 3.);
+        if !no_search {
         self.under(start, Act::Start);
         self.canvas.icon(glyph::SEARCH, rect(start.l, start.t, start.l + SLOT - 2., start.b), 14., look.text);
         if search_w > 0. {
             self.canvas.text("Search", rect(start.l + SLOT - 4., start.t, start.r, start.b), Font::Small, look.dim);
         }
         zones.push((start, Act::Start));
+        }
         if shown > 0 {
             self.canvas.fill(rect(start.r + 3., r.t + 10., start.r + 4., r.b - 10.), look.line, 0.);
         }
@@ -996,7 +1053,19 @@ impl Bar {
         if out > 0.02 {
             self.island(pill);
         }
-        self.under(pill.inset(3., 3.), Act::Pill);
+        // The song may wear the colour of its cover: text turns light or dark to stay readable on it.
+        let mut look = look.clone();
+        if alone && self.settings.pill_colour && self.tint.is_some() && out > 0.02 {
+            let c = self.tint_now;
+            let round = match self.settings.theme().style { Style::Kashkool => 0., Style::Mac => pill.h() / 2., Style::Aero => 7., Style::Windows => 9. };
+            self.canvas.fill(pill, alpha(c, 0.86), round);
+            let light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b < 0.6;
+            look.text = if light { rgb(0xFFFFFF, 1.) } else { rgb(0x101010, 1.) };
+            look.dim = alpha(look.text, 0.72);
+            look.accent = look.text;
+        }
+        let look = &look;
+        self.under(pill, Act::Pill);
         let inner = place.inset(12., 0.);
         let pill = place;
         self.canvas.push(rect(mid - place.w() / 2. * out + 2., top, mid + place.w() / 2. * out - 2., bottom));
@@ -1058,12 +1127,14 @@ impl Bar {
             let end = inner.r - 22.;
             // Arabic and Hebrew names start from the right, so they sit against the right end of their room.
             let from_right = |t: &str| t.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c) || ('\u{FB1D}'..='\u{FEFC}').contains(&c));
-            if song.artist.is_empty() {
-                self.canvas.text_in(&song.title, rect(x, pill.t, end - 6., pill.b), Font::Strong, look.text, if from_right(&song.title) { Align::Right } else { Align::Left }, false);
+            let said = (1. - small * 1.6).max(0.);
+            if said <= 0. || end - x < 24. {
+            } else if song.artist.is_empty() {
+                self.canvas.text_in(&song.title, rect(x, pill.t, end - 6., pill.b), Font::Strong, fade(look.text, said), if from_right(&song.title) { Align::Right } else { Align::Left }, false);
             } else {
                 let title_w = self.canvas.measure(&song.title, Font::Strong).min((end - x) * 0.64);
-                self.canvas.text(&song.title, rect(x, pill.t, x + title_w + 1., pill.b), Font::Strong, look.text);
-                self.canvas.text(&song.artist, rect(x + title_w + 9., pill.t, end - 6., pill.b), Font::Small, look.dim);
+                self.canvas.text(&song.title, rect(x, pill.t, x + title_w + 1., pill.b), Font::Strong, fade(look.text, said));
+                self.canvas.text(&song.artist, rect(x + title_w + 9., pill.t, end - 6., pill.b), Font::Small, fade(look.dim, said));
             }
             if song.playing {
                 // Four bars that swell and sink around the middle line, each at its own pace.
@@ -1229,7 +1300,6 @@ impl Bar {
                     add(menu, 219, "Make it yours: looks, widgets and their order...", false);
                     add(menu, 218, "Keep the PC awake", self.awake);
                     if s.replace {
-                        add(menu, 220, "Show the icons of Windows for a moment", false);
                     }
                     add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
                     add(menu, 208, "The Windows key opens the search", s.win_key);
@@ -1475,7 +1545,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The pill comes or goes.
                 with(|b| {
                     // The card's parts come one after another, and a copied code goes on moving for a while.
-                    if ticks() - b.woke > 300 && ticks() - b.card_woke > 300 && ticks().saturating_sub(b.card_shown) > 900 && ticks().saturating_sub(b.card_copied) > 1700 {
+                    let still = b.small == 0. || b.small == 1.;
+                    let worn = b.tint.is_none_or(|t| (b.tint_now.r - t.r).abs() + (b.tint_now.g - t.g).abs() + (b.tint_now.b - t.b).abs() <= 0.01);
+                    if still && worn && ticks() - b.woke > 300 && ticks() - b.card_woke > 300 && ticks().saturating_sub(b.card_shown) > 900 && ticks().saturating_sub(b.card_copied) > 1700 {
                         crate::beat::off(hwnd, 4);
                     }
                     b.redraw();
@@ -1578,6 +1650,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 7200 == 0 && std::env::var("DOCKT_QUIET").is_err() {
                         update::look(Win::of(b.hwnd), WM_UPDATE, b.settings.tests, false);
                     }
+                    // Every five minutes, and a minute after the start.
+                    if (b.beat % 1200 == 0 || b.beat == 240) && std::env::var("DOCKT_QUIET").is_err() {
+                        update::nudge(b.settings.tests);
+                    }
                     // An installed copy: the setup's task has put a newer program in place. It takes over at once.
                     if b.beat % 20 == 0 && update::installed() && update::replaced() {
                         // Once only: a slow machine may need longer than this to bring the new one up.
@@ -1669,6 +1745,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_SONG => {
                 let song = take::<Option<Song>>(l);
                 with(|b| {
+                    if b.song.as_ref().map(|s| &s.title) != song.as_ref().as_ref().map(|s| &s.title) {
+                        b.whole_since = ticks();
+                    }
                     b.song = *song;
                     b.find_source();
                     if b.song.as_ref().is_some_and(|s| s.playing) {
@@ -1683,7 +1762,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_COVER => {
                 let cover = take::<Picture>(l);
                 with(|b| {
-                    b.cover = *cover;
+                    // The colour of the cover: the mean of its points, a little deeper so that it reads as a colour.
+                    let (mut r, mut g, mut bl, mut n) = (0u64, 0u64, 0u64, 0u64);
+                    for p in cover.pixels.chunks_exact(4).step_by(7) {
+                        (bl, g, r, n) = (bl + p[0] as u64, g + p[1] as u64, r + p[2] as u64, n + 1);
+                    }
+                    b.tint = (n > 0).then(|| {
+                        let (r, g, bl) = (r as f32 / n as f32 / 255., g as f32 / n as f32 / 255., bl as f32 / n as f32 / 255.);
+                        let mean = (r + g + bl) / 3.;
+                        let deep = |x: f32| (mean + (x - mean) * 1.5).clamp(0., 1.);
+                        Color { r: deep(r), g: deep(g), b: deep(bl), a: 1. }
+                    });
                     b.cover_bitmap = None;
                     b.panel_cover = false;
                     b.redraw();
@@ -1953,6 +2042,11 @@ pub fn run() {
             note: None,
             busy: false,
             woke: 0,
+            whole_since: 0,
+            small: 0.,
+            small_at: 0,
+            tint: None,
+            tint_now: rgb(0x202020, 1.),
             source: String::new(),
             site: String::new(),
             site_sign: String::new(),

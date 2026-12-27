@@ -76,7 +76,6 @@ enum Hit {
     App(usize),
     End(usize),
     Manager,
-    Icons,
 }
 
 const PAGES: [(&str, u16, &str); 6] = [
@@ -300,7 +299,7 @@ impl Sheet {
         let gap = crate::rules::GAP;
         if self.kind >= 2 {
             let rows = self.listed().len();
-            return 2. * PAD + if self.kind == 3 { 74. } else { 30. } + 2. * crate::rules::CARD_PAD - 8. + rows.max(1) as f32 * APP + gap + 36.;
+            return 2. * PAD + if self.kind == 3 { 74. } else { 30. } + 2. * crate::rules::CARD_PAD - 8. + rows.max(1) as f32 * APP + if self.kind == 3 { gap + 36. } else { 0. };
         }
         if self.kind == 0 {
             let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
@@ -545,8 +544,11 @@ impl Sheet {
         y = card.b + crate::rules::GAP;
 
         // ---- the way on: Task Manager, or the icons Windows itself keeps by its clock
+        if self.kind != 3 {
+            return;
+        }
         self.group(2);
-        let (hit, words, sign) = if self.kind == 3 { (Hit::Manager, "Task Manager", 0xE9D9u16) } else { (Hit::Icons, "Icons of Windows", 0xE70E) };
+        let (hit, words, sign) = (Hit::Manager, "Task Manager", 0xE9D9u16);
         let button = rect(l, y, r, y + 36.);
         self.plate(button, Some(hit), crate::rules::ROW + 2., false);
         self.canvas.icon(sign, rect(button.l + 6., button.t, button.l + 36., button.b), 14., second);
@@ -864,10 +866,6 @@ impl Sheet {
             Hit::Manager => {
                 self.hide();
                 open("taskmgr.exe", "");
-            }
-            Hit::Icons => {
-                self.hide();
-                crate::taskbar::glimpse();
             }
         }
         self.redraw();

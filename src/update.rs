@@ -194,6 +194,18 @@ fn look_installed(tests: bool, asked: bool) -> What {
     What::Latest
 }
 
+/// An installed copy that follows test versions lets the setup's task look now, without a word: so a new test
+/// version is there within minutes, not at the task's own pace.
+pub fn nudge(tests: bool) {
+    use std::os::windows::process::CommandExt;
+    if !installed() || !(tests || crate::VERSION.contains("-test.")) {
+        return;
+    }
+    std::thread::spawn(|| {
+        _ = std::process::Command::new("schtasks").args(["/run", "/tn", "Dockt update"]).creation_flags(0x0800_0000).status();
+    });
+}
+
 pub fn sweep_old_versions() {
     // In the setup's folder the old files are the setup's to clear away.
     if installed() {
