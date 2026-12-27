@@ -41,7 +41,7 @@ const WIDTH: f32 = 700.;
 const TALL: f32 = 600.;
 const PAD: f32 = 18.;
 const TILE: f32 = 86.;
-const CELL: f32 = 80.;
+const CELL: f32 = 96.;
 const COLUMNS: usize = 6;
 const STRIP: f32 = 44.;
 /// How tall a line of the files opened lately is: a name and under it the folder.
@@ -1536,7 +1536,7 @@ impl Find {
                 Some(icon) => self.canvas.image(&icon, rect(cx - half, cy - half, cx + half, cy + half), 1.),
                 None => self.canvas.fill(rect(cx - 16., cy - 16., cx + 16., cy + 16.), look.line, 8.),
             }
-            self.canvas.text_in(name, rect(cell.l + 6., cell.t + 52., cell.r - 6., cell.b - 4.), Font::Small, look.text, Align::Center, false);
+            self.canvas.text_in(name, rect(cell.l + 6., cell.t + 52., cell.r - 6., cell.b - 6.), Font::Small, look.text, Align::Center, true);
         }
         if self.every && all_rows > rows {
             // A thin mark at the side for how far down the list is.
