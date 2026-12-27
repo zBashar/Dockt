@@ -893,12 +893,13 @@ impl Edit {
         self.label("Content", card.b + 80.);
         self.switches(&[(14, 0xE790), (20, 0xE8D6), (6, 0xE8C1), (12, 0xE916)], card.b + 104.);
         let each = (RIGHT - LEFT - 8.) / 2.;
-        let r = rect(LEFT + each + 8., card.b + 104. + 56., RIGHT, card.b + 104. + 104.);
-        self.switch(r, 0xE8D6, crate::settings::FIXED[0].1, !s.hides("song"), Hit::Fixed(0));
-        self.label("Hide the pill when the song is paused", card.b + 222.);
+        // The pill itself, on a line of its own under the four.
+        let r = rect(LEFT, card.b + 104. + 112., LEFT + each, card.b + 104. + 160.);
+        self.switch(r, 0xE8D6, "Show the song pill", !s.hides("song"), Hit::Fixed(0));
+        self.label("Hide the pill when the song is paused", card.b + 278.);
         let mut x = LEFT;
         for (i, (seconds, words)) in REST.iter().enumerate() {
-            x = self.chip(x, card.b + 246., words, Hit::Rest(i), s.pill_rest == *seconds, false);
+            x = self.chip(x, card.b + 302., words, Hit::Rest(i), s.pill_rest == *seconds, false);
         }
     }
 
@@ -1007,7 +1008,8 @@ impl Edit {
             self.zones.push((tile, Hit::Add(i)));
         }
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here
-        let mut y = below + 10.;
+        // Under the widgets of the desktop, so that the two never lie on each other.
+        let mut y = below + 40. + 64. + 12.;
         if self.settings.has("weather") || self.settings.has("sun") || self.settings.has("prayer") {
             let mut x = LEFT;
             self.canvas.text("City", rect(x, y, x + 60., y + 28.), Font::Small, look.dim);
