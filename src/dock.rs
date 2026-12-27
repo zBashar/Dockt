@@ -646,6 +646,10 @@ impl Dock {
                 lines.push(line(2, 0xE8BB, if task.windows.len() > 1 { "Close all windows" } else { "Close window" }));
             }
             lines.push(line(6, 0xE718, if tasks::kept(&task.key) { "Unpin from the dock" } else { "Pin to the dock" }));
+            // A program with a drawn logo can show its own icon instead, and go back.
+            if crate::logos::of(&task.path).is_some() {
+                lines.push(line(9, 0xE8B9, if tasks::plain(&task.path) { "Use the drawn logo" } else { "Use the program's own icon" }));
+            }
             lines.push(rule());
         }
         if folder {
@@ -703,6 +707,15 @@ impl Dock {
                 6 => {
                     if let Some(task) = &task {
                         if tasks::kept(&task.key) { tasks::let_go(&task.key) } else { _ = tasks::place(task, usize::MAX) }
+                    }
+                }
+                9 => {
+                    if let Some(task) = &task {
+                        tasks::set_plain(&task.path, !tasks::plain(&task.path));
+                        // Fetched anew, here and wherever else it shows.
+                        self.pictures.remove(&task.path);
+                        self.read();
+                        crate::bar::look_again();
                     }
                 }
                 4 | 5 | 20..=23 => {

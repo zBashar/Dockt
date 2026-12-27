@@ -561,6 +561,17 @@ pub fn plain(path: &str) -> bool {
     std::fs::read_to_string(join(&crate::settings::folder(), "plain.txt")).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
 }
 
+/// Sets whether a program keeps its own icon although a drawn logo exists.
+pub fn set_plain(path: &str, plain: bool) {
+    let file = join(&crate::settings::folder(), "plain.txt");
+    let low = path.to_lowercase();
+    let mut all: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && *l != low).collect();
+    if plain {
+        all.push(low);
+    }
+    _ = std::fs::write(&file, all.join("\r\n"));
+}
+
 /// Makes a sign of one dark colour light on a dark ground, and one of one light colour dark on a light ground, so
 /// that it can be seen. Colourful signs and signs on a tile of their own stay as they are. Shades are kept.
 pub fn adapt(p: &mut Picture, dark: bool) {
