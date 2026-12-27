@@ -514,7 +514,13 @@ impl Dock {
                     // The program's own sign: a square and a pill on a plate.
                     let unit = size / 44.;
                     let (mx, my) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
-                    self.canvas.fill(spot.inset(2. * unit, 2. * unit), if kashkool { look.base } else { alpha(look.text, 0.09) }, if kashkool { 0. } else { size * 0.26 });
+                    // In the flat icon styles the plate goes, so the first sign sits like the others.
+                    let pack = self.settings.pack.clone();
+                    let flat = matches!(pack.as_str(), "mono" | "tint" | "pastel" | "line" | "pixel");
+                    if !flat || kashkool {
+                        self.canvas.fill(spot.inset(2. * unit, 2. * unit), if kashkool { look.base } else { alpha(look.text, 0.09) }, if kashkool { 0. } else { size * 0.26 });
+                    }
+                    let plain = matches!(pack.as_str(), "mono" | "line");
                     if kashkool {
                         self.canvas.stroke(spot.inset(2. * unit, 2. * unit), look.text, 0., 1.5);
                     }
@@ -531,7 +537,7 @@ impl Dock {
                         }
                         "dockt" => {
                             let round = if kashkool { 0. } else { 3.2 * unit };
-                            self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
+                            self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), if plain { alpha(look.text, 0.6) } else { look.accent }, round);
                             self.canvas.fill(rect(mx - 1.5 * unit, my - 6. * unit, mx + 12. * unit, my + 6. * unit), look.text, round);
                         }
                         "search" => self.canvas.icon(glyph::SEARCH, spot, 19. * unit, look.text),
@@ -540,7 +546,12 @@ impl Dock {
                             let (pane, gap, round) = (9.5 * unit, 1.6 * unit, if kashkool { 0. } else { 1.6 * unit });
                             for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
                                 let (cx, cy) = (mx + dx * (pane + gap) / 2., my + dy * (pane + gap) / 2.);
-                                self.canvas.fill(rect(cx - pane / 2., cy - pane / 2., cx + pane / 2., cy + pane / 2.), look.accent, round);
+                                let r = rect(cx - pane / 2., cy - pane / 2., cx + pane / 2., cy + pane / 2.);
+                                if pack == "line" {
+                                    self.canvas.stroke(r.inset(0.75, 0.75), look.text, round, 1.5);
+                                } else {
+                                    self.canvas.fill(r, if plain { look.text } else { look.accent }, round);
+                                }
                             }
                         }
                     }
