@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -42,6 +42,16 @@ const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (
 const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("image", "Your image"), ("none", "None")];
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
+/// What the search above the sections finds: the words of a setting, and the section it is in.
+const FIND: [(&str, usize); 44] = [
+    ("Looks", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
+    ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Bar on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
+    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2),
+    ("Show the song pill", 3), ("Shrink the pill", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Timers and alerts in the pill", 3), ("Hide the pill when the song is paused", 3),
+    ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
+    ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
+    ("Language", 6), ("Check for updates", 7),
+];
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
 const SWITCHES: [&str; 23] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens"];
@@ -49,6 +59,9 @@ const SWITCHES: [&str; 23] = ["Bar at the top", "Show seconds", "CPU and RAM", "
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Close,
+    /// The search line, and one of the settings it found.
+    Find,
+    Found(usize),
     Look(usize),
     /// A kind of looks: colours, black, white, other desktops.
     #[allow(dead_code)]
@@ -117,6 +130,11 @@ struct Edit {
     page: usize,
     turned: u64,
     scroll: usize,
+    /// The search above the sections: what is typed, its line, where it lies, and the setting it last led to.
+    typed: String,
+    line: crate::field::Field,
+    line_at: Rect,
+    led: Option<&'static str>,
 }
 
 thread_local! {
@@ -216,8 +234,13 @@ impl Edit {
     }
 
     fn press(&mut self, hit: Hit) {
+        if !matches!(hit, Hit::Find | Hit::Found(_)) {
+            self.led = None;
+        }
         let s = &mut self.settings;
         match hit {
+            Hit::Find => {}
+            Hit::Found(n) => self.lead(n),
             Hit::Close => {
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
                 return;
@@ -390,7 +413,28 @@ impl Edit {
 
     /// A small heading over a group of choices.
     fn label(&self, words: &str, y: f32) {
-        self.canvas.text(words, rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, self.look.dim);
+        // The heading the search led to is lit.
+        let led = self.led == Some(words);
+        self.canvas.text(words, rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, if led { self.look.accent } else { self.look.dim });
+    }
+
+    /// The settings whose words hold what is typed, in English or in the language shown: at most nine.
+    fn found(&self) -> Vec<(&'static str, usize)> {
+        let want = self.typed.trim().to_lowercase();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        FIND.iter().filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
+    }
+
+    /// Goes to a setting the search found.
+    fn lead(&mut self, n: usize) {
+        if let Some((words, page)) = self.found().get(n).copied() {
+            (self.page, self.turned, self.led) = (page, ticks(), Some(words));
+            self.typed.clear();
+            self.line.end();
+            self.redraw();
+        }
     }
 
     /// A tile with a sign, words and a switch at its end.
@@ -399,6 +443,10 @@ impl Edit {
         let round = if self.square { 0. } else { rules::CARD };
         let hot = self.hot == Some(hit);
         self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), round);
+        if self.led == Some(words) {
+            // The setting the search led to wears a ring until something else is pressed.
+            self.canvas.stroke(r, look.accent, round, 2.);
+        }
         let mut x = r.l + 12.;
         if sign != 0 {
             self.canvas.icon(sign, rect(r.l + 8., r.t, r.l + 40., r.b), 15., if on { look.text } else { look.dim });
@@ -467,10 +515,30 @@ impl Edit {
         self.canvas.icon(0xE711, close, 12., look.dim);
         self.zones.push((close, Hit::Close));
 
-        // ---- the sections
+        // ---- the sections, under a line that finds a setting by its words
         self.canvas.part(rules::content(since, 0), 6.);
-        for (n, (words, sign)) in PAGES.iter().enumerate() {
-            let r = rect(12., HEAD + n as f32 * 40., SECTIONS - 12., HEAD + n as f32 * 40. + ROW);
+        let field = rect(12., HEAD - 6., SECTIONS - 12., HEAD + 26.);
+        self.canvas.fill(field, alpha(look.text, 0.07), if self.square { 0. } else { rules::ROW });
+        self.canvas.icon(0xE721, rect(field.l + 2., field.t, field.l + 30., field.b), 12., look.dim);
+        self.line_at = rect(field.l + 30., field.t, field.r - 8., field.b);
+        let typed = self.typed.clone();
+        self.line.draw(&self.canvas, &typed, "Search", self.line_at, Font::Body, &look);
+        self.zones.push((field, Hit::Find));
+        let found = self.found();
+        for (n, (words, page)) in found.iter().enumerate() {
+            let r = rect(12., HEAD + 36. + n as f32 * 46., SECTIONS - 12., HEAD + 36. + n as f32 * 46. + 44.);
+            if self.hot == Some(Hit::Found(n)) || n == 0 {
+                self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Found(n)) { 0.12 } else { 0.06 }), if self.square { 0. } else { rules::ROW });
+            }
+            self.canvas.text(words, rect(r.l + 10., r.t + 3., r.r - 6., r.t + 24.), Font::Body, look.text);
+            self.canvas.text(PAGES[*page].0, rect(r.l + 10., r.t + 22., r.r - 6., r.b - 2.), Font::Small, look.dim);
+            self.zones.push((r, Hit::Found(n)));
+        }
+        if !typed.trim().is_empty() && found.is_empty() {
+            self.canvas.text("No results", rect(22., HEAD + 40., SECTIONS - 12., HEAD + 70.), Font::Body, look.dim);
+        }
+        for (n, (words, sign)) in PAGES.iter().enumerate().filter(|_| typed.trim().is_empty()) {
+            let r = rect(12., HEAD + 36. + n as f32 * 40., SECTIONS - 12., HEAD + 36. + n as f32 * 40. + ROW);
             let on = self.page == n;
             let hot = self.hot == Some(Hit::Section(n));
             if on || hot {
@@ -1049,6 +1117,7 @@ impl Edit {
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
         let scale = self.canvas.scale();
         let mut out = format!("more {}\r\nleft {}\r\nlook {}\r\n", self.settings.more.join(","), self.settings.left.join(","), LOOKS[self.settings.look].0);
+        out += &format!("page {}\r\n", self.page);
         for (zone, hit) in &self.zones {
             let zone = self.canvas.flip(*zone);
             out += &format!("zone {} {} {hit:?}\r\n", r.left + ((zone.l + zone.r) / 2. * scale) as i32, r.top + ((zone.t + zone.b) / 2. * scale) as i32);
@@ -1108,8 +1177,37 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CHAR => {
+                with(|e| {
+                    if e.line.letter(&mut e.typed, w.0 as u32) {
+                        e.redraw();
+                    }
+                });
+            }
+            WM_KEYDOWN => {
+                with(|e| match windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(w.0 as u16) {
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE if !e.typed.is_empty() => {
+                        e.typed.clear();
+                        e.line.end();
+                        e.redraw();
+                    }
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN => e.lead(0),
+                    key => {
+                        if e.line.key(&mut e.typed, key) != crate::field::Did::Nothing {
+                            e.redraw();
+                        }
+                    }
+                });
+            }
             WM_LBUTTONDOWN => {
                 with(|e| {
+                    if e.at(l) == Some(Hit::Find) {
+                        let x = e.spot(l).x;
+                        let typed = e.typed.clone();
+                        e.line.press(&e.canvas, &typed, x);
+                        return e.redraw();
+                    }
                     if let Some(Hit::Row(i)) = e.at(l) {
                         e.pulled = Some(i);
                         SetCapture(hwnd);
@@ -1123,6 +1221,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = ReleaseCapture();
                         return e.redraw();
                     }
+                    e.line.held = false;
                     if let Some(hit) = e.at(l) {
                         e.press(hit);
                     }
@@ -1154,7 +1253,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     e.redraw();
                 });
             }
-            WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => _ = ShowWindow(hwnd, SW_HIDE),
             WM_CLOSE => _ = ShowWindow(hwnd, SW_HIDE),
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
@@ -1173,7 +1271,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

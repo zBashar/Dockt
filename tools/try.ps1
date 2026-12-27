@@ -390,6 +390,14 @@ if (-not $env:DOCKT_COVERED) {
   Check ((Edit | Select-Object -First 1) -eq "more rate,date,hijri,year,address,ping,bin") "it lists what is on the bar"
   Press "Look(1)"; Check ((State | Where-Object { $_ -eq "look Mac" }).Count -eq 1) "a press on a look changes the bar at once"
   foreach ($n in 1,2,3,5,6,7) { Press "Section($n)"; Shot "yours-$n" }
+  # The search above the sections: typed words find a setting and lead to its section.
+  foreach ($c in "spacing".ToCharArray()) { [W]::PostMessageW($edit, 0x0102, [int]$c, 0) | Out-Null }
+  Start-Sleep -Milliseconds 600
+  Check ((Edit | Where-Object { $_ -like "zone * Found(0)" }).Count -eq 1) "typing in the settings finds a setting"
+  Shot "settings-search"
+  Press "Found(0)"
+  Check ((Edit | Where-Object { $_ -eq "page 2" }).Count -eq 1) "and a press on it leads to its section"
+  Shot "settings-led"
   Press "Section(1)"; Press "Fixed(6)"
   Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Clock" }).Count -eq 1) "with the clock taken off the date still stands"
   Press "Fixed(5)"
