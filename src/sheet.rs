@@ -714,7 +714,7 @@ impl Sheet {
 
     fn sign(&mut self, path: &str) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap> {
         if !self.icons.contains_key(path)
-            && let Some(made) = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
+            && let Some(made) = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&crate::tasks::adapted(p, self.look.dark)))
         {
             self.icons.insert(path.to_string(), made);
         }

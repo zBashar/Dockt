@@ -600,6 +600,13 @@ pub fn adapt(p: &mut Picture, dark: bool) {
     }
 }
 
+/// The picture as it should be shown on a dark or a light ground: see `adapt`.
+pub fn adapted(p: &Picture, dark: bool) -> Picture {
+    let mut own = p.clone();
+    adapt(&mut own, dark);
+    own
+}
+
 /// A small copy of a picture file, as File Explorer shows it.
 pub fn small(path: &str, size: i32) -> Picture {
     // A PDF shows its first page, like a picture shows itself.

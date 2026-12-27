@@ -183,7 +183,7 @@ impl Strip {
                     self.canvas.fill(cell.inset(2., 2.), look.selected, if square { 0. } else { 9. });
                 }
                 if !self.icons.contains_key(path) {
-                    match pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p)) {
+                    match pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&crate::tasks::adapted(p, look.dark))) {
                         Some(made) => _ = self.icons.insert(path.clone(), made),
                         None if !pictures.contains_key(path) => wanted.push(path.clone()),
                         None => {}

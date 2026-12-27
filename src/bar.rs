@@ -510,7 +510,7 @@ impl Bar {
 
     fn icon(&mut self, path: &str) -> Option<ID2D1Bitmap> {
         if !self.icons.contains_key(path) {
-            let made = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p));
+            let made = self.pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&crate::tasks::adapted(p, self.look.dark)));
             if made.is_none() {
                 return None; // not fetched yet, or nothing is being painted right now
             }

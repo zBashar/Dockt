@@ -498,7 +498,7 @@ impl Switch {
             let card = &self.all[self.shown[n]];
             let (path, title, program) = (card.path.clone(), card.title.clone(), card.program.clone());
             if !self.icons.contains_key(&path)
-                && let Some(made) = self.pictures.get(&path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(p))
+                && let Some(made) = self.pictures.get(&path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&crate::tasks::adapted(p, self.look.dark)))
             {
                 self.icons.insert(path.clone(), made);
             }
