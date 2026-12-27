@@ -696,6 +696,20 @@ Check ((State | Where-Object { $_ -eq "look Frosted" }).Count -eq 1) "the froste
 Settings "look=Neon glass`r`ndock=1`r`n"; Start-Bar; Start-Sleep 1
 $moved = (State | Where-Object { $_ -match "^look " })
 Check ($moved -and $moved -ne "look Neon glass") "a look that is no longer offered moves to the nearest one: $moved"
+# ---- an update from the last published version: its settings file, pins and lists as that version wrote them all stay.
+$pinsOld = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw -ErrorAction SilentlyContinue
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "c:\windows\system32\charmap.exe`tCharacter Map`tC:\Windows\System32\charmap.exe`r`nc:\windows\system32\mspaint.exe`tPaint`tC:\Windows\System32\mspaint.exe`r`n")
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "buy milk`r`n")
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nbefore=`r`ntop=1`r`ndock=1`r`ndock_zoom=1`r`ndock_size=52`r`nreplace=1`r`nlook=Liquid`r`ndark=1`r`nseconds=1`r`nalt_tab=1`r`nwin_key=1`r`npill_small=5`r`ndock_sign=dockt`r`nlanguage=en`r`nmore=moon,date`r`nmotion=1`r`n")
+Start-Bar
+$after = Get-Content "$env:DOCKT_FOLDER\settings.txt"
+$pinsNow = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw
+Check (($pinsNow -match "charmap") -and ($pinsNow -match "mspaint")) "after an update the pins are kept"
+Check (($after -contains "dock_size=52") -and ($after -contains "dock_sign=dockt") -and ($after -contains "more=moon,date") -and ($after -contains "seconds=1")) "and the settings: $(($after | Where-Object { $_ -match '^(dock_size|dock_sign|more|seconds)=' }) -join ' ')"
+Check ((State | Where-Object { $_ -eq "look Liquid" }).Count -eq 1) "and the look"
+Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw) -match "buy milk") "and the list of things to do"
+Remove-Item "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
+if ($pinsOld) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", $pinsOld) } else { Remove-Item "$env:DOCKT_FOLDER\pins.txt" -ErrorAction SilentlyContinue }
 # ---- liquid glass over a colourful desktop picture, for the eye: bar, dock and a panel
 Add-Type -Name Desk -Namespace D -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
 $was = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
