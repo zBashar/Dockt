@@ -31,6 +31,11 @@ const WM_ICON: u32 = WM_APP + 84;
 const WM_MENU: u32 = WM_APP + 85;
 /// How bright the screen is came back from the screen: the number, or 1000 for none.
 const WM_BRIGHT: u32 = WM_APP + 86;
+/// The quick panel of the Mac look: the room around the pieces, between them, and how tall a pill and a level are.
+const MAC_EDGE: f32 = 10.;
+const MAC_GAP: f32 = 10.;
+const MAC_TILE: f32 = 64.;
+const MAC_ROW: f32 = 68.;
 /// The devices paired over Bluetooth came back.
 const WM_BLUES: u32 = WM_APP + 87;
 /// The time of a new way of the screen on trial is over; with its number.
@@ -135,6 +140,10 @@ struct Sheet {
     canvas: Canvas,
     look: Look,
     square: bool,
+    /// The Mac look: the quick panel is single pieces of glass, each control its own.
+    mac: bool,
+    /// The cover of the song as it was drawn last, with the size of its pixels to know it again.
+    cover: Option<(usize, windows::Win32::Graphics::Direct2D::ID2D1Bitmap)>,
     /// 0: the PC. 1: the day. 2: what runs in the background. 3: what takes the processor and the memory.
     kind: usize,
     /// The programs that run, when they were read, and their signs.
@@ -494,6 +503,9 @@ impl Sheet {
             };
             return 2. * PAD + 40. + body + 10. + 36.;
         }
+        if self.kind == 0 && self.mac && self.sub == 0 {
+            return self.mac_tall();
+        }
         if self.kind == 0 {
             let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
             let rows = self.tiles().len().div_ceil(2) as f32;
@@ -519,6 +531,7 @@ impl Sheet {
         let theme = settings.theme();
         self.look = Look::read(&theme);
         self.square = theme.style == Style::Kashkool;
+        self.mac = settings.mac();
         _ = self.canvas.set_fonts(&theme);
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
         self.sounds = None;
@@ -613,8 +626,8 @@ impl Sheet {
 
     /// Liquid glass draws the quick panel as separate pieces of glass.
     fn pieces(&self) -> bool {
-        // One frame with cards in every look: separate pieces read as clutter over a busy window.
-        false
+        // Only the front of the quick panel in the Mac look: everywhere else one frame with cards reads calmer.
+        self.mac && self.kind == 0 && self.sub == 0
     }
 
     /// A piece of glass under a group of things that have no plate of their own.
@@ -668,6 +681,7 @@ impl Sheet {
         self.canvas.push(whole);
         if self.canvas.lost.replace(false) {
             self.icons.clear();
+            self.cover = None;
         }
         match self.kind {
             0 => self.pc(whole),
@@ -961,6 +975,9 @@ impl Sheet {
         if self.sub > 0 {
             return self.small_page(whole);
         }
+        if self.mac {
+            return self.pc_mac(whole);
+        }
 
         // ---- the tiles: a press switches, the arrow at the end opens its page. Nothing stands here twice, and
         // nothing for what this PC does not have.
@@ -1042,6 +1059,121 @@ impl Sheet {
             }
         }
 
+    }
+
+    /// The quick panel of the Mac look: every control a piece of glass of its own. Pills with a round sign for what
+    /// can be switched (the sign switches, the rest opens its page), the song beside them, and a pill each for the
+    /// screen and the sound with a thick slider and a round button to their page.
+    fn pc_mac(&mut self, whole: Rect) {
+        let look = self.look;
+        let glance = crate::bar::glance().unwrap_or_default();
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let (l, r, gap) = (whole.l + MAC_EDGE, whole.r - MAC_EDGE, MAC_GAP);
+        let half = (r - l - gap) / 2.;
+        let mut y = whole.t + MAC_EDGE;
+        let tiles = self.tiles();
+        let song = glance.song.clone();
+        // Where each pill stands: beside the song the first two stand one under the other.
+        let beside = if song.is_some() { tiles.len().min(2) } else { 0 };
+        let mut spots = Vec::new();
+        for n in 0..tiles.len() {
+            if n < beside {
+                spots.push(rect(l, y + n as f32 * (MAC_TILE + gap), l + half, y + n as f32 * (MAC_TILE + gap) + MAC_TILE));
+            } else {
+                let m = n - beside;
+                let top = y + if song.is_some() { 2. * (MAC_TILE + gap) } else { 0. } + (m / 2) as f32 * (MAC_TILE + gap);
+                let x = l + (m % 2) as f32 * (half + gap);
+                // A last one alone takes the whole width.
+                let wide = m % 2 == 0 && n + 1 == tiles.len();
+                spots.push(rect(x, top, if wide { r } else { x + half }, top + MAC_TILE));
+            }
+        }
+        self.group(0);
+        for ((name, sign, state, says, hit, page), tile) in tiles.into_iter().zip(spots.iter().copied()) {
+            let on = state == Some(true);
+            self.canvas.surface(tile, MAC_TILE / 2., &look);
+            if self.hot == Some(Hit::Page(page)) {
+                self.canvas.fill(tile, look.hover, MAC_TILE / 2.);
+            }
+            let spot = dot(tile.l + MAC_TILE / 2., (tile.t + tile.b) / 2.);
+            let over = self.hot == Some(hit) && hit != Hit::Page(page);
+            self.canvas.circle(spot, 21., if on { rgb(0xFFFFFF, if over { 0.86 } else { 1. }) } else { alpha(look.text, if over { 0.26 } else { 0.14 }) });
+            self.canvas.icon(sign, rect(spot.x - 21., spot.y - 21., spot.x + 21., spot.y + 21.), 17., if on { look.accent } else { look.text });
+            self.canvas.text(name, rect(tile.l + MAC_TILE + 2., tile.t + 12., tile.r - 14., tile.t + 34.), Font::Strong, look.text);
+            self.canvas.text(&says, rect(tile.l + MAC_TILE + 2., tile.t + 32., tile.r - 14., tile.b - 10.), Font::Small, second);
+            self.zones.push((rect(spot.x - 24., spot.y - 24., spot.x + 24., spot.y + 24.), hit));
+            self.zones.push((tile, Hit::Page(page)));
+        }
+        // ---- what plays: its cover, its name, and the three keys
+        if let Some(song) = &song {
+            let card = rect(l + half + gap, y, r, y + 2. * MAC_TILE + gap);
+            self.canvas.surface(card, 26., &look);
+            let cover = crate::bar::cover();
+            let size = cover.as_ref().map_or(0, |c| c.pixels.len() + c.width as usize);
+            if self.cover.as_ref().map(|c| c.0) != Some(size) {
+                self.cover = cover.as_ref().and_then(|c| self.canvas.bitmap(c)).map(|b| (size, b));
+            }
+            let sleeve = rect(card.l + 14., card.t + 14., card.l + 58., card.t + 58.);
+            match &self.cover {
+                Some((_, bitmap)) => self.canvas.picture(bitmap, sleeve, 9., 1.),
+                None => {
+                    self.canvas.fill(sleeve, alpha(look.text, 0.12), 9.);
+                    self.canvas.icon(0xE8D6, sleeve, 18., second);
+                }
+            }
+            self.canvas.text(&song.title, rect(card.l + 14., card.t + 64., card.r - 12., card.t + 86.), Font::Strong, look.text);
+            self.canvas.text(&song.artist, rect(card.l + 14., card.t + 84., card.r - 12., card.t + 104.), Font::Small, second);
+            let step = (card.w() - 28.) / 3.;
+            for (n, sign) in [0xE892u16, if song.playing { 0xE769 } else { 0xE768 }, 0xE893].into_iter().enumerate() {
+                let b = rect(card.l + 14. + n as f32 * step, card.b - 38., card.l + 14. + (n + 1) as f32 * step, card.b - 8.);
+                if self.hot == Some(Hit::Media(n)) {
+                    self.canvas.fill(b, look.hover, 15.);
+                }
+                self.canvas.icon(sign, b, if n == 1 { 17. } else { 14. }, look.text);
+                self.zones.push((b, Hit::Media(n)));
+            }
+        }
+        y = spots.iter().map(|s| s.b).fold(y, f32::max).max(if song.is_some() { y + 2. * MAC_TILE + gap } else { y }) + gap;
+
+        // ---- the screen and the sound: a name, a thick slider to pull, a round button to their page
+        self.group(1);
+        let (volume, muted) = (glance.now.volume, glance.now.muted);
+        let rows = [(self.bright, "Display", 0xE706u16, Hit::Glow, None, 1usize, 0xE7F4u16), (volume, "Sound", if muted || volume == Some(0) { 0xE74F } else { 0xE767 }, Hit::Slider, Some(Hit::Mute), 0, 0xE7F5)];
+        for (now, name, sign, slider, press, page, more) in rows {
+            let Some(now) = now else { continue };
+            let pill = rect(l, y, r, y + MAC_ROW);
+            self.canvas.surface(pill, 26., &look);
+            self.canvas.text(name, rect(pill.l + 18., pill.t + 8., pill.r - 70., pill.t + 30.), Font::Strong, look.text);
+            let track = rect(pill.l + 16., pill.t + 34., pill.r - 66., pill.t + 56.);
+            if slider == Hit::Glow { self.bright_track = (track.l + 22., track.r) } else { self.track = (track.l + 22., track.r) }
+            let part = now as f32 / 100.;
+            let held = if slider == Hit::Glow { self.bright_held } else { self.held };
+            self.canvas.fill(track, alpha(look.text, if held || self.hot == Some(slider) { 0.2 } else { 0.14 }), 11.);
+            // The filled part never gets shorter than its round start, where the sign sits.
+            let dull = slider == Hit::Slider && muted;
+            self.canvas.fill(rect(track.l, track.t, track.l + 22. + (track.w() - 22.) * part, track.b), rgb(0xFFFFFF, if dull { 0.45 } else { 0.94 }), 11.);
+            let start = rect(track.l, track.t, track.l + 24., track.b);
+            self.canvas.icon(sign, start, 12., rgb(0x1B1B1F, 0.9));
+            if let Some(press) = press {
+                self.zones.push((start, press));
+            }
+            self.zones.push((rect(track.l, pill.t + 26., track.r + 6., pill.b), slider));
+            let spot = dot(pill.r - 34., pill.t + 45.);
+            self.canvas.circle(spot, 17., alpha(look.text, if self.hot == Some(Hit::Page(page)) { 0.28 } else { 0.14 }));
+            self.canvas.icon(more, rect(spot.x - 17., spot.y - 17., spot.x + 17., spot.y + 17.), 14., look.text);
+            self.zones.push((rect(spot.x - 20., spot.y - 20., spot.x + 20., spot.y + 20.), Hit::Page(page)));
+            y += MAC_ROW + gap;
+        }
+    }
+
+    /// How tall the quick panel of the Mac look is.
+    fn mac_tall(&self) -> f32 {
+        let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
+        let tiles = self.tiles().len();
+        let rest = if song { tiles.saturating_sub(2) } else { tiles };
+        let rows = if song { 2 } else { 0 } + rest.div_ceil(2);
+        let levels = 1 + self.bright.is_some() as usize;
+        2. * MAC_EDGE + rows as f32 * (MAC_TILE + MAC_GAP) + levels as f32 * (MAC_ROW + MAC_GAP) - MAC_GAP
     }
 
     /// The tiles at the top of the quick panel: name, sign, whether it is on (None: nothing to switch), what it says,
@@ -2053,7 +2185,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

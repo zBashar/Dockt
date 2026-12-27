@@ -195,6 +195,11 @@ pub fn glance() -> Option<Glance> {
     with(|b| Glance { now: b.now, weather: b.weather.clone(), town: b.settings.town.clone(), song: b.song.clone(), timer: b.timer.map(|end| end.saturating_sub(ticks()).div_ceil(1000)), seconds: b.settings.seconds })
 }
 
+/// The cover of the song that plays, when there is one.
+pub fn cover() -> Option<Picture> {
+    with(|b| (!b.cover.pixels.is_empty()).then(|| b.cover.clone())).flatten()
+}
+
 /// What these widgets say now: a sign or a short name, the words, and which one it is.
 pub fn said(names: &[String]) -> Vec<(u16, String, String, &'static str)> {
     with(|b| b.widgets_of(names, false)).unwrap_or_default()
