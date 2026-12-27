@@ -175,6 +175,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", "الطقس والعملات: اضغط مفتاح ويندوز ثم اكتب \"الطقس الرياض\" أو \"سعر usd sar\"."),
     ("Switches", "المفاتيح"),
     ("Show all", "عرض الكل"),
+    ("Galaxy", "مجرة"),
+    ("Nebula", "سديم"),
     ("Off", "إيقاف"),
     ("Gentle", "خفيف"),
     ("Normal", "عادي"),

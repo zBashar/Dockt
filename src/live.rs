@@ -19,7 +19,7 @@ pub const WM_STATE: u32 = WM_APP + 101;
 const WM_AGAIN: u32 = WM_APP + 102;
 
 /// The scenes that are drawn here: the name in the settings, and what people read.
-pub const SCENES: [(&str, &str); 6] = [("aurora", "Aurora"), ("datums", "Datums"), ("datums light", "Datums, light"), ("drift", "Drift"), ("tide", "Tide"), ("ember", "Ember")];
+pub const SCENES: [(&str, &str); 8] = [("aurora", "Aurora"), ("datums", "Datums"), ("datums light", "Datums, light"), ("drift", "Drift"), ("galaxy", "Galaxy"), ("nebula", "Nebula"), ("tide", "Tide"), ("ember", "Ember")];
 
 /// A number between 0 and 1 that is always the same for the same `n`.
 fn chance(n: u32) -> f32 {
@@ -64,6 +64,47 @@ pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
                 } else {
                     c.fill(rect(x - thick / 2., edge + gap, x + thick / 2., r.b - h * 0.3 * chance(i + 500)), ink, 0.);
                 }
+            }
+        }
+        "galaxy" => {
+            // A spiral of stars seen at a slant, turning very slowly, the inner ones quicker than the outer.
+            c.fill(r, rgb(0x020208, 1.), 0.);
+            let (cx, cy) = (r.l + w * 0.5, r.t + h * 0.52);
+            let reach = h.max(w * 0.42) * 0.62;
+            c.glow(dot(cx, cy), reach * 0.9, rgb(0x2A1E5C, 0.4));
+            c.glow(dot(cx, cy), reach * 0.34, rgb(0xFFE2B0, 0.55));
+            let count = ((w * h) / 1500.).clamp(300., 2600.) as u32;
+            for i in 0..count {
+                let far = chance(i).powf(0.7);
+                let arm = (i % 2) as f32 * std::f32::consts::PI;
+                let spread = (chance(i + 500) - 0.5) * (0.9 - 0.5 * far);
+                let angle = arm + far * 5.2 + spread + t * 0.012 * (1.4 - far);
+                let (x, y) = (cx + angle.cos() * far * reach * 1.25, cy + angle.sin() * far * reach * 0.5);
+                let warm = chance(i + 900);
+                let colour = if far < 0.25 { 0xFFE9C9 } else if warm < 0.25 { 0xFF9EC4 } else if warm < 0.6 { 0x9EC5FF } else { 0xFFFFFF };
+                let shine = (0.3 + 0.7 * (0.5 + 0.5 * (t * (0.3 + warm) + i as f32).sin())) * (1. - far * 0.55);
+                c.circle(dot(x, y), (h / 900.).max(0.6) * (0.5 + 1.3 * chance(i + 77)), rgb(colour, shine));
+            }
+            // Stars of the field, nearer than the spiral and still.
+            for i in 0..(count / 6) {
+                let (x, y) = (r.l + chance(i + 4000) * w, r.t + chance(i + 5000) * h);
+                c.circle(dot(x, y), (h / 900.).max(0.6) * 0.8, rgb(0xFFFFFF, 0.25 + 0.4 * (0.5 + 0.5 * (t * 0.5 + i as f32).sin())));
+            }
+        }
+        "nebula" => {
+            // Clouds of colour that drift into each other, with stars before them.
+            c.fill(r, rgb(0x04030B, 1.), 0.);
+            for (k, colour) in [0x7A2E8E_u32, 0x1F4FA8, 0xC2456B, 0x1C8A8A, 0x5B3FC4].into_iter().enumerate() {
+                let k1 = k as f32;
+                let x = r.l + w * (0.5 + 0.38 * (t * 0.011 * (1. + k1 * 0.3) + k1 * 1.9).sin());
+                let y = r.t + h * (0.5 + 0.3 * (t * 0.009 * (1. + k1 * 0.2) + k1 * 2.7).cos());
+                c.glow(dot(x, y), h * (0.55 + 0.1 * (t * 0.02 + k1).sin()), rgb(colour, 0.3));
+            }
+            let count = ((w * h) / 4200.).clamp(80., 1100.) as u32;
+            for i in 0..count {
+                let (x, y) = (r.l + chance(i) * w, r.t + chance(i + 3000) * h);
+                let shine = 0.3 + 0.7 * (0.5 + 0.5 * (t * (0.3 + chance(i + 99)) + i as f32).sin());
+                c.circle(dot(x, y), (h / 900.).max(0.6) * (0.5 + 1.4 * chance(i + 7).powi(3)), rgb(0xFFFFFF, shine * (0.4 + 0.6 * chance(i + 7))));
             }
         }
         "drift" => {

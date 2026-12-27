@@ -756,7 +756,7 @@ function LiveState {
   Get-Content "$env:DOCKT_FOLDER\live.txt" -ErrorAction SilentlyContinue
 }
 $shell = New-Object -ComObject Shell.Application
-foreach ($scene in "aurora", "datums", "datums light", "drift", "tide", "ember") {
+foreach ($scene in "aurora", "datums", "datums light", "drift", "galaxy", "nebula", "tide", "ember") {
   Settings "look=Black glass`r`nlive=$scene`r`n"; Start-Bar; Start-Sleep 3
   $ls = LiveState
   # A start can be slow (the program file was just touched, and Windows looks it over again): the pictures get time.
