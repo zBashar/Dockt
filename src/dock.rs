@@ -872,8 +872,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|d| d.chosen(w.0 as i32));
             }
             WM_ICON => {
-                let picture = take::<Picture>(l);
+                let mut picture = take::<Picture>(l);
                 with(|d| {
+                    // A sign of one dark colour would be lost on a dark shelf: it is turned light, and the other way round.
+                    tasks::adapt(&mut picture, d.look.dark);
                     d.pictures.insert(picture.key.clone(), *picture);
                     d.redraw();
                 });

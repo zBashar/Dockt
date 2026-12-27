@@ -525,8 +525,15 @@ impl Edit {
                 // What Windows says about its players right now: for finding out why a song does not show.
                 self.label("Media diagnostics", r.b + 16.);
                 let said = std::fs::read_to_string(join(&crate::settings::folder(), "media.txt")).unwrap_or_default();
-                for (n, line) in said.lines().take(9).enumerate() {
-                    self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 20., RIGHT, r.b + 60. + n as f32 * 20.), Font::Small, look.dim, Align::Left, false);
+                let mut n = 0;
+                for line in said.lines().take(9) {
+                    self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 18., RIGHT, r.b + 58. + n as f32 * 18.), Font::Small, look.dim, Align::Left, false);
+                    n += 1;
+                }
+                // And what is known about our own tools on the dock: for finding out why a sign is wrong.
+                for line in crate::tasks::told().iter().take(6) {
+                    self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 18., RIGHT, r.b + 58. + n as f32 * 18.), Font::Small, look.dim, Align::Left, false);
+                    n += 1;
                 }
             }
         }

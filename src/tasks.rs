@@ -239,7 +239,14 @@ pub fn list(before: &[Task]) -> Vec<Task> {
         });
         let raw = window.0 as isize;
         match at {
-            Some(at) => tasks[at].windows.push(raw),
+            Some(at) => {
+                // The program that really runs is the truth: a pin that points at a file that is gone, or at another
+                // copy of the same program, takes its sign from the running one.
+                if id.is_empty() && !program.is_empty() && !tasks[at].path.eq_ignore_ascii_case(&program) && tasks[at].windows.is_empty() && std::path::Path::new(&program).exists() {
+                    tasks[at].path = program.clone();
+                }
+                tasks[at].windows.push(raw)
+            }
             None => {
                 let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
                 let name = if frame { title_of(window) } else { leaf(&program).trim_end_matches(".exe").trim_end_matches(".EXE").to_string() };
@@ -254,6 +261,23 @@ pub fn list(before: &[Task]) -> Vec<Task> {
         t.windows.sort_by_key(|w| old.and_then(|o| o.windows.iter().position(|x| x == w)).unwrap_or(usize::MAX));
     }
     tasks
+}
+
+/// For the About page: what is known about the pins and windows of our own tools, so that a wrong sign can be
+/// explained from one picture of that page.
+pub fn told() -> Vec<String> {
+    let ours = |t: &str| ["kept", "snipt", "typt"].iter().any(|o| t.to_lowercase().contains(o));
+    let about = |path: &str| {
+        let there = std::path::Path::new(path).exists();
+        let signs = if path.to_lowercase().ends_with(".exe") { unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } } else { 0 };
+        format!("{path} (file {}, icons in it {signs})", if there { "found" } else { "missing" })
+    };
+    let mut out: Vec<String> = std::fs::read_to_string(pins_file()).unwrap_or_default().lines().filter(|l| ours(l)).map(|l| format!("pin: {}", about(l.split('\t').nth(2).unwrap_or_default()))).collect();
+    for w in open_windows().into_iter().filter(|w| ours(&w.2)) {
+        out.push(format!("runs: {}", about(&w.3)));
+    }
+    out.dedup();
+    out
 }
 
 /// The windows in the order they were last in front, newest first. Windows' own order from front to back is not that:
@@ -402,8 +426,45 @@ fn pixels(bitmap: HBITMAP, p: &mut Picture) -> bool {
     }
 }
 
+/// The icon a window shows in its own title bar, for a program whose file holds none.
+fn icon_of_window(path: &str) -> Option<Picture> {
+    let lower = path.to_lowercase();
+    let window = open_windows().into_iter().find(|w| w.3.to_lowercase() == lower)?.0;
+    unsafe {
+        let window = HWND(window as *mut _);
+        let mut answer = 0usize;
+        // The large one first, then the small one, then the one of the window's class.
+        for which in [1usize, 2, 0] {
+            _ = SendMessageTimeoutW(window, WM_GETICON, WPARAM(which), LPARAM(0), SMTO_ABORTIFHUNG, 300, Some(&mut answer));
+            if answer != 0 {
+                break;
+            }
+        }
+        if answer == 0 {
+            answer = GetClassLongPtrW(window, GCLP_HICON);
+        }
+        if answer == 0 {
+            return None;
+        }
+        let mut info = ICONINFO::default();
+        GetIconInfo(HICON(answer as *mut _), &mut info).ok()?;
+        let mut p = Picture { key: path.into(), ..Default::default() };
+        let ok = !info.hbmColor.is_invalid() && pixels(info.hbmColor, &mut p);
+        _ = DeleteObject(info.hbmColor.into());
+        _ = DeleteObject(info.hbmMask.into());
+        ok.then_some(p)
+    }
+}
+
 fn icon(path: &str, size: i32) -> Picture {
     let mut p = Picture { key: path.into(), ..Default::default() };
+    // A program file without any icon in it gets the plain sign of Windows from the shell: its window knows better.
+    if path.to_lowercase().ends_with(".exe")
+        && unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } == 0
+        && let Some(found) = icon_of_window(path)
+    {
+        return found;
+    }
     unsafe {
         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)
             && let Ok(factory) = item.cast::<IShellItemImageFactory>()
@@ -414,6 +475,31 @@ fn icon(path: &str, size: i32) -> Picture {
         }
     }
     p
+}
+
+/// Makes a sign of one dark colour light on a dark ground, and one of one light colour dark on a light ground, so
+/// that it can be seen. Colourful signs and signs on a tile of their own stay as they are. Shades are kept.
+pub fn adapt(p: &mut Picture, dark: bool) {
+    let (mut seen, mut colour, mut light) = (0u64, 0u64, 0u64);
+    for c in p.pixels.chunks_exact(4).filter(|c| c[3] > 40) {
+        let a = c[3] as u64;
+        let (b, g, r) = (c[0] as u64 * 255 / a, c[1] as u64 * 255 / a, c[2] as u64 * 255 / a);
+        seen += 1;
+        colour += r.max(g).max(b) - r.min(g).min(b);
+        light += (r * 3 + g * 6 + b) / 10;
+    }
+    let all = (p.width.max(1) as u64) * (p.height.max(1) as u64);
+    if seen == 0 || seen * 100 > all * 55 || colour / seen > 28 {
+        return;
+    }
+    let mean = light / seen;
+    if (dark && mean < 80) || (!dark && mean > 190) {
+        for c in p.pixels.chunks_exact_mut(4) {
+            for i in 0..3 {
+                c[i] = c[3] - c[i].min(c[3]);
+            }
+        }
+    }
 }
 
 /// A small copy of a picture file, as File Explorer shows it.
