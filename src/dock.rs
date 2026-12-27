@@ -296,7 +296,8 @@ impl Dock {
             }
         }
         self.items = items;
-        let size = (72. * self.canvas.scale()).round() as i32;
+        // As big as a sign gets under the mouse, so that it is never stretched.
+        let size = (self.base() * self.grows() * self.canvas.scale()).ceil() as i32;
         let wanted: Vec<String> = self.items.iter().map(|i| i.icon.clone()).filter(|p| !p.is_empty() && !self.pictures.contains_key(p)).collect();
         for p in &wanted {
             self.pictures.insert(p.clone(), Picture::default());

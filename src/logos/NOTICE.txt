@@ -1,0 +1,127 @@
+The logos of other programs in pack.gz come from theSVG (https://thesvg.org, https://github.com/glincker/thesvg).
+Logos and trademarks belong to their owners and are shown only to identify their programs.
+The licence listed for each:
+
+1Password: CC0-1.0
+7Zip: CC0-1.0
+Acrobat Reader: brand-use
+Adobe Creative Cloud: brand-use
+After Effects: MIT
+Android Studio: CC0-1.0
+AnyDesk: CC0-1.0
+Apple Music: CC0-1.0
+Arc: CC0-1.0
+Audacity: CC0-1.0
+Battle.net: CC0-1.0
+Bitwarden: CC0-1.0
+Blender: CC0-1.0
+Brave: CC0-1.0
+Canva: MIT
+CapCut: MIT
+Claude: CC0-1.0
+CLion: CC0-1.0
+Cursor: CC0-1.0
+DaVinci Resolve: CC0-1.0
+Deezer: CC0-1.0
+Discord: CC0-1.0
+Disney+: CC0-1.0
+Docker: CC0-1.0
+Dropbox: CC0-1.0
+EA: CC0-1.0
+Epic Games: CC0-1.0
+Evernote: CC0-1.0
+Facebook: CC0-1.0
+Figma: CC0-1.0
+Firefox: CC0-1.0
+GIMP: CC-BY-SA-4.0
+GitHub: CC0-1.0
+GOG.com: CC0-1.0
+Google Chrome: CC0-1.0
+Google Drive: CC0-1.0
+Illustrator: MIT
+InDesign: MIT
+Inkscape: CC-BY-SA-3.0
+Instagram: CC0-1.0
+IntelliJ IDEA: CC0-1.0
+iTunes: CC0-1.0
+Krita: CC0-1.0
+LibreOffice: CC0-1.0
+LibreWolf: CC0-1.0
+Lightroom: MIT
+Linear: CC0-1.0
+Microsoft Copilot: Trademark of Microsoft Corporation. Used for identification under nominative fair use.
+Microsoft Edge: brand-use
+Microsoft Excel: MIT
+Microsoft OneDrive: MIT
+Microsoft OneNote: MIT
+Microsoft Outlook: MIT
+Microsoft PowerPoint: MIT
+Microsoft Teams: MIT
+Microsoft Word: MIT
+Netflix: CC0-1.0
+Notepad++: CC0-1.0
+Notion: CC0-1.0
+NVIDIA: CC0-1.0
+OBS Studio: CC0-1.0
+Obsidian: CC0-1.0
+OpenAI: brand-use
+Opera: CC0-1.0
+Photoshop: MIT
+Postman: CC0-1.0
+PowerShell: MIT
+Premierepro: MIT
+Prime video: MIT
+PyCharm: CC0-1.0
+qbittorrent: CC0-1.0
+Rider: CC0-1.0
+Riot Games: CC0-1.0
+Roblox: CC0-1.0
+Signal: CC0-1.0
+Skype: MIT
+Slack: MIT
+Spotify: CC0-1.0
+Steam: CC0-1.0
+Sublime Text: CC0-1.0
+TeamViewer: CC0-1.0
+Telegram: CC0-1.0
+Thunderbird: CC0-1.0
+TIDAL: CC0-1.0
+TikTok: CC0-1.0
+Todoist: CC0-1.0
+Twitch: CC0-1.0
+Ubisoft: CC0-1.0
+Unity: CC0-1.0
+Unreal Engine: CC0-1.0
+Visual Studio: MIT
+Visual Studio Code: MIT
+Vivaldi: CC-BY-4.0
+VLC media player: CC0-1.0
+WebStorm: CC0-1.0
+WeChat: CC0-1.0
+WhatsApp: brand-use
+Xbox: MIT
+XD: MIT
+Zen Browser: CC0-1.0
+Zoom: CC0-1.0
+
+MIT License
+
+Copyright (c) 2025 thesvg.org
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

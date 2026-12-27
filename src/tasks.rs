@@ -480,8 +480,61 @@ fn icon_of_window(path: &str) -> Option<Picture> {
     }
 }
 
+/// The name Windows knows a program from the Store by, read from the list that lies in its folder: with it the
+/// shell hands out the big picture of the program instead of the small one inside its file.
+fn store_name(path: &str) -> Option<String> {
+    let low = path.to_lowercase();
+    let at = low.find("\\windowsapps\\")? + 13;
+    let end = at + low[at..].find('\\')?;
+    let package = &path[at..end];
+    let mut parts = package.split('_');
+    let (name, maker) = (parts.next()?, parts.next_back()?);
+    let list = std::fs::read_to_string(format!("{}\\AppxManifest.xml", &path[..end])).ok()?;
+    let app = &list[list.find("<Application ")?..];
+    let id = &app[app.find("Id=\"")? + 4..];
+    Some(format!("shell:AppsFolder\\{name}_{maker}!{}", &id[..id.find('"')?]))
+}
+
+/// Makes a picture smaller by taking the mean of every pixel that falls into a new one: no jagged edges, as
+/// happen when a big picture is drawn small in one go.
+fn shrink(p: &mut Picture, size: i32) {
+    if p.pixels.is_empty() || p.width <= size || p.width != p.height || size < 8 {
+        return;
+    }
+    let (from, to) = (p.width as usize, size as usize);
+    let mut out = vec![0u8; to * to * 4];
+    for y in 0..to {
+        let (y0, y1) = (y * from / to, ((y + 1) * from / to).max(y * from / to + 1));
+        for x in 0..to {
+            let (x0, x1) = (x * from / to, ((x + 1) * from / to).max(x * from / to + 1));
+            let mut sum = [0u32; 4];
+            for row in y0..y1 {
+                for c in p.pixels[(row * from + x0) * 4..(row * from + x1) * 4].chunks_exact(4) {
+                    for i in 0..4 {
+                        sum[i] += c[i] as u32;
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            for i in 0..4 {
+                out[(y * to + x) * 4 + i] = ((sum[i] + n / 2) / n) as u8;
+            }
+        }
+    }
+    (p.width, p.height, p.pixels) = (size, size, out);
+}
+
 fn icon(path: &str, size: i32) -> Picture {
+    // A well known program wears its logo as a drawing, made at exactly the size that is asked for.
+    if !plain(path)
+        && let Some(found) = crate::logos::of(path).and_then(|name| crate::logos::draw(name, path, size))
+    {
+        return found;
+    }
+    // Every other one: the biggest picture Windows has of it, made smaller with care. Never a small one stretched.
     let mut p = Picture { key: path.into(), ..Default::default() };
+    let source = store_name(path).unwrap_or_else(|| path.to_string());
+    let (path, wanted, size) = (source.as_str(), size, size.max(256));
     // A program file without any icon in it gets the plain sign of Windows from the shell: its window knows better.
     if path.to_lowercase().ends_with(".exe")
         && unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } == 0
@@ -498,7 +551,14 @@ fn icon(path: &str, size: i32) -> Picture {
             _ = DeleteObject(bitmap.into());
         }
     }
+    shrink(&mut p, wanted);
     p
+}
+
+/// The programs that keep their own icon although a drawn logo exists: one path a line in `plain.txt`.
+pub fn plain(path: &str) -> bool {
+    let low = path.to_lowercase();
+    std::fs::read_to_string(join(&crate::settings::folder(), "plain.txt")).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
 }
 
 /// Makes a sign of one dark colour light on a dark ground, and one of one light colour dark on a light ground, so

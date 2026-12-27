@@ -796,6 +796,18 @@ if ($asks.Count -gt 0 -and -not $env:DOCKT_COVERED -and -not $fails) {
   Remove-Item Env:DOCKT_PICK
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
 }
+function Snap($name, $x = 0, $y = 0, $w = 0, $h = 0) {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  if ($w -eq 0) { $w = $s.Width; $h = $s.Height }
+  $b = New-Object Drawing.Bitmap $w, $h
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x, $y, 0, 0, $b.Size)
+  $m = New-Object IO.MemoryStream
+  $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+  $ep = New-Object Drawing.Imaging.EncoderParameters 1
+  $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 72L
+  $b.Save($m, $enc, $ep)
+  "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+}
 # ---- a kept program whose pin points at a file that is gone (it was updated while it ran): found again where it is
 # installed, at its place past the line, with its file set right for good. And it is not running.
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
@@ -816,6 +828,20 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     Check ((Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw) -match [regex]::Escape("$home2\Kept.exe")) "and its pin is set right for good"
     Shot "kept-closed"
     [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+    # Well known programs wear their logo as a drawing: sharp also when it grows under the mouse.
+    $lines = ""
+    foreach ($n in "WhatsApp", "Spotify", "brave", "Photoshop", "Code", "Discord") {
+      Copy-Item "$env:WINDIR\System32\charmap.exe" "$home2\$n.exe"
+      $lines += "$("$home2\$n.exe".ToLower())`t$n`t$home2\$n.exe`r`n"
+    }
+    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", $lines)
+    Start-Bar; Start-Sleep 3
+    $dk = [W]::FindWindowW("DocktDock", [NullString]::Value); $dr = New-Object W+RECT; [W]::GetWindowRect($dk, [ref]$dr) | Out-Null
+    Snap "logos" $dr.l ($dr.t - 40) ($dr.r - $dr.l) ($dr.b - $dr.t + 40)
+    [W]::SetCursorPos([int](($dr.l + $dr.r) / 2) - 60, $dr.b - 30) | Out-Null; Start-Sleep -Milliseconds 900
+    Snap "logos-grown" $dr.l ($dr.t - 40) ($dr.r - $dr.l) ($dr.b - $dr.t + 40)
+    [W]::SetCursorPos(20, 400) | Out-Null
+    [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
     Remove-Item $home2 -Recurse -Force -ErrorAction SilentlyContinue
     if ($pinsWere) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", $pinsWere) } else { Remove-Item "$env:DOCKT_FOLDER\pins.txt" -ErrorAction SilentlyContinue }
     Start-Bar
@@ -823,18 +849,6 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
 }
 # ---- the review: every look over a dark, a white and a busy ground, and how things open, frame by frame.
 # Nothing is checked here: the pictures are looked at by eye.
-function Snap($name, $x = 0, $y = 0, $w = 0, $h = 0) {
-  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-  if ($w -eq 0) { $w = $s.Width; $h = $s.Height }
-  $b = New-Object Drawing.Bitmap $w, $h
-  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x, $y, 0, 0, $b.Size)
-  $m = New-Object IO.MemoryStream
-  $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
-  $ep = New-Object Drawing.Imaging.EncoderParameters 1
-  $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 72L
-  $b.Save($m, $enc, $ep)
-  "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
-}
 function Frames($name, $count = 9) {
   # As quickly as the screen can be copied: about thirty times a second.
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds

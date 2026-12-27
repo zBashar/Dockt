@@ -15,6 +15,7 @@ pub mod glass;
 pub mod json;
 pub mod live;
 pub mod lists;
+pub mod logos;
 pub mod look;
 pub mod lyrics;
 pub mod media;

@@ -17,6 +17,8 @@ name = "Dockt"
 path = "src/main.rs"
 
 [dependencies]
+flate2 = "1.1.11"
+resvg = { version = "0.51.0", default-features = false }
 windows-core = "0.101"
 windows-numerics = "0.101"
 

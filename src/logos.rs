@@ -1,0 +1,59 @@
+//! The logos of well known programs as drawings, so that they stay sharp at any size: on the dock, in the menu, in
+//! the search, when switching windows. A program wears one only when the table names it by its file or its package;
+//! every other program keeps its own icon. The drawings travel inside the program; nothing is asked of any server.
+use crate::base::Picture;
+use resvg::{tiny_skia, usvg};
+use std::io::Read;
+use std::sync::OnceLock;
+
+#[path = "logos/table.rs"]
+mod table;
+
+static PACK: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+fn pack() -> &'static Vec<(String, String)> {
+    PACK.get_or_init(|| {
+        let mut text = String::new();
+        _ = flate2::read::GzDecoder::new(&include_bytes!("logos/pack.gz")[..]).read_to_string(&mut text);
+        let mut lines = text.lines();
+        let mut all = Vec::new();
+        while let (Some(name), Some(drawing)) = (lines.next(), lines.next()) {
+            all.push((name.to_string(), drawing.to_string()));
+        }
+        all
+    })
+}
+
+/// The name of the logo a program wears, by the path of its file. None: it keeps its own icon.
+pub fn of(path: &str) -> Option<&'static str> {
+    let low = path.to_lowercase();
+    // A program from the Store is known by its package, whatever its file is called.
+    if let Some(at) = low.find("\\windowsapps\\") {
+        let package = low[at + 13..].split('\\').next().unwrap_or("");
+        let name = package.split('_').next().unwrap_or("");
+        if let Some(found) = table::BY_PACKAGE.iter().find(|(p, _)| *p == name) {
+            return Some(found.1);
+        }
+    }
+    let file = low.rsplit('\\').next().unwrap_or("");
+    let stem = file.strip_suffix(".exe")?;
+    table::BY_FILE.iter().find(|(f, _)| *f == stem).map(|f| f.1)
+}
+
+/// Draws a logo at exactly this many pixels, with a little air around it as the icons of Windows have.
+pub fn draw(name: &str, key: &str, size: i32) -> Option<Picture> {
+    let drawing = &pack().iter().find(|(n, _)| n == name)?.1;
+    let tree = usvg::Tree::from_data(drawing.as_bytes(), &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let size = size.clamp(16, 512);
+    let mut map = tiny_skia::Pixmap::new(size as u32, size as u32)?;
+    let (w, h) = (tree.size().width(), tree.size().height());
+    let room = size as f32 * 0.86;
+    let k = (room / w).min(room / h);
+    let lay = tiny_skia::Transform::from_scale(k, k).post_translate((size as f32 - w * k) / 2., (size as f32 - h * k) / 2.);
+    resvg::render(&tree, lay, &mut map.as_mut());
+    let mut pixels = map.take();
+    for c in pixels.chunks_exact_mut(4) {
+        c.swap(0, 2);
+    }
+    Some(Picture { key: key.into(), width: size, height: size, pixels })
+}
