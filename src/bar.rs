@@ -447,6 +447,10 @@ impl Bar {
 
     /// The shape and colour every island has in this look.
     fn island(&self, r: Rect) {
+        // The Mac look has one bar across the screen: what stands on it has no ground of its own.
+        if self.settings.mac() {
+            return;
+        }
         let round = match self.settings.theme().style {
             Style::Kashkool => 0.,
             Style::Mac => r.h() / 2.,
@@ -772,6 +776,10 @@ impl Bar {
         let (top, bottom) = ((high - ISLAND) / 2., (high + ISLAND) / 2.);
         let look = self.look;
         let mut zones = Vec::new();
+        if self.settings.mac() {
+            // One quiet strip from edge to edge, so thin that the picture behind keeps its colours.
+            self.canvas.fill(rect(0., 0., wide, high), if look.dark { rgb(0x0A0B0E, 0.26) } else { rgb(0xFFFFFF, 0.42) }, 0.);
+        }
 
         // ---- the right side, from the edge inwards
         let mut right = wide - EDGE;
@@ -1093,7 +1101,11 @@ impl Bar {
         let mut sign: Option<Rect> = None;
         // ---- what the pill shows: a notification, the timer, or the song
         if out > 0.02 {
-            self.island(pill);
+            if self.settings.mac() {
+                self.canvas.surface(pill, pill.h() / 2., &self.look);
+            } else {
+                self.island(pill);
+            }
         }
         // The song may wear the colour of its cover: text turns light or dark to stay readable on it.
         let mut look = look.clone();

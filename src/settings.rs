@@ -434,6 +434,11 @@ impl Settings {
         self.more.iter().any(|m| m == more) || self.tiles.iter().any(|m| m == more)
     }
 
+    /// The look that is the whole Mac feeling: one bar across the screen, panels like its control centre.
+    pub fn mac(&self) -> bool {
+        LOOKS[self.look.min(LOOKS.len() - 1)].0 == "Mac"
+    }
+
     pub fn theme(&self) -> Theme {
         let (_, style, palette, dark, back) = LOOKS[self.look.min(LOOKS.len() - 1)];
         let palette = if self.tone > 0 { self.tone } else { palette };
