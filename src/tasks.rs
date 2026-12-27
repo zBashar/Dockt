@@ -325,6 +325,8 @@ pub fn used(window: HWND) {
 unsafe extern "system" fn came(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
     used(window);
     crate::desk::fore(matches!(class_of(window).as_str(), "Progman" | "WorkerW"));
+    // Whether a film or a game fills the screen is looked at right now, not at the next beat.
+    crate::bar::look_full();
     // The desktop came to the front: Windows was told to show the desktop (Windows+D), which lays it over everything.
     // The bar and the dock belong to the desktop and come back above it: at once, and again when Windows has
     // finished putting the windows away. Only then; nothing raises them all the time.
@@ -654,6 +656,60 @@ pub fn want_icons(window: Win, message: u32, paths: Vec<String>, size: i32) {
 
 /// True when the desktop lies over this place of the screen: Windows was told to show the desktop, which puts it above
 /// everything, also above what is meant to stay.
+/// Whether something fills the whole screen this window of ours lies on: a film, a game, a slideshow.
+/// Judged by the real rectangle of what is in front or in sight there, since not every player tells Windows.
+/// A window made as large as it goes is not that (it leaves the bar's strip), nor is the desktop.
+pub fn filled(own: HWND) -> bool {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    unsafe {
+        let screen = MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(screen, &mut info).as_bool() {
+            return false;
+        }
+        let whole = info.rcMonitor;
+        let fills = |window: HWND| -> bool {
+            if window.0.is_null() || !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+                return false;
+            }
+            let class = class_of(window);
+            if class.starts_with("Dockt") || matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow") {
+                return false;
+            }
+            // A tool's veil over the screen (a screenshot being taken) is no film.
+            let more = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+            if more & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+                return false;
+            }
+            let mut cloaked = 0u32;
+            _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            if cloaked != 0 {
+                return false;
+            }
+            let mut r = RECT::default();
+            _ = GetWindowRect(window, &mut r);
+            r.left <= whole.left && r.top <= whole.top && r.right >= whole.right && r.bottom >= whole.bottom
+        };
+        let front = GetForegroundWindow();
+        if fills(front) {
+            return true;
+        }
+        // Nothing of ours in the way: what lies in the middle of the screen and near its corner.
+        for (x, y) in [((whole.left + whole.right) / 2, (whole.top + whole.bottom) / 2), (whole.left + 40, (whole.top + whole.bottom) / 2)] {
+            let under = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+            if fills(under) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Whether this window is the desktop itself.
+pub fn desktop_over_window(window: HWND) -> bool {
+    matches!(class_of(window).as_str(), "Progman" | "WorkerW")
+}
+
 pub fn desktop_over(x: i32, y: i32) -> bool {
     unsafe {
         let under = WindowFromPoint(POINT { x, y });

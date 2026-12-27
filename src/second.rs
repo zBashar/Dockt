@@ -267,6 +267,22 @@ impl Second {
 }
 
 /// The settings or the screens changed.
+/// A film or a game filling a screen takes that screen's strip away, and its end brings it back.
+pub fn full() {
+    with(|s| {
+        for x in &s.strips {
+            unsafe {
+                let (full, seen) = (crate::tasks::filled(x.hwnd), IsWindowVisible(x.hwnd).as_bool());
+                if full && seen {
+                    _ = ShowWindow(x.hwnd, SW_HIDE);
+                } else if !full && !seen {
+                    _ = SetWindowPos(x.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
+        }
+    });
+}
+
 pub fn read() {
     with(|s| s.settle());
 }

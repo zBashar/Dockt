@@ -252,7 +252,7 @@ impl Dock {
             }
             self.at = RECT { left: 0, top: bottom - high, right: wide, bottom };
             self.out = !self.settings.dock_hide || self.mouse.is_some();
-            _ = SetWindowPos(self.hwnd, Some(if self.below { HWND_BOTTOM } else { HWND_TOPMOST }), 0, bottom - high, wide, high, SWP_NOACTIVATE | if self.aside { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
+            _ = SetWindowPos(self.hwnd, Some(if self.below { HWND_BOTTOM } else { HWND_TOPMOST }), 0, bottom - high, wide, high, SWP_NOACTIVATE | if self.aside || self.below { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
             self.canvas.resize();
             self.open.1 = usize::MAX; // so that `reach` sets the part that takes the mouse anew
             self.reach();

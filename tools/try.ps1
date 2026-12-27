@@ -943,6 +943,19 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   Stop-Process $pad -ErrorAction SilentlyContinue
 }
 Remove-Item "$env:DOCKT_FOLDER\desk.txt" -ErrorAction SilentlyContinue
+# Something that fills the whole screen without a border (a film, a game): the bar goes, and comes back with its end.
+$film = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = "Black"; $t = New-Object Windows.Forms.Timer; $t.Interval = 2500; $t.add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()'
+$gone = 0; $back = 0
+foreach ($round in 1..4) {
+  $p = Start-Process powershell.exe -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-Command", $film -PassThru
+  Start-Sleep -Milliseconds 1900
+  if (-not [W]::IsWindowVisible((Bar))) { $gone++ }
+  if ($round -eq 1) { Shot "full-screen" }
+  $p.WaitForExit(6000) | Out-Null; Start-Sleep -Milliseconds 900
+  if ([W]::IsWindowVisible((Bar))) { $back++ }
+}
+Check ($gone -eq 4) "something filling the whole screen hides the bar: $gone of 4"
+Check ($back -eq 4) "and its end brings the bar back: $back of 4"
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   # A widget of the bar is carried past its neighbour: the two change places, and the new order is kept.
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2

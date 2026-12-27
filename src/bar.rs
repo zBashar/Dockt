@@ -44,6 +44,8 @@ pub const WM_PANEL: u32 = WM_APP + 10;
 pub const WM_READ: u32 = WM_APP + 11;
 /// The time a paused song keeps its pill may be over: look again.
 const WM_RESTED: u32 = WM_APP + 97;
+/// Something came to the front: look whether it fills the screen.
+const WM_FULL: u32 = WM_APP + 98;
 const WM_WEATHER: u32 = WM_APP + 12;
 const WM_RATE: u32 = WM_APP + 13;
 const WM_NOTE: u32 = WM_APP + 14;
@@ -132,6 +134,8 @@ struct Bar {
     shell_message: u32,
     registered: bool,
     full_screen: bool,
+    /// What Windows itself said about something filling the screen.
+    told_full: bool,
     update: String,
     leaving: bool,
     beat: u32,
@@ -230,6 +234,15 @@ pub fn tasks() -> Vec<Task> {
 }
 
 /// Previews of windows go away: something else takes the stage.
+/// Looks right now whether something fills the screen.
+pub fn look_full() {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_FULL, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 pub fn calm() {
     with(|b| b.peek_hide());
 }
@@ -773,6 +786,31 @@ impl Bar {
                     if !still && !(on_bar && self.hot.is_none()) || !IsWindowVisible(self.peek.hwnd()).as_bool() {
                         self.peek_hide();
                     }
+                }
+            }
+        }
+    }
+
+    /// A film or a game over the whole screen: everything of ours on that screen goes, and comes back with its end.
+    fn full(&mut self) {
+        let full = tasks::filled(self.hwnd) || (self.told_full && unsafe { !tasks::desktop_over_window(GetForegroundWindow()) });
+        crate::second::full();
+        if full == self.full_screen {
+            return;
+        }
+        self.full_screen = full;
+        crate::live::rest(full);
+        crate::dock::give_way(full, self.aside);
+        if full {
+            self.peek_hide();
+        }
+        if !self.aside && !self.leaving {
+            unsafe {
+                if full {
+                    _ = ShowWindow(self.hwnd, SW_HIDE);
+                } else {
+                    _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    _ = InvalidateRect(Some(self.hwnd), None, false);
                 }
             }
         }
@@ -1707,6 +1745,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER => {
                 with(|b| {
                     b.beat += 1;
+                    b.full();
                     // Windows can forget the strip the bar keeps (its shell started anew, the PC slept, the bar was there
                     // first): then windows would lie under the bar, so the strip is asked for again.
                     // Showing the desktop (Windows+D) puts the desktop above everything: the bar comes back above it.
@@ -1731,7 +1770,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if out != b.aside {
                         b.aside = out;
                         crate::dock::give_way(b.full_screen, out);
-                        _ = ShowWindow(hwnd, if out { SW_HIDE } else { SW_SHOWNOACTIVATE });
+                        _ = ShowWindow(hwnd, if out || b.full_screen { SW_HIDE } else { SW_SHOWNOACTIVATE });
                         if !out {
                             taskbar::keep_hidden();
                         }
@@ -1944,6 +1983,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_FULL => _ = with(|b| b.full()),
             WM_RESTED => {
                 with(|b| b.redraw());
             }
@@ -2128,10 +2168,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     ABN_POSCHANGED => b.place(),
                     ABN_FULLSCREENAPP => {
                         // A film or a game over the whole screen goes above the bar.
-                        b.full_screen = l.0 != 0;
-                        crate::live::rest(b.full_screen);
-                        crate::dock::give_way(b.full_screen, b.aside);
-                        _ = SetWindowPos(hwnd, Some(if b.full_screen { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        b.told_full = l.0 != 0;
+                        b.full();
                     }
                     _ => {}
                 });
@@ -2277,6 +2315,7 @@ pub fn run() {
             shell_message,
             registered: false,
             full_screen: false,
+            told_full: false,
             update: String::new(),
             leaving: false,
             beat: 0,
