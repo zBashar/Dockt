@@ -65,7 +65,7 @@ fn described(path: &str) -> Option<String> {
     found
 }
 
-fn named(path: &str) -> String {
+pub fn named(path: &str) -> String {
     if let Some(name) = described(path) {
         return name;
     }

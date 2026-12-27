@@ -127,6 +127,77 @@ fn sound() -> Option<IAudioEndpointVolume> {
     }
 }
 
+/// The programs that make sound now: for each its process, its name, how loud it is of a hundred and whether it
+/// is muted. With `set`, that process is first given a level (0 to 1) or, with `flip`, muted or let loose.
+pub fn app_sounds(set: Option<(u32, Option<f32>, bool)>) -> Vec<(u32, String, u32, bool)> {
+    use windows::Win32::System::Threading::*;
+    use windows::core::Interface;
+    let mut out: Vec<(u32, String, u32, bool)> = Vec::new();
+    unsafe {
+        let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
+        let Ok(device) = devices.GetDefaultAudioEndpoint(eRender, eMultimedia) else { return out };
+        let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return out };
+        let Ok(sessions) = manager.GetSessionEnumerator() else { return out };
+        for i in 0..sessions.GetCount().unwrap_or(0) {
+            let Ok(session) = sessions.GetSession(i) else { continue };
+            let Ok(more) = session.cast::<IAudioSessionControl2>() else { continue };
+            let Ok(level) = session.cast::<ISimpleAudioVolume>() else { continue };
+            // The sounds of Windows itself are not a program; one that has ended is not shown.
+            if more.IsSystemSoundsSession().0 == 0 || session.GetState() == Ok(AudioSessionStateExpired) {
+                continue;
+            }
+            let id = more.GetProcessId().unwrap_or(0);
+            if id == 0 {
+                continue;
+            }
+            if let Some((whose, to, flip)) = set {
+                if whose == id {
+                    if let Some(to) = to {
+                        _ = level.SetMasterVolume(to.clamp(0., 1.), std::ptr::null());
+                        _ = level.SetMute(false, std::ptr::null());
+                    }
+                    if flip {
+                        _ = level.SetMute(!level.GetMute().map(|m| m.as_bool()).unwrap_or(false), std::ptr::null());
+                    }
+                }
+            }
+            let now = (level.GetMasterVolume().unwrap_or(1.) * 100.).round() as u32;
+            let muted = level.GetMute().map(|m| m.as_bool()).unwrap_or(false);
+            // A program with several streams (a browser's tabs) stands once.
+            if out.iter().any(|o| o.0 == id) {
+                continue;
+            }
+            let mut path = [0u16; 520];
+            let mut size = path.len() as u32;
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { continue };
+            let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(path.as_mut_ptr()), &mut size);
+            _ = windows::Win32::Foundation::CloseHandle(process);
+            if got.is_err() {
+                continue;
+            }
+            let name = crate::procs::named(&String::from_utf16_lossy(&path[..size as usize]));
+            // The helpers of one program (a browser has many) count as that program.
+            if let Some(same) = out.iter().position(|o| o.1 == name) {
+                if set.is_some_and(|s| s.0 == out[same].0) {
+                    if let Some((_, to, flip)) = set {
+                        if let Some(to) = to {
+                            _ = level.SetMasterVolume(to.clamp(0., 1.), std::ptr::null());
+                            _ = level.SetMute(false, std::ptr::null());
+                        }
+                        if flip {
+                            _ = level.SetMute(out[same].3, std::ptr::null());
+                        }
+                    }
+                }
+                continue;
+            }
+            out.push((id, name, now, muted));
+        }
+    }
+    out.truncate(6);
+    out
+}
+
 /// The devices sound can go out of (or, with `capture`, come in by): for each what Windows calls it by, its name,
 /// and whether it is the one in use.
 pub fn sound_devices(capture: bool) -> Vec<(String, String, bool)> {

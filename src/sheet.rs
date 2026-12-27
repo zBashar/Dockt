@@ -85,6 +85,9 @@ enum Hit {
     Warmth(u32),
     /// The wide colours (HDR) on or off.
     Hdr,
+    /// The level of one program that makes sound, and its mute.
+    Mix(usize),
+    MixOff(usize),
     Slider,
     /// Opens the list of sound devices; one that sound goes out of; one it comes in by.
     Out(usize),
@@ -192,6 +195,10 @@ struct Sheet {
     joining: Option<&'static str>,
     sure: Option<usize>,
     mic_held: bool,
+    /// The programs that make sound, the one whose level is held, and where each track lies.
+    mixes: Vec<(u32, String, u32, bool)>,
+    mix_held: Option<usize>,
+    mix_tracks: Vec<(f32, f32)>,
     mic_track: (f32, f32),
     /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
     sounds: Option<(Vec<(String, String, bool)>, Vec<(String, String, bool)>)>,
@@ -502,7 +509,7 @@ impl Sheet {
         }
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
-                1 => 44. + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
+                1 => 44. + if self.mixes.is_empty() { 0. } else { 26. + self.mixes.len() as f32 * 36. } + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
                 2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
@@ -1327,6 +1334,17 @@ impl Sheet {
         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), slider));
     }
 
+    /// The level of one program follows the mouse.
+    fn blend(&mut self, i: usize, x: f32) {
+        let (Some(track), Some(whose)) = (self.mix_tracks.get(i).copied(), self.mixes.get(i).map(|m| m.0)) else { return };
+        let part = ((x - track.0) / (track.1 - track.0)).clamp(0., 1.);
+        crate::system::app_sounds(Some((whose, Some(part), false)));
+        if let Some(m) = self.mixes.get_mut(i) {
+            (m.2, m.3) = ((part * 100.).round() as u32, false);
+        }
+        self.redraw();
+    }
+
     /// The level of the microphone follows the mouse.
     fn speak(&mut self, x: f32) {
         let part = ((x - self.mic_track.0) / (self.mic_track.1 - self.mic_track.0)).clamp(0., 1.);
@@ -1403,6 +1421,33 @@ impl Sheet {
                 self.canvas.text_in("Test", test, Font::Small, look.text, Align::Center, false);
                 self.zones.push((test, Hit::Test));
                 y += 44.;
+                // Each program that makes sound: its own level, its own mute.
+                if !self.mixes.is_empty() {
+                    self.canvas.text("Apps", rect(l + 2., y, r, y + 22.), Font::Small, label);
+                    y += 22.;
+                    self.mix_tracks.clear();
+                    for (i, (_, name, now, off)) in self.mixes.clone().into_iter().enumerate() {
+                        let spot = rect(l, y, l + 36., y + 36.);
+                        if self.hot == Some(Hit::MixOff(i)) {
+                            self.canvas.fill(spot, look.hover, crate::rules::ROW);
+                        }
+                        self.canvas.icon(if off || now == 0 { 0xE74F } else { 0xE767 }, spot, 14., if off { second } else { look.text });
+                        self.zones.push((spot, Hit::MixOff(i)));
+                        let split = l + 40. + (r - l - 40.) * 0.38;
+                        self.canvas.text(&name, rect(l + 40., y, split - 8., y + 36.), Font::Body, look.text);
+                        let track = rect(split, y + 15., r - 44., y + 21.);
+                        self.mix_tracks.push((track.l, track.r));
+                        let part = now as f32 / 100.;
+                        self.canvas.fill(track, look.line, 3.);
+                        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), if off { look.faint } else { look.accent }, 3.);
+                        let big = self.mix_held == Some(i) || self.hot == Some(Hit::Mix(i));
+                        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), if big { 9. } else { 7. }, if off { look.dim } else { look.accent });
+                        self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, r, y + 36.), Font::Strong, look.text, Align::Right, false);
+                        self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Mix(i)));
+                        y += 36.;
+                    }
+                    y += 4.;
+                }
                 for (capture, heading, none, list) in [(false, "Output", "No output devices", outs), (true, "Input", "No input devices", ins)] {
                     self.canvas.text(heading, rect(l + 2., y, r, y + 22.), Font::Small, label);
                     y += 22.;
@@ -1871,6 +1916,7 @@ impl Sheet {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
                         self.mic = crate::system::mic(None, false);
+                        self.mixes = crate::system::app_sounds(None);
                     }
                     2 => {
                         (self.mode, self.modes) = (crate::system::mode(), crate::system::modes());
@@ -1907,7 +1953,15 @@ impl Sheet {
                 }
             }
             Hit::Glow => {}
-            Hit::Mic => {}
+            Hit::Mic | Hit::Mix(_) => {}
+            Hit::MixOff(i) => {
+                if let Some(whose) = self.mixes.get(i).map(|m| m.0) {
+                    crate::system::app_sounds(Some((whose, None, true)));
+                    if let Some(m) = self.mixes.get_mut(i) {
+                        m.3 = !m.3;
+                    }
+                }
+            }
             Hit::Step(which, back) => self.step(which, back),
             Hit::Rest(which, back) => {
                 // The steps Windows offers too; never stands last.
@@ -2210,6 +2264,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.mic_held = true;
                         SetCapture(hwnd);
                         s.speak(x);
+                    } else if let Some(Hit::Mix(i)) = hit {
+                        s.mix_held = Some(i);
+                        SetCapture(hwnd);
+                        s.blend(i, x);
                     }
                 });
             }
@@ -2222,6 +2280,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.glide(x);
                     } else if s.mic_held {
                         s.speak(x);
+                    } else if let Some(i) = s.mix_held {
+                        s.blend(i, x);
                     } else if hit != s.hot {
                         if !matches!(hit, Some(Hit::End(_))) {
                             s.ending.clear();
@@ -2258,8 +2318,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
-                    if s.held || s.bright_held || s.mic_held {
-                        (s.held, s.bright_held, s.mic_held) = (false, false, false);
+                    if s.held || s.bright_held || s.mic_held || s.mix_held.is_some() {
+                        (s.held, s.bright_held, s.mic_held, s.mix_held) = (false, false, false, None);
                         _ = ReleaseCapture();
                         s.redraw();
                     } else if let (_, Some(hit)) = s.at(l) {
@@ -2301,7 +2361,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }
