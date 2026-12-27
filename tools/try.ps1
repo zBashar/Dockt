@@ -2,6 +2,8 @@
 # own taskbar is back. Pictures of the screen go into the log as text: SHOT <name> <base64 png>.
 param([string]$Exe = ".\Dockt.exe")
 $ErrorActionPreference = "Continue"
+# A thing outside the person's own folders, for the search of the whole PC.
+New-Item -ItemType Directory -Force "C:\dockt-far" | Out-Null; Set-Content "C:\dockt-far\farawaything.txt" "for the test"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -187,6 +189,14 @@ if (-not $env:DOCKT_COVERED) {
   Check (($f | Where-Object { $_ -match "^action \d+ Pin \d+ \d+ Unpin from the menu$" }).Count -eq 1) "and its card offers to unpin it"
   Keys "^p" 600
   Check (@(Found | Where-Object { $_ -match "^pins .*charmap" }).Count -eq 0) "Ctrl+P again takes it off"
+  # The whole PC is searched, not only the person's own folders. Its names are gathered a little after the start.
+  $far = $false
+  foreach ($try in 1..24) {
+    Keys "^a{BS}" 300; Keys "farawayth" 700
+    if ((Found | Where-Object { $_ -eq "card farawaything.txt" }).Count -eq 1) { $far = $true; break }
+    Start-Sleep 5
+  }
+  Check $far "the search finds a file anywhere on the PC (try $try)"
   # Lock, sleep, restart and shut down ask first. Only the question is tried, never the answer.
   Keys "^a{BS}" 600; $f = Found
   $z = ($f | Where-Object { $_ -match "^zone Power\(0\)" }) -split " "

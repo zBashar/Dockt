@@ -647,6 +647,7 @@ pub fn start(on: bool) {
         HOOK.store(SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0).map_or(0, |h| h.0 as isize), Ordering::Relaxed);
         crate::tasks::watch_front();
         crate::bring::first();
+        crate::whole::start();
     }
 }
 
