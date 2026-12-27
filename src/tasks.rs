@@ -55,12 +55,28 @@ pub fn program_of(window: HWND) -> String {
 
 /// A program that was updated while it ran goes on running from its old file, which was given another name
 /// ("Kept.exe.old..."). It is the program at its proper place all the same: so its sign and its pin are found.
-fn proper(path: String) -> String {
-    let lower = path.to_lowercase();
-    match lower.find(".exe.") {
-        Some(at) if std::path::Path::new(&path[..at + 4]).exists() => path[..at + 4].to_string(),
-        _ => path,
+pub fn proper(path: String) -> String {
+    // The old file may be gone already, and the new one not yet there: the name it has when all is done counts.
+    let path = match path.to_lowercase().find(".exe.") {
+        Some(at) => path[..at + 4].to_string(),
+        None => path,
+    };
+    if !path.to_lowercase().ends_with(".exe") || std::path::Path::new(&path).exists() {
+        return path;
     }
+    // A program that moved (our own tools went to Program Files) is looked for at its place there.
+    let name = path.rsplit('\\').next().unwrap_or_default().to_string();
+    let moved = format!("{}\\{}\\{name}", std::env::var("ProgramFiles").unwrap_or_default(), &name[..name.len() - 4]);
+    if std::path::Path::new(&moved).exists() { moved } else { path }
+}
+
+/// Starts a kept program. If its file is not where the pin says, it is looked for anew before giving up.
+pub fn start(path: &str) -> bool {
+    if std::path::Path::new(path).exists() || !path.to_lowercase().contains(".exe") {
+        return open(path, "");
+    }
+    let found = proper(path.to_string());
+    std::path::Path::new(&found).exists() && open(&found, "")
 }
 
 pub fn class_of(window: HWND) -> String {
@@ -121,26 +137,34 @@ fn pins_file() -> String {
 /// place or from its menu.
 fn pins() -> Vec<Task> {
     match std::fs::read_to_string(pins_file()) {
-        Ok(text) => text
+        Ok(text) => {
+            let found: Vec<Task> = text
             .lines()
             .filter_map(|line| {
                 let f: Vec<&str> = line.split('\t').collect();
                 // A pin made while the program ran from its old file after an update is set right here.
                 (f.len() == 3).then(|| {
                     let mut path = proper(f[2].to_string());
-                    // A program that moved (our own tools went to Program Files) is looked for at its new place.
+                    // A pin whose file is gone for good is found again by the name of the program, where it is
+                    // installed: so one of our own tools stays itself whether it runs or not.
                     if path.to_lowercase().ends_with(".exe") && !std::path::Path::new(&path).exists() {
-                        let name = path.rsplit('\\').next().unwrap_or_default().to_string();
-                        let moved = format!("{}\\{}\\{name}", std::env::var("ProgramFiles").unwrap_or_default(), &name[..name.len() - 4]);
-                        if std::path::Path::new(&moved).exists() {
-                            path = moved;
+                        let installed = format!("{}\\{}\\{}.exe", std::env::var("ProgramFiles").unwrap_or_default(), f[1], f[1]);
+                        if std::path::Path::new(&installed).exists() {
+                            path = installed;
                         }
                     }
                     let key = if path != f[2] && f[0].eq_ignore_ascii_case(f[2]) { path.to_lowercase() } else { f[0].to_string() };
                     Task { key, name: f[1].into(), pin: path.clone(), path, windows: Vec::new() }
                 })
             })
-            .collect(),
+            .collect();
+            // What was set right stays right: the list is written anew, once.
+            let now: String = found.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
+            if now != text && !found.is_empty() {
+                _ = std::fs::write(pins_file(), now);
+            }
+            found
+        }
         Err(_) => {
             let first = pins_of_windows();
             keep(&first);

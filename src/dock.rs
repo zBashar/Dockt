@@ -266,7 +266,7 @@ impl Dock {
         // A file manager belongs with the folders and the bin, past the line: Kept, and File Explorer.
         let files = |path: &str| {
             let name = leaf(path).to_lowercase();
-            name == "kept.exe" || name == "explorer.exe"
+            name.starts_with("kept.exe") || name == "explorer.exe"
         };
         for (n, t) in self.tasks.iter().enumerate().filter(|(_, t)| !files(&t.path)) {
             items.push(Item { what: What::Task(n), name: t.name.clone(), icon: t.path.clone(), size: base, hop: 0 });
@@ -577,7 +577,7 @@ impl Dock {
                 let Some(task) = self.tasks.get(t).cloned() else { return };
                 if task.windows.is_empty() || new {
                     self.items[n].hop = ticks();
-                    open(&task.path, "");
+                    crate::tasks::start(&task.path);
                 } else {
                     tasks::press(&task);
                 }
@@ -680,7 +680,7 @@ impl Dock {
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
                         self.items[n].hop = ticks();
-                        open(&task.path, "");
+                        crate::tasks::start(&task.path);
                     }
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),

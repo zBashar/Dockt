@@ -170,7 +170,7 @@ impl Panel {
             parts.push((10 + self.open, p + match self.open {
                 1 => 86.,
                 2 => self.todo.len().clamp(1, 8) as f32 * LINE + 24.,
-                3 => 22. + 6. * 30. + 26.,
+                3 => 22. + self.weeks() as f32 * 30. + 26.,
                 4 => crate::notes::recent().len().clamp(1, 6) as f32 * 44.,
                 _ => if crate::bar::glance().is_some_and(|g| !g.weather.town.is_empty()) { 150. } else { 76. },
             }));
@@ -510,6 +510,18 @@ impl Panel {
         }
     }
 
+    /// How many rows of weeks the open calendar's month takes: four to six, never an empty one.
+    fn weeks(&self) -> i64 {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let months = now.wYear as i64 * 12 + now.wMonth as i64 - 1 + self.turn;
+        let (year, month) = (months.div_euclid(12), months.rem_euclid(12) + 1);
+        let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
+        let start = day_number(year, month, 1);
+        let next = day_number(if month == 12 { year + 1 } else { year }, if month == 12 { 1 } else { month + 1 }, 1);
+        let lead = (now.wDayOfWeek as i64 + start - today).rem_euclid(7);
+        (lead + next - start + 6) / 7
+    }
+
     /// A card that opens when pressed: it lights up a little under the mouse, in its own shape.
     fn lit(&mut self, card: Rect, id: usize, look: &Look) {
         self.card(card, look);
@@ -624,7 +636,8 @@ impl Panel {
                     self.canvas.text_in(&written(&when, w!("ddd")), rect(l + i as f32 * each, y, l + (i + 1) as f32 * each, y + 20.), Font::Small, look.faint, Align::Center, false);
                 }
                 y += 22.;
-                for cell in 0..42i64 {
+                let weeks = self.weeks();
+                for cell in 0..weeks * 7 {
                     let n = start - lead + cell;
                     let (_, mm, dd) = day_of(n);
                     let c = rect(l + (cell % 7) as f32 * each, y + (cell / 7) as f32 * 30., l + (cell % 7 + 1) as f32 * each, y + (cell / 7 + 1) as f32 * 30.);
@@ -634,7 +647,7 @@ impl Panel {
                     let ink = if n == today { look.on_accent } else if mm == month { look.text } else { look.faint };
                     self.canvas.text_in(&dd.to_string(), c, if n == today { Font::Strong } else { Font::Body }, ink, Align::Center, false);
                 }
-                y += 6. * 30.;
+                y += weeks as f32 * 30.;
                 self.canvas.text(&crate::bar::hijri(), rect(l, y + 2., r, y + 24.), Font::Small, second);
             }
             4 => {

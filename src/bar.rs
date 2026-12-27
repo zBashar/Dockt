@@ -1243,7 +1243,7 @@ impl Bar {
                 let Some(t) = self.tasks.get(i).cloned() else { return };
                 self.front = tasks::front(); // the bar never comes to the front itself, so this is the window in use
                 if t.windows.is_empty() {
-                    open(&t.path, "");
+                    crate::tasks::start(&t.path);
                 } else if let Some(at) = t.windows.iter().position(|&w| w == self.front) {
                     // In front already: one window goes down, of several the next one comes.
                     if t.windows.len() == 1 { tasks::minimize(t.windows[0]) } else { tasks::show(t.windows[(at + 1) % t.windows.len()]) }
@@ -1399,7 +1399,7 @@ impl Bar {
             299 => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             300 => {
                 if let Some(t) = task {
-                    open(&t.path, "");
+                    crate::tasks::start(&t.path);
                 }
             }
             301 => {
@@ -1721,7 +1721,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| match b.at(l) {
                     Some(Act::Task(i)) => {
                         if let Some(t) = b.tasks.get(i) {
-                            open(&t.path, "");
+                            crate::tasks::start(&t.path);
                         }
                     }
                     Some(Act::Status) => _ = b.sound.send(Sound::Mute),

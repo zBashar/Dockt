@@ -779,6 +779,28 @@ if ($asks.Count -gt 0 -and -not $env:DOCKT_COVERED -and -not $fails) {
   Remove-Item Env:DOCKT_PICK
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
 }
+# ---- a kept program whose pin points at a file that is gone (it was updated while it ran): found again where it is
+# installed, at its place past the line, with its file set right for good. And it is not running.
+if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+  $home2 = "$env:ProgramFiles\Kept"; $made = -not (Test-Path $home2)
+  if ($made) {
+    New-Item -ItemType Directory $home2 | Out-Null; Copy-Item "$env:WINDIR\System32\charmap.exe" "$home2\Kept.exe"
+    $pinsWere = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "c:\gone\kept.exe.old77`tKept`tC:\gone\Kept.exe.old77`r`n")
+    Settings "dock=1`r`n"; Start-Bar; Start-Sleep 2
+    $d = DockState
+    $line = ($d | Select-String "^item .* Line ").LineNumber
+    $kept = ($d | Select-String "^item .* Kept$").LineNumber
+    Check ($kept -and $line -and $kept[0] -gt $line[0]) "a kept program with a dead pin stands past the line, where it belongs, while it does not run"
+    Check ((Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw) -match [regex]::Escape("$home2\Kept.exe")) "and its pin is set right for good"
+    Shot "kept-closed"
+    [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+    Remove-Item $home2 -Recurse -Force -ErrorAction SilentlyContinue
+    if ($pinsWere) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", $pinsWere) } else { Remove-Item "$env:DOCKT_FOLDER\pins.txt" -ErrorAction SilentlyContinue }
+    Start-Bar
+  } else { Start-Bar }
+}
 # ---- the review: every look over a dark, a white and a busy ground, and how things open, frame by frame.
 # Nothing is checked here: the pictures are looked at by eye.
 function Snap($name, $x = 0, $y = 0, $w = 0, $h = 0) {
