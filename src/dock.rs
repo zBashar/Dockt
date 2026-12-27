@@ -263,10 +263,18 @@ impl Dock {
         if self.settings.dock_sign != "none" {
             items.push(Item { what: What::Sign, name: "Menu".into(), icon: String::new(), size: base, hop: 0 });
         }
-        for (n, t) in self.tasks.iter().enumerate() {
+        // A file manager belongs with the folders and the bin, past the line: Kept, and File Explorer.
+        let files = |path: &str| {
+            let name = leaf(path).to_lowercase();
+            name == "kept.exe" || name == "explorer.exe"
+        };
+        for (n, t) in self.tasks.iter().enumerate().filter(|(_, t)| !files(&t.path)) {
             items.push(Item { what: What::Task(n), name: t.name.clone(), icon: t.path.clone(), size: base, hop: 0 });
         }
         items.push(Item { what: What::Line, name: String::new(), icon: String::new(), size: base, hop: 0 });
+        for (n, t) in self.tasks.iter().enumerate().filter(|(_, t)| files(&t.path)) {
+            items.push(Item { what: What::Task(n), name: t.name.clone(), icon: t.path.clone(), size: base, hop: 0 });
+        }
         items.push(Item { what: What::Downloads, name: "Downloads".into(), icon: known_folder(&FOLDERID_Downloads), size: base, hop: 0 });
         for (n, folder) in folders().into_iter().enumerate() {
             items.push(Item { what: What::Folder(n), name: leaf(&folder).to_string(), icon: folder, size: base, hop: 0 });
