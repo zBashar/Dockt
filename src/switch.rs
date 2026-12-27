@@ -137,6 +137,10 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                if down && k.vkCode == VK_ESCAPE.0 as u32 {
+                    // Esc folds the dashboard too; the key itself goes on to whoever has the keyboard.
+                    crate::panel::fold();
+                }
                 let key = VIRTUAL_KEY(k.vkCode as u16);
                 if matches!(key, VK_LMENU | VK_RMENU | VK_MENU) {
                     ALT.store(down, Ordering::Relaxed);

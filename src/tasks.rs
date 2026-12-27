@@ -534,10 +534,28 @@ fn tidy(p: &mut Picture) {
     if p.pixels.is_empty() || p.width != p.height || side < 64 {
         return;
     }
+    // Windows sets a small picture in the middle of a frame of one colour with a thin line around it. That frame
+    // does not count as the picture: what has the frame's colour, and the line at its rim, is taken as empty.
+    let ground = {
+        let at = (side / 8 * side + side / 8) * 4;
+        (p.pixels[at + 3] > 24).then(|| [p.pixels[at], p.pixels[at + 1], p.pixels[at + 2], p.pixels[at + 3]])
+    };
+    let rim = if ground.is_some() { side / 16 } else { 0 };
+    let pixels = p.pixels.clone();
+    let there = move |x: usize, y: usize| {
+        let at = (y * side + x) * 4;
+        if pixels[at + 3] <= 24 {
+            return false;
+        }
+        match ground {
+            Some(g) => x >= rim && y >= rim && x < side - rim && y < side - rim && (0..4).any(|i| pixels[at + i].abs_diff(g[i]) > 14),
+            None => true,
+        }
+    };
     let (mut l, mut t, mut r, mut b) = (side, side, 0usize, 0usize);
     for y in 0..side {
         for x in 0..side {
-            if p.pixels[(y * side + x) * 4 + 3] > 24 {
+            if there(x, y) {
                 (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
             }
         }
@@ -568,6 +586,9 @@ fn tidy(p: &mut Picture) {
             let from = ((t + y / by) * side + l + x / by) * 4;
             let to = ((oy + y) * side + ox + x) * 4;
             // The sign over the tile: both hold their colours already multiplied by how much of them is there.
+            if !there(l + x / by, t + y / by) {
+                continue;
+            }
             let a = p.pixels[from + 3] as u32;
             for i in 0..4 {
                 out[to + i] = (p.pixels[from + i] as u32 + out[to + i] as u32 * (255 - a) / 255).min(255) as u8;

@@ -1928,6 +1928,7 @@ pub fn close() {
 }
 
 pub fn toggle() {
+    crate::panel::fold();
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_TOGGLE, WPARAM(0), LPARAM(0));

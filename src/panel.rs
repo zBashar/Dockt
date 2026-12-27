@@ -1012,3 +1012,12 @@ pub fn show(panel: Win, about: About) {
 pub fn hide(panel: Win) {
     panel.tell(WM_HIDE, 0);
 }
+
+/// Another panel opens, or Esc was pressed: the dashboard folds up.
+pub fn fold() {
+    unsafe {
+        if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+            _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(CLOSE), LPARAM(0));
+        }
+    }
+}

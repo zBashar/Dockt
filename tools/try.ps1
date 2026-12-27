@@ -922,7 +922,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
 }
 # ---- the review: every look over a dark, a white and a busy ground, and how things open, frame by frame.
 # Nothing is checked here: the pictures are looked at by eye.
-function Frames($name, $count = 9) {
+function Frames($name, $count = 9, $gap = 0) {
   # As quickly as the screen can be copied: about thirty times a second.
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   $w = [int]($s.Width / 2); $h = $s.Height
@@ -931,9 +931,10 @@ function Frames($name, $count = 9) {
     $b = New-Object Drawing.Bitmap $w, $h
     $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen([int]($s.Width / 2), 0, 0, 0, $b.Size)
     $all += $b; $at += $clock.ElapsedMilliseconds
+    if ($gap) { Start-Sleep -Milliseconds $gap }
   }
   # One strip, the frames side by side at a third of their size.
-  $tw = [int]($w / 3); $th = [int]($h / 3)
+  $tw = [int]($w / 2); $th = [int]($h / 2)
   $strip = New-Object Drawing.Bitmap ($tw * $count), $th
   $sg = [Drawing.Graphics]::FromImage($strip)
   for ($i = 0; $i -lt $count; $i++) { $sg.DrawImage($all[$i], $i * $tw, 0, $tw, $th) }
@@ -1060,9 +1061,9 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       # Opened by a press on its pill, so that it is seen growing out of it.
       $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Status" } | Select-Object -First 1) -split " "
       if ($z) { Click $z[1] $z[2] 0 } else { Key 0x5B; Tap 0x41; Key 0x5B $true }
-      Frames "quick-opens" 12; Start-Sleep 2; Tap 0x1B; Frames "quick-closes"; Start-Sleep 2
-      Key 0x5B; Key 0x5B $true; Frames "start-opens"; Start-Sleep 2; Tap 0x1B; Frames "start-closes"; Start-Sleep 2
-      Key 0x12; Tap 0x09; Frames "alt-tab-opens"; Start-Sleep 2; Tap 0x1B; Key 0x12 $true; Start-Sleep 2
+      Frames "quick-opens" 12 110; Start-Sleep 2; Tap 0x1B; Frames "quick-closes" 9 70; Start-Sleep 2
+      Key 0x5B; Key 0x5B $true; Frames "start-opens" 12 110; Start-Sleep 2; Tap 0x1B; Frames "start-closes" 9 70; Start-Sleep 2
+      Key 0x12; Tap 0x09; Frames "alt-tab-opens" 9 70; Start-Sleep 2; Tap 0x1B; Key 0x12 $true; Start-Sleep 2
       Remove-Item Env:DOCKT_SLOW; Start-Bar
     }
     if ($ground -eq "busy") {

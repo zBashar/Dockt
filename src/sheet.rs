@@ -2397,6 +2397,7 @@ static UNDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0
 
 /// Opens the panel for the PC (0) or for the day (1), or closes it when it is the one that is open.
 pub fn toggle_at(kind: usize, x: isize) {
+    crate::panel::fold();
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_OPEN, WPARAM(kind), LPARAM(x));
@@ -2405,6 +2406,7 @@ pub fn toggle_at(kind: usize, x: isize) {
 }
 
 pub fn toggle(kind: usize) {
+    crate::panel::fold();
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_OPEN, WPARAM(kind), LPARAM(0));

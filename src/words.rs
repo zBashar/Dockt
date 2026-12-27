@@ -258,6 +258,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Tiles", "مربعات"),
     ("Glass tiles", "مربعات زجاجية"),
     ("Monochrome", "أحادي اللون"),
+    ("Mono", "أحادي"),
     ("Accent", "لون السمة"),
     ("Pastel", "باستيل"),
     ("Outline", "خطوط"),

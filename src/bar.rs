@@ -424,6 +424,15 @@ fn screen_read() -> (String, u32) {
 
 /// Today as the Hijri calendar writes it, in Arabic.
 pub fn hijri() -> String {
+    if !crate::words::arabic() {
+        // In English the months carry their usual Latin names.
+        const MONTHS: [&str; 12] = ["Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal", "Dhu al-Qadah", "Dhu al-Hijjah"];
+        let plain = date_in(w!("ar-SA"), w!("d M yyyy"));
+        let parts: Vec<u32> = plain.split(' ').filter_map(|p| p.parse().ok()).collect();
+        if let [day, month @ 1..=12, year] = parts[..] {
+            return format!("{day} {} {year}", MONTHS[month as usize - 1]);
+        }
+    }
     date_in(w!("ar-SA"), w!("d MMMM yyyy"))
 }
 
@@ -2151,6 +2160,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_PANEL => {
                 with(|b| {
                     if w.0 == crate::panel::CLOSE {
+                        if !b.panel_open {
+                            return;
+                        }
                         // The panel had the keyboard and another program took it: it folds up, as by a press elsewhere.
                         b.held = false;
                         b.panel_hide();

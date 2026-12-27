@@ -4,7 +4,7 @@
 use crate::base::Picture;
 
 /// The styles: the name in the settings, and what people read. The first is the icons as they are.
-pub const STYLES: [(&str, &str); 8] = [("", "Original"), ("tile", "Tiles"), ("glass", "Glass tiles"), ("mono", "Monochrome"), ("tint", "Accent"), ("pastel", "Pastel"), ("line", "Outline"), ("pixel", "Pixel")];
+pub const STYLES: [(&str, &str); 8] = [("", "Original"), ("tile", "Tiles"), ("glass", "Glass tiles"), ("mono", "Mono"), ("tint", "Accent"), ("pastel", "Pastel"), ("line", "Outline"), ("pixel", "Pixel")];
 
 /// How much of a rounded square of this size covers the middle of the pixel at x, y: 1 inside, 0 outside, between at
 /// the rim, so that the corner is smooth.
