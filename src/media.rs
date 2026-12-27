@@ -190,6 +190,17 @@ pub fn page(path: &str, side: u32) -> Option<Picture> {
     Some(picture)
 }
 
+/// Whether this player plays. While it says it is changing (between two songs, or seeking) or does not say, what
+/// held before goes on holding.
+fn plays(s: &GlobalSystemMediaTransportControlsSession, was: bool) -> bool {
+    use GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
+    match s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) {
+        Ok(Status::Playing) => true,
+        Ok(Status::Changing) | Err(_) => was,
+        Ok(_) => false,
+    }
+}
+
 fn cover_of(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<Picture, &'static str> {
     let stream = wait!(of.Thumbnail().map_err(|_| "the player gives none")?.OpenReadAsync(), 3000).ok_or("it could not be opened in time")?;
     let size = stream.Size().map_err(|_| "its size is not told")? as u32;
@@ -268,8 +279,7 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
             let now = session.as_ref().zip(about.as_ref()).and_then(|(s, a)| {
                 let title = a.Title().map_or(String::new(), |t| t.to_string_lossy());
                 let artist = a.Artist().map_or(String::new(), |t| t.to_string_lossy());
-                // A player that does not say whether it plays is taken to play.
-                let playing = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map_or(true, |p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                let playing = plays(s, before.as_ref().is_none_or(|b| b.playing));
                 let source = s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy());
                 // A song without a name goes by who it is by, or by its album.
                 let title = if !title.is_empty() { title } else if !artist.is_empty() { artist.clone() } else { a.AlbumTitle().map_or(String::new(), |t| t.to_string_lossy()) };
@@ -289,7 +299,7 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                     (Some(_), Some(a)) => format!("its song: name of {} letters, by {} letters, cover {}\r\n", a.Title().map_or(0, |t| t.len()), a.Artist().map_or(0, |t| t.len()), if a.Thumbnail().is_ok() { "yes" } else { "no" }),
                     _ => "its song: none\r\n".into(),
                 };
-                said += &format!("shown {}\r\n", now.is_some() as u8);
+                said += &format!("shown {} as playing {}\r\n", now.is_some() as u8, now.as_ref().is_some_and(|s| s.playing) as u8);
                 if let Ok(why) = WHY.lock()
                     && !why.is_empty()
                 {
@@ -300,8 +310,14 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                     told = said;
                 }
             }
-            // The player is there, but its song could not be read this time: what was shown stays.
-            if session.is_some() && about.is_none() && before.is_some() {
+            // The player is there, but its song could not be read this time: what was shown stays. Whether it plays
+            // is still followed, so that the sign never says paused over a song that is heard.
+            if let (Some(s), None, Some(was)) = (&session, &about, &mut before) {
+                let playing = plays(s, was.playing);
+                if playing != was.playing {
+                    was.playing = playing;
+                    window.send(song, 0, Some(was.clone()));
+                }
                 continue;
             }
             // Where the player is in the song: what it said last, and the time that has passed since it said so.
