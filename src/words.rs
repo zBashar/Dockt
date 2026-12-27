@@ -419,3 +419,19 @@ const ARABIC: &[(&str, &str)] = &[
     ("Stop", "إيقاف"),
     ("{} min", "{} د"),
 ];
+
+/// The name of a file as it is shown: cut in the middle when too long, so that its ending (the kind of file) stays,
+/// and kept in its own reading order, so that a name in Arabic has its ending after it, at the left, whatever
+/// stands around it.
+pub fn file_name(name: &str, most: usize) -> String {
+    let all: Vec<char> = name.chars().collect();
+    let cut: String = if all.len() > most && most > 8 {
+        let tail = (most / 3).max(6);
+        let head = most - tail - 1;
+        all[..head].iter().chain(['\u{2026}'].iter()).chain(all[all.len() - tail..].iter()).collect()
+    } else {
+        name.to_string()
+    };
+    let arabic = cut.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c));
+    format!("{}{cut}\u{2069}", if arabic { '\u{2067}' } else { '\u{2066}' })
+}

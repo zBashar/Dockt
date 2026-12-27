@@ -1158,8 +1158,9 @@ impl Sheet {
         let (first, length) = month_of(shown_year, shown_month);
         let before = (count - 1).div_euclid(12);
         let (_, length_before) = month_of(before, (count - 1).rem_euclid(12) + 1);
-        // Always six weeks, so that nothing jumps from month to month: the days of the months beside it fill them.
-        for place in 0..42 {
+        // As many weeks as the month has: a last row of nothing but the next month says nothing. The room below
+        // stays, so that nothing jumps from month to month.
+        for place in 0..((first + length + 6) / 7) * 7 {
             let day = place - first + 1;
             let c = rect(cl + (place % 7) as f32 * cell, cy + (place / 7) as f32 * WEEK, cl + (place % 7 + 1) as f32 * cell, cy + (place / 7 + 1) as f32 * WEEK);
             if day < 1 || day > length {

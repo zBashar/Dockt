@@ -233,9 +233,11 @@ impl Stack {
         let whole = rect(0., 0., w, h);
         self.canvas.surface(whole, round, &look);
         // The whole name of what lies under the mouse stands in the head, where there is room for it.
-        match self.hot.and_then(|i| self.things.get(i)) {
-            Some(thing) => self.canvas.text(&thing.0, rect(PAD + 4., 0., w - 130., HEAD), Font::Body, look.text),
-            None => self.canvas.text(&self.name, rect(PAD + 4., 0., w - 130., HEAD), Font::Strong, look.text),
+        // The head always says which folder this is; the whole name of what lies under the mouse stands beside it.
+        let named = self.canvas.measure(&self.name, Font::Strong);
+        self.canvas.text(&self.name, rect(PAD + 4., 0., PAD + 8. + named, HEAD), Font::Strong, look.text);
+        if let Some(thing) = self.hot.and_then(|i| self.things.get(i)) {
+            self.canvas.text(&crate::words::file_name(&thing.0, 60), rect(PAD + 22. + named, 0., w - 130., HEAD), Font::Small, look.dim);
         }
         let all = rect(w - PAD - 96., 9., w - PAD, HEAD - 9.);
         self.canvas.fill(all, if self.hot == Some(usize::MAX) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
@@ -267,7 +269,7 @@ impl Stack {
             if let Some(Some(bitmap)) = self.bitmaps.get(i) {
                 self.canvas.image(bitmap, rect(mid - size / 2., cell.t + 34. - size / 2., mid + size / 2., cell.t + 34. + size / 2.), come);
             }
-            self.canvas.text_in(&self.things[i].0, rect(cell.l + 4., cell.t + 62., cell.r - 4., cell.b - 4.), Font::Small, alpha(look.text, come), Align::Center, true);
+            self.canvas.text_in(&crate::words::file_name(&self.things[i].0, 26), rect(cell.l + 4., cell.t + 62., cell.r - 4., cell.b - 4.), Font::Small, alpha(look.text, come), Align::Center, true);
         }
         self.canvas.end();
     }
