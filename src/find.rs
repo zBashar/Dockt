@@ -231,7 +231,13 @@ pub fn programs() -> Vec<Program> {
         }
     }
     found.sort_by(|a, b| a.lower.cmp(&b.lower));
-    found.dedup_by(|a, b| a.id == b.id);
+    // The same program listed twice under one name shows once.
+    found.dedup_by(|a, b| a.id == b.id || a.lower == b.lower);
+    // With Kept installed, Kept is the file explorer: the one of Windows steps back.
+    let kept = std::env::var("ProgramFiles").is_ok_and(|p| std::path::Path::new(&format!("{p}\\Kept\\Kept.exe")).is_file());
+    if kept {
+        found.retain(|p| p.lower != "file explorer");
+    }
     found
 }
 

@@ -34,6 +34,15 @@ pub fn of(path: &str) -> Option<&'static str> {
     if !low.ends_with(".exe") && !low.ends_with(".lnk") && std::path::Path::new(path).is_dir() {
         return Some(if low.trim_end_matches('\\').ends_with("\\downloads") { "dockt-downloads" } else { "dockt-folder" });
     }
+    // A program as the list of Windows names it: by its package, or by the path of its file.
+    if let Some(rest) = low.strip_prefix("shell:appsfolder\\") {
+        if let Some((family, _)) = rest.split_once('!') {
+            let name = family.split('_').next().unwrap_or("");
+            return table::BY_PACKAGE.iter().find(|(p, _)| *p == name).map(|f| f.1);
+        }
+        let stem = rest.rsplit('\\').next().unwrap_or("").strip_suffix(".exe")?;
+        return table::BY_FILE.iter().find(|(f, _)| *f == stem).map(|f| f.1);
+    }
     // A program from the Store is known by its package, whatever its file is called.
     if let Some(at) = low.find("\\windowsapps\\") {
         let package = low[at + 13..].split('\\').next().unwrap_or("");
