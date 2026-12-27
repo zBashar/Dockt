@@ -133,7 +133,7 @@ pub fn wallpaper() -> Option<u32> {
 }
 
 /// What the bar always shows unless it is taken off: its name in the settings, its words, its sign.
-pub const FIXED: [(&str, &str, u16); 8] = [("search", "Search", 0xE721), ("song", "The song that plays", 0xE8D6), ("arrow", "Programs in the background", 0xE70D), ("network", "Network", 0xE701), ("sound", "Sound", 0xE767), ("battery", "Battery", 0xE83F), ("date", "Date", 0xE787), ("clock", "Clock", 0xE823)];
+pub const FIXED: [(&str, &str, u16); 7] = [("song", "The song that plays", 0xE8D6), ("arrow", "Programs in the background", 0xE70D), ("network", "Network", 0xE701), ("sound", "Sound", 0xE767), ("battery", "Battery", 0xE83F), ("date", "Date", 0xE787), ("clock", "Clock", 0xE823)];
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -180,7 +180,7 @@ pub struct Settings {
     pub title: bool,
     /// The first sign on the dock, which opens the menu: "windows", "search", "dockt", or "none" for no sign.
     pub dock_sign: String,
-    /// What the bar always shows, taken off by hand: search, clock, date, network, sound, battery, arrow, song.
+    /// What the bar always shows, taken off by hand: clock, date, network, sound, battery, arrow, song.
     pub hide: Vec<String>,
     /// After how many seconds the song in the bar goes small: 0 keeps it whole.
     pub pill_small: u32,

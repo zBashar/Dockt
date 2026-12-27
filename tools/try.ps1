@@ -382,13 +382,16 @@ if ($came) { Shot "note-code" } else { "skipped: this Windows does not hand noti
 
 # ---- Arabic: the words, and everything the other way round
 Settings "language=ar`r`nmeters=0`r`nmore=date,week,disk`r`n"; Start-Bar
-$z = (State | Where-Object { $_ -match "^zone \d+ \d+ Start" }) -split " "
-Check ([int]$z[1] -gt $screen.Width / 2) "in Arabic the bar starts at the right: $($z[1])"
+$z = (State | Where-Object { $_ -match "^zone \d+ \d+ Clock" }) -split " "
+Check ([int]$z[1] -lt $screen.Width / 2) "in Arabic the bar starts at the right, so the clock is on the left: $($z[1])"
+Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Start" }).Count -eq 0) "and no search island stands at its start"
 Shot "arabic-bar"
 if (-not $env:DOCKT_COVERED) {
   Click $z[1] $z[2] 1500
+  Check ([W]::IsWindowVisible([W]::FindWindowW("DocktSheet", [NullString]::Value))) "and a press lands where it is drawn"
+  Click $z[1] $z[2] 1200
   $f = [W]::FindWindowW("DocktFind", [NullString]::Value)
-  Check ([W]::IsWindowVisible($f)) "and a press lands where it is drawn"
+  [W]::PostMessageW($f, 0x801E, 0, 0) | Out-Null; Start-Sleep 2
   Shot "arabic-search"; Tap 0x1B; Start-Sleep 1
   $e = [W]::FindWindowW("DocktEdit", [NullString]::Value); [W]::PostMessageW($e, 0x803C, 0, 0) | Out-Null; Start-Sleep 2
   Shot "arabic-make-it-yours"; [W]::PostMessageW($e, 0x10, 0, 0) | Out-Null

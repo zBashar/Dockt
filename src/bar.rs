@@ -982,7 +982,8 @@ impl Bar {
         let shown = if self.settings.dock { 0 } else { self.tasks.len().min((room / SLOT).max(0.) as usize) };
         // First on the bar: the way to the search and the menu, as a looking glass and a word.
         let search_w = if shown == 0 { self.canvas.measure(&crate::words::said("Search"), Font::Small) + 12. } else { 0. };
-        let no_search = shown == 0 && self.settings.hides("search");
+        // With the programs in the dock nothing stands here: the menu opens from the dock's first sign and the Windows key.
+        let no_search = shown == 0;
         let r = if no_search { rect(EDGE - GAP, top, EDGE - GAP, bottom) } else { rect(EDGE, top, EDGE + SLOT + search_w + if shown == 0 { 2. } else { 10. + shown as f32 * SLOT + 4. }, bottom) };
         if !no_search {
             self.island(r);
