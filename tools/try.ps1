@@ -779,6 +779,70 @@ if ($asks.Count -gt 0 -and -not $env:DOCKT_COVERED -and -not $fails) {
   Remove-Item Env:DOCKT_PICK
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
 }
+# ---- the review: every look over a dark, a white and a busy ground, and how things open, frame by frame.
+# Nothing is checked here: the pictures are looked at by eye.
+function Snap($name, $x = 0, $y = 0, $w = 0, $h = 0) {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  if ($w -eq 0) { $w = $s.Width; $h = $s.Height }
+  $b = New-Object Drawing.Bitmap $w, $h
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x, $y, 0, 0, $b.Size)
+  $m = New-Object IO.MemoryStream
+  $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+  $ep = New-Object Drawing.Imaging.EncoderParameters 1
+  $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 72L
+  $b.Save($m, $enc, $ep)
+  "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+}
+function Frames($name, $count = 9) {
+  # As quickly as the screen can be copied: about thirty times a second.
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $w = [int]($s.Width / 2); $h = $s.Height
+  $all = @(); $clock = [Diagnostics.Stopwatch]::StartNew(); $at = @()
+  for ($i = 0; $i -lt $count; $i++) {
+    $b = New-Object Drawing.Bitmap $w, $h
+    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen([int]($s.Width / 2), 0, 0, 0, $b.Size)
+    $all += $b; $at += $clock.ElapsedMilliseconds
+  }
+  # One strip, the frames side by side at a third of their size.
+  $tw = [int]($w / 3); $th = [int]($h / 3)
+  $strip = New-Object Drawing.Bitmap ($tw * $count), $th
+  $sg = [Drawing.Graphics]::FromImage($strip)
+  for ($i = 0; $i -lt $count; $i++) { $sg.DrawImage($all[$i], $i * $tw, 0, $tw, $th) }
+  $m = New-Object IO.MemoryStream; $strip.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+  "FRAMES $name at " + ($at -join ",")
+  "SHOT frames-$name " + [Convert]::ToBase64String($m.ToArray())
+}
+if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+  $shell = New-Object -ComObject Shell.Application; $shell.MinimizeAll(); Start-Sleep 2
+  foreach ($ground in "busy", "dark", "white") {
+    $form = $null
+    if ($ground -ne "busy") {
+      $form = New-Object Windows.Forms.Form
+      $form.FormBorderStyle = "None"; $form.WindowState = "Maximized"; $form.ShowInTaskbar = $false
+      $form.BackColor = if ($ground -eq "dark") { [Drawing.Color]::FromArgb(18, 18, 20) } else { [Drawing.Color]::White }
+      $form.Show(); [Windows.Forms.Application]::DoEvents(); Start-Sleep 1
+    }
+    foreach ($look in "Mac", "Liquid", "Island", "Kashkool") {
+      [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+      Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 3
+      if ($form) { [Windows.Forms.Application]::DoEvents() }
+      Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
+      Snap "review-$ground-$look-quick"; Tap 0x1B; Start-Sleep 1
+      Key 0x5B; Tap 0x4E; Key 0x5B $true; Start-Sleep 2
+      Snap "review-$ground-$look-day"; Tap 0x1B; Start-Sleep 1
+      Key 0x5B; Key 0x5B $true; Start-Sleep 2
+      Snap "review-$ground-$look-start"; Tap 0x1B; Start-Sleep 1
+    }
+    if ($ground -eq "busy") {
+      # How things come: the quick panel, the day, the Start menu, each from the press on.
+      Key 0x5B; Tap 0x41; Key 0x5B $true; Frames "quick-opens"; Start-Sleep 1; Tap 0x1B; Frames "quick-closes"; Start-Sleep 1
+      Key 0x5B; Key 0x5B $true; Frames "start-opens"; Start-Sleep 1; Tap 0x1B; Frames "start-closes"; Start-Sleep 1
+    }
+    if ($form) { $form.Close(); $form.Dispose() }
+  }
+  $shell.UndoMinimizeAll(); Start-Sleep 1
+  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+}
 Stop-Process -Id $map.Id -Force -ErrorAction SilentlyContinue
 Remove-Item $paper -ErrorAction SilentlyContinue
 if ($fails) { "$fails FAILED"; exit 1 }
