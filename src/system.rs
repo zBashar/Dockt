@@ -254,6 +254,121 @@ pub fn brightness(set: Option<u32>) -> Option<u32> {
     }
 }
 
+/// The screens by the names Windows draws on them with, each with whether HDR is on there.
+fn screens() -> Vec<(Vec<u16>, bool)> {
+    use windows::Win32::Devices::Display::*;
+    let mut found = Vec::new();
+    unsafe {
+        let (mut paths, mut modes) = (0u32, 0u32);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes).is_err() {
+            return found;
+        }
+        let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+        let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None).is_err() {
+            return found;
+        }
+        for p in &path[..paths as usize] {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+            if DisplayConfigGetDeviceInfo(&mut name.header) != 0 {
+                continue;
+            }
+            let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+            colour.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+            // The second bit: the wide colours (HDR) are switched on.
+            let hdr = DisplayConfigGetDeviceInfo(&mut colour.header) == 0 && colour.Anonymous.value & 2 != 0;
+            let end = name.viewGdiDeviceName.iter().position(|c| *c == 0).unwrap_or(0);
+            let mut gdi = name.viewGdiDeviceName[..end].to_vec();
+            gdi.push(0);
+            found.push((gdi, hdr));
+        }
+    }
+    found
+}
+
+fn ramp_file(n: usize) -> String {
+    crate::base::join(&crate::settings::folder(), &format!("ramp-{n}.bin"))
+}
+
+type Ramp = [u16; 768];
+
+/// Reads (set None) or sets the colour ramp of a screen: how each of red, green and blue is sent to it.
+fn ramp(screen: &[u16], set: Option<&Ramp>) -> Option<Ramp> {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let get: unsafe extern "system" fn(HDC, *mut Ramp) -> i32 = std::mem::transmute(call("gdi32.dll", b"GetDeviceGammaRamp\0")?);
+        let put: unsafe extern "system" fn(HDC, *const Ramp) -> i32 = std::mem::transmute(call("gdi32.dll", b"SetDeviceGammaRamp\0")?);
+        let dc = CreateDCW(windows::core::PCWSTR(screen.as_ptr()), windows::core::PCWSTR(screen.as_ptr()), None, None);
+        if dc.is_invalid() {
+            return None;
+        }
+        let mut now = [0u16; 768];
+        let fine = match set {
+            Some(new) => put(dc, new) != 0 && get(dc, &mut now) != 0,
+            None => get(dc, &mut now) != 0,
+        };
+        _ = DeleteDC(dc);
+        fine.then_some(now)
+    }
+}
+
+/// Dockt's own night light: None where it cannot be (every screen has HDR on, where Windows ignores the ramp),
+/// else whether it is on now.
+pub fn warm() -> Option<bool> {
+    let all = screens();
+    if all.is_empty() || all.iter().all(|s| s.1) {
+        return None;
+    }
+    Some((0..all.len()).any(|n| crate::base::exists(&ramp_file(n))))
+}
+
+/// Warms the colours of every screen without HDR, or puts back exactly what was there before: also a ramp that a
+/// colour profile had loaded. What was there is kept in a file first, so that it comes back after a crash too.
+/// True: the screens took it, read back from them.
+pub fn set_warm(on: bool) -> bool {
+    let mut fine = false;
+    for (n, (screen, hdr)) in screens().iter().enumerate() {
+        let file = ramp_file(n);
+        if !on {
+            if let Ok(kept) = std::fs::read(&file) {
+                let mut was = [0u16; 768];
+                for (i, pair) in kept.chunks_exact(2).take(768).enumerate() {
+                    was[i] = u16::from_le_bytes([pair[0], pair[1]]);
+                }
+                if kept.len() == 1536 {
+                    ramp(screen, Some(&was));
+                }
+                _ = std::fs::remove_file(&file);
+                fine = true;
+            }
+            continue;
+        }
+        if *hdr || crate::base::exists(&file) {
+            continue;
+        }
+        let Some(was) = ramp(screen, None) else { continue };
+        let bytes: Vec<u8> = was.iter().flat_map(|v| v.to_le_bytes()).collect();
+        if std::fs::write(&file, bytes).is_err() {
+            continue;
+        }
+        // The warmth of a lamp: all of the red, less green, much less blue, on top of what was there.
+        let mut new = was;
+        for i in 0..256 {
+            new[256 + i] = (was[256 + i] as f32 * 0.84) as u16;
+            new[512 + i] = (was[512 + i] as f32 * 0.62) as u16;
+        }
+        match ramp(screen, Some(&new)) {
+            Some(now) if now[600].abs_diff(new[600]) < 512 => fine = true,
+            _ => {
+                ramp(screen, Some(&was));
+                _ = std::fs::remove_file(&file);
+            }
+        }
+    }
+    fine
+}
+
 const NIGHT: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate";
 
 fn night_data() -> Option<Vec<u8>> {

@@ -80,6 +80,8 @@ enum Hit {
     Mode(usize),
     /// The slider of the brightness.
     Glow,
+    /// Dockt's own night light.
+    Warm,
     Wifi,
     Bluetooth,
     Net(usize),
@@ -898,6 +900,12 @@ impl Sheet {
         if let Some(on) = self.facts.bluetooth {
             tiles.push(("Bluetooth", 0xE702, Some(on), said(if on { "On" } else { "Off" }), Hit::Bluetooth, 3));
         }
+        // Night light is Dockt's own: Windows gives no switch for its one. Where HDR is on, the screen takes no warmth
+        // this way, and the tile says so instead of pretending.
+        match crate::system::warm() {
+            Some(on) => tiles.push(("Night light", 0xE708, Some(on), said(if on { "On" } else { "Off" }), Hit::Warm, 2)),
+            None => tiles.push(("Night light", 0xE708, None, said("Not available with HDR"), Hit::Page(2), 2)),
+        }
         if let Some(mode) = self.power {
             tiles.push(("Power", 0xE7E8, None, said(["Best power efficiency", "Balanced", "Best performance"][mode.min(2)]), Hit::Page(5), 5));
         }
@@ -1282,6 +1290,11 @@ impl Sheet {
                 }
             }
             Hit::Glow => {}
+            Hit::Warm => {
+                // What the tile shows afterwards is asked of the screens, not taken from the press.
+                let on = crate::system::warm() == Some(true);
+                crate::system::set_warm(!on);
+            }
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
             Hit::Month(by) => self.month += by,
             Hit::Clear => {
