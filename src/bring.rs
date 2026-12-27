@@ -49,7 +49,7 @@ fn whole(path: &str) -> String {
 pub fn start_pins() -> Vec<String> {
     let file = join(&std::env::temp_dir().to_string_lossy(), "dockt-start.json");
     _ = std::fs::remove_file(&file);
-    _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Export-StartLayout", "-Path", &format!("'{file}'")]).creation_flags(0x0800_0000).status();
+    _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Export-StartLayout", "-Path", &format!("'{file}'")]).current_dir(std::env::temp_dir()).creation_flags(0x0800_0000).status();
     let bytes = std::fs::read(&file).unwrap_or_default();
     _ = std::fs::remove_file(&file);
     // Windows writes it with two bytes a letter or with one, as it likes.
