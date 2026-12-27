@@ -77,7 +77,10 @@ pub fn care() -> ((f32, f32), f32) {
 /// jumps in whatever is moving.
 pub fn ticks() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    1_000_000 + START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+    // For looking at what moves, a test can let time pass more slowly (DOCKT_SLOW=6: six times slower).
+    static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let slow = *SLOW.get_or_init(|| std::env::var("DOCKT_SLOW").ok().and_then(|v| v.parse().ok()).filter(|v| (1..=20).contains(v)).unwrap_or(1));
+    1_000_000 + START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 / slow
 }
 
 /// An icon or a cover, as pixels.
