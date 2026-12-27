@@ -1066,7 +1066,8 @@ impl Canvas {
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
         if look.square {
             self.fill(r, look.base, 0.);
-            self.stroke(r, look.text, 0., 1.5);
+            // The line lies wholly inside the shape: at the rim of a window the outer half would be cut away.
+            self.stroke(r.inset(0.75, 0.75), look.text, 0., 1.5);
             return;
         }
         match look.back {

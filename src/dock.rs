@@ -466,6 +466,9 @@ impl Dock {
             Style::Aero => 9.,
             Style::Windows => crate::rules::CARD,
         };
+        // A square shelf keeps a little off the rim of its window, so that all four of its lines are whole, also
+        // when the picture is shifted a pixel to spare the screen.
+        let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
         self.canvas.surface(shelf, round, &look);
 
         // ---- what stands on it
