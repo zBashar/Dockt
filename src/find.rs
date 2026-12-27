@@ -1307,7 +1307,7 @@ impl Find {
         }
         let since = now.saturating_sub(self.listed) as f32;
         let t = top + 6. + self.slid * ROW;
-        self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.selected, rules::ease(since / rules::CONTENT)), round(rules::ROW));
+        self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.selected, rules::ease(since / rules::CONTENT)), round(rules::inner(rules::PANEL, 8.)));
         let chosen = self.found[self.chosen].clone();
         for (i, f) in self.found.clone().iter().enumerate() {
             // The lines come one after another, each from a little lower.
@@ -1365,7 +1365,7 @@ impl Find {
         for (n, (sign, words, keys, way)) in ways(&chosen, &self.menu).into_iter().enumerate() {
             let row = rect(card.l + 8., card.t + 150. + n as f32 * WAY, card.r - 8., card.t + 150. + (n + 1) as f32 * WAY);
             if self.hot_way == Some(n) {
-                self.canvas.fill(row, look.hover, round(rules::ROW));
+                self.canvas.fill(row, look.hover, round(rules::inner(rules::PANEL, 8.)));
             }
             self.canvas.icon(sign, rect(row.l + 6., row.t, row.l + 30., row.b), 14., faded(alpha(look.text, rules::SECOND), much));
             // One quiet chip for the keys, and only where the words still fit beside it: the words come first.

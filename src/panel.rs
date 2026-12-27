@@ -531,7 +531,7 @@ impl Panel {
     fn lit(&mut self, card: Rect, id: usize, look: &Look) {
         self.card(card, look);
         if self.hot == Some(id) && !self.square {
-            self.canvas.fill(card, look.hover, crate::rules::CARD);
+            self.canvas.fill(card, look.hover, if self.square { 0. } else { crate::rules::CARD });
         }
         self.zones.push((card, id));
     }
@@ -630,7 +630,7 @@ impl Panel {
                     let row = rect(l - 4., y, r + 4., y + LINE);
                     let id = DONE + i;
                     if self.hot == Some(id) {
-                        self.canvas.fill(row, look.hover, crate::rules::ROW);
+                        self.canvas.fill(row, look.hover, if self.square { 0. } else { crate::rules::ROW });
                     }
                     self.canvas.icon(if self.hot == Some(id) { 0xE73A } else { 0xE739 }, rect(row.l, y, row.l + 28., y + LINE), 15., look.accent);
                     self.canvas.text(line, rect(row.l + 32., y, r, y + LINE), Font::Body, look.text);
