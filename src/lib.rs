@@ -4,6 +4,7 @@
 pub mod bar;
 pub mod beat;
 pub mod dock;
+pub mod drops;
 pub mod base;
 pub mod bring;
 pub mod menu;

@@ -558,8 +558,13 @@ if (-not $env:DOCKT_COVERED) {
       [W]::mouse_event(1,1,0,0,0); Start-Sleep -Milliseconds 120
       if ($i -eq 6) { Shot "drag-midway" }
     }
-    Start-Sleep -Milliseconds 400; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
+    # Resting there with the file in the hand opens the bin's own panel.
+    Start-Sleep -Milliseconds 1500; Shot "drag-sprung"; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
     Check (-not (Test-Path (Join-Path $down "notes.txt"))) "a file carried from the panel to the bin of the dock leaves its folder"
+    Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    $sprung = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    Check (@($sprung | Where-Object { $_ -match "^folder .*RecycleBin" }).Count -eq 1) "resting on the bin with a file in the hand opens the bin's panel"
   } else { Check $false "the panel lists the file to carry and the dock has its bin" }
   Tap 0x1B; Start-Sleep 1
   # ---- a right press opens Dockt's own short menu, in its look

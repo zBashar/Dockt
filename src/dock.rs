@@ -75,6 +75,8 @@ struct Dock {
     /// How far each sign still stands from its place, by what it shows: after a change of order the signs glide
     /// to their new places and do not jump.
     shift: HashMap<String, f32>,
+    /// Files hang over this sign since then, and whether resting there has already done its work.
+    over: Option<(usize, u64, bool)>,
     /// The sign the menu was opened on.
     menu_for: Option<usize>,
     /// Where the mouse is over the dock, from the left of the window.
@@ -857,7 +859,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_DROPFILES => {
-                // What is let go on the dock stays on it: a folder as a stack, anything else as a sign to open it.
                 let drop = HDROP(w.0 as *mut _);
                 let mut paths = Vec::new();
                 for i in 0..DragQueryFileW(drop, u32::MAX, None) {
@@ -865,35 +866,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     DragQueryFileW(drop, i, Some(&mut path));
                     paths.push(text(&path));
                 }
-                // On a folder of the dock or on the bin, it goes in there.
                 let mut at = POINT::default();
                 _ = DragQueryPoint(drop, &mut at);
                 DragFinish(drop);
-                let onto = with(|d| {
-                    let (_, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
-                    match n.and_then(|n| d.items.get(n)) {
-                        Some(Item { what: What::Folder(_) | What::Downloads, icon, .. }) => Some(icon.clone()),
-                        Some(Item { what: What::Bin, .. }) => Some(crate::stack::BIN.to_string()),
-                        _ => None,
-                    }
-                })
-                .flatten();
-                if let Some(folder) = onto {
-                    crate::stack::take_in(&folder, &paths);
-                    return LRESULT(0);
-                }
-                with(|d| {
-                    for path in paths {
-                        if std::path::Path::new(&path).is_dir() {
-                            add_folder(&path);
-                        } else {
-                            let name = leaf(&path);
-                            let name = name.rsplit_once('.').map_or(name, |(n, _)| n).to_string();
-                            _ = tasks::place(&Task { key: path.to_lowercase(), name, path: path.clone(), pin: path.clone(), windows: Vec::new() }, usize::MAX);
-                        }
-                    }
-                    d.fill();
-                });
+                dropped(paths, at);
             }
             WM_RBUTTONUP => {
                 with(|d| {
@@ -942,9 +918,10 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
+        crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped });
         with(|d| d.read());
     }
 }
@@ -991,6 +968,86 @@ pub fn give_way(below: bool, aside: bool) {
 }
 
 /// Something bigger opens over the screen (switching windows, the menu): the small pictures above the dock go.
+/// What is let go on the dock stays on it: a folder as a stack, anything else as a sign to open it. On a folder of
+/// the dock or on the bin, it goes in there.
+fn dropped(paths: Vec<String>, at: POINT) {
+    let onto = with(|d| {
+        let (_, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
+        match n.and_then(|n| d.items.get(n)) {
+            Some(Item { what: What::Folder(_) | What::Downloads, icon, .. }) => Some(icon.clone()),
+            Some(Item { what: What::Bin, .. }) => Some(crate::stack::BIN.to_string()),
+            _ => None,
+        }
+    })
+    .flatten();
+    if let Some(folder) = onto {
+        crate::stack::take_in(&folder, &paths);
+        return;
+    }
+    with(|d| {
+        for path in paths {
+            if std::path::Path::new(&path).is_dir() {
+                add_folder(&path);
+            } else {
+                let name = leaf(&path);
+                let name = name.rsplit_once('.').map_or(name, |(n, _)| n).to_string();
+                _ = tasks::place(&Task { key: path.to_lowercase(), name, path: path.clone(), pin: path.clone(), windows: Vec::new() }, usize::MAX);
+            }
+        }
+        d.fill();
+    });
+}
+
+/// Files hang over the dock. The sign under them lights up; resting on a folder or the bin opens its panel, so that
+/// they can be let go inside it, and resting on a program brings its window forward, like the taskbar of Windows.
+fn hung(at: POINT) -> u32 {
+    with(|d| {
+        let (x, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
+        if d.hot != n || d.mouse.is_none() {
+            d.hot = n;
+            d.mouse = Some(x);
+            d.over = n.map(|n| (n, ticks(), false));
+            crate::beat::on(d.hwnd, 1);
+            d.redraw();
+        }
+        d.mouse = Some(x);
+        let Some(item) = n.and_then(|n| d.items.get(n)) else { return 4 };
+        let rested = d.over.is_some_and(|o| !o.2 && ticks() - o.1 > 450);
+        match item.what {
+            What::Folder(_) | What::Downloads | What::Bin => {
+                if rested && let Some(n) = n {
+                    d.over = d.over.map(|o| (o.0, o.1, true));
+                    if !crate::stack::shows(&item.icon.clone()) {
+                        d.press(n, false);
+                    }
+                }
+                2
+            }
+            What::Task(t) => {
+                if rested {
+                    d.over = d.over.map(|o| (o.0, o.1, true));
+                    if let Some(window) = d.tasks.get(t).and_then(|t| t.windows.first()) {
+                        tasks::show(*window);
+                    }
+                }
+                0
+            }
+            _ => 4,
+        }
+    })
+    .unwrap_or(0)
+}
+
+fn hung_away() {
+    with(|d| {
+        d.over = None;
+        d.hot = None;
+        d.mouse = None;
+        crate::beat::on(d.hwnd, 1);
+        d.redraw();
+    });
+}
+
 pub fn calm() {
     with(|d| {
         if d.peeked.take().is_some()

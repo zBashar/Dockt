@@ -580,6 +580,11 @@ pub fn start() {
 }
 
 /// Opens the folder as a stack above its place on the dock, or closes it when it is the one that is open.
+/// The panel stands open on this folder.
+pub fn shows(folder: &str) -> bool {
+    with(|s| s.visible() && s.gone == 0 && s.folder == folder).unwrap_or(false)
+}
+
 pub fn toggle(about: About) {
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
