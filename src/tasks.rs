@@ -127,7 +127,15 @@ fn pins() -> Vec<Task> {
                 let f: Vec<&str> = line.split('\t').collect();
                 // A pin made while the program ran from its old file after an update is set right here.
                 (f.len() == 3).then(|| {
-                    let path = proper(f[2].to_string());
+                    let mut path = proper(f[2].to_string());
+                    // A program that moved (our own tools went to Program Files) is looked for at its new place.
+                    if path.to_lowercase().ends_with(".exe") && !std::path::Path::new(&path).exists() {
+                        let name = path.rsplit('\\').next().unwrap_or_default().to_string();
+                        let moved = format!("{}\\{}\\{name}", std::env::var("ProgramFiles").unwrap_or_default(), &name[..name.len() - 4]);
+                        if std::path::Path::new(&moved).exists() {
+                            path = moved;
+                        }
+                    }
                     let key = if path != f[2] && f[0].eq_ignore_ascii_case(f[2]) { path.to_lowercase() } else { f[0].to_string() };
                     Task { key, name: f[1].into(), pin: path.clone(), path, windows: Vec::new() }
                 })
