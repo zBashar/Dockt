@@ -45,6 +45,8 @@ pub const NEXT: usize = 3;
 pub const STOP: usize = 9;
 /// One of the lists changed.
 pub const CHANGED: usize = 10;
+/// The panel lost the keyboard to another program.
+pub const CLOSE: usize = 11;
 /// From these on, the lines of the lists: done with a thing to do, open a file of the shelf, take it off the shelf.
 const DONE: usize = 1000;
 /// The line for a new task.
@@ -967,6 +969,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if added == Some(true) {
                     if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
                         _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(CHANGED), LPARAM(0));
+                    }
+                }
+            }
+            WM_ACTIVATE if w.0 & 0xFFFF == 0 => {
+                // It only has the keyboard while a task is typed. When another program takes over, it folds up.
+                let mut other = 0;
+                GetWindowThreadProcessId(HWND(l.0 as *mut _), Some(&mut other));
+                if other != windows::Win32::System::Threading::GetCurrentProcessId() && IsWindowVisible(hwnd).as_bool() {
+                    if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                        _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(CLOSE), LPARAM(0));
                     }
                 }
             }

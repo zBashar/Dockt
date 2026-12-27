@@ -2150,6 +2150,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_PANEL => {
                 with(|b| {
+                    if w.0 == crate::panel::CLOSE {
+                        // The panel had the keyboard and another program took it: it folds up, as by a press elsewhere.
+                        b.held = false;
+                        b.panel_hide();
+                        b.shut_at = ticks();
+                        return b.redraw();
+                    }
                     match w.0 {
                         crate::panel::PREVIOUS => _ = b.keys.send(Key::Previous),
                         crate::panel::PLAY => _ = b.keys.send(Key::PlayPause),
