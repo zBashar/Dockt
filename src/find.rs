@@ -1047,7 +1047,11 @@ impl Find {
             (Way::Where, Do::Open(what)) if what.contains(":\\") || what.starts_with("\\\\") => {
                 self.hide();
                 let what = program_file(what).unwrap_or(what.as_str());
-                open("explorer.exe", &format!("/select,\"{what}\""));
+                // Kept shows a file in its folder when it is given the file itself.
+                match crate::base::kept() {
+                    Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
+                    None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
+                }
             }
             (Way::Path, Do::Open(what)) => {
                 copy(what);

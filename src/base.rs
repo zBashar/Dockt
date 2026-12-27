@@ -130,8 +130,30 @@ impl Drop for Com {
     }
 }
 
-/// Opens a file, a program or an address the way a double click would.
+/// Kept, our file explorer, when it is installed on this PC.
+pub fn kept() -> Option<String> {
+    let files = std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into());
+    let path = format!("{files}\\Kept\\Kept.exe");
+    std::path::Path::new(&path).exists().then_some(path)
+}
+
+/// Opens a file, a program or an address the way a double click would. A folder and the Recycle Bin open in Kept
+/// when Kept is installed, and in File Explorer when it is not.
 pub fn open(file: &str, arguments: &str) -> bool {
+    if arguments.is_empty()
+        && let Some(kept) = kept()
+    {
+        if file.eq_ignore_ascii_case("shell:RecycleBinFolder") {
+            return run(&kept, "--bin");
+        }
+        if std::path::Path::new(file).is_dir() {
+            return run(&kept, &format!("\"{}\"", file.trim_end_matches('\\')));
+        }
+    }
+    run(file, arguments)
+}
+
+fn run(file: &str, arguments: &str) -> bool {
     let (file, arguments) = (h(file), h(arguments));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
