@@ -294,19 +294,10 @@ if (-not $env:DOCKT_COVERED) {
       Check ([W]::IsWindowVisible($sheet)) "a press on $zone opens the bar's own panel"
       Shot "opens-$zone"
       if ($zone -eq "Status") {
-        # The arrow by the volume opens the sound devices in the same panel.
-        Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue
-        [W]::PostMessageW($sheet, 0x8052, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\sheet.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
-        $d = (Get-Content "$env:DOCKT_FOLDER\sheet.txt" | Where-Object { $_ -match "^zone Devices " }) -split " "
-        $pr = New-Object W+RECT; [W]::GetWindowRect($sheet, [ref]$pr) | Out-Null
-        if ($d) {
-          Click ($pr.l + [int]$d[2]) ($pr.t + [int]$d[3]) 1500
-          Check ([W]::IsWindowVisible($sheet)) "the arrow by the volume opens the sound devices in the panel"
-          Shot "sound-devices"
-        } else { Check $false "the quick panel has an arrow for the sound devices" }
+        $pr = New-Object W+RECT
         # The buttons below open their small page in the same panel, and Esc leads back out of it.
         function SheetState { Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue; [W]::PostMessageW($sheet, 0x8052, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\sheet.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200; Get-Content "$env:DOCKT_FOLDER\sheet.txt" }
-        foreach ($page in 5, 1, 0, 4) {
+        foreach ($page in 5, 0, 4) {
           $st = SheetState
           $b = ($st | Where-Object { $_ -match "^zone Page\($page\) " }) -split " "
           [W]::GetWindowRect($sheet, [ref]$pr) | Out-Null

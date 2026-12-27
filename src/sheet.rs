@@ -63,6 +63,7 @@ struct Facts {
     bluetooth: Option<bool>,
     nets: Vec<Net>,
     /// False until the radios were asked once.
+    #[allow(dead_code)]
     read: bool,
 }
 
@@ -71,14 +72,14 @@ enum Hit {
     Mute,
     Slider,
     /// Opens the list of sound devices; one that sound goes out of; one it comes in by.
-    Devices,
     Out(usize),
     In(usize),
-    /// On a small page: back, on to the settings of Windows, a power mode, a step of brightness.
+    /// On a small page: back, on to the settings of Windows, a power mode.
     Back,
     Go,
     Mode(usize),
-    Bright(u32),
+    /// The slider of the brightness.
+    Glow,
     Wifi,
     Bluetooth,
     Net(usize),
@@ -128,6 +129,9 @@ struct Sheet {
     /// What the small pages show: how bright the screen is (None: it does not say), and the power mode.
     bright: Option<u32>,
     power: Option<usize>,
+    /// The slider of the brightness is held, and where its track is.
+    bright_held: bool,
+    bright_track: (f32, f32),
     /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
     sounds: Option<(Vec<(String, String, bool)>, Vec<(String, String, bool)>)>,
     track: (f32, f32),
@@ -301,11 +305,6 @@ impl Sheet {
         self.gone > 0 || risen < 1. || self.tall != self.aim || ((ticks() - self.born) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
 
-    /// The pages of the settings that are offered: none for a radio this PC does not have.
-    fn pages(&self) -> Vec<usize> {
-        (0..PAGES.len()).filter(|n| !(*n == 3 && self.facts.read && self.facts.bluetooth.is_none())).collect()
-    }
-
     /// How tall the notifications are under their heading, and how many of them are shown.
     fn waiting(&self) -> (f32, usize) {
         let count = crate::notes::recent().len().min(4);
@@ -344,10 +343,8 @@ impl Sheet {
         }
         if self.kind == 0 {
             let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
-            let nets = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
-            let rows = self.pages().len().div_ceil(3) as f32;
-            let sounds = self.sounds.as_ref().map_or(0., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32. + 10.);
-                        2. * PAD + if self.facts.wifi.is_some() || self.facts.bluetooth.is_some() { 64. + 14. } else { 0. } + 36. + 20. + if song { 58. + 14. } else { 0. } + 24. + nets + 8. + rows * 44. + (rows - 1.) * gap + sounds
+            let rows = self.tiles().len().div_ceil(2) as f32;
+            2. * PAD + rows * 64. + (rows - 1.) * gap + 14. + 36. + if self.bright.is_some() { 36. + 22. } else { 0. } + if song { 22. + 58. } else { 0. }
         } else {
             2. * PAD + TODAY + gap + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
@@ -373,6 +370,12 @@ impl Sheet {
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
         self.sounds = None;
         self.sub = 0;
+        if kind == 0 {
+            // What the tiles and the sliders show: the power mode at once, the brightness when the screen answers.
+            self.power = crate::system::power_mode();
+            let window = self.hwnd.0 as isize;
+            std::thread::spawn(move || bright_back(window, None));
+        }
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
@@ -794,47 +797,42 @@ impl Sheet {
         let glance = crate::bar::glance().unwrap_or_default();
         let mut y = whole.t + PAD;
         let second = alpha(look.text, look.text.a * crate::rules::SECOND);
-        let label = alpha(look.text, look.text.a * crate::rules::LABEL);
         if self.sub > 0 {
             return self.small_page(whole);
         }
 
-        // ---- Wi-Fi and Bluetooth. Glass pieces reach a little further out, so everything shares one edge.
+        // ---- the tiles: a press switches, the arrow at the end opens its page. Nothing stands here twice, and
+        // nothing for what this PC does not have.
         self.group(0);
         let (tl, tr) = if self.pieces() { (l - 8., r + 8.) } else { (l, r) };
         let half = (tr - tl - crate::rules::GAP) / 2.;
-        // A PC with neither has no tiles for them: the best place is not spent on saying so.
-        let tiles = self.facts.wifi.is_some() || self.facts.bluetooth.is_some();
-        for (n, (name, sign, state, hit)) in [("Wi-Fi", 0xE701u16, self.facts.wifi, Hit::Wifi), ("Bluetooth", 0xE702, self.facts.bluetooth, Hit::Bluetooth)].into_iter().enumerate().filter(|_| tiles) {
-            let tile = rect(tl + n as f32 * (half + crate::rules::GAP), y, tl + n as f32 * (half + crate::rules::GAP) + half, y + 64.);
+        for (n, (name, sign, state, says, hit, page)) in self.tiles().into_iter().enumerate() {
+            let (x, top) = (tl + (n % 2) as f32 * (half + crate::rules::GAP), y + (n / 2) as f32 * (64. + crate::rules::GAP));
+            let tile = rect(x, top, x + half, top + 64.);
             let on = state == Some(true);
-            self.plate(tile, if state.is_some() { Some(hit) } else { None }, crate::rules::CARD, on);
-            // What this PC does not have stays as quiet as a label.
-            let ink = if on { look.on_accent } else if state.is_none() { label } else { look.text };
-            let quiet = if on { look.on_accent } else if state.is_none() { label } else { second };
-            let says = match state {
-                None => "Not on this PC",
-                Some(true) => "On",
-                Some(false) => "Off",
-            };
-            // A small label with its sign at the top, and under it what it says.
+            self.plate(tile, Some(hit), crate::rules::CARD, on);
+            let ink = if on { look.on_accent } else { look.text };
+            let quiet = if on { look.on_accent } else { second };
             let pad = crate::rules::CARD_PAD;
             self.canvas.icon(sign, rect(tile.l + pad - 4., tile.t + 8., tile.l + pad + 16., tile.t + 30.), 13., quiet);
-            self.canvas.text(name, rect(tile.l + pad + 20., tile.t + 8., tile.r - 8., tile.t + 30.), Font::Small, quiet);
-            self.canvas.text(says, rect(tile.l + pad, tile.t + 30., tile.r - 8., tile.b - 8.), Font::Strong, ink);
-            if state.is_some() {
-                self.zones.push((tile, hit));
+            self.canvas.text(name, rect(tile.l + pad + 20., tile.t + 8., tile.r - 40., tile.t + 30.), Font::Small, quiet);
+            self.canvas.text(&says, rect(tile.l + pad, tile.t + 30., tile.r - 40., tile.b - 8.), Font::Strong, ink);
+            // The arrow: its own place to press, lit by itself under the mouse.
+            let arrow = rect(tile.r - 38., tile.t + 6., tile.r - 6., tile.b - 6.);
+            if self.hot == Some(Hit::Page(page)) {
+                self.canvas.fill(arrow, alpha(ink, 0.14), crate::rules::ROW);
             }
+            self.canvas.icon(0xE76C, arrow, 11., quiet);
+            self.zones.push((arrow, Hit::Page(page)));
+            self.zones.push((tile, hit));
         }
-        if tiles {
-            y += 64. + 14.;
-        }
+        let rows = self.tiles().len().div_ceil(2) as f32;
+        y += rows * 64. + (rows - 1.) * crate::rules::GAP + 14.;
 
         // ---- how loud
         self.group(1);
         let (volume, muted) = (glance.now.volume, glance.now.muted);
-        let sounds_tall = self.sounds.as_ref().map_or(0., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32. + 4.);
-        self.piece(rect(l - 8., y - 6., r + 8., y + 42. + sounds_tall));
+        self.piece(rect(l - 8., y - 6., r + 8., y + 42.));
         self.inside.set(true);
         let spot = rect(l, y, l + 36., y + 36.);
         self.plate(spot, Some(Hit::Mute), crate::rules::ROW, false);
@@ -851,35 +849,17 @@ impl Sheet {
             self.canvas.text_in(&volume.to_string(), rect(r - 76., y, r - 40., y + 36.), Font::Strong, look.text, Align::Right, false);
         }
         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Slider));
-        // The arrow at the end opens the devices: where the sound goes out, and where it comes in.
+        // The arrow at the end opens the page of the sound: where it goes out, and where it comes in.
         let arrow = rect(r - 34., y + 1., r, y + 35.);
-        self.plate(arrow, Some(Hit::Devices), crate::rules::ROW, self.sounds.is_some());
-        self.canvas.icon(if self.sounds.is_some() { 0xE70E } else { 0xE70D }, arrow, 11., if self.sounds.is_some() { look.on_accent } else { look.text });
-        self.zones.push((arrow, Hit::Devices));
-        y += 36. + 14.;
-        if let Some((outs, ins)) = self.sounds.clone() {
-            y -= 6.;
-            for (capture, heading, none, list) in [(false, "Output", "No output devices", outs), (true, "Input", "No input devices", ins)] {
-                self.canvas.text(heading, rect(l + 2., y, r, y + 22.), Font::Small, label);
-                y += 22.;
-                if list.is_empty() {
-                    self.canvas.text(none, rect(l + 12., y, r, y + 32.), Font::Body, second);
-                    y += 32.;
-                }
-                for (i, (_, name, used)) in list.iter().enumerate() {
-                    let row = rect(l, y, r, y + 32.);
-                    let hit = if capture { Hit::In(i) } else { Hit::Out(i) };
-                    self.plate(row.inset(0., 1.), Some(hit), crate::rules::ROW, false);
-                    self.canvas.icon(if capture { 0xE720 } else { 0xE7F5 }, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if *used { look.accent } else { second });
-                    self.canvas.text(name, rect(row.l + 36., row.t, row.r - 34., row.b), if *used { Font::Strong } else { Font::Body }, look.text);
-                    if *used {
-                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
-                    }
-                    self.zones.push((row, hit));
-                    y += 32.;
-                }
-            }
-            y += 16.;
+        self.plate(arrow, Some(Hit::Page(0)), crate::rules::ROW, false);
+        self.canvas.icon(0xE76C, arrow, 11., look.text);
+        self.zones.push((arrow, Hit::Page(0)));
+        y += 36. + 22.;
+        // ---- how bright, where the screen lets the PC set it
+        if let Some(now) = self.bright {
+            self.piece(rect(l - 8., y - 6., r + 8., y + 42.));
+            self.glow(l, r, y, now, Some(1));
+            y += 36. + 22.;
         }
         self.inside.set(false);
 
@@ -898,57 +878,88 @@ impl Sheet {
                 self.canvas.icon(sign, b, 14., look.text);
                 self.zones.push((b, Hit::Media(n)));
             }
-            y += 58. + 14.;
         }
 
-        // ---- the networks around
-        self.group(3);
-        let nets_tall = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
-        self.piece(rect(l - 8., y - 6., r + 8., y + 24. + nets_tall));
-        self.inside.set(true);
-        self.canvas.text("Networks", rect(l, y, r, y + 22.), Font::Small, look.dim);
-        y += 24.;
-        if self.facts.nets.is_empty() {
-            let says = if self.facts.wifi.is_none() && glance.now.online { "Connected by cable" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No network in reach" };
-            self.canvas.icon(if glance.now.online { 0xE839 } else { 0xF384 }, rect(l, y, l + 32., y + 34.), 15., second);
-            self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
-            y += 38.;
-        }
-        for (n, net) in self.facts.nets.clone().iter().enumerate() {
-            let row = rect(l - 6., y, r + 6., y + 34.);
-            if self.hot == Some(Hit::Net(n)) {
-                self.canvas.fill(row, look.hover, if self.square { 0. } else { crate::rules::ROW });
+    }
+
+    /// The tiles at the top of the quick panel: name, sign, whether it is on (None: nothing to switch), what it says,
+    /// what a press on it does, and the page its arrow opens.
+    fn tiles(&self) -> Vec<(&'static str, u16, Option<bool>, String, Hit, usize)> {
+        let said = |text: &str| crate::words::said(text).to_string();
+        let online = crate::bar::glance().is_some_and(|g| g.now.online);
+        let mut tiles = Vec::new();
+        match self.facts.wifi {
+            Some(on) => {
+                let name = self.facts.nets.iter().find(|n| n.connected).map(|n| n.name.clone());
+                tiles.push(("Wi-Fi", 0xE701, Some(on), name.unwrap_or_else(|| said(if on { "On" } else { "Off" })), Hit::Wifi, 4));
             }
-            self.canvas.icon(0xE701, rect(l, y, l + 28., y + 34.), 14., if net.connected { look.text } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
-            self.canvas.text(&net.name, rect(l + 36., y, r - 110., y + 34.), if net.connected { Font::Strong } else { Font::Body }, look.text);
-            let says = if net.connected { "Connected" } else if !net.known.is_empty() { "Saved" } else if net.locked { "Asks for a password" } else { "Open" };
-            self.canvas.text_in(says, rect(r - 150., y, r, y + 34.), Font::Small, look.dim, Align::Right, false);
-            self.zones.push((row, Hit::Net(n)));
-            y += 34.;
+            None => tiles.push(("Network", 0xE839, None, said(if online { "Connected by cable" } else { "Not connected" }), Hit::Page(4), 4)),
         }
-        y += 8.;
-        self.inside.set(false);
+        if let Some(on) = self.facts.bluetooth {
+            tiles.push(("Bluetooth", 0xE702, Some(on), said(if on { "On" } else { "Off" }), Hit::Bluetooth, 3));
+        }
+        if let Some(mode) = self.power {
+            tiles.push(("Power", 0xE7E8, None, said(["Best power efficiency", "Balanced", "Best performance"][mode.min(2)]), Hit::Page(5), 5));
+        }
+        tiles
+    }
 
-        // ---- the pages of the settings people go to
-        self.group(5);
-        let gap = crate::rules::GAP;
-        let pages = self.pages();
-        for (place, n) in pages.iter().copied().enumerate() {
-            let (name, sign, _) = &PAGES[n];
-            // Three in a row; a last row with fewer shares the whole width.
-            let row = place / 3;
-            let here = (pages.len() - row * 3).min(3) as f32;
-            let each = (tr - tl - (here - 1.) * gap) / here;
-            let b = rect(tl + (place % 3) as f32 * (each + gap), y + row as f32 * (44. + gap), tl + (place % 3) as f32 * (each + gap) + each, y + row as f32 * (44. + gap) + 44.);
-            // Night light is a switch: lit while it is on.
-            let lit = false;
-            self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, lit);
-            // On a lit button the words take the colour that reads on its fill.
-            let ink = if lit { look.on_accent } else { look.text };
-            self.canvas.icon(*sign, rect(b.l + 4., b.t, b.l + 34., b.b), 14., if lit { ink } else { alpha(ink, ink.a * 0.7) });
-            self.canvas.text(name, rect(b.l + 36., b.t, b.r - 4., b.b), Font::Small, ink);
-            self.zones.push((b, Hit::Page(n)));
+    /// The slider of the brightness: pressed and pulled like the one of the sound. With a page, an arrow at its end
+    /// opens that page.
+    fn glow(&mut self, l: f32, r: f32, y: f32, now: u32, page: Option<usize>) {
+        let look = self.look;
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        self.inside.set(true);
+        self.canvas.icon(0xE706, rect(l, y, l + 36., y + 36.), 16., second);
+        let end = if page.is_some() { 80. } else { 44. };
+        let track = rect(l + 50., y + 15., r - end, y + 21.);
+        self.bright_track = (track.l, track.r);
+        let part = now as f32 / 100.;
+        self.canvas.fill(track, look.line, 3.);
+        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), look.accent, 3.);
+        let knob = if self.bright_held || self.hot == Some(Hit::Glow) { 9. } else { 7. };
+        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), knob, look.accent);
+        self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, track.r + 40., y + 36.), Font::Strong, look.text, Align::Right, false);
+        self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Glow));
+        if let Some(page) = page {
+            let arrow = rect(r - 34., y + 1., r, y + 35.);
+            self.plate(arrow, Some(Hit::Page(page)), crate::rules::ROW, false);
+            self.canvas.icon(0xE76C, arrow, 11., look.text);
+            self.zones.push((arrow, Hit::Page(page)));
         }
+        self.inside.set(false);
+    }
+
+    /// The brightness follows the mouse: the knob at once, the screen as fast as it answers, and the last value
+    /// for sure.
+    fn glide(&mut self, x: f32) {
+        let part = ((x - self.bright_track.0) / (self.bright_track.1 - self.bright_track.0)).clamp(0., 1.);
+        self.dim_to((part * 100.).round() as u32);
+    }
+
+    fn dim_to(&mut self, to: u32) {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+        static WANT: AtomicU32 = AtomicU32::new(0);
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        self.bright = Some(to.min(100));
+        WANT.store(to.min(100) + 1, Relaxed);
+        if !BUSY.swap(true, Relaxed) {
+            std::thread::spawn(|| {
+                loop {
+                    let want = WANT.swap(0, Relaxed);
+                    if want == 0 {
+                        BUSY.store(false, Relaxed);
+                        // One that came in this very moment is not lost.
+                        if WANT.load(Relaxed) == 0 || BUSY.swap(true, Relaxed) {
+                            break;
+                        }
+                        continue;
+                    }
+                    crate::system::brightness(Some(want - 1));
+                }
+            });
+        }
+        self.redraw();
     }
 
     /// A small page inside the quick panel: a back arrow and its name, what it sets, and a quiet line that leads on to
@@ -1005,19 +1016,7 @@ impl Sheet {
                 self.canvas.text("Brightness", rect(l + 2., y, r, y + 22.), Font::Small, label);
                 y += 26.;
                 match self.bright {
-                    Some(now) => {
-                        // Eleven steps to press, from dark to bright.
-                        self.canvas.icon(0xE706, rect(l, y, l + 28., y + 28.), 14., second);
-                        let track = rect(l + 36., y + 11., r - 44., y + 17.);
-                        self.canvas.fill(track, look.line, 3.);
-                        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * now as f32 / 100., track.b), look.accent, 3.);
-                        self.canvas.circle(dot(track.l + track.w() * now as f32 / 100., y + 14.), 7., look.accent);
-                        self.canvas.text_in(&now.to_string(), rect(r - 40., y, r, y + 28.), Font::Strong, look.text, Align::Right, false);
-                        for step in 0..=10u32 {
-                            let x = track.l + track.w() * step as f32 / 10.;
-                            self.zones.push((rect(x - track.w() / 20., y - 4., x + track.w() / 20., y + 32.), Hit::Bright(step * 10)));
-                        }
-                    }
+                    Some(now) => self.glow(l, r, y - 4., now, None),
                     None => self.canvas.text("This screen does not let its brightness be set from the PC", rect(l + 2., y, r, y + 28.), Font::Body, second),
                 }
             }
@@ -1215,13 +1214,6 @@ impl Sheet {
                 crate::bar::look_again();
             }
             Hit::Slider => {}
-            Hit::Devices => {
-                self.sounds = match self.sounds {
-                    Some(_) => None,
-                    None => Some((crate::system::sound_devices(false), crate::system::sound_devices(true))),
-                };
-                self.fit();
-            }
             Hit::Out(i) | Hit::In(i) => {
                 let capture = matches!(hit, Hit::In(_));
                 let id = self.sounds.as_ref().and_then(|s| if capture { s.1.get(i) } else { s.0.get(i) }).map(|d| d.0.clone());
@@ -1289,11 +1281,7 @@ impl Sheet {
                     self.power = Some(m);
                 }
             }
-            Hit::Bright(to) => {
-                self.bright = Some(to);
-                let window = self.hwnd.0 as isize;
-                std::thread::spawn(move || bright_back(window, Some(to)));
-            }
+            Hit::Glow => {}
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
             Hit::Month(by) => self.month += by,
             Hit::Clear => {
@@ -1403,7 +1391,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_BRIGHT => {
                 with(|s| {
+                    if s.bright_held {
+                        return;
+                    }
+                    let had = s.bright.is_some();
                     s.bright = (w.0 <= 100).then_some(w.0 as u32);
+                    if had != s.bright.is_some() && s.visible() {
+                        s.fit();
+                    }
                     s.redraw();
                 });
             }
@@ -1430,6 +1425,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.held = true;
                         SetCapture(hwnd);
                         s.slide(x);
+                    } else if hit == Some(Hit::Glow) {
+                        s.bright_held = true;
+                        SetCapture(hwnd);
+                        s.glide(x);
                     }
                 });
             }
@@ -1438,6 +1437,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let (x, hit) = s.at(l);
                     if s.held {
                         s.slide(x);
+                    } else if s.bright_held {
+                        s.glide(x);
                     } else if hit != s.hot {
                         if !matches!(hit, Some(Hit::End(_))) {
                             s.ending.clear();
@@ -1474,8 +1475,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
-                    if s.held {
-                        s.held = false;
+                    if s.held || s.bright_held {
+                        (s.held, s.bright_held) = (false, false);
                         _ = ReleaseCapture();
                         s.redraw();
                     } else if let (_, Some(hit)) = s.at(l) {
@@ -1489,6 +1490,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if s.kind == 1 {
                         s.month += if up { -1 } else { 1 };
                     } else if s.kind >= 2 {
+                    } else if let Some(now) = s.bright.filter(|_| s.sub == 2 || s.hot == Some(Hit::Glow)) {
+                        s.dim_to((now as i32 + if up { 5 } else { -5 }).clamp(0, 100) as u32);
                     } else if let Some(v) = crate::bar::glance().and_then(|g| g.now.volume) {
                         crate::system::set_volume((v as f32 + if up { 2. } else { -2. }) / 100.);
                         crate::bar::look_again();
@@ -1515,7 +1518,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }
