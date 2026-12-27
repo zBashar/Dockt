@@ -83,12 +83,13 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 } else if down && WIN.load(Ordering::Relaxed) {
                     WIN_USED.store(true, Ordering::Relaxed);
                     // The shortcuts of Windows for things this program has its own of: quick controls (A), the day
-                    // and its notifications (N), the search (S, Q). With Shift, Ctrl or Alt they stay as they are.
+                    // and its notifications (N), the search (Q). With Shift, Ctrl or Alt they stay as they are.
                     let more = [VK_SHIFT, VK_CONTROL, VK_MENU].iter().any(|&m| GetAsyncKeyState(m.0 as i32) < 0);
                     let ours = match k.vkCode as u8 {
                         b'A' => Some(0),
                         b'N' => Some(1),
-                        b'S' | b'Q' => Some(9),
+                        // Windows+S is left alone: Typt may hold it.
+                        b'Q' => Some(9),
                         _ => None,
                     };
                     if let Some(which) = ours.filter(|_| !more) {

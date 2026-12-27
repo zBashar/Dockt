@@ -246,15 +246,15 @@ if (-not $env:DOCKT_COVERED) {
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 2
   Check (-not [W]::IsWindowVisible((Finder))) "the Windows key with another key is left to Windows"
   Key 0x5B; Tap 0x44; Key 0x5B $true; Start-Sleep 1
-  # Windows+A and Windows+N open the bar's own panels, Windows+S its search
+  # Windows+A and Windows+N open the bar's own panels, Windows+Q its search
   $sheetW = [W]::FindWindowW("DocktSheet", [NullString]::Value)
   Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
   Check ([W]::IsWindowVisible($sheetW) -and -not [W]::IsWindowVisible((Finder))) "Windows+A opens the bar's own quick controls"
   Shot "win-a"
   Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
   Check (-not [W]::IsWindowVisible($sheetW)) "and again sends them away"
-  Key 0x5B; Tap 0x53; Key 0x5B $true; Start-Sleep 2
-  Check ([W]::IsWindowVisible((Finder))) "Windows+S opens the search"
+  Key 0x5B; Tap 0x51; Key 0x5B $true; Start-Sleep 2
+  Check ([W]::IsWindowVisible((Finder))) "Windows+Q opens the search"
   Keys "{ESC}"
   # ---- the pill opens when the mouse rests on it
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
