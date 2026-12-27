@@ -98,6 +98,8 @@ enum Hit {
     Step(u8, bool),
     Keep,
     Undo,
+    /// On the page of the power: a step in the time until the screen goes dark (0) or the PC sleeps (1).
+    Rest(u8, bool),
     /// On the page of the network: leave or forget the network of a row, the field of the password, go onto it.
     Drop(usize),
     Secret,
@@ -165,6 +167,8 @@ struct Sheet {
     mode: Option<(u32, u32, u32)>,
     modes: Vec<(u32, u32, u32)>,
     trial: Option<((u32, u32, u32), usize)>,
+    /// Seconds until the screen goes dark and until the PC sleeps; 0 never.
+    idle: [Option<u32>; 2],
     asking: Option<String>,
     secret: String,
     field: crate::field::Field,
@@ -485,7 +489,7 @@ impl Sheet {
                 2 => 76. + if crate::system::warm().is_some() { 40. } else { 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
-                _ => 3. * 36. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
+                _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
             return 2. * PAD + 40. + body + 10. + 36.;
         }
@@ -1429,6 +1433,27 @@ impl Sheet {
                     self.zones.push((row, Hit::Mode(m)));
                     y += 36.;
                 }
+                // When the screen goes dark and the PC sleeps: a step to each side, set at once.
+                for (which, name) in [(0u8, "Turn off the screen after"), (1, "Sleep after")] {
+                    let Some(now) = self.idle[which as usize] else { continue };
+                    let row = rect(l, y + 4., r, y + 40.);
+                    self.canvas.text(name, rect(row.l + 12., row.t, row.r - 190., row.b), Font::Body, look.text);
+                    for (back, x) in [(true, row.r - 178.), (false, row.r - 30.)] {
+                        let spot = rect(x, row.t + 4., x + 28., row.b - 4.);
+                        self.plate(spot, Some(Hit::Rest(which, back)), crate::rules::ROW, false);
+                        self.canvas.icon(if back { 0xE76B } else { 0xE76C }, spot, 11., look.text);
+                        self.zones.push((spot, Hit::Rest(which, back)));
+                    }
+                    let says = match now / 60 {
+                        0 if now == 0 => "Never".to_string(),
+                        0 | 1 => "1 minute".to_string(),
+                        m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]),
+                        60..120 => "1 hour".to_string(),
+                        m => crate::words::with("{} hours", &[&(m / 60).to_string()]),
+                    };
+                    self.canvas.text_in(&says, rect(row.r - 148., row.t, row.r - 32., row.b), Font::Strong, look.text, Align::Center, false);
+                    y += 38.;
+                }
                 if let Some(battery) = glance.now.battery {
                     let says = crate::words::with(if glance.now.charging { "Battery {}%, charging" } else { "Battery {}%" }, &[&battery.to_string()]);
                     self.canvas.text(&says, rect(l + 2., y, r, y + 30.), Font::Small, second);
@@ -1641,14 +1666,9 @@ impl Sheet {
                     self.fit();
                 }
             }
-            Hit::Page(2) => {
-                                // Windows gives no dependable way to switch it from outside: its own page opens, where one press does.
-                self.hide();
-                open(PAGES[2].2, "");
-            }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
-                self.sub = match n { 0 => 1, 1 => 2, 3 => 3, 4 => 4, _ => 5 };
+                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, _ => 5 };
                 match self.sub {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
@@ -1660,7 +1680,10 @@ impl Sheet {
                         let window = self.hwnd.0 as isize;
                         std::thread::spawn(move || bright_back(window, None));
                     }
-                    5 => self.power = crate::system::power_mode(),
+                    5 => {
+                        self.power = crate::system::power_mode();
+                        self.idle = [crate::system::rest(0, None), crate::system::rest(1, None)];
+                    }
                     3 => {
                         (self.blues, self.sure) = (None, None);
                         let window = Win::of(self.hwnd);
@@ -1688,6 +1711,15 @@ impl Sheet {
             Hit::Glow => {}
             Hit::Mic => {}
             Hit::Step(which, back) => self.step(which, back),
+            Hit::Rest(which, back) => {
+                // The steps Windows offers too; never stands last.
+                const STEPS: [u32; 14] = [60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 10800, 18000, 0];
+                if let Some(now) = self.idle[which as usize] {
+                    let at = STEPS.iter().position(|s| *s == now).unwrap_or_else(|| STEPS.iter().position(|s| *s == 0 || *s > now).unwrap_or(13));
+                    let to = if back { at.saturating_sub(1) } else { (at + 1).min(13) };
+                    self.idle[which as usize] = crate::system::rest(which as usize, Some(STEPS[to]));
+                }
+            }
             Hit::Keep => self.settle(true),
             Hit::Undo => self.settle(false),
             Hit::Forget(i) => {
@@ -2020,7 +2052,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

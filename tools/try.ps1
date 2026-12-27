@@ -297,7 +297,7 @@ if (-not $env:DOCKT_COVERED) {
         $pr = New-Object W+RECT
         # The buttons below open their small page in the same panel, and Esc leads back out of it.
         function SheetState { Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue; [W]::PostMessageW($sheet, 0x8052, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\sheet.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200; Get-Content "$env:DOCKT_FOLDER\sheet.txt" }
-        foreach ($page in 5, 0, 4) {
+        foreach ($page in 5, 0, 4, 2) {
           $st = SheetState
           $b = ($st | Where-Object { $_ -match "^zone Page\($page\) " }) -split " "
           [W]::GetWindowRect($sheet, [ref]$pr) | Out-Null

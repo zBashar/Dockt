@@ -608,3 +608,40 @@ pub fn mode_back() {
     use windows::Win32::Graphics::Gdi::*;
     unsafe { _ = ChangeDisplaySettingsW(None, CDS_TYPE(0)) };
 }
+
+/// After how many seconds without anyone at the PC the screen goes dark (0) or the PC goes to sleep (1), with the
+/// power it runs on now, cable or battery. 0 seconds: never. With `set`, changes it. None: Windows does not say.
+pub fn rest(which: usize, set: Option<u32>) -> Option<u32> {
+    use windows::core::GUID;
+    let (group, value) = if which == 0 {
+        (GUID::from_u128(0x7516b95f_f776_4464_8c53_06167f40cc99), GUID::from_u128(0x3c0bc021_c8a8_4e07_a973_6b14cbcb2b7e))
+    } else {
+        (GUID::from_u128(0x238c9fa8_0aad_41ed_83f4_97be242c8f20), GUID::from_u128(0x29f6c1db_86da_48c5_9fdb_f2b67b1f44da))
+    };
+    unsafe {
+        let mut power = SYSTEM_POWER_STATUS::default();
+        let cable = GetSystemPowerStatus(&mut power).is_err() || power.ACLineStatus != 0;
+        type Read = unsafe extern "system" fn(isize, *const GUID, *const GUID, *const GUID, *mut u32) -> u32;
+        type Write = unsafe extern "system" fn(isize, *const GUID, *const GUID, *const GUID, u32) -> u32;
+        let scheme: unsafe extern "system" fn(isize, *mut *mut GUID) -> u32 = std::mem::transmute(call("powrprof.dll", b"PowerGetActiveScheme\0")?);
+        let mut plan: *mut GUID = std::ptr::null_mut();
+        if scheme(0, &mut plan) != 0 || plan.is_null() {
+            return None;
+        }
+        let mut found = None;
+        if let Some(seconds) = set {
+            let write: Write = std::mem::transmute(call("powrprof.dll", if cable { b"PowerWriteACValueIndex\0" as &[u8] } else { b"PowerWriteDCValueIndex\0" })?);
+            let apply: unsafe extern "system" fn(isize, *const GUID) -> u32 = std::mem::transmute(call("powrprof.dll", b"PowerSetActiveScheme\0")?);
+            if write(0, plan, &group, &value, seconds) == 0 {
+                apply(0, plan);
+            }
+        }
+        let read: Read = std::mem::transmute(call("powrprof.dll", if cable { b"PowerReadACValueIndex\0" as &[u8] } else { b"PowerReadDCValueIndex\0" })?);
+        let mut seconds = 0u32;
+        if read(0, plan, &group, &value, &mut seconds) == 0 {
+            found = Some(seconds);
+        }
+        _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(plan as *mut _)));
+        found
+    }
+}
