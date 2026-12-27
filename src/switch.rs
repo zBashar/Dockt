@@ -61,10 +61,18 @@ fn tell(message: u32, w: usize) {
     unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as *mut _)), message, WPARAM(w), LPARAM(0)) }
 }
 
+/// The window in front when the Windows key went down: if another is in front when it goes up, a shortcut opened it.
+static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && WIN_ON.load(Ordering::Relaxed) {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            // The key that means nothing, from whomever it comes (also from our other tools, which mark theirs as we
+            // mark ours): another program took a key together with the Windows key, so it was not pressed alone.
+            if k.vkCode == 0xE8 && WIN.load(Ordering::Relaxed) {
+                WIN_USED.store(true, Ordering::Relaxed);
+            }
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 if k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32 {
@@ -74,8 +82,9 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         let was_down = GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
                         if !WIN.swap(true, Ordering::Relaxed) || !was_down {
                             WIN_USED.store(false, Ordering::Relaxed);
+                            FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
                         }
-                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) {
+                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
                         // Windows opens its Start when the key goes up with nothing in between. So a key that means
                         // nothing goes in between, and then the Windows key is let go by us.
                         let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
