@@ -13,6 +13,7 @@ use crate::{taskbar, update};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, channel};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
@@ -234,6 +235,18 @@ pub fn tasks() -> Vec<Task> {
 }
 
 /// Previews of windows go away: something else takes the stage.
+/// Leaving has begun: should anything on the way out hang, the run still ends a few seconds later.
+fn last_resort() {
+    static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(4000));
+        unsafe { _ = TerminateProcess(GetCurrentProcess(), 0) }
+    });
+}
+
 /// Looks right now whether something fills the screen.
 pub fn look_full() {
     unsafe {
@@ -2183,6 +2196,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_LEAVE => {
                 with(|b| b.leaving = true);
+                last_resort();
                 _ = DestroyWindow(hwnd);
             }
             WM_QUERYENDSESSION => return LRESULT(1),
@@ -2194,6 +2208,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CLOSE => _ = DestroyWindow(hwnd),
             WM_DESTROY => {
+                last_resort();
                 crate::dock::leave();
                 crate::live::leave();
                 crate::second::close();
@@ -2257,6 +2272,18 @@ pub fn run() {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            // An old run that does not answer is ended by hand: two bars must never stand at once.
+            if let Ok(still) = FindWindowW(CLASS, None) {
+                let mut id = 0u32;
+                GetWindowThreadProcessId(still, Some(&mut id));
+                if id != 0
+                    && id != GetCurrentProcessId()
+                    && let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, id)
+                {
+                    _ = TerminateProcess(process, 0);
+                    _ = CloseHandle(process);
+                }
             }
         }
         let _com = Com::start();
