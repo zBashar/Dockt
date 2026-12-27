@@ -632,7 +632,30 @@ Settings "before=Mac`r`nlook=Sand`r`nmore=date,ping`r`n"; Start-Bar
 Check ((State | Where-Object { $_ -eq "look Graphite" }).Count -eq 1) "and a look chosen afterwards stays"
 # ---- frosted glass, over the picture that was just put on the desktop
 foreach ($look in "Frosted", "Clear smoke", "Milk glass", "Ocean glass", "Neon glass") { Settings "look=$look`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-$look" }
-Check ((State | Where-Object { $_ -eq "look Neon glass" }).Count -eq 1) "the frosted glass looks are there"
+Check ((State | Where-Object { $_ -eq "look Clear smoke" }).Count -eq 1) "the frosted glass looks are there"
+# ---- liquid glass over a colourful desktop picture, for the eye: bar, dock and a panel
+Add-Type -Name Desk -Namespace D -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
+$was = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
+$sz = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+$pic = New-Object Drawing.Bitmap $sz.Width, $sz.Height
+$gr = [Drawing.Graphics]::FromImage($pic); $gr.SmoothingMode = "AntiAlias"; $gr.Clear([Drawing.Color]::FromArgb(40, 80, 150))
+$blobs = @(@(0.15, 0.25, 0.5, 255, 120, 60), @(0.75, 0.2, 0.45, 255, 60, 140), @(0.5, 0.75, 0.6, 60, 200, 255), @(0.9, 0.85, 0.4, 250, 220, 80), @(0.1, 0.9, 0.4, 120, 60, 220), @(0.5, 0.05, 0.35, 80, 230, 150))
+foreach ($b in $blobs) {
+  $rad = [int]($b[2] * $sz.Height); $cx = [int]($b[0] * $sz.Width); $cy = [int]($b[1] * $sz.Height)
+  $path = New-Object Drawing.Drawing2D.GraphicsPath; $path.AddEllipse($cx - $rad, $cy - $rad, 2 * $rad, 2 * $rad)
+  $br = New-Object Drawing.Drawing2D.PathGradientBrush $path
+  $br.CenterColor = [Drawing.Color]::FromArgb(255, $b[3], $b[4], $b[5]); $br.SurroundColors = @([Drawing.Color]::FromArgb(0, $b[3], $b[4], $b[5]))
+  $gr.FillPath($br, $path)
+}
+$pen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(230, 255, 255, 255)), 3
+for ($i = 0; $i -lt 40; $i++) { $gr.DrawLine($pen, $i * $sz.Width / 20, 0, $i * $sz.Width / 20 - $sz.Height, $sz.Height) }
+$file = "$env:TEMP\dockt-colours.png"; $pic.Save($file, [Drawing.Imaging.ImageFormat]::Png)
+[D.Desk]::SystemParametersInfoW(20, 0, $file, 3) | Out-Null; Start-Sleep 2
+Settings "look=Liquid`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 4
+Shot "liquid-bar"
+Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
+Shot "liquid-panel"; Tap 0x1B; Start-Sleep 1
+if ($was) { [D.Desk]::SystemParametersInfoW(20, 0, $was, 3) | Out-Null } else { [D.Desk]::SystemParametersInfoW(20, 0, "", 3) | Out-Null }
 # ---- an installed copy: the setup's task puts a newer program in place, and the bar starts anew by itself
 $env:DOCKT_INSTALLED = "1"
 Settings "look=Windows`r`n"; Start-Bar

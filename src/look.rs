@@ -333,6 +333,17 @@ impl Look {
             look.radius = look.radius.max(8.);
             look.panel_radius = look.panel_radius.max(14.);
         }
+        if look.back == 7 {
+            // On liquid glass each control is a lighter piece of its own, and what is chosen is solid and bright.
+            look.card = rgb(0xFFFFFF, if dark { 0.1 } else { 0.3 });
+            look.hover = rgb(0xFFFFFF, if dark { 0.14 } else { 0.4 });
+            look.selected = rgb(0xFFFFFF, if dark { 0.24 } else { 0.55 });
+            look.selected_hover = rgb(0xFFFFFF, if dark { 0.3 } else { 0.65 });
+            look.panel_line = rgb(0xFFFFFF, if dark { 0.22 } else { 0.8 });
+            look.radius = look.radius.max(12.);
+            look.panel_radius = crate::rules::PANEL;
+            look.gloss = 0.;
+        }
         if look.back == 6 {
             look.panel_line = rgb(0xFFFFFF, 0.1);
             look.selected = rgb(0xFFFFFF, 0.16);
@@ -959,6 +970,14 @@ impl Canvas {
                 self.lens(r, radius, false);
                 self.fill(r, rgb(0, 0.6), radius);
                 self.lit(r, radius, true);
+            }
+            7 => {
+                // Liquid glass: what is behind stays vivid and nearly sharp, bent along the rim, with only a breath
+                // of tint so that words read, and a hairline of light around it.
+                self.backdrop_of(r, radius, true);
+                self.lens(r, radius, true);
+                self.fill(r, if look.dark { rgb(0x101216, 0.2) } else { rgb(0xFFFFFF, 0.16) }, radius);
+                self.lit(r, radius, look.dark);
             }
             4 | 5 => {
                 // Frosted glass evens out what is behind it, so that words read on it; clear glass lets more through.

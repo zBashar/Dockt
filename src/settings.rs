@@ -20,7 +20,7 @@ pub fn folder() -> String {
 pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, None, 0),
-    ("Liquid", Style::Mac, 5, None, 3),
+    ("Liquid", Style::Mac, 7, Some(true), 7),
     ("Aero", Style::Aero, 10, None, 3),
     ("Vista", Style::Aero, 11, Some(true), 3),
     ("Sand", Style::Windows, 2, None, 1),
