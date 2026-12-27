@@ -141,6 +141,8 @@ struct Bar {
     /// The bar goes softly before a film and comes softly after it: since when, and which way.
     fade_from: u64,
     fade_out: bool,
+    /// When a press outside last closed the panel.
+    shut_at: u64,
     update: String,
     leaving: bool,
     beat: u32,
@@ -1455,6 +1457,8 @@ impl Bar {
                     if self.panel_open {
                         self.held = false;
                         self.panel_hide();
+                    } else if ticks().saturating_sub(self.shut_at) < 500 {
+                        // This very press already closed it (seen as a press outside): it does not open it again.
                     } else {
                         self.panel_show();
                         self.held = true;
@@ -1696,6 +1700,7 @@ impl Bar {
             if self.panel_open && pressed && !on_pill && !on_panel && ticks() - self.rested > 500 {
                 self.held = false;
                 self.panel_hide();
+                self.shut_at = ticks();
             }
         }
     }
@@ -2362,6 +2367,7 @@ pub fn run() {
             told_full: false,
             fade_from: 0,
             fade_out: false,
+            shut_at: 0,
             update: String::new(),
             leaving: false,
             beat: 0,
