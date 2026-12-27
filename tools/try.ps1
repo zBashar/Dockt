@@ -539,7 +539,24 @@ if (-not $env:DOCKT_COVERED) {
   [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
   $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
   Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
-  Shot "dock-stack"; Tap 0x1B; Start-Sleep 1
+  Shot "dock-stack"
+  # A file is carried out of the panel and let go on the bin of the dock: it is gone from the folder.
+  $thing = ($st | Where-Object { $_ -match "^thing \d+ \d+ notes.txt" }) -split " "
+  $bin = (DockState | Where-Object { $_ -match "^item \d+ \d+ Bin" }) -split " "
+  if ($thing -and $bin) {
+    $sr = New-Object W+RECT; [W]::GetWindowRect($stack, [ref]$sr) | Out-Null
+    $fx = $sr.l + [int]$thing[1]; $fy = $sr.t + [int]$thing[2]
+    [W]::SetCursorPos($fx, $fy) | Out-Null; Start-Sleep -Milliseconds 300
+    [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 200
+    foreach ($i in 1..12) {
+      [W]::SetCursorPos($fx + ([int]$bin[1] - $fx) * $i / 12, $fy + ([int]$bin[2] - $fy) * $i / 12) | Out-Null
+      [W]::mouse_event(1,1,0,0,0); Start-Sleep -Milliseconds 120
+      if ($i -eq 6) { Shot "drag-midway" }
+    }
+    Start-Sleep -Milliseconds 400; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
+    Check (-not (Test-Path (Join-Path $down "notes.txt"))) "a file carried from the panel to the bin of the dock leaves its folder"
+  } else { Check $false "the panel lists the file to carry and the dock has its bin" }
+  Tap 0x1B; Start-Sleep 1
   # ---- a right press opens Dockt's own short menu, in its look
   $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Bin" }) -split " "
   [W]::SetCursorPos($f[1], $f[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(0x10,0,0,0,0); Start-Sleep -Milliseconds 900
