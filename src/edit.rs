@@ -33,6 +33,8 @@ const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("S
 /// After how many seconds the song goes small.
 /// Currency pairs offered as chips.
 const PAIRS: [&str; 6] = ["usd sar", "eur sar", "gbp sar", "eur usd", "btc usd", "usd egp"];
+/// How long a paused song keeps its pill on the bar.
+const REST: [(i32, &str); 4] = [(0, "At once"), (30, "After 30 seconds"), (300, "After 5 minutes"), (-1, "Never")];
 const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
 const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
 const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("image", "Your image"), ("none", "None")];
@@ -80,6 +82,8 @@ enum Hit {
     Bring,
     /// A widget on the desktop itself, there or not.
     Desk(usize),
+    /// How long a paused song keeps its pill.
+    Rest(usize),
 }
 
 struct Edit {
@@ -247,6 +251,7 @@ impl Edit {
             Hit::Step(by) => s.dock_size = (s.dock_size as i32 + by).clamp(28, 96) as u32,
             Hit::Size(i) => s.dock_size = SIZES[i].0,
             Hit::Small(i) => s.pill_small = SMALL[i].0,
+            Hit::Rest(i) => s.pill_rest = REST[i].0,
             Hit::Bring => {
                 // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
                 self.brought = Some(usize::MAX);
@@ -854,6 +859,11 @@ impl Edit {
         let each = (RIGHT - LEFT - 8.) / 2.;
         let r = rect(LEFT + each + 8., card.b + 104. + 56., RIGHT, card.b + 104. + 104.);
         self.switch(r, 0xE8D6, crate::settings::FIXED[0].1, !s.hides("song"), Hit::Fixed(0));
+        self.label("Hide the pill when the song is paused", card.b + 222.);
+        let mut x = LEFT;
+        for (i, (seconds, words)) in REST.iter().enumerate() {
+            x = self.chip(x, card.b + 246., words, Hit::Rest(i), s.pill_rest == *seconds, false);
+        }
     }
 
     /// The small widgets: what is on the bar, in its order, and what can be added.
