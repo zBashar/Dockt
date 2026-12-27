@@ -376,6 +376,9 @@ impl Sheet {
             // While the surface grows or shrinks, the window has the room of the taller of the two.
             let (w, h) = ((WIDE * scale) as i32, ((self.tall.max(self.aim) * scale).ceil() as i32).min(area.bottom - area.top - 2 * gap));
             let x = if crate::words::arabic() { area.left + gap } else { area.right - gap - w };
+            // Opened from a pill: its middle under the pill's middle, as far as the screen lets it.
+            let under = UNDER.load(std::sync::atomic::Ordering::Relaxed);
+            let x = if under != 0 { (under - w / 2).clamp(area.left + gap, (area.right - gap - w).max(area.left + gap)) } else { x };
             self.rest = (x, if self.top { area.top + gap } else { area.bottom - gap - h });
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
@@ -1050,6 +1053,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
+                UNDER.store(l.0 as i32, std::sync::atomic::Ordering::Relaxed);
                 with(|s| if s.visible() && s.kind == w.0 { s.hide() } else { s.show(w.0) });
             }
             WM_ACTIVATE => {
@@ -1185,7 +1189,18 @@ pub fn start() {
     }
 }
 
+/// The place on the screen under which the panel opens: the middle of the pill that was pressed. 0: at the bar's end.
+static UNDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
 /// Opens the panel for the PC (0) or for the day (1), or closes it when it is the one that is open.
+pub fn toggle_at(kind: usize, x: isize) {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(kind), LPARAM(x));
+        }
+    }
+}
+
 pub fn toggle(kind: usize) {
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {

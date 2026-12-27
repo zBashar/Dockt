@@ -1263,7 +1263,7 @@ impl Bar {
                 self.rang = 0;
             }
             Act::Card => {}
-            Act::Meters => crate::sheet::toggle(3),
+            Act::Meters => crate::sheet::toggle_at(3, self.spot(act)),
             Act::Widget(i) => match self.widgets().get(i).map(|w| w.3) {
                 Some("todo" | "shelf") => {
                     if self.panel_open {
@@ -1275,15 +1275,15 @@ impl Bar {
                     }
                 }
                 Some("bin") => _ = open("shell:RecycleBinFolder", ""),
-                Some("date" | "hijri" | "year") => crate::sheet::toggle(1),
-                Some("screen") => crate::sheet::toggle(4),
-                Some("moon" | "sun") => crate::sheet::toggle(5),
+                Some("date" | "hijri" | "year") => crate::sheet::toggle_at(1, self.spot(act)),
+                Some("screen") => crate::sheet::toggle_at(4, self.spot(act)),
+                Some("moon" | "sun") => crate::sheet::toggle_at(5, self.spot(act)),
                 Some("awake") => self.keep_awake(false),
                 _ => {}
             },
-            Act::Tray => crate::sheet::toggle(2),
-            Act::Status => crate::sheet::toggle(0),
-            Act::Clock => crate::sheet::toggle(1),
+            Act::Tray => crate::sheet::toggle_at(2, self.spot(act)),
+            Act::Status => crate::sheet::toggle_at(0, self.spot(act)),
+            Act::Clock => crate::sheet::toggle_at(1, self.spot(act)),
         }
         self.redraw();
     }
@@ -1326,6 +1326,14 @@ impl Bar {
         }
         self.menu_for = act;
         crate::menu::show(self.hwnd, WM_MENU, lines, !self.settings.top);
+    }
+
+    /// Where on the screen the middle of the pressed thing is, so that its panel opens right under it. 0: not known.
+    fn spot(&self, act: Act) -> isize {
+        let Some(zone) = self.zones.iter().find(|z| z.1 == act).map(|z| self.canvas.flip(z.0)) else { return 0 };
+        let mut bar = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut bar) };
+        (bar.left as f32 + (zone.l + zone.r) / 2. * self.canvas.scale()) as isize
     }
 
     fn choose(&mut self, id: usize, act: Option<Act>) {
