@@ -127,7 +127,6 @@ struct Bar {
     panel_open: bool,
     /// The pill on the bar, and since when the mouse has rested on it.
     pill: Rect,
-    #[allow(dead_code)]
     rested: u64,
     /// The cover the panel was given last.
     panel_cover: bool,
@@ -1503,7 +1502,11 @@ impl Bar {
             let _ = on_pill;
             // Down now, or pressed and let go since the last look: a quick press is not missed between two looks.
             let pressed = [1, 2].iter().any(|&b| windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(b) as u16 & 0x8001 != 0);
-            if self.panel_open && pressed && !on_pill && !on_panel {
+            // The press that opened it does not count: only one made after it has been open a moment.
+            if !self.panel_open {
+                self.rested = ticks();
+            }
+            if self.panel_open && pressed && !on_pill && !on_panel && ticks() - self.rested > 500 {
                 self.held = false;
                 self.panel_hide();
             }

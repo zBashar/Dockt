@@ -114,7 +114,9 @@ if (-not $env:DOCKT_COVERED) {
   Key 0x12; Tap 0x09; Start-Sleep 1
   $sr = New-Object W+RECT; $br = New-Object W+RECT
   [W]::GetWindowRect([W]::FindWindowW("DocktSwitch", [NullString]::Value), [ref]$sr) | Out-Null; [W]::GetWindowRect((Bar), [ref]$br) | Out-Null
-  Check ((Cards) -and $sr.b -le $br.t -and ($br.t - $sr.b) -le 40) "the cards sit just above the bar: they end at $($sr.b), the bar begins at $($br.t)"
+  $mid = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $off = [Math]::Abs(($sr.t + $sr.b) / 2 - ($mid.Top + $mid.Bottom) / 2)
+  Check ((Cards) -and $off -le 40) "the cards sit in the middle of the screen: $off away from it"
   Shot "alt-tab-row"
   Tap 0x32; Start-Sleep 1; Key 0x12 $true; Start-Sleep 1
   $now = [W]::GetForegroundWindow()
