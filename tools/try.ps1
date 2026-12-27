@@ -296,6 +296,21 @@ if (-not $env:DOCKT_COVERED) {
           Check ([W]::IsWindowVisible($sheet)) "the arrow by the volume opens the sound devices in the panel"
           Shot "sound-devices"
         } else { Check $false "the quick panel has an arrow for the sound devices" }
+        # The buttons below open their small page in the same panel, and Esc leads back out of it.
+        function SheetState { Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue; [W]::PostMessageW($sheet, 0x8052, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\sheet.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200; Get-Content "$env:DOCKT_FOLDER\sheet.txt" }
+        foreach ($page in 5, 1, 0, 4) {
+          $st = SheetState
+          $b = ($st | Where-Object { $_ -match "^zone Page\($page\) " }) -split " "
+          [W]::GetWindowRect($sheet, [ref]$pr) | Out-Null
+          if ($b) {
+            Click ($pr.l + [int]$b[2]) ($pr.t + [int]$b[3]) 1200
+            $st = SheetState
+            Check ([W]::IsWindowVisible($sheet) -and ($st -notcontains "sub 0")) "button $page of the quick panel opens its small page in the panel"
+            Shot "small-page-$page"
+            Tap 0x1B; Start-Sleep -Milliseconds 700
+            Check ([W]::IsWindowVisible($sheet) -and ((SheetState) -contains "sub 0")) "and Esc leads back to the panel"
+          } else { Check $false "the quick panel has its button $page" }
+        }
       }
       Tap 0x1B; Start-Sleep 1
       Check (-not [W]::IsWindowVisible($sheet)) "and Esc sends it back"

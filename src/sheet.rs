@@ -29,6 +29,8 @@ const WM_APPS: u32 = WM_APP + 83;
 const WM_ICON: u32 = WM_APP + 84;
 /// What was chosen in the small menu of a tile.
 const WM_MENU: u32 = WM_APP + 85;
+/// How bright the screen is came back from the screen: the number, or 1000 for none.
+const WM_BRIGHT: u32 = WM_APP + 86;
 /// How many programs the two lists show, and how tall a line of them is.
 const APPS: usize = 10;
 const SCREEN_ROWS: usize = 8;
@@ -72,6 +74,11 @@ enum Hit {
     Devices,
     Out(usize),
     In(usize),
+    /// On a small page: back, on to the settings of Windows, a power mode, a step of brightness.
+    Back,
+    Go,
+    Mode(usize),
+    Bright(u32),
     Wifi,
     Bluetooth,
     Net(usize),
@@ -116,6 +123,11 @@ struct Sheet {
     held: bool,
     /// True while things are drawn that lie on a piece of glass already: they get no glass of their own.
     inside: std::cell::Cell<bool>,
+    /// The small page open inside the quick panel: 0 none, 1 sound, 2 display, 3 Bluetooth, 4 network, 5 power.
+    sub: usize,
+    /// What the small pages show: how bright the screen is (None: it does not say), and the power mode.
+    bright: Option<u32>,
+    power: Option<usize>,
     /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
     sounds: Option<(Vec<(String, String, bool)>, Vec<(String, String, bool)>)>,
     track: (f32, f32),
@@ -320,6 +332,16 @@ impl Sheet {
             let rows = self.listed().len();
             return 2. * PAD + if self.kind == 3 { 74. } else { 30. } + 2. * crate::rules::CARD_PAD - 8. + rows.max(1) as f32 * APP + if self.kind == 3 { gap + 36. } else { 0. };
         }
+        if self.kind == 0 && self.sub > 0 {
+            let body = match self.sub {
+                1 => self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.),
+                2 => 76.,
+                3 => 44.,
+                4 => if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. },
+                _ => 3. * 36. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
+            };
+            return 2. * PAD + 40. + body + 10. + 36.;
+        }
         if self.kind == 0 {
             let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
             let nets = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
@@ -350,6 +372,7 @@ impl Sheet {
         _ = self.canvas.set_fonts(&theme);
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
         self.sounds = None;
+        self.sub = 0;
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
@@ -772,6 +795,9 @@ impl Sheet {
         let mut y = whole.t + PAD;
         let second = alpha(look.text, look.text.a * crate::rules::SECOND);
         let label = alpha(look.text, look.text.a * crate::rules::LABEL);
+        if self.sub > 0 {
+            return self.small_page(whole);
+        }
 
         // ---- Wi-Fi and Bluetooth
         self.group(0);
@@ -909,11 +935,139 @@ impl Sheet {
             let here = (pages.len() - row * 3).min(3) as f32;
             let each = (r - l - (here - 1.) * gap) / here;
             let b = rect(l + (place % 3) as f32 * (each + gap), y + row as f32 * (44. + gap), l + (place % 3) as f32 * (each + gap) + each, y + row as f32 * (44. + gap) + 44.);
-            self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, false);
+            // Night light is a switch: lit while it is on.
+            let lit = n == 2 && crate::system::night_light() == Some(true);
+            self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, lit);
             self.canvas.icon(*sign, rect(b.l + 4., b.t, b.l + 34., b.b), 14., alpha(look.text, look.text.a * 0.7));
             self.canvas.text(name, rect(b.l + 36., b.t, b.r - 4., b.b), Font::Small, look.text);
             self.zones.push((b, Hit::Page(n)));
         }
+    }
+
+    /// A small page inside the quick panel: a back arrow and its name, what it sets, and a quiet line that leads on to
+    /// the page of Windows for the rest.
+    fn small_page(&mut self, whole: Rect) {
+        let look = self.look;
+        let (l, r) = (PAD, whole.r - PAD);
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let label = alpha(look.text, look.text.a * crate::rules::LABEL);
+        let glance = crate::bar::glance().unwrap_or_default();
+        let mut y = whole.t + PAD;
+        self.piece(rect(l - 8., y - 6., r + 8., whole.b - PAD - 36.));
+        self.inside.set(true);
+        self.group(0);
+        let back = rect(l, y, l + 32., y + 32.);
+        self.plate(back, Some(Hit::Back), crate::rules::ROW, false);
+        self.canvas.icon(0xE72B, back, 12., look.text);
+        self.zones.push((back, Hit::Back));
+        let (name, link) = match self.sub {
+            1 => ("Sound", "Sound settings"),
+            2 => ("Display", "Display settings"),
+            3 => ("Bluetooth", "Bluetooth settings"),
+            4 => ("Network", "Network settings"),
+            _ => ("Power", "Power settings"),
+        };
+        self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
+        y += 40.;
+        self.group(1);
+        match self.sub {
+            1 => {
+                let (outs, ins) = self.sounds.clone().unwrap_or_default();
+                for (capture, heading, none, list) in [(false, "Output", "No output devices", outs), (true, "Input", "No input devices", ins)] {
+                    self.canvas.text(heading, rect(l + 2., y, r, y + 22.), Font::Small, label);
+                    y += 22.;
+                    if list.is_empty() {
+                        self.canvas.text(none, rect(l + 12., y, r, y + 32.), Font::Body, second);
+                        y += 32.;
+                    }
+                    for (i, (_, name, used)) in list.iter().enumerate() {
+                        let row = rect(l, y, r, y + 32.);
+                        let hit = if capture { Hit::In(i) } else { Hit::Out(i) };
+                        self.plate(row.inset(0., 1.), Some(hit), crate::rules::ROW, false);
+                        self.canvas.icon(if capture { 0xE720 } else { 0xE7F5 }, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if *used { look.accent } else { second });
+                        self.canvas.text(name, rect(row.l + 36., row.t, row.r - 34., row.b), if *used { Font::Strong } else { Font::Body }, look.text);
+                        if *used {
+                            self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                        }
+                        self.zones.push((row, hit));
+                        y += 32.;
+                    }
+                }
+            }
+            2 => {
+                self.canvas.text("Brightness", rect(l + 2., y, r, y + 22.), Font::Small, label);
+                y += 26.;
+                match self.bright {
+                    Some(now) => {
+                        // Eleven steps to press, from dark to bright.
+                        self.canvas.icon(0xE706, rect(l, y, l + 28., y + 28.), 14., second);
+                        let track = rect(l + 36., y + 11., r - 44., y + 17.);
+                        self.canvas.fill(track, look.line, 3.);
+                        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * now as f32 / 100., track.b), look.accent, 3.);
+                        self.canvas.circle(dot(track.l + track.w() * now as f32 / 100., y + 14.), 7., look.accent);
+                        self.canvas.text_in(&now.to_string(), rect(r - 40., y, r, y + 28.), Font::Strong, look.text, Align::Right, false);
+                        for step in 0..=10u32 {
+                            let x = track.l + track.w() * step as f32 / 10.;
+                            self.zones.push((rect(x - track.w() / 20., y - 4., x + track.w() / 20., y + 32.), Hit::Bright(step * 10)));
+                        }
+                    }
+                    None => self.canvas.text("This screen does not let its brightness be set from the PC", rect(l + 2., y, r, y + 28.), Font::Body, second),
+                }
+            }
+            3 => {
+                let says = match self.facts.bluetooth {
+                    Some(true) => "Bluetooth is on. Devices are paired in its settings.",
+                    Some(false) => "Bluetooth is off",
+                    None => "This PC has no Bluetooth",
+                };
+                self.canvas.icon(0xE702, rect(l, y, l + 32., y + 34.), 15., second);
+                self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
+            }
+            4 => {
+                if self.facts.nets.is_empty() {
+                    let says = if self.facts.wifi.is_none() && glance.now.online { "Connected by cable" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
+                    self.canvas.icon(if glance.now.online { 0xE839 } else { 0xF384 }, rect(l, y, l + 32., y + 34.), 15., second);
+                    self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
+                    y += 38.;
+                }
+                for (n, net) in self.facts.nets.clone().iter().enumerate() {
+                    let row = rect(l, y, r, y + 34.);
+                    self.plate(row.inset(0., 1.), Some(Hit::Net(n)), crate::rules::ROW, false);
+                    self.canvas.icon(0xE701, rect(l + 2., y, l + 30., y + 34.), 14., if net.connected { look.text } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
+                    self.canvas.text(&net.name, rect(l + 36., y, r - 110., y + 34.), if net.connected { Font::Strong } else { Font::Body }, look.text);
+                    let says = if net.connected { "Connected" } else if !net.known.is_empty() { "Saved" } else if net.locked { "Asks for a password" } else { "Open" };
+                    self.canvas.text_in(says, rect(r - 150., y, r - 6., y + 34.), Font::Small, look.dim, Align::Right, false);
+                    self.zones.push((row, Hit::Net(n)));
+                    y += 34.;
+                }
+            }
+            _ => {
+                for (m, (name, sign)) in [("Best power efficiency", 0xEC0Au16), ("Balanced", 0xE9E9), ("Best performance", 0xEC4A)].into_iter().enumerate() {
+                    let row = rect(l, y, r, y + 36.);
+                    let used = self.power == Some(m);
+                    self.plate(row.inset(0., 1.), Some(Hit::Mode(m)), crate::rules::ROW, false);
+                    self.canvas.icon(sign, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if used { look.accent } else { second });
+                    self.canvas.text(name, rect(row.l + 36., row.t, row.r - 34., row.b), if used { Font::Strong } else { Font::Body }, look.text);
+                    if used {
+                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                    }
+                    self.zones.push((row, Hit::Mode(m)));
+                    y += 36.;
+                }
+                if let Some(battery) = glance.now.battery {
+                    let says = crate::words::with(if glance.now.charging { "Battery {}%, charging" } else { "Battery {}%" }, &[&battery.to_string()]);
+                    self.canvas.text(&says, rect(l + 2., y, r, y + 30.), Font::Small, second);
+                }
+            }
+        }
+        self.inside.set(false);
+        // The quiet way on, at the foot.
+        self.group(2);
+        let go = rect(l, whole.b - PAD - 30., r, whole.b - PAD + 2.);
+        self.plate(go, Some(Hit::Go), crate::rules::ROW, false);
+        self.canvas.text(link, rect(go.l + 12., go.t, go.r - 36., go.b), Font::Small, second);
+        self.canvas.icon(0xE8A7, rect(go.r - 32., go.t, go.r - 4., go.b), 11., second);
+        self.zones.push((go, Hit::Go));
     }
 
     /// The panel for the day.
@@ -1094,9 +1248,46 @@ impl Sheet {
                     std::thread::spawn(move || _ = networks(Some(&net.known)));
                 }
             }
+            Hit::Page(2) => {
+                // Night light is one press. Where Windows does not let it be switched from here, its own page opens.
+                if !crate::system::toggle_night_light() {
+                    self.hide();
+                    open(PAGES[2].2, "");
+                }
+            }
             Hit::Page(n) => {
+                // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
+                self.sub = match n { 0 => 1, 1 => 2, 3 => 3, 4 => 4, _ => 5 };
+                match self.sub {
+                    1 => self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true))),
+                    2 => {
+                        self.bright = None;
+                        let window = self.hwnd.0 as isize;
+                        std::thread::spawn(move || bright_back(window, None));
+                    }
+                    5 => self.power = crate::system::power_mode(),
+                    _ => {}
+                }
+                self.fit();
+            }
+            Hit::Back => {
+                (self.sub, self.sounds) = (0, None);
+                self.fit();
+            }
+            Hit::Go => {
+                let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
                 self.hide();
-                open(PAGES[n].2, "");
+                open(page, "");
+            }
+            Hit::Mode(m) => {
+                if crate::system::set_power_mode(m) {
+                    self.power = Some(m);
+                }
+            }
+            Hit::Bright(to) => {
+                self.bright = Some(to);
+                let window = self.hwnd.0 as isize;
+                std::thread::spawn(move || bright_back(window, Some(to)));
             }
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
             Hit::Month(by) => self.month += by,
@@ -1137,7 +1328,7 @@ impl Sheet {
     }
 
     fn state(&self) {
-        let mut out = format!("visible {}\r\nkind {}\r\nwifi {:?}\r\nbluetooth {:?}\r\nnets {}\r\nmonth {}\r\n", self.visible() as u8, self.kind, self.facts.wifi, self.facts.bluetooth, self.facts.nets.len(), self.month);
+        let mut out = format!("visible {}\r\nkind {}\r\nwifi {:?}\r\nbluetooth {:?}\r\nnets {}\r\nmonth {}\r\nsub {}\r\n", self.visible() as u8, self.kind, self.facts.wifi, self.facts.bluetooth, self.facts.nets.len(), self.month, self.sub);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
         }
@@ -1205,6 +1396,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.redraw();
                 });
             }
+            WM_BRIGHT => {
+                with(|s| {
+                    s.bright = (w.0 <= 100).then_some(w.0 as u32);
+                    s.redraw();
+                });
+            }
             WM_FACTS => {
                 let facts = take::<Facts>(l);
                 with(|s| {
@@ -1217,7 +1414,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_KEYDOWN => {
                 if VIRTUAL_KEY(w.0 as u16) == VK_ESCAPE {
-                    with(|s| s.hide());
+                    // Esc goes one step back: out of a small page first, then out of the panel.
+                    with(|s| if s.sub > 0 { s.press(Hit::Back) } else { s.hide() });
                 }
             }
             WM_LBUTTONDOWN => {
@@ -1312,7 +1510,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }
@@ -1335,4 +1533,10 @@ pub fn toggle(kind: usize) {
             _ = PostMessageW(Some(window), WM_OPEN, WPARAM(kind), LPARAM(0));
         }
     }
+}
+
+/// Asks the screen how bright it is, or sets it, away from the drawing, and tells the panel what came of it.
+fn bright_back(window: isize, set: Option<u32>) {
+    let now = crate::system::brightness(set).map_or(1000, |b| b as usize);
+    unsafe { _ = PostMessageW(Some(HWND(window as *mut _)), WM_BRIGHT, WPARAM(now), LPARAM(0)) };
 }

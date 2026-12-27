@@ -182,6 +182,126 @@ pub fn use_sound_device(id: &str) -> bool {
     }
 }
 
+/// A call of Windows found by its name at the time it is needed: for calls that are not in every Windows.
+unsafe fn call(library: &str, name: &[u8]) -> Option<unsafe extern "system" fn() -> isize> {
+    unsafe {
+        let module = windows::Win32::System::LibraryLoader::LoadLibraryW(&crate::base::h(library)).ok()?;
+        windows::Win32::System::LibraryLoader::GetProcAddress(module, windows::core::PCSTR(name.as_ptr()))
+    }
+}
+
+/// The power modes of Windows 11, from saving most to fastest, by the names Windows knows them by.
+const POWER: [u128; 3] = [0x961cc777_2547_4f9d_8174_7d86181b8a7a, 0, 0xded574b5_45a0_4f42_8737_46345c09c238];
+
+/// Which power mode is in use: 0 best efficiency, 1 balanced, 2 best performance. None: this Windows has none.
+pub fn power_mode() -> Option<usize> {
+    unsafe {
+        let get: unsafe extern "system" fn(*mut windows::core::GUID) -> u32 = std::mem::transmute(call("powrprof.dll", b"PowerGetEffectiveOverlayScheme\0")?);
+        let mut now = windows::core::GUID::zeroed();
+        if get(&mut now) != 0 {
+            return None;
+        }
+        POWER.iter().position(|p| windows::core::GUID::from_u128(*p) == now)
+    }
+}
+
+pub fn set_power_mode(mode: usize) -> bool {
+    unsafe {
+        let Some(found) = call("powrprof.dll", b"PowerSetActiveOverlayScheme\0") else { return false };
+        let set: unsafe extern "system" fn(*const windows::core::GUID) -> u32 = std::mem::transmute(found);
+        set(&windows::core::GUID::from_u128(POWER[mode.min(2)])) == 0
+    }
+}
+
+/// How bright the main screen is, 0 to 100, asked from the screen itself over its cable. None: it does not say.
+/// Slow (a part of a second): never on the thread that draws.
+pub fn brightness(set: Option<u32>) -> Option<u32> {
+    use windows::Win32::Graphics::Gdi::*;
+    #[repr(C, packed)]
+    struct Physical {
+        handle: isize,
+        name: [u16; 128],
+    }
+    unsafe {
+        let monitor = MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let count: unsafe extern "system" fn(HMONITOR, *mut u32) -> i32 = std::mem::transmute(call("dxva2.dll", b"GetNumberOfPhysicalMonitorsFromHMONITOR\0")?);
+        let list: unsafe extern "system" fn(HMONITOR, u32, *mut Physical) -> i32 = std::mem::transmute(call("dxva2.dll", b"GetPhysicalMonitorsFromHMONITOR\0")?);
+        let read: unsafe extern "system" fn(isize, *mut u32, *mut u32, *mut u32) -> i32 = std::mem::transmute(call("dxva2.dll", b"GetMonitorBrightness\0")?);
+        let write: unsafe extern "system" fn(isize, u32) -> i32 = std::mem::transmute(call("dxva2.dll", b"SetMonitorBrightness\0")?);
+        let free: unsafe extern "system" fn(u32, *mut Physical) -> i32 = std::mem::transmute(call("dxva2.dll", b"DestroyPhysicalMonitors\0")?);
+        let mut n = 0u32;
+        if count(monitor, &mut n) == 0 || n == 0 || n > 8 {
+            return None;
+        }
+        let mut all: Vec<Physical> = (0..n).map(|_| Physical { handle: 0, name: [0; 128] }).collect();
+        if list(monitor, n, all.as_mut_ptr()) == 0 {
+            return None;
+        }
+        let handle = all[0].handle;
+        let (mut least, mut now, mut most) = (0u32, 0u32, 0u32);
+        let mut out = None;
+        if read(handle, &mut least, &mut now, &mut most) != 0 && most > least {
+            if let Some(part) = set {
+                let to = least + (most - least) * part.min(100) / 100;
+                if write(handle, to) != 0 {
+                    now = to;
+                }
+            }
+            out = Some((now - least) * 100 / (most - least));
+        }
+        free(n, all.as_mut_ptr());
+        out
+    }
+}
+
+const NIGHT: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate";
+
+fn night_data() -> Option<Vec<u8>> {
+    use windows::Win32::System::Registry::*;
+    let mut data = vec![0u8; 256];
+    let mut size = data.len() as u32;
+    let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, &crate::base::h(NIGHT), &crate::base::h("Data"), RRF_RT_REG_BINARY, None, Some(data.as_mut_ptr() as *mut _), Some(&mut size)) };
+    (got == windows::Win32::Foundation::ERROR_SUCCESS).then(|| data[..size as usize].to_vec())
+}
+
+/// Whether the night light of Windows is on. None: it cannot be told on this PC, in a way that is known.
+pub fn night_light() -> Option<bool> {
+    let data = night_data()?;
+    match (data.len(), data.get(18)) {
+        (43, Some(0x15)) => Some(true),
+        (41, Some(0x13)) => Some(false),
+        _ => None,
+    }
+}
+
+/// Switches the night light of Windows. Windows has no public way for it: its own note of the state is rewritten the
+/// way its switch does. Only when that note looks exactly as expected; else nothing is touched and false comes back.
+pub fn toggle_night_light() -> bool {
+    use windows::Win32::System::Registry::*;
+    let (Some(on), Some(data)) = (night_light(), night_data()) else { return false };
+    let mut new = if on {
+        let mut new = vec![0u8; 41];
+        new[..22].copy_from_slice(&data[..22]);
+        new[23..41].copy_from_slice(&data[25..43]);
+        new[18] = 0x13;
+        new
+    } else {
+        let mut new = vec![0u8; 43];
+        new[..22].copy_from_slice(&data[..22]);
+        new[25..43].copy_from_slice(&data[23..41]);
+        (new[18], new[23], new[24]) = (0x15, 0x10, 0x00);
+        new
+    };
+    // Its time stamp moves on, or Windows takes no notice.
+    for b in &mut new[10..15] {
+        if *b != 0xff {
+            *b += 1;
+            break;
+        }
+    }
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &crate::base::h(NIGHT), &crate::base::h("Data"), REG_BINARY.0, Some(new.as_ptr() as *const _), new.len() as u32) == windows::Win32::Foundation::ERROR_SUCCESS }
+}
+
 /// Sets how loud the sound is, 0 to 1. A sound that was off comes on again.
 pub fn set_volume(part: f32) {
     if let Some(s) = sound() {
