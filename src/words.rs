@@ -597,3 +597,9 @@ pub fn file_name(name: &str, most: usize) -> String {
     let arabic = cut.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c));
     format!("{}{cut}\u{2069}", if arabic { '\u{2067}' } else { '\u{2066}' })
 }
+
+/// The language dates and times are written in: Arabic names of days and months when Dockt speaks Arabic (with the
+/// calendar of the West and its figures), else as Windows is set.
+pub fn locale() -> windows::core::PCWSTR {
+    if arabic() { windows::core::w!("ar-AE") } else { windows::core::PCWSTR::null() }
+}

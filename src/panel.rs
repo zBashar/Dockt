@@ -132,13 +132,13 @@ fn with<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
 
 fn day() -> String {
     let mut date = [0u16; 96];
-    unsafe { GetDateFormatEx(None, DATE_LONGDATE, None, None, Some(&mut date), None) };
+    unsafe { GetDateFormatEx(crate::words::locale(), DATE_LONGDATE, None, None, Some(&mut date), None) };
     text(&date)
 }
 
 fn written(when: &SYSTEMTIME, shape: PCWSTR) -> String {
     let mut out = [0u16; 96];
-    unsafe { GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), Some(when), shape, Some(&mut out), None) };
+    unsafe { GetDateFormatEx(crate::words::locale(), ENUM_DATE_FORMATS_FLAGS(0), Some(when), shape, Some(&mut out), None) };
     text(&out)
 }
 

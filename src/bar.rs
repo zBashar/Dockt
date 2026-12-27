@@ -340,7 +340,7 @@ fn world_time(town: &str) -> Option<String> {
         let mut local = Default::default();
         SystemTimeToTzSpecificLocalTimeEx(Some(&found?), &utc, &mut local).ok()?;
         let mut time = [0u16; 64];
-        GetTimeFormatEx(None, TIME_NOSECONDS, Some(&local), None, Some(&mut time));
+        GetTimeFormatEx(crate::words::locale(), TIME_NOSECONDS, Some(&local), None, Some(&mut time));
         Some(text(&time))
     }
 }
@@ -436,8 +436,8 @@ fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
 fn clock(seconds: bool) -> (String, String) {
     let (mut time, mut date) = ([0u16; 64], [0u16; 64]);
     unsafe {
-        GetTimeFormatEx(None, if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, None, None, Some(&mut time));
-        GetDateFormatEx(None, ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut date), None);
+        GetTimeFormatEx(crate::words::locale(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, None, None, Some(&mut time));
+        GetDateFormatEx(crate::words::locale(), ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut date), None);
     }
     (text(&time), text(&date))
 }
@@ -586,7 +586,7 @@ impl Bar {
                     let minutes = ticks() / 60_000;
                     all.push((0, "Uptime".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
                 }
-                "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(PCWSTR::null(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
+                "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(crate::words::locale(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
                 "hijri" => all.push((0, "Hijri".into(), format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy"))), "hijri")),
                 "year" => {
                     // How far the day and the year have gone, side by side.
