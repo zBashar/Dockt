@@ -270,7 +270,8 @@ impl Switch {
             }
             let (wide, tall) = ((area.right - area.left) as f32 / scale, (area.bottom - area.top) as f32 / scale);
             let count = self.shown.len().max(1);
-            let (room_w, room_h) = (wide * 0.94 - 2. * PAD, tall * 0.84 - 2. * PAD - FOOT);
+            // On a very wide screen it stays within an easy glance, not spread from end to end.
+            let (room_w, room_h) = ((wide * 0.94).min(2200.) - 2. * PAD, tall * 0.84 - 2. * PAD - FOOT);
             let high = |card: f32| HEAD + card * 0.6 + NAME;
             // One row, as big as it lets the pictures be. Only when they would get too small do they share rows.
             let row = ((room_w + GAP) / count as f32 - GAP).min(440.).min((room_h - HEAD - NAME) / 0.6);
@@ -297,7 +298,9 @@ impl Switch {
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let away = (GAP * scale) as i32;
             let x = area.left + (area.right - area.left - pw) / 2;
-            let y = if self.top { area.top + away } else { area.bottom - away - ph };
+            // In the middle of the screen, where the eyes are.
+            let _ = away;
+            let y = area.top + (area.bottom - area.top - ph) / 2;
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             self.zones.clear();
@@ -403,7 +406,7 @@ impl Switch {
             self.put_away();
             return;
         }
-        self.canvas.grow_from(there, self.top);
+        self.canvas.grow_mid(there);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }

@@ -814,6 +814,13 @@ impl Canvas {
         let s = 0.95 + 0.05 * much.clamp(0., 1.);
         self.grown.set((s, w as f32 / scale / 2., if top { 0. } else { h as f32 / scale }));
     }
+    /// The same about the middle of the window: for what comes up in place.
+    pub fn grow_mid(&self, much: f32) {
+        let (w, h) = self.size();
+        let scale = self.scale();
+        let s = 0.95 + 0.05 * much.clamp(0., 1.);
+        self.grown.set((s, w as f32 / scale / 2., h as f32 / scale / 2.));
+    }
     /// From the next picture on, everything is drawn this far from its place.
     pub fn nudge(&self, x: f32, y: f32) {
         self.nudge.set((x, y));
