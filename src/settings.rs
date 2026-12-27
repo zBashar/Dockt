@@ -93,14 +93,21 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
 
 /// Looks that differed from another only in their colour. They are no longer offered: the colour is a choice of its
 /// own now. Each names the look that stands in for it and the colour (a place in the palettes) it brings along.
-pub const MERGED: [(&str, &str, usize); 26] = [
-    ("Sand", "Graphite", 2), ("Forest", "Graphite", 4), ("Mint", "Graphite", 13), ("Coffee", "Graphite", 14), ("Black", "Pure black", 0),
-    ("Rose", "Ocean", 3), ("Lavender", "Ocean", 6), ("Sunset", "Ocean", 12), ("Neon", "Midnight", 15),
-    ("Black ice", "Pure black", 17), ("Black mint", "Pure black", 20), ("Black gold", "Charcoal", 18), ("Black rose", "Charcoal", 19),
-    ("Paper", "Pure white", 22), ("Snow", "Milk", 23),
-    ("Ocean glass", "Frosted", 5), ("Rose glass", "Frosted", 3), ("Forest glass", "Frosted", 4), ("Lavender glass", "Frosted", 6), ("Sunset glass", "Frosted", 12),
-    ("Mint glass", "Frosted", 13), ("Midnight glass", "Smoke", 7), ("Neon glass", "Clear smoke", 15), ("Gold glass", "Smoke", 18),
-    ("Wall frost", "Frosted", 0), ("Glass", "Liquid", 0),
+pub const MERGED: [(&str, &str, usize); 53] = [
+    ("Vista", "Aero", 11), ("Sand", "Windows", 2), ("Rose", "Windows", 3), ("Forest", "Windows", 4),
+    ("Ocean", "Windows", 5), ("Lavender", "Windows", 6), ("Graphite", "Windows", 1), ("Black", "Pure black", 8),
+    ("Sunset", "Windows", 12), ("Mint", "Windows", 13), ("Coffee", "Midnight", 14), ("Neon", "Midnight", 15),
+    ("Glass", "Liquid", 0), ("Wall glass", "Liquid", 0), ("Black glass", "Pure black", 0), ("Charcoal", "Pure black", 0),
+    ("Black ice", "Pure black", 17), ("Black gold", "Pure black", 18), ("Black rose", "Pure black", 19), ("Black mint", "Pure black", 20),
+    ("Black lines", "Terminal", 16), ("White glass", "Pure white", 0), ("Milk", "Pure white", 0), ("Paper", "Pure white", 22),
+    ("Snow", "Pure white", 23), ("Frost", "Pure white", 23), ("White lines", "Kashkool", 21), ("Sequoia", "Mac", 24),
+    ("GNOME", "Windows", 25), ("KDE", "Windows", 26), ("Ubuntu", "Midnight", 27), ("Nord", "Midnight", 28),
+    ("Dracula", "Midnight", 29), ("Catppuccin", "Midnight", 30), ("Gruvbox", "Midnight", 31), ("Tokyo Night", "Midnight", 32),
+    ("Solarized", "Windows", 33), ("Rose Pine", "Midnight", 34), ("Clear", "Frosted", 0), ("Smoke", "Frosted", 0),
+    ("Clear smoke", "Frosted", 0), ("Milk glass", "Frosted", 0), ("Clear milk", "Frosted", 0), ("Wall frost", "Frosted", 0),
+    ("Ocean glass", "Frosted", 5), ("Rose glass", "Frosted", 3), ("Forest glass", "Frosted", 4), ("Lavender glass", "Frosted", 6),
+    ("Sunset glass", "Frosted", 12), ("Mint glass", "Frosted", 13), ("Midnight glass", "Frosted", 7), ("Neon glass", "Frosted", 15),
+    ("Gold glass", "Frosted", 18),
 ];
 
 /// The colours offered beside the looks: places in the palettes. 0 is the look's own.

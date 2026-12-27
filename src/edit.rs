@@ -47,6 +47,7 @@ enum Hit {
     Close,
     Look(usize),
     /// A kind of looks: colours, black, white, other desktops.
+    #[allow(dead_code)]
     Group(usize),
     /// Back to the look this copy had before it was moved to the starting look.
     Before,
@@ -548,16 +549,16 @@ impl Edit {
         let look = self.look;
         let mut x = LEFT;
         // The kind the program starts with comes first in the row, though its look is the last in the list.
-        let order = std::iter::once(GROUPS.len() - 1).chain(0..GROUPS.len() - 1);
-        for (g, (words, _)) in order.map(|g| (g, GROUPS[g])) {
-            x = self.chip(x, HEAD, words, Hit::Group(g), self.group == g, false);
-        }
-        let (from, to) = (GROUPS[self.group].1, GROUPS.get(self.group + 1).map_or(LOOKS.len(), |g| g.1));
+        // Few looks, each clearly its own: one grid, no kinds to choose between first.
+        _ = (&mut x, GROUPS);
+        let (from, to) = (0, LOOKS.len());
         let each = (RIGHT - LEFT - 3. * 12.) / 4.;
-        let (top, foot) = (HEAD + 44., TALL - 60.);
+        let (top, foot) = (HEAD + 4., TALL - 60.);
         let pitch = 96. + 28. + 8.;
         // A look that only was another colour of a look is no longer shown: the colour dots below do that.
-        let shown: Vec<usize> = (from..to).filter(|i| !crate::settings::MERGED.iter().any(|m| m.0 == LOOKS[*i].0)).collect();
+        let mut shown: Vec<usize> = (from..to).filter(|i| !crate::settings::MERGED.iter().any(|m| m.0 == LOOKS[*i].0)).collect();
+        // The look the program starts with stands first.
+        shown.rotate_right(1);
         let rows = shown.len().div_ceil(4);
         let seen = ((foot - top) / pitch) as usize;
         self.scroll = self.scroll.min(rows.saturating_sub(seen));
