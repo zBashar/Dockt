@@ -120,6 +120,7 @@ enum Hit {
     Manager,
 }
 
+#[allow(dead_code)]
 const PAGES: [(&str, u16, &str); 6] = [
     ("Sound", 0xE767, "ms-settings:sound"),
     ("Display", 0xE7F4, "ms-settings:display"),
