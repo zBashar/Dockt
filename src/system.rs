@@ -130,6 +130,9 @@ fn sound() -> Option<IAudioEndpointVolume> {
 /// The programs that make sound now: for each its process, its name, how loud it is of a hundred and whether it
 /// is muted. With `set`, that process is first given a level (0 to 1) or, with `flip`, muted or let loose.
 pub fn app_sounds(set: Option<(u32, Option<f32>, bool)>) -> Vec<(u32, String, u32, bool)> {
+    if crate::base::demo() {
+        return vec![(1, "Brave".into(), 80, false), (2, "Spotify".into(), 64, false), (3, "Discord".into(), 35, true)];
+    }
     use windows::Win32::System::Threading::*;
     use windows::core::Interface;
     let mut out: Vec<(u32, String, u32, bool)> = Vec::new();
@@ -201,6 +204,9 @@ pub fn app_sounds(set: Option<(u32, Option<f32>, bool)>) -> Vec<(u32, String, u3
 /// The devices sound can go out of (or, with `capture`, come in by): for each what Windows calls it by, its name,
 /// and whether it is the one in use.
 pub fn sound_devices(capture: bool) -> Vec<(String, String, bool)> {
+    if crate::base::demo() {
+        return if capture { vec![("m1".into(), "Studio microphone".into(), true), ("m2".into(), "Headset microphone".into(), false)] } else { vec![("s1".into(), "Speakers".into(), true), ("s2".into(), "Headphones".into(), false), ("s3".into(), "Living room TV".into(), false)] };
+    }
     use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
     const NAME: windows::Win32::Foundation::PROPERTYKEY = windows::Win32::Foundation::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
     let flow = if capture { eCapture } else { eRender };
@@ -287,6 +293,9 @@ pub fn set_power_mode(mode: usize) -> bool {
 /// How bright the main screen is, 0 to 100, asked from the screen itself over its cable. None: it does not say.
 /// Slow (a part of a second): never on the thread that draws.
 pub fn brightness(set: Option<u32>) -> Option<u32> {
+    if crate::base::demo() {
+        return Some(set.unwrap_or(70));
+    }
     use windows::Win32::Graphics::Gdi::*;
     #[repr(C, packed)]
     struct Physical {
@@ -544,6 +553,9 @@ pub fn set_volume(part: f32) {
 
 /// The microphone in use: how much it takes in, in parts of a hundred, and whether it is off. None: there is none.
 pub fn mic(set: Option<f32>, flip: bool) -> Option<(u32, bool)> {
+    if crate::base::demo() {
+        return Some((set.map_or(80, |s| (s * 100.) as u32), flip));
+    }
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
         let m: IAudioEndpointVolume = devices.GetDefaultAudioEndpoint(eCapture, eMultimedia).ok()?.Activate(CLSCTX_ALL, None).ok()?;
@@ -574,6 +586,9 @@ pub fn toggle_mute() {
 
 /// How loud the sound is right now, in parts of a hundred, and whether it is off.
 pub fn volume() -> Option<(u32, bool)> {
+    if crate::base::demo() {
+        return Some((62, false));
+    }
     let s = sound()?;
     unsafe { Some(((s.GetMasterVolumeLevelScalar().ok()? * 100.).round() as u32, s.GetMute().is_ok_and(|m| m.as_bool()))) }
 }
@@ -642,6 +657,9 @@ impl Meter {
                 self.traffic = (down, up, at);
             }
             now.online = self.net.as_ref().and_then(|n| n.IsConnectedToInternet().ok()).is_some_and(|c| c.as_bool());
+        }
+        if crate::base::demo() {
+            (now.volume, now.muted, now.online, now.wifi, now.cable) = (Some(62), false, true, true, false);
         }
         now
     }

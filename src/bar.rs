@@ -2473,7 +2473,14 @@ pub fn run() {
         THE.with(|b| *b.borrow_mut() = Some(bar));
 
         let window = Win::of(hwnd);
-        media::watch(window, WM_SONG, WM_COVER, key_end);
+        if crate::base::demo() {
+            // A made-up song with a drawn cover, for the pictures a test takes.
+            _ = key_end;
+            window.send(WM_SONG, 0, Some(Song { title: "Desert Night Drive".into(), artist: "Layla Haddad".into(), playing: true, source: "Brave".into() }));
+            window.send(WM_COVER, 0, crate::base::demo_cover());
+        } else {
+            media::watch(window, WM_SONG, WM_COVER, key_end);
+        }
         weather::watch(window, WM_WEATHER, towns_end);
         rate::watch(window, WM_RATE, pairs_end);
         crate::notes::watch(window, WM_NOTE);

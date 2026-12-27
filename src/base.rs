@@ -83,6 +83,41 @@ pub fn ticks() -> u64 {
     1_000_000 + START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 / slow
 }
 
+/// For the pictures a test takes: made-up things stand in for what a test machine does not have (a song, sound,
+/// Wi-Fi, Bluetooth, notifications). Only when the test's own folder is set as well, so that a copy in use never
+/// shows them.
+pub fn demo() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DOCKT_DEMO").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
+}
+
+/// A made-up cover for the test pictures: a sunset over dunes, drawn here.
+pub fn demo_cover() -> Picture {
+    let side = 256i32;
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let (fx, fy) = (x as f32 / side as f32, y as f32 / side as f32);
+            // Sky from violet to orange, a sun, and two dunes in front.
+            let mut c = [0.36 + 0.60 * fy, 0.18 + 0.38 * fy, 0.58 - 0.34 * fy];
+            let sun = ((fx - 0.62).powi(2) + (fy - 0.52).powi(2)).sqrt();
+            if sun < 0.17 {
+                c = [1.0, 0.86, 0.55];
+            }
+            let far = 0.66 + 0.07 * (fx * 5.2).sin();
+            let near = 0.80 + 0.09 * (fx * 3.1 + 1.4).sin();
+            if fy > far {
+                c = [0.45, 0.20, 0.24];
+            }
+            if fy > near {
+                c = [0.20, 0.09, 0.16];
+            }
+            pixels.extend_from_slice(&[(c[2] * 255.) as u8, (c[1] * 255.) as u8, (c[0] * 255.) as u8, 255]);
+        }
+    }
+    Picture { key: "demo".into(), width: side, height: side, pixels }
+}
+
 /// An icon or a cover, as pixels.
 #[derive(Default, Clone)]
 pub struct Picture {

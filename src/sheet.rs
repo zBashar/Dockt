@@ -250,6 +250,10 @@ struct Blue {
 
 /// The devices paired over Bluetooth, the connected ones first. Asked of Windows; takes a moment.
 fn blue_devices() -> Vec<Blue> {
+    if crate::base::demo() {
+        let one = |name: &str, connected: bool| Blue { id: name.into(), name: name.into(), connected };
+        return vec![one("Headphones", true), one("Keyboard", true), one("Mouse", false), one("Phone", false)];
+    }
     use windows::Devices::Bluetooth::*;
     use windows::Devices::Enumeration::DeviceInformation;
     let _com = Com::start();
@@ -415,6 +419,11 @@ fn wifi_then(window: Win, what: Wifi) {
 fn gather(window: Win) {
     std::thread::spawn(move || {
         let _com = Com::start();
+        if crate::base::demo() {
+            let net = |name: &str, strength: u32, connected: bool, locked: bool| Net { name: name.into(), strength, locked, known: if connected { name.into() } else { String::new() }, connected, newest: false };
+            let nets = vec![net("Home 5G", 92, true, true), net("Home", 80, false, true), net("Studio", 61, false, true), net("Cafe guest", 38, false, false)];
+            return window.send(WM_FACTS, 0, Facts { wifi: Some(true), bluetooth: Some(true), nets, read: true });
+        }
         let (wifi, bluetooth) = radios();
         window.send(WM_FACTS, 0, Facts { wifi, bluetooth, nets: networks(None), read: true });
     });
@@ -2155,6 +2164,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.settle(false);
                         s.redraw();
                     }
+                });
+            }
+            // For the tests: one of the small pages opens as by a press on its arrow.
+            m if m == WM_APP + 99 => {
+                with(|s| {
+                    s.press(Hit::Page(w.0));
+                    s.redraw();
                 });
             }
             WM_BLUES => {

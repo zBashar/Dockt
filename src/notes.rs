@@ -12,11 +12,24 @@ static RECENT: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
 
 /// The notifications that wait in Windows right now, the newest first.
 pub fn recent() -> Vec<Note> {
+    if crate::base::demo() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let one = |app: &str, title: &str, body: &str, ago: i64, id: u32| Note { app: app.into(), title: title.into(), body: body.into(), code: String::new(), id, from: app.into(), when: now - ago };
+        return vec![
+            one("Mail", "Sara", "The new logo files are ready for a look", 120, 1),
+            one("Mail", "Studio", "Invoice for December", 2400, 2),
+            one("Calendar", "Design review", "Starts in 15 minutes", 600, 3),
+            one("Messages", "Omar", "Are we still on for tonight?", 5400, 4),
+        ];
+    }
     RECENT.lock().map(|r| r.clone()).unwrap_or_default()
 }
 
 /// False: Windows does not hand notifications to this program.
 pub fn allowed() -> bool {
+    if crate::base::demo() {
+        return true;
+    }
     ALLOWED.load(Ordering::Relaxed)
 }
 

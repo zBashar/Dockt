@@ -1057,6 +1057,30 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       Key 0x12; Tap 0x09; Frames "alt-tab-opens"; Start-Sleep 2; Tap 0x1B; Key 0x12 $true; Start-Sleep 2
       Remove-Item Env:DOCKT_SLOW; Start-Bar
     }
+    if ($ground -eq "busy") {
+      # What a PC in use shows, which this machine does not have: a song with its cover, sound, Wi-Fi, Bluetooth,
+      # notifications. Made up for these pictures only.
+      $env:DOCKT_DEMO = "1"
+      foreach ($look in "Mac", "Liquid") {
+        [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+        Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`npill_small=5`r`n"; Start-Bar; Start-Sleep 3
+        Snap "demo-$look-pill"
+        $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
+        if ($z) { Click $z[1] $z[2] 2500; Snap "demo-$look-song-open"; Tap 0x1B; Start-Sleep 1 }
+        [W]::SetCursorPos(600, 500) | Out-Null; Start-Sleep 7; Snap "demo-$look-pill-small"
+        Key 0x5B; Tap 0x4E; Key 0x5B $true; Start-Sleep 2; Snap "demo-$look-notifications"; Tap 0x1B; Start-Sleep 1
+        Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2; Snap "demo-$look-quick"
+        $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
+        foreach ($page in 0, 1, 3, 4) {
+          [W]::PostMessageW($sheet, 0x8063, $page, 0) | Out-Null; Start-Sleep 2; Snap "demo-$look-page-$page"
+          Tap 0x1B; Start-Sleep 1
+          if (-not [W]::IsWindowVisible($sheet)) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2 }
+        }
+        if ([W]::IsWindowVisible($sheet)) { Tap 0x1B; Start-Sleep 1 }
+      }
+      Remove-Item Env:DOCKT_DEMO
+      [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2; Start-Bar
+    }
     if ($form) { $form.Close(); $form.Dispose() }
   }
   $shell.UndoMinimizeAll(); Start-Sleep 1
