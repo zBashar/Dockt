@@ -872,6 +872,28 @@ function Frames($name, $count = 9) {
   "FRAMES $name at " + ($at -join ",")
   "SHOT frames-$name " + [Convert]::ToBase64String($m.ToArray())
 }
+if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+  # A widget of the bar is carried past its neighbour: the two change places, and the new order is kept.
+  [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+  Settings "look=Island`r`ndock=1`r`nmore=date,moon`r`n"; Start-Bar; Start-Sleep 2
+  $st = State
+  $names = @{}; $st | Where-Object { $_ -match "^widget (\d+) (\w+)" } | ForEach-Object { $null = $_ -match "^widget (\d+) (\w+)"; $names[$Matches[2]] = $Matches[1] }
+  $spot = @{}; $st | Where-Object { $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)" } | ForEach-Object { $null = $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)"; $spot[$Matches[3]] = @([int]$Matches[1], [int]$Matches[2]) }
+  $from = $spot[$names["date"]]; $to = $spot[$names["moon"]]
+  if ($from -and $to) {
+    [W]::SetCursorPos($from[0], $from[1]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 200
+    $way = if ($to[0] -gt $from[0]) { 1 } else { -1 }
+    $far = [Math]::Abs($to[0] - $from[0]) + 30
+    foreach ($n in 1..[int]($far / 6)) { [W]::mouse_event(1, 6 * $way, 0, 0, 0); Start-Sleep -Milliseconds 30 }
+    Snap "pill-carried"
+    Start-Sleep -Milliseconds 300; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
+    $after = @{}; State | Where-Object { $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)" } | ForEach-Object { $null = $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)"; $after[$Matches[3]] = [int]$Matches[1] }
+    $kept = Get-Content "$env:DOCKT_FOLDER\settings.txt" | Where-Object { $_ -match "^more=" }
+    "pills: date $($from[0]) moon $($to[0]) kept $kept"
+    Check ($kept -match "^more=moon,date") "a widget carried past its neighbour on the bar takes its place, and the order is kept"
+    Snap "pill-dropped"
+  } else { Check $false "the date and the moon stand on the bar to be carried" }
+}
 if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   $shell = New-Object -ComObject Shell.Application; $shell.MinimizeAll(); Start-Sleep 2
   foreach ($ground in "busy", "dark", "white") {

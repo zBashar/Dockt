@@ -103,6 +103,16 @@ struct Bar {
     cover: Picture,
     cover_bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, Act)>,
+    /// A widget that is held down: which one, where the press began, and how far into the widget that was.
+    grab: Option<(&'static str, f32, f32)>,
+    /// It has been pulled away from there, and follows the mouse, now at this place.
+    carrying: bool,
+    carry_at: f32,
+    /// The held widget is drawn last, above the others: its place and number wait here.
+    carried: std::cell::Cell<Option<(Rect, usize)>>,
+    /// Widgets on their way to a new place: how far off each still stands, and when that was last stepped.
+    slide: HashMap<&'static str, f32>,
+    slide_at: u64,
     hot: Option<Act>,
     /// When the timer rings, in `ticks`.
     timer: Option<u64>,
@@ -584,6 +594,57 @@ impl Bar {
         12. + lead + self.canvas.measure(value, Font::Small) + 14. + if name == "Ping" && self.ping_past.len() > 1 { 34. } else { 0. }
     }
 
+    /// A widget in its place, or on its way there; the one in the hand follows the mouse and is drawn after the rest.
+    fn widget_placed(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str, which: &'static str) {
+        if self.carrying && self.grab.is_some_and(|g| g.0 == which) {
+            let l = self.carry_at - self.grab.map_or(0., |g| g.2);
+            self.carried.set(Some((rect(l, r.t, l + r.w(), r.b), index)));
+            return;
+        }
+        let by = self.slide.get(which).copied().unwrap_or(0.);
+        self.widget(rect(r.l + by, r.t, r.r + by, r.b), index, sign, name, value);
+    }
+
+    /// While a widget is carried: it takes the place of the neighbour whose middle it has passed, and that one glides
+    /// into the room it left. Carried over the middle of the bar, it changes sides. True when something moved.
+    fn carry(&mut self, x: f32) -> bool {
+        let Some((which, _, into)) = self.grab else { return false };
+        self.carry_at = x;
+        let widgets = self.widgets();
+        let spots: Vec<(Rect, &'static str)> = self.zones.iter().filter_map(|(r, a)| match a {
+            Act::Widget(i) => widgets.get(*i).map(|w| (*r, w.3)),
+            _ => None,
+        }).collect();
+        let Some(own) = spots.iter().find(|s| s.1 == which).map(|s| s.0) else { return false };
+        let middle = x - into + own.w() / 2.;
+        let nearest = spots.iter().filter(|s| s.1 != which).filter(|s| {
+            let mid = (s.0.l + s.0.r) / 2.;
+            (s.0.r <= own.l + 1. && middle < mid) || (s.0.l >= own.r - 1. && middle > mid)
+        }).min_by(|a, b| (a.0.l - own.l).abs().total_cmp(&(b.0.l - own.l).abs()));
+        if let Some((other_at, other)) = nearest.copied() {
+            let more = &mut self.settings.more;
+            if let (Some(a), Some(b)) = (more.iter().position(|m| m == which), more.iter().position(|m| m == other)) {
+                more.swap(a, b);
+                let room = own.w() + GAP;
+                *self.slide.entry(other).or_insert(0.) += if other_at.l < own.l { -room } else { room };
+                self.slide_at = ticks();
+                return true;
+            }
+        }
+        // Over the middle of the screen it belongs to the other side.
+        let wide = self.zones.iter().map(|z| z.0.r).fold(0., f32::max);
+        let on_left = self.settings.left.iter().any(|l| l == which);
+        if wide > 0. && (middle < wide / 2. - 60.) != on_left && (middle - wide / 2.).abs() > 60. {
+            if on_left {
+                self.settings.left.retain(|l| l != which);
+            } else {
+                self.settings.left.push(which.to_string());
+            }
+            return true;
+        }
+        false
+    }
+
     fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
         self.island(r);
         self.under(r, Act::Widget(index));
@@ -984,7 +1045,7 @@ impl Bar {
             let w = self.widget_width(*sign, name, value);
             if !self.settings.left.iter().any(|l| l == which) && right - w >= wide / 2. + 160. + GAP {
                 let r = rect(right - w, top, right, bottom);
-                self.widget(r, i, *sign, name, value);
+                self.widget_placed(r, i, *sign, name, value, which);
                 zones.push((r, Act::Widget(i)));
                 right = r.l - GAP;
             } else {
@@ -1101,15 +1162,21 @@ impl Bar {
             left = r.r + GAP;
         }
         for i in later {
-            let (sign, name, value, _) = &widgets[i];
+            let (sign, name, value, which) = &widgets[i];
             let w = self.widget_width(*sign, name, value);
             if left + w + GAP > if out > 0. { place.l } else { right } {
                 break;
             }
             let r = rect(left, top, left + w, bottom);
-            self.widget(r, i, *sign, name, value);
+            self.widget_placed(r, i, *sign, name, value, which);
             zones.push((r, Act::Widget(i)));
             left = r.r + GAP;
+        }
+        // The widget in the hand comes last, above the others, a little lit.
+        if let Some((r, i)) = self.carried.take() {
+            let (sign, name, value, _) = &widgets[i];
+            self.widget(r, i, *sign, name, value);
+            self.canvas.fill(r, alpha(self.look.text, 0.08), if self.look.back == 0 && self.look.radius == 0. { 0. } else { r.h() / 2. });
         }
 
         // ---- the window in front, by its name, beside the programs
@@ -1598,8 +1665,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 4 => {
                 // The pill comes or goes.
                 with(|b| {
+                    // Widgets on their way to a new place: quick first, soft at the end, the same at every refresh rate.
+                    let passed = ticks().saturating_sub(b.slide_at).min(100) as f32;
+                    b.slide_at = ticks();
+                    b.slide.retain(|_, by| {
+                        *by *= 0.74f32.powf(passed / 16.7);
+                        by.abs() > 0.3
+                    });
                     // The card's parts come one after another, and a copied code goes on moving for a while.
-                    let still = b.small == 0. || b.small == 1.;
+                    let still = (b.small == 0. || b.small == 1.) && b.slide.is_empty();
                     let worn = b.tint.is_none_or(|t| (b.tint_now.r - t.r).abs() + (b.tint_now.g - t.g).abs() + (b.tint_now.b - t.b).abs() <= 0.01);
                     if still && worn && ticks() - b.woke > 300 && ticks() - b.card_woke > 300 && ticks().saturating_sub(b.card_shown) > 900 && ticks().saturating_sub(b.card_copied) > 1700 {
                         crate::beat::off(hwnd, 4);
@@ -1719,6 +1793,61 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             open(own_path(), "");
                         }
                     }
+                });
+            }
+            WM_LBUTTONDOWN => {
+                with(|b| {
+                    if let Some(Act::Widget(i)) = b.at(l)
+                        && let Some(which) = b.widgets().get(i).map(|w| w.3)
+                        && let Some(r) = b.zones.iter().find(|z| z.1 == Act::Widget(i)).map(|z| z.0)
+                    {
+                        let x = b.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / b.canvas.scale());
+                        b.grab = Some((which, x, x - r.l));
+                        b.carrying = false;
+                        SetCapture(hwnd);
+                    }
+                });
+            }
+            WM_MOUSEMOVE if with(|b| b.grab.is_some()) == Some(true) => {
+                let moved = with(|b| {
+                    let x = b.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / b.canvas.scale());
+                    if b.carrying || b.grab.is_some_and(|g| (x - g.1).abs() > 8.) {
+                        b.carrying = true;
+                        let moved = b.carry(x);
+                        b.redraw();
+                        if moved {
+                            crate::beat::on(hwnd, 4);
+                        }
+                        return moved;
+                    }
+                    false
+                });
+                if moved == Some(true) {
+                    // At once, so that the next step of the mouse sees the new places.
+                    _ = UpdateWindow(hwnd);
+                }
+            }
+            WM_LBUTTONUP if with(|b| b.grab.is_some()) == Some(true) => {
+                _ = ReleaseCapture();
+                with(|b| {
+                    let Some((which, _, into)) = b.grab.take() else { return };
+                    if !b.carrying {
+                        // Not pulled anywhere: a plain press.
+                        if let Some(act) = b.at(l) {
+                            b.click(act);
+                        }
+                        return;
+                    }
+                    b.carrying = false;
+                    // It glides from the hand into its place, and the new order is kept.
+                    let widgets = b.widgets();
+                    if let Some(r) = b.zones.iter().find(|z| matches!(z.1, Act::Widget(i) if widgets.get(i).is_some_and(|w| w.3 == which))).map(|z| z.0) {
+                        b.slide.insert(which, b.carry_at - into - r.l);
+                        b.slide_at = ticks();
+                    }
+                    b.settings.save();
+                    crate::beat::on(hwnd, 4);
+                    b.redraw();
                 });
             }
             WM_MOUSEMOVE => {
@@ -2110,6 +2239,12 @@ pub fn run() {
             cover: Picture::default(),
             cover_bitmap: None,
             zones: Vec::new(),
+            grab: None,
+            carrying: false,
+            carry_at: 0.,
+            carried: std::cell::Cell::new(None),
+            slide: HashMap::new(),
+            slide_at: 0,
             hot: None,
             timer: None,
             card: false,
