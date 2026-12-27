@@ -1104,7 +1104,8 @@ impl Edit {
                 "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, _ => 0xE83F,
             };
             self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 32., tile.b), 14., if on { look.text } else { look.dim });
-            self.canvas.text(words, rect(tile.l + 34., tile.t, tile.r - 4., tile.b), Font::Small, look.text);
+            // A name of two words that is too long for one line takes two.
+            self.canvas.text_in(words, rect(tile.l + 34., tile.t, tile.r - 4., tile.b), Font::Small, look.text, Align::Left, true);
             self.zones.push((tile, Hit::Add(i)));
         }
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here

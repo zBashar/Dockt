@@ -640,7 +640,7 @@ impl Bar {
     fn widget_width(&self, sign: u16, name: &str, value: &str) -> f32 {
         let lead = if sign != 0 { 24. } else { self.canvas.measure(name, Font::Small) + 8. };
         // The answer time has its small line after it.
-        12. + lead + self.canvas.measure(value, Font::Small) + 14. + if name == "Ping" && self.ping_past.len() > 1 { 34. } else { 0. }
+        12. + lead + self.canvas.measure(value, Font::Small).ceil() + 20. + if name == "Ping" && self.ping_past.len() > 1 { 34. } else { 0. }
     }
 
     /// A widget in its place, or on its way there; the one in the hand follows the mouse and is drawn after the rest.
@@ -711,7 +711,7 @@ impl Bar {
             self.canvas.text(name, rect(x, r.t, x + w + 2., r.b), Font::Small, self.look.dim);
             x += w + 8.;
         }
-        self.canvas.text(value, rect(x, r.t, r.r - 6., r.b), Font::Small, self.look.text);
+        self.canvas.text(value, rect(x, r.t, r.r - 2., r.b), Font::Small, self.look.text);
         if name == "Ping" && self.ping_past.len() > 1 {
             self.graph(rect(r.r - 40., (r.t + r.b) / 2. - 6., r.r - 12., (r.t + r.b) / 2. + 6.), &self.ping_past, 0., self.look.accent);
         }

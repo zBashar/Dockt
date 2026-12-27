@@ -1795,10 +1795,14 @@ impl Sheet {
         }
         cy += 30.;
         if !crate::notes::allowed() {
-            self.canvas.text_in("Windows does not hand them over yet. Press here to allow it in the settings.", rect(cl, cy, cr, cy + 40.), Font::Small, second, Align::Left, true);
-            self.zones.push((rect(cl, cy, cr, cy + 40.), Hit::Allow));
+            // Words on the left, a button on the right that opens the place in Windows where it is allowed.
+            let b = rect(cr - 76., cy + 4., cr, cy + 34.);
+            self.canvas.text_in("Notifications are turned off for Dockt", rect(cl, cy, b.l - 10., cy + 38.), Font::Small, second, Align::Left, true);
+            self.canvas.fill(b, if self.hot == Some(Hit::Allow) { look.selected } else { look.accent }, if self.square { 0. } else { crate::rules::ROW });
+            self.canvas.text_in("Allow", b, Font::Small, look.on_accent, Align::Center, false);
+            self.zones.push((b, Hit::Allow));
         } else if notes.is_empty() {
-            self.canvas.text("Nothing waits", rect(cl, cy, cr, cy + 24.), Font::Body, second);
+            self.canvas.text("No notifications", rect(cl, cy, cr, cy + 24.), Font::Body, second);
         }
         // Each with the sign of its program and how long ago it came; those of one program stand together. A press
         // opens the program; under the mouse a cross takes the one away.

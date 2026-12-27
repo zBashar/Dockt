@@ -597,6 +597,8 @@ impl Canvas {
     }
 
     pub fn set_fonts(&self, theme: &Theme) -> Result<()> {
+        // What was measured in the old letters, or in another language, no longer holds.
+        self.widths.borrow_mut().clear();
         let own = theme.font.as_str();
         let make = |names: &[&str], size: f32, weight| unsafe {
             let family = installed(&self.write, names);
