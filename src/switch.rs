@@ -29,14 +29,16 @@ const WM_ICON: u32 = WM_APP + 23;
 const OURS: usize = 0x446F_636B;
 
 /// A card from the top: a strip with its number and its cross, the live picture, then two lines of names.
-const HEAD: f32 = 24.;
-const NAME: f32 = 46.;
+const HEAD: f32 = 34.;
+/// The room round a card's picture, and round a card for the ring of the chosen one.
+const EDGE: f32 = 6.;
+const RING: f32 = 4.;
 /// The line at the foot: what is typed, and what the keys do.
 const FOOT: f32 = 36.;
 const PAD: f32 = rules::PAD;
 const GAP: f32 = rules::GAP;
 /// How much of a card that is not the chosen one is there.
-const DIM: f32 = 0.5;
+const DIM: f32 = 0.88;
 /// What the keys do, as the foot says it.
 const HINTS: [(&str, &str); 4] = [("Tab", "next"), ("1 \u{2013} 9", "jump"), ("Del", "close"), ("Esc", "cancel")];
 
@@ -193,7 +195,6 @@ struct Switch {
     zones: Vec<Rect>,
     columns: usize,
     /// How wide a card is and how tall its picture: as big as the screen lets them be for the windows there are.
-    card: f32,
     shot: f32,
     /// The bar is at the top: the cards hang under it and grow out of it downwards.
     top: bool,
@@ -210,6 +211,21 @@ struct Switch {
 
 thread_local! {
     static THE: RefCell<Option<Switch>> = const { RefCell::new(None) };
+}
+
+/// How wide a window is for its height, also when it is put down.
+fn shape(window: HWND) -> f32 {
+    unsafe {
+        let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        if IsIconic(window).as_bool() && GetWindowPlacement(window, &mut place).is_ok() {
+            r = place.rcNormalPosition;
+        } else {
+            _ = GetWindowRect(window, &mut r);
+        }
+        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        if w < 8. || h < 8. { 1.6 } else { w / h }
+    }
 }
 
 fn with<R>(f: impl FnOnce(&mut Switch) -> R) -> Option<R> {
@@ -271,32 +287,44 @@ impl Switch {
                 area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
             }
             let (wide, tall) = ((area.right - area.left) as f32 / scale, (area.bottom - area.top) as f32 / scale);
-            let count = self.shown.len().max(1);
-            // On a very wide screen it stays within an easy glance, not spread from end to end.
-            let (room_w, room_h) = ((wide * 0.94).min(2200.) - 2. * PAD, tall * 0.84 - 2. * PAD - FOOT);
-            let high = |card: f32| HEAD + card * 0.6 + NAME;
-            // One row, as big as it lets the pictures be. Only when they would get too small do they share rows.
-            let row = ((room_w + GAP) / count as f32 - GAP).min(440.).min((room_h - HEAD - NAME) / 0.6);
-            let mut best = (count, row);
-            if row < 200. {
-                best = (count.min(8), 0.);
-                for columns in 1..=count.min(8) {
-                    let rows = count.div_ceil(columns) as f32;
-                    let by_width = (room_w + GAP) / columns as f32 - GAP;
-                    let by_height = ((room_h + GAP) / rows - GAP - HEAD - NAME) / 0.6;
-                    let card = by_width.min(by_height).min(440.);
-                    if card > best.1 + 1. {
-                        best = (columns, card);
+            // Like the switcher of Windows: every card as tall as the others and as wide as its window is,
+            // its sign and name on top, in one row while that fits and in more rows after.
+            let between = GAP + 2. * RING + 6.;
+            let (room_w, room_h) = (wide * 0.94 - 2. * PAD, tall * 0.86 - 2. * PAD - FOOT);
+            let shapes: Vec<f32> = self.shown.iter().map(|&i| shape(HWND(self.all[i].window as *mut _))).collect();
+            let wrap = |shot: f32| -> Vec<Vec<f32>> {
+                let mut rows: Vec<Vec<f32>> = vec![Vec::new()];
+                let mut used = 0.;
+                for part in &shapes {
+                    let w = (shot * part).clamp(shot * 0.7, shot * 2.4) + 2. * EDGE;
+                    if used > 0. && used + w > room_w {
+                        rows.push(Vec::new());
+                        used = 0.;
                     }
+                    rows.last_mut().unwrap().push(w);
+                    used += w + between;
                 }
+                rows
+            };
+            let high = |shot: f32| HEAD + shot + EDGE;
+            let mut shot = 240.;
+            let mut rows = wrap(shot);
+            while shot > 110. {
+                let fits = rows.len() as f32 * (high(shot) + between) - between <= room_h;
+                // Two rows of large pictures are better than one row of small ones, but one row comes first.
+                if fits && (rows.len() == 1 || shot <= 190.) {
+                    break;
+                }
+                shot -= 10.;
+                rows = wrap(shot);
             }
-            self.columns = best.0;
-            self.card = best.1.max(190.).min(room_w);
-            self.shot = self.card * 0.6;
-            let (card, shot) = (self.card, self.shot);
-            let rows = count.div_ceil(self.columns).min((((room_h + GAP) / (high(card) + GAP)) as usize).max(1));
-            let w = (2. * PAD + self.columns as f32 * (card + GAP) - GAP).max(360.);
-            let h = PAD + rows as f32 * (high(card) + GAP) - GAP + FOOT + PAD / 2.;
+            let fit = (((room_h + between) / (high(shot) + between)) as usize).max(1);
+            rows.truncate(fit);
+            self.columns = rows.first().map(|r| r.len()).unwrap_or(1).max(1);
+            self.shot = shot;
+            let widest = rows.iter().map(|r| r.iter().sum::<f32>() + between * (r.len().max(1) - 1) as f32).fold(0., f32::max);
+            let w = (2. * PAD + 2. * RING + widest).max(360.);
+            let h = PAD + RING + rows.len() as f32 * (high(shot) + between) - between + RING + FOOT + PAD / 2.;
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let away = (GAP * scale) as i32;
             let x = area.left + (area.right - area.left - pw) / 2;
@@ -310,16 +338,21 @@ impl Switch {
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             self.zones.clear();
-            let first = (w - (self.columns as f32 * (card + GAP) - GAP)) / 2.;
-            for (n, &i) in self.shown.iter().enumerate().take(rows * self.columns) {
-                let (col, row) = (n % self.columns, n / self.columns);
-                let l = first + col as f32 * (card + GAP);
-                let t = PAD + row as f32 * (high(card) + GAP);
-                self.zones.push(rect(l, t, l + card, t + high(card)));
-                let source = HWND(self.all[i].window as *mut _);
-                // A window that is put down keeps the picture Windows drew of it last. It comes into sight with its card.
-                self.canvas.mirror(crate::words::arabic(), w);
-                self.thumbs.push(crate::peek::filling(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + 8., t + HEAD, l + card - 8., t + HEAD + shot - 2.)), scale, 0));
+            let mut n = 0;
+            self.canvas.mirror(crate::words::arabic(), w);
+            for (row, cards) in rows.iter().enumerate() {
+                let all: f32 = cards.iter().sum::<f32>() + between * (cards.len().max(1) - 1) as f32;
+                let mut l = (w - all) / 2.;
+                let t = PAD + RING + row as f32 * (high(shot) + between);
+                for card in cards {
+                    let Some(&i) = self.shown.get(n) else { break };
+                    self.zones.push(rect(l, t, l + card, t + high(shot)));
+                    let source = HWND(self.all[i].window as *mut _);
+                    // A window that is put down keeps the picture Windows drew of it last. It comes into sight with its card.
+                    self.thumbs.push(crate::peek::filling(self.hwnd, source.0 as isize, self.canvas.flip(rect(l + EDGE, t + HEAD, l + card - EDGE, t + HEAD + shot)), scale, 0));
+                    l += card + between;
+                    n += 1;
+                }
             }
             self.bright = vec![0.; self.zones.len()];
             self.told = vec![0; self.zones.len()];
@@ -450,8 +483,9 @@ impl Switch {
             }
             self.glide = Some(at);
             let (frame, much) = (rect(at[0], at[1], at[2], at[3]), rules::ease(since as f32 / 70.));
-            self.canvas.fill(frame, alpha(look.selected, look.selected.a * much), round(rules::CARD));
-            self.canvas.stroke(frame.inset(1., 1.), alpha(look.text, 0.7 * much), round(rules::CARD - 1.), 1.5);
+            // A clear ring in the accent, with a little air between it and the card.
+            let ring = frame.inset(-RING, -RING);
+            self.canvas.stroke(ring, alpha(look.accent, much), round(rules::CARD + RING), 2.5);
         }
         let passed = now.saturating_sub(self.bright_at).min(100) as f32;
         self.bright_at = now;
@@ -490,31 +524,29 @@ impl Switch {
                 unsafe { _ = DwmUpdateThumbnailProperties(thumb, &about) }
             }
             let ink = |part: f32| alpha(look.text, part * much);
-            // The strip on top: the number that jumps to it, and the cross that closes it.
-            if n < 9 {
-                let badge = rect(zone.l + 8., zone.t + 4., zone.l + 26., zone.t + HEAD - 3.);
-                self.canvas.fill(badge, ink(0.12), round(rules::CHIP));
-                self.canvas.text_in(&(n + 1).to_string(), badge, Font::Small, ink(0.9), Align::Center, false);
-            }
-            if self.hot == Some(n) || n == self.chosen {
-                let cross = rect(zone.r - 26., zone.t + 4., zone.r - 8., zone.t + HEAD - 3.);
-                if self.hot == Some(n) {
-                    self.canvas.fill(cross, ink(0.12), round(rules::CHIP));
-                }
-                self.canvas.icon(glyph::CLOSE, cross, 9., ink(if self.hot == Some(n) { 0.9 } else { rules::LABEL }));
-            }
+            // The card itself: a quiet plate, on top its sign and name, under them the picture.
+            self.canvas.fill(*zone, alpha(look.text, 0.07 * come), round(rules::CARD));
             let icon = self.icons.get(&path);
-            let line = rect(zone.l + 10., zone.b - NAME + 4., zone.r - 10., zone.b - 6.);
-            let middle = (line.t + line.b) / 2.;
+            let head = rect(zone.l + EDGE + 6., zone.t + 2., zone.r - EDGE - 2., zone.t + HEAD);
+            let middle = (head.t + head.b) / 2.;
             if let Some(icon) = icon {
-                self.canvas.image(icon, rect(line.l, middle - 10., line.l + 20., middle + 10.), much);
+                self.canvas.image(icon, rect(head.l, middle - 10., head.l + 20., middle + 10.), much);
             }
-            self.canvas.text(&title, rect(line.l + 28., line.t, line.r, middle), Font::Small, ink(1.));
-            self.canvas.text(&program, rect(line.l + 28., middle, line.r, line.b), Font::Small, ink(rules::SECOND));
+            // At the end of the head: the cross under the mouse, else the number that jumps to the card.
+            let end = rect(head.r - 22., middle - 10., head.r, middle + 10.);
+            if self.hot == Some(n) {
+                self.canvas.fill(end, ink(0.14), round(rules::inner(rules::CARD, EDGE)));
+                self.canvas.icon(glyph::CLOSE, end, 9., ink(0.9));
+            } else if n < 9 {
+                self.canvas.text_in(&(n + 1).to_string(), end, Font::Small, ink(rules::LABEL), Align::Center, false);
+            }
+            let _ = &program;
+            self.canvas.text(&title, rect(head.l + 30., head.t, end.l - 6., head.b), Font::Body, ink(1.));
             // Where Windows has no picture of a window, its sign stands in.
             if self.thumbs.get(n).is_none_or(|&t| t == 0) {
-                let (cx, cy) = ((zone.l + zone.r) / 2., zone.t + HEAD + shot / 2. - 1.);
-                self.canvas.fill(rect(zone.l + 8., zone.t + HEAD, zone.r - 8., zone.t + HEAD + shot - 2.), ink(0.06), round(rules::ROW));
+                let room = rect(zone.l + EDGE, zone.t + HEAD, zone.r - EDGE, zone.t + HEAD + shot);
+                let (cx, cy) = ((room.l + room.r) / 2., (room.t + room.b) / 2.);
+                self.canvas.fill(room, ink(0.06), round(rules::inner(rules::CARD, EDGE)));
                 if let Some(icon) = icon {
                     self.canvas.image(icon, rect(cx - 28., cy - 28., cx + 28., cy + 28.), much);
                 }
@@ -560,7 +592,7 @@ impl Switch {
     fn at(&self, p: Dot) -> Option<(usize, bool)> {
         let n = self.zones.iter().position(|z| z.has(p))?;
         let z = self.zones[n];
-        Some((n, rect(z.r - 30., z.t, z.r, z.t + HEAD).has(p)))
+        Some((n, rect(z.r - 34., z.t, z.r, z.t + HEAD).has(p)))
     }
 }
 
@@ -671,7 +703,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, card: 208., shot: 124., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
+        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);
