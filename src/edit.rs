@@ -33,12 +33,12 @@ const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("S
 /// After how many seconds the song goes small.
 const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
 const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
-const SIGNS: [(&str, &str); 4] = [("windows", "Windows"), ("search", "A looking glass"), ("dockt", "Dockt"), ("none", "No sign")];
+const SIGNS: [(&str, &str); 4] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("none", "None")];
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 19] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows", "The song takes the colour of its cover", "The name of the window in front", "Swap the two sides of the bar", "Clock on the left", "Network and sound on the left"];
+const SWITCHES: [&str; 19] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -438,27 +438,27 @@ impl Edit {
             3 => self.song_page(),
             4 => self.widgets_page(),
             5 => {
-                self.label("What Dockt takes over from Windows", HEAD);
+                self.label("Replace in Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (13, 0)], HEAD + 24.);
-                self.label("Care", y + 8.);
+                self.label("Display", y + 8.);
                 let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);
                 let r = rect(LEFT, y + 32., RIGHT, y + 32. + 56.);
                 let hot = self.hot == Some(Hit::Bring);
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xE718, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
-                self.canvas.text("Bring my Windows pins", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                self.canvas.text("Import pins from Windows", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
                 let said = match self.brought {
-                    None => "What is pinned to the taskbar and the Start menu of Windows comes to the dock and the menu".to_string(),
+                    None => "Adds your taskbar and Start menu pins to the dock and the menu".to_string(),
                     Some(usize::MAX) => "Asking Windows...".to_string(),
-                    Some(0) => "They are all here already".to_string(),
-                    Some(n) => crate::words::with("{} came over", &[&n.to_string()]),
+                    Some(0) => "Everything is already here".to_string(),
+                    Some(n) => crate::words::with("{} imported", &[&n.to_string()]),
                 };
                 self.canvas.text(&said, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.zones.push((r, Hit::Bring));
             }
             6 => {
-                self.label("The words of Dockt", HEAD);
+                self.label("Language", HEAD);
                 let language = match self.settings.language.as_str() {
                     "en" => 1,
                     "ar" => 2,
@@ -486,7 +486,7 @@ impl Edit {
                 self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
                 self.zones.push((r, Hit::Donate));
                 // What Windows says about its players right now: for finding out why a song does not show.
-                self.label("Players Windows reports", r.b + 16.);
+                self.label("Media diagnostics", r.b + 16.);
                 let said = std::fs::read_to_string(join(&crate::settings::folder(), "media.txt")).unwrap_or_default();
                 for (n, line) in said.lines().take(9).enumerate() {
                     self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 20., RIGHT, r.b + 60. + n as f32 * 20.), Font::Small, look.dim, Align::Left, false);
@@ -551,7 +551,7 @@ impl Edit {
         }
         self.canvas.pop();
         if rows > seen {
-            self.canvas.text_in("The wheel shows more", rect(LEFT, foot, RIGHT, foot + 16.), Font::Small, look.faint, Align::Right, false);
+            self.canvas.text_in("Scroll for more", rect(LEFT, foot, RIGHT, foot + 16.), Font::Small, look.faint, Align::Right, false);
         }
         let mut x = LEFT;
         let shade = match self.settings.dark {
@@ -628,10 +628,10 @@ impl Edit {
         if s.title {
             let (l, r) = if turned { (card.r - 12. - 110., card.r - 12.) } else { (card.l + 12., card.l + 122.) };
             pill(&self.canvas, l, r);
-            self.canvas.text_in("The window in front", rect(l, t, r, b), Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in("Window title", rect(l, t, r, b), Font::Small, look.dim, Align::Center, false);
         }
 
-        self.label("Shown on the bar", card.b + 12.);
+        self.label("Show on the bar", card.b + 12.);
         let each = (RIGHT - LEFT - 16.) / 3.;
         let top = card.b + 36.;
         let mut n = 0;
@@ -648,7 +648,7 @@ impl Edit {
         tile(self, 0xE8A7, SWITCHES[15], s.title, Hit::Switch(15));
         tile(self, 0xE916, SWITCHES[1], s.seconds, Hit::Switch(1));
         let y = top + 4. * 56. + 8.;
-        self.label("Where it stands", y);
+        self.label("Position", y);
         self.switches(&[(0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701)], y + 24.);
     }
 
@@ -677,10 +677,10 @@ impl Edit {
                 x += size + 6.;
             }
         } else {
-            self.canvas.text_in("The dock is off: the programs stand on the bar", card, Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in("The dock is off. Apps show on the bar", card, Font::Small, look.dim, Align::Center, false);
         }
 
-        self.label("The first sign", card.b + 12.);
+        self.label("Start button", card.b + 12.);
         let each = (RIGHT - LEFT - 24.) / 4.;
         let top = card.b + 36.;
         for (i, (name, words)) in SIGNS.iter().enumerate() {
@@ -748,7 +748,7 @@ impl Edit {
             let ink = if s.pill_colour { rgb(0xFFFFFF, 1.) } else { look.text };
             self.canvas.fill(rect(l + 8., my - 11., l + 30., my + 11.), if s.pill_colour { alpha(ink, 0.9) } else { colour }, if self.square { 0. } else { 6. });
             if whole {
-                self.canvas.text("The name of the song", rect(l + 40., pill.t, r - 34., pill.b), Font::Small, ink);
+                self.canvas.text("Song title", rect(l + 40., pill.t, r - 34., pill.b), Font::Small, ink);
             }
             for k in 0..4 {
                 let half = [5., 8., 4., 7.][k];
@@ -757,12 +757,12 @@ impl Edit {
         }
         self.canvas.icon(0xE72A, rect(card.l + 300., card.t, card.r - 200., card.b), 14., look.dim);
 
-        self.label("It goes small", card.b + 12.);
+        self.label("Shrink the pill", card.b + 12.);
         let mut x = LEFT;
         for (i, (seconds, words)) in SMALL.iter().enumerate() {
             x = self.chip(x, card.b + 36., words, Hit::Small(i), s.pill_small == *seconds, false);
         }
-        self.label("What it shows", card.b + 80.);
+        self.label("Content", card.b + 80.);
         self.switches(&[(14, 0xE790), (6, 0xE8C1), (12, 0xE916)], card.b + 104.);
         let each = (RIGHT - LEFT - 8.) / 2.;
         let r = rect(LEFT + each + 8., card.b + 104. + 56., RIGHT, card.b + 104. + 104.);
@@ -778,10 +778,10 @@ impl Edit {
         let below = LIST + ROWS as f32 * ROW + 28.;
         self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
         self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
-        self.canvas.text("On the bar  ·  pull a line to move it", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
+        self.canvas.text("On the bar  ·  drag to reorder", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
         let more = self.settings.more.clone();
         if more.is_empty() {
-            self.canvas.text("Nothing yet. Press one on the right.", rect(LEFT + 12., LIST, middle - 12., LIST + ROW), Font::Body, look.faint);
+            self.canvas.text("Nothing added yet", rect(LEFT + 12., LIST, middle - 12., LIST + ROW), Font::Body, look.faint);
         }
         for (n, name) in more.iter().enumerate().skip(self.first).take(ROWS) {
             let t = LIST + (n - self.first) as f32 * ROW;
@@ -922,6 +922,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.press(hit);
                     }
                 });
+            }
+            WM_ACTIVATE if w.0 & 0xFFFF == 0 => {
+                // A press outside closes it. Not when one of Dockt's own windows takes over (a picker opened from here),
+                // and not in the tests, where other windows come and go.
+                let mut other = 0;
+                GetWindowThreadProcessId(HWND(l.0 as *mut _), Some(&mut other));
+                if other != windows::Win32::System::Threading::GetCurrentProcessId() && std::env::var("DOCKT_FOLDER").is_err() {
+                    _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
             WM_BROUGHT => {
                 with(|e| {

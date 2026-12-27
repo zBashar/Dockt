@@ -133,7 +133,7 @@ pub fn wallpaper() -> Option<u32> {
 }
 
 /// What the bar always shows unless it is taken off: its name in the settings, its words, its sign.
-pub const FIXED: [(&str, &str, u16); 7] = [("song", "The song that plays", 0xE8D6), ("arrow", "Programs in the background", 0xE70D), ("network", "Network", 0xE701), ("sound", "Sound", 0xE767), ("battery", "Battery", 0xE83F), ("date", "Date", 0xE787), ("clock", "Clock", 0xE823)];
+pub const FIXED: [(&str, &str, u16); 7] = [("song", "Now playing", 0xE8D6), ("arrow", "Background apps", 0xE70D), ("network", "Network", 0xE701), ("sound", "Sound", 0xE767), ("battery", "Battery", 0xE83F), ("date", "Date", 0xE787), ("clock", "Clock", 0xE823)];
 
 #[derive(Clone, Debug)]
 pub struct Settings {
