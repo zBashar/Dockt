@@ -59,6 +59,8 @@ const SWITCHES: [&str; 23] = ["Bar at the top", "Show seconds", "CPU and RAM", "
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Close,
+    /// Copies what helps to find a fault.
+    Tell,
     /// The search line, and one of the settings it found.
     Find,
     Found(usize),
@@ -135,6 +137,8 @@ struct Edit {
     line: crate::field::Field,
     line_at: Rect,
     led: Option<&'static str>,
+    /// The diagnostics were just copied.
+    told: bool,
 }
 
 thread_local! {
@@ -237,6 +241,9 @@ impl Edit {
         if !matches!(hit, Hit::Find | Hit::Found(_)) {
             self.led = None;
         }
+        if hit != Hit::Tell {
+            self.told = false;
+        }
         let s = &mut self.settings;
         match hit {
             Hit::Find => {}
@@ -290,6 +297,15 @@ impl Edit {
                 }
             }
             Hit::Gap(i) => s.dock_gap = GAPS[i].0,
+            Hit::Tell => {
+                let mut said = format!("Dockt {}\r\n", crate::VERSION);
+                said += &std::fs::read_to_string(join(&crate::settings::folder(), "media.txt")).unwrap_or_default();
+                for line in crate::tasks::told() {
+                    said += &format!("{line}\r\n");
+                }
+                crate::find::copy(&said);
+                self.told = true;
+            }
             Hit::Bring => {
                 // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
                 self.brought = Some(usize::MAX);
@@ -402,9 +418,9 @@ impl Edit {
         let r = rect(x, y, x + w, y + 28.);
         let round = if self.square { 0. } else { 14. };
         let hot = self.hot == Some(hit) && !asleep;
-        // What is chosen is a brighter ground with full text, never the accent: colour is kept for what one does.
-        self.canvas.fill(r, if on { alpha(look.text, if hot { 0.22 } else { 0.16 }) } else if hot { look.selected } else { look.hover }, round);
-        self.canvas.text_in(words, r, Font::Small, if asleep { look.faint } else { look.text }, Align::Center, false);
+        // What is chosen is filled with the accent, so that it is told from the others at a glance.
+        self.canvas.fill(r, if on { look.accent } else if hot { look.selected } else { look.hover }, round);
+        self.canvas.text_in(words, r, Font::Small, if asleep { look.faint } else if on { look.on_accent } else { look.text }, Align::Center, false);
         if !asleep {
             self.zones.push((r, hit));
         }
@@ -622,19 +638,15 @@ impl Edit {
                 self.canvas.text("Dockt is free, and donations help", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
                 self.zones.push((r, Hit::Donate));
-                // What Windows says about its players right now: for finding out why a song does not show.
-                self.label("Media diagnostics", r.b + 16.);
-                let said = std::fs::read_to_string(join(&crate::settings::folder(), "media.txt")).unwrap_or_default();
-                let mut n = 0;
-                for line in said.lines().take(9) {
-                    self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 18., RIGHT, r.b + 58. + n as f32 * 18.), Font::Small, look.dim, Align::Left, false);
-                    n += 1;
-                }
-                // And what is known about our own tools on the dock: for finding out why a sign is wrong.
-                for line in crate::tasks::told().iter().take(6) {
-                    self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 18., RIGHT, r.b + 58. + n as f32 * 18.), Font::Small, look.dim, Align::Left, false);
-                    n += 1;
-                }
+                // What Windows says about its players and what is known about the dock's signs: not shown, but one
+                // press copies it, for sending along when something is wrong.
+                let r = rect(LEFT, r.b + 12., RIGHT, r.b + 12. + 56.);
+                let hot = self.hot == Some(Hit::Tell);
+                self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
+                self.canvas.icon(0xE8C8, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
+                self.canvas.text("Copy diagnostics", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                self.canvas.text(if self.told { "Copied" } else { "For a report when something is not working" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.zones.push((r, Hit::Tell));
             }
         }
         self.canvas.part(1., 0.);
@@ -844,19 +856,19 @@ impl Edit {
         let each = (RIGHT - LEFT - 32.) / 5.;
         let top = card.b + 36.;
         for (i, (name, words)) in SIGNS.iter().enumerate() {
-            let r = rect(LEFT + i as f32 * (each + 8.), top, LEFT + i as f32 * (each + 8.) + each, top + 88.);
+            let r = rect(LEFT + i as f32 * (each + 8.), top, LEFT + i as f32 * (each + 8.) + each, top + 66.);
             let picture = self.choice(r, words, s.dock_sign == *name, Hit::Sign(i));
             let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
             if *name == "image" {
-                self.canvas.icon(0xEB9F, rect(mx - 20., my - 20., mx + 20., my + 20.), 22., look.dim);
+                self.canvas.icon(0xEB9F, rect(mx - 14., my - 14., mx + 14., my + 14.), 17., look.dim);
             } else if *name == "none" {
-                self.canvas.stroke(rect(mx - 18., my - 18., mx + 18., my + 18.), look.line, 9., 1.5);
+                self.canvas.stroke(rect(mx - 13., my - 13., mx + 13., my + 13.), look.line, 7., 1.5);
             } else {
-                self.first_sign(rect(mx - 20., my - 20., mx + 20., my + 20.), name);
+                self.first_sign(rect(mx - 14., my - 14., mx + 14., my + 14.), name);
             }
         }
-        self.canvas.text("Your image: a square PNG or JPG, 256 x 256 px or larger looks best", rect(LEFT, top + 92., RIGHT, top + 110.), Font::Small, look.faint);
-        let top = top + 88. + 32.;
+        self.canvas.text("Your image: a square PNG or JPG, 256 x 256 px or larger looks best", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
+        let top = top + 66. + 32.;
         let each = (RIGHT - LEFT - 24.) / 4.;
         self.label("Size", top);
         // The exact size, a step at a time, beside the four ready ones.
@@ -872,13 +884,13 @@ impl Edit {
             self.canvas.text_in(&said, rect(RIGHT - 96., top - 4., RIGHT - 28., top + 20.), Font::Small, look.text, Align::Center, false);
         }
         for (i, (size, words)) in SIZES.iter().enumerate() {
-            let r = rect(LEFT + i as f32 * (each + 8.), top + 24., LEFT + i as f32 * (each + 8.) + each, top + 24. + 88.);
+            let r = rect(LEFT + i as f32 * (each + 8.), top + 24., LEFT + i as f32 * (each + 8.) + each, top + 24. + 66.);
             let picture = self.choice(r, words, s.dock_size == *size, Hit::Size(i));
-            let half = *size as f32 * 0.36;
+            let half = *size as f32 * 0.22;
             let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
             self.canvas.fill(rect(mx - half, my - half, mx + half, my + half), alpha(look.text, 0.3), if self.square { 0. } else { half * 0.5 });
         }
-        let y = self.switches(&[(8, 0), (10, 0)], top + 24. + 88. + 12.);
+        let y = self.switches(&[(8, 0), (10, 0)], top + 24. + 66. + 12.);
         // How much the signs grow under the mouse, and beside it the room between them.
         self.label("Magnify on hover", y + 4.);
         let mut x = LEFT;
@@ -894,10 +906,19 @@ impl Edit {
         }
         let y = y + 64.;
         self.label("Icon style", y + 4.);
-        let mut x = LEFT;
+        // Each style shows what it does to a sign: the same small sign, drawn in that style.
         let pack = self.settings.pack.clone();
+        let each = (RIGHT - LEFT - 7. * 8.) / 8.;
+        let a = look.accent;
         for (i, (name, words)) in crate::packs::STYLES.iter().enumerate() {
-            x = self.chip(x, y + 28., words, Hit::Pack(i), pack == *name, false);
+            let r = rect(LEFT + i as f32 * (each + 8.), y + 26., LEFT + i as f32 * (each + 8.) + each, y + 26. + 66.);
+            let picture = self.choice(r, words, pack == *name, Hit::Pack(i));
+            let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
+            let mut sample = sample_sign();
+            crate::packs::style(&mut sample, name, ((a.r * 255.) as u8, (a.g * 255.) as u8, (a.b * 255.) as u8), look.dark);
+            if let Some(bitmap) = self.canvas.bitmap(&sample) {
+                self.canvas.image(&bitmap, rect(mx - 14., my - 14., mx + 14., my + 14.), 1.);
+            }
         }
     }
 
@@ -1271,7 +1292,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, told: false, brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
@@ -1292,6 +1313,26 @@ pub fn open_at(page: &str) {
 
 
 /// Asks for a picture file with the window of Windows for opening files.
+/// A small made-up sign for showing what an icon style does: a blue folder with a lighter flap and a white line.
+fn sample_sign() -> Picture {
+    let side = 56i32;
+    let mut pixels = vec![0u8; (side * side * 4) as usize];
+    for y in 0..side {
+        for x in 0..side {
+            let (fx, fy) = (x as f32 / side as f32, y as f32 / side as f32);
+            let body = (0.08..0.92).contains(&fx) && (0.26..0.86).contains(&fy);
+            let flap = (0.08..0.46).contains(&fx) && (0.14..0.30).contains(&fy);
+            let line = (0.22..0.78).contains(&fx) && (0.52..0.60).contains(&fy);
+            let c: Option<[u8; 3]> = if line { Some([255, 255, 255]) } else if body { Some([58, 140, 240]) } else if flap { Some([120, 180, 250]) } else { None };
+            if let Some([r, g, b]) = c {
+                let at = ((y * side + x) * 4) as usize;
+                pixels[at..at + 4].copy_from_slice(&[b, g, r, 255]);
+            }
+        }
+    }
+    Picture { key: "sample".into(), width: side, height: side, pixels }
+}
+
 fn pick_image(owner: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
