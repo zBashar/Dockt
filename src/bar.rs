@@ -1951,6 +1951,20 @@ pub fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
         Some("--restore") => return taskbar::restore(),
+        // The installer's box "Use Dockt in place of the Windows taskbar": saved for this person, and a running bar
+        // follows at once. Nothing is shown.
+        Some(which @ ("--default-on" | "--default-off")) => {
+            let on = which == "--default-on";
+            let mut settings = Settings::load();
+            (settings.replace, settings.win_key, settings.dock) = (on, on, on);
+            settings.save();
+            unsafe {
+                if let Ok(bar) = FindWindowW(CLASS, None) {
+                    _ = PostMessageW(Some(bar), WM_READ, WPARAM(0), LPARAM(0));
+                }
+            }
+            return;
+        }
         Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
         Some("--notes") => return crate::notes::try_out(),
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),

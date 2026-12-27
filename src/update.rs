@@ -181,6 +181,9 @@ fn look_installed(tests: bool, asked: bool) -> What {
     if !asked {
         return What::Latest;
     }
+    // An empty file tells the updater to ask now, also for a copy that does not follow test versions.
+    _ = std::fs::create_dir_all(&folder);
+    _ = std::fs::write(join(&folder, "look-now"), "");
     let ran = std::process::Command::new("schtasks").args(["/run", "/tn", "Dockt update"]).creation_flags(0x0800_0000).status();
     if !ran.is_ok_and(|s| s.success()) {
         return What::Unreachable;

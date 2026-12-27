@@ -82,6 +82,31 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                 } else if down && WIN.load(Ordering::Relaxed) {
                     WIN_USED.store(true, Ordering::Relaxed);
+                    // The shortcuts of Windows for things this program has its own of: quick controls (A), the day
+                    // and its notifications (N), the search (S, Q). With Shift, Ctrl or Alt they stay as they are.
+                    let more = [VK_SHIFT, VK_CONTROL, VK_MENU].iter().any(|&m| GetAsyncKeyState(m.0 as i32) < 0);
+                    let ours = match k.vkCode as u8 {
+                        b'A' => Some(0),
+                        b'N' => Some(1),
+                        b'S' | b'Q' => Some(9),
+                        _ => None,
+                    };
+                    if let Some(which) = ours.filter(|_| !more) {
+                        // A key held down says itself again and again: only its first time counts.
+                        static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        static SINCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                        let again = HELD.swap(k.vkCode, Ordering::Relaxed) == k.vkCode && k.time.wrapping_sub(SINCE.load(Ordering::Relaxed)) < 600;
+                        SINCE.store(k.time, Ordering::Relaxed);
+                        if again {
+                            return LRESULT(1);
+                        }
+                        // A key that means nothing goes in between, so that Windows does not open its Start when the
+                        // Windows key is let go.
+                        let one = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
+                        SendInput(&[one(false), one(true)], size_of::<INPUT>() as i32);
+                        if which == 9 { crate::find::toggle() } else { crate::sheet::toggle(which) }
+                        return LRESULT(1);
+                    }
                 }
             }
         }
