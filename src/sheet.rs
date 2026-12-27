@@ -55,6 +55,8 @@ struct Net {
     /// Windows knows its password already, by this name.
     known: String,
     connected: bool,
+    /// It is guarded the newest way (WPA3), which wants its own kind of saved entry.
+    newest: bool,
 }
 
 /// What takes a moment to find out, read away from the window.
@@ -89,6 +91,10 @@ enum Hit {
     /// On the page of Bluetooth: take a device out of the paired ones, pair a new one.
     Forget(usize),
     Pair,
+    /// On the page of the network: leave or forget the network of a row, the field of the password, go onto it.
+    Drop(usize),
+    Secret,
+    Join,
     /// Dockt's own night light.
     Warm,
     Wifi,
@@ -146,6 +152,11 @@ struct Sheet {
     mic: Option<(u32, bool)>,
     /// The devices paired over Bluetooth (None: still asked for), and the one whose removal waits for a second press.
     blues: Option<Vec<Blue>>,
+    /// The network whose password is being typed, the password, its field, and a word on how a joining went.
+    asking: Option<String>,
+    secret: String,
+    field: crate::field::Field,
+    joining: Option<&'static str>,
     sure: Option<usize>,
     mic_held: bool,
     mic_track: (f32, f32),
@@ -271,7 +282,7 @@ fn networks(join: Option<&str>) -> Vec<Net> {
                             if name.is_empty() {
                                 continue;
                             }
-                            let net = Net { name, strength: n.wlanSignalQuality, locked: n.bSecurityEnabled.as_bool(), known: text(&n.strProfileName), connected: n.dwFlags & 1 != 0 };
+                            let net = Net { name, strength: n.wlanSignalQuality, locked: n.bSecurityEnabled.as_bool(), known: text(&n.strProfileName), connected: n.dwFlags & 1 != 0, newest: n.dot11DefaultAuthAlgorithm.0 == 9 };
                             // Windows lists a network once with its saved name and once without.
                             match found.iter_mut().find(|f| f.name == net.name) {
                                 Some(old) => {
@@ -294,6 +305,71 @@ fn networks(join: Option<&str>) -> Vec<Net> {
     found.sort_by_key(|n| (!n.connected, std::cmp::Reverse(n.strength)));
     found.truncate(5);
     found
+}
+
+/// What can be done with the Wi-Fi from the page of the network.
+enum Wifi {
+    /// Leave the network in use.
+    Leave,
+    /// Forget a saved network, by its saved name.
+    Forget(String),
+    /// Go onto a network that is new to Windows; the password is None for an open one.
+    Join(String, Option<String>, bool),
+}
+
+/// Does it, and says whether Windows took it. Joining takes a few seconds after that: the list is read anew then.
+fn wifi(what: Wifi) -> bool {
+    let mut done = false;
+    unsafe {
+        let (mut version, mut wlan) = (0u32, HANDLE::default());
+        if WlanOpenHandle(2, None, &mut version, &mut wlan) != 0 {
+            return false;
+        }
+        let mut cards: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+        if WlanEnumInterfaces(wlan, None, &mut cards) == 0 && !cards.is_null() {
+            if (*cards).dwNumberOfItems > 0 {
+                let card = (*cards).InterfaceInfo[0].InterfaceGuid;
+                done = match what {
+                    Wifi::Leave => WlanDisconnect(wlan, &card, None) == 0,
+                    Wifi::Forget(name) => WlanDeleteProfile(wlan, &card, &h(&name), None) == 0,
+                    Wifi::Join(name, password, newest) => {
+                        let safe = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;");
+                        let guard = match &password {
+                            Some(p) => format!("<security><authEncryption><authentication>{}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security>", if newest { "WPA3SAE" } else { "WPA2PSK" }, safe(p)),
+                            None => "<security><authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption></security>".to_string(),
+                        };
+                        let entry = h(&format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{0}</name><SSIDConfig><SSID><name>{0}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM>{1}</MSM></WLANProfile>", safe(&name), guard));
+                        let mut why = 0u32;
+                        if WlanSetProfile(wlan, &card, 0, &entry, None, true, None, &mut why) == 0 {
+                            let name = h(&name);
+                            let how = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), pDot11Ssid: std::ptr::null_mut(), pDesiredBssidList: std::ptr::null_mut(), dot11BssType: dot11_BSS_type_any, dwFlags: 0 };
+                            WlanConnect(wlan, &card, &how, None) == 0
+                        } else {
+                            false
+                        }
+                    }
+                };
+            }
+            WlanFreeMemory(cards as *const _);
+        }
+        WlanCloseHandle(wlan, None);
+    }
+    done
+}
+
+/// Does something with the Wi-Fi away from the window, then reads the networks anew: at once, and again when a
+/// joining had its time. `which` tells the window what was tried: 1 a joining.
+fn wifi_then(window: Win, what: Wifi) {
+    std::thread::spawn(move || {
+        let joining = matches!(what, Wifi::Join(..));
+        let done = wifi(what);
+        for wait in if joining && done { [3000u64, 5000] } else { [600, 2500] } {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let _com = Com::start();
+            let (wifi, bluetooth) = radios();
+            window.send(WM_FACTS, if joining { 1 + done as usize } else { 0 }, Facts { wifi, bluetooth, nets: networks(None), read: true });
+        }
+    });
 }
 
 fn gather(window: Win) {
@@ -396,7 +472,7 @@ impl Sheet {
                 1 => 44. + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
                 2 => 76.,
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
-                4 => if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. },
+                4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
                 _ => 3. * 36. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
             return 2. * PAD + 40. + body + 10. + 36.;
@@ -1186,13 +1262,38 @@ impl Sheet {
                 }
                 for (n, net) in self.facts.nets.clone().iter().enumerate() {
                     let row = rect(l, y, r, y + 34.);
+                    let asked = self.asking.as_deref() == Some(net.name.as_str());
                     self.plate(row.inset(0., 1.), Some(Hit::Net(n)), crate::rules::ROW, false);
-                    self.canvas.icon(0xE701, rect(l + 2., y, l + 30., y + 34.), 14., if net.connected { look.text } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
-                    self.canvas.text(&net.name, rect(l + 36., y, r - 110., y + 34.), if net.connected { Font::Strong } else { Font::Body }, look.text);
-                    let says = if net.connected { "Connected" } else if !net.known.is_empty() { "Saved" } else if net.locked { "Asks for a password" } else { "Open" };
-                    self.canvas.text_in(says, rect(r - 150., y, r - 6., y + 34.), Font::Small, look.dim, Align::Right, false);
+                    self.canvas.icon(0xE701, rect(l + 2., y, l + 30., y + 34.), 14., if net.connected { look.accent } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
+                    self.canvas.text(&net.name, rect(l + 36., y, r - 120., y + 34.), if net.connected { Font::Strong } else { Font::Body }, look.text);
+                    // A network Windows knows can be left or forgotten right here, under the mouse.
+                    let over = self.hot == Some(Hit::Net(n)) || self.hot == Some(Hit::Drop(n));
+                    if over && (net.connected || !net.known.is_empty()) {
+                        let drop = rect(r - 96., y + 4., r, y + 30.);
+                        self.plate(drop, Some(Hit::Drop(n)), crate::rules::ROW, false);
+                        self.canvas.text_in(if net.connected { "Disconnect" } else { "Forget" }, drop, Font::Small, look.text, Align::Center, false);
+                        self.zones.push((drop, Hit::Drop(n)));
+                    } else {
+                        let says = if net.connected { "Connected" } else if asked { self.joining.unwrap_or("") } else if !net.known.is_empty() { "Saved" } else if net.locked { "Secured" } else { "Open" };
+                        self.canvas.text_in(says, rect(r - 170., y, r - 6., y + 34.), Font::Small, look.dim, Align::Right, false);
+                    }
                     self.zones.push((row, Hit::Net(n)));
                     y += 34.;
+                    if asked && self.joining != Some("Connecting...") {
+                        // The password is typed right under the network: no other window.
+                        let field = rect(l + 36., y + 2., r - 76., y + 32.);
+                        self.canvas.fill(field, look.card, crate::rules::ROW);
+                        self.canvas.stroke(field, look.accent, 1., crate::rules::ROW);
+                        let dots: String = "\u{2022}".repeat(self.secret.chars().count());
+                        self.field.draw(&self.canvas, &dots, "Password", field.inset(10., 0.), Font::Body, &look);
+                        self.zones.push((field, Hit::Secret));
+                        let join = rect(r - 68., y + 2., r, y + 32.);
+                        let ready = self.secret.chars().count() >= 8;
+                        self.canvas.fill(join, if ready { look.accent } else { look.line }, crate::rules::ROW);
+                        self.canvas.text_in("Join", join, Font::Strong, if ready { look.on_accent } else { look.dim }, Align::Center, false);
+                        self.zones.push((join, Hit::Join));
+                        y += 38.;
+                    }
                 }
             }
             _ => {
@@ -1388,12 +1489,36 @@ impl Sheet {
                 if net.connected {
                     return;
                 }
-                if net.known.is_empty() {
-                    // A new network asks for its password in the list of Windows.
-                    self.hide();
-                    open("ms-availablenetworks:", "");
+                let window = Win::of(self.hwnd);
+                if !net.known.is_empty() {
+                    (self.asking, self.joining) = (Some(net.name.clone()), Some("Connecting..."));
+                    std::thread::spawn(move || {
+                        networks(Some(&net.known));
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        gather(window);
+                    });
+                } else if net.locked {
+                    // Its password is asked for right under it.
+                    (self.asking, self.joining) = (Some(net.name.clone()), None);
+                    self.secret.clear();
+                    self.field.end();
+                    self.fit();
                 } else {
-                    std::thread::spawn(move || _ = networks(Some(&net.known)));
+                    (self.asking, self.joining) = (Some(net.name.clone()), Some("Connecting..."));
+                    wifi_then(window, Wifi::Join(net.name, None, false));
+                }
+            }
+            Hit::Drop(n) => {
+                let Some(net) = self.facts.nets.get(n).cloned() else { return };
+                wifi_then(Win::of(self.hwnd), if net.connected { Wifi::Leave } else { Wifi::Forget(net.known) });
+            }
+            Hit::Secret => {}
+            Hit::Join => {
+                let Some(net) = self.asking.as_ref().and_then(|a| self.facts.nets.iter().find(|n| &n.name == a)).cloned() else { return };
+                if self.secret.chars().count() >= 8 {
+                    self.joining = Some("Connecting...");
+                    wifi_then(Win::of(self.hwnd), Wifi::Join(net.name, Some(std::mem::take(&mut self.secret)), net.newest));
+                    self.fit();
                 }
             }
             Hit::Page(2) => {
@@ -1425,7 +1550,8 @@ impl Sheet {
                 self.fit();
             }
             Hit::Back => {
-                (self.sub, self.sounds) = (0, None);
+                (self.sub, self.sounds, self.asking, self.joining) = (0, None, None, None);
+                self.secret.clear();
                 self.fit();
             }
             Hit::Go => {
@@ -1600,17 +1726,61 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let facts = take::<Facts>(l);
                 with(|s| {
                     s.facts = *facts;
+                    if let Some(asked) = s.asking.clone() {
+                        let on = s.facts.nets.iter().any(|n| n.connected && n.name == asked);
+                        if on {
+                            (s.asking, s.joining) = (None, None);
+                        } else if w.0 == 1 {
+                            // Windows did not take the password at all.
+                            s.joining = None;
+                        } else if w.0 == 2 && s.joining == Some("Connecting...") && s.facts.nets.iter().any(|n| n.name == asked && !n.connected) {
+                            s.joining = Some("Still trying...");
+                        }
+                        if s.visible() && s.sub == 4 {
+                            s.fit();
+                        }
+                    }
                     if s.visible() {
                         s.fit();
                     }
                     s.redraw();
                 });
             }
+            WM_CHAR => {
+                with(|s| {
+                    if s.sub == 4 && s.asking.is_some() && s.joining.is_none() && w.0 >= 32 {
+                        let mut secret = std::mem::take(&mut s.secret);
+                        s.field.letter(&mut secret, w.0 as u32);
+                        s.secret = secret;
+                        s.redraw();
+                    }
+                });
+            }
             WM_KEYDOWN => {
-                if VIRTUAL_KEY(w.0 as u16) == VK_ESCAPE {
-                    // Esc goes one step back: out of a small page first, then out of the panel.
-                    with(|s| if s.sub > 0 { s.press(Hit::Back) } else { s.hide() });
-                }
+                let key = VIRTUAL_KEY(w.0 as u16);
+                with(|s| {
+                    let typing = s.sub == 4 && s.asking.is_some() && s.joining.is_none();
+                    if key == VK_ESCAPE {
+                        // Esc goes one step back: out of a password first, then a small page, then the panel.
+                        if typing {
+                            s.asking = None;
+                            s.secret.clear();
+                            s.fit();
+                        } else if s.sub > 0 {
+                            s.press(Hit::Back)
+                        } else {
+                            s.hide()
+                        }
+                    } else if typing && key == VK_RETURN {
+                        s.press(Hit::Join);
+                    } else if typing && !(key == VK_C || key == VK_X) {
+                        // Everything but copying: a password does not leave its field.
+                        let mut secret = std::mem::take(&mut s.secret);
+                        s.field.key(&mut secret, key);
+                        s.secret = secret;
+                        s.redraw();
+                    }
+                });
             }
             WM_LBUTTONDOWN => {
                 with(|s| {
@@ -1718,7 +1888,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }
