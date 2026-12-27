@@ -1062,7 +1062,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|e| e.paint());
                 _ = ValidateRect(Some(hwnd), None);
             }
-            WM_OPEN => _ = with(|e| e.open()),
+            WM_OPEN => {
+                _ = with(|e| {
+                    // Opened from a place: its own page comes first.
+                    if w.0 > 0 && w.0 <= PAGES.len() {
+                        e.page = w.0 - 1;
+                        e.scroll = 0;
+                    }
+                    e.open()
+                })
+            }
             WM_TIMER if w.0 == 5 => {
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
@@ -1168,9 +1177,15 @@ pub fn start() {
 }
 
 pub fn open() {
+    open_at("")
+}
+
+/// Opens the settings on the page of this name, or where they were.
+pub fn open_at(page: &str) {
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
-            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(0), LPARAM(0));
+            let at = PAGES.iter().position(|(name, _)| *name == page).map(|n| n + 1).unwrap_or(0);
+            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(at), LPARAM(0));
         }
     }
 }

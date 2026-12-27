@@ -703,7 +703,7 @@ impl Dock {
                     }
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
-                3 => crate::edit::open(),
+                3 => crate::edit::open_at("Dock"),
                 7 => {
                     if let Some(folder) = &folder {
                         let mut all = folders();
