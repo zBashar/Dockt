@@ -507,7 +507,7 @@ if (-not $env:DOCKT_COVERED) {
   Check (($st -contains "visible 1") -and $t.Count -eq 1 -and -not (Test-Path $gone)) "a press on the Recycle Bin shows what was thrown away"
   Shot "dock-bin"
   if ($t.Count -eq 1) {
-    $r = New-Object RECT; [W]::GetWindowRect($stack, [ref]$r) | Out-Null
+    $r = New-Object W+RECT; [W]::GetWindowRect($stack, [ref]$r) | Out-Null
     $c = $t[0] -split " "
     Click ($r.l + [int]$c[1]) ($r.t + [int]$c[2]) 1500
   }
