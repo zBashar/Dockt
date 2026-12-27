@@ -342,6 +342,12 @@ impl Sheet {
         self.aim = self.needed();
         self.tall = self.aim;
         self.place();
+        // Liquid glass shows what is really behind the panel: taken now, while the panel is not yet there.
+        if self.look.back == 7 && !self.visible() {
+            self.canvas.snap();
+        } else {
+            self.canvas.unsnap();
+        }
         gather(Win::of(self.hwnd));
         if kind == 2 || kind == 3 {
             self.ending.clear();

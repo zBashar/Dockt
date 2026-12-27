@@ -477,6 +477,8 @@ pub struct Canvas {
     fit: Cell<f32>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
     wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
+    /// What really was on the screen where the window is, taken just before it showed: for glass over open windows.
+    behind: RefCell<Option<ID2D1Bitmap>>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -532,6 +534,7 @@ impl Canvas {
                 arriving: Cell::new((1., 0.)),
                 fit: Cell::new(1.),
                 wall: RefCell::new(None),
+                behind: RefCell::new(None),
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
@@ -864,8 +867,82 @@ impl Canvas {
         self.backdrop_of(r, radius, false)
     }
 
+    /// Takes a picture of what is on the screen where this window will be, softly blurred, so that glass shows the
+    /// windows that are really behind it and not only the desktop's picture. Call it while the window is hidden.
+    pub fn snap(&self) {
+        use windows::Win32::Graphics::Gdi::*;
+        *self.behind.borrow_mut() = None;
+        unsafe {
+            let mut at = RECT::default();
+            _ = GetWindowRect(self.window, &mut at);
+            let (w, h) = (at.right - at.left, at.bottom - at.top);
+            if w <= 0 || h <= 0 || w > 4000 || h > 4000 {
+                return;
+            }
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            if let Ok(bitmap) = CreateDIBSection(Some(memory), &about, DIB_RGB_COLORS, &mut bits, None, 0)
+                && !bits.is_null()
+            {
+                let old = SelectObject(memory, bitmap.into());
+                if BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
+                    let mut pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+                    for p in pixels.chunks_exact_mut(4) {
+                        p[3] = 255;
+                    }
+                    // A light blur, twice each way: soft, but what is behind can still be made out.
+                    let reach = ((6. * self.scale()) as usize).max(2);
+                    for _ in 0..2 {
+                        crate::glass::smear(&mut pixels, w as usize, h as usize, reach, false);
+                        crate::glass::smear(&mut pixels, w as usize, h as usize, reach, true);
+                    }
+                    *self.behind.borrow_mut() = self.bitmap(&Picture { key: String::new(), width: w, height: h, pixels });
+                }
+                SelectObject(memory, old);
+                _ = DeleteObject(bitmap.into());
+            }
+            _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+        }
+    }
+
+    /// Forgets the picture taken by `snap`.
+    pub fn unsnap(&self) {
+        *self.behind.borrow_mut() = None;
+    }
+
+    /// Fills with what was taken by `snap`, when there is such a picture. `grown` draws it larger about the middle of `r`.
+    fn behind(&self, r: Rect, radius: f32, band: f32) -> bool {
+        let behind = self.behind.borrow();
+        let Some(bitmap) = behind.as_ref() else { return false };
+        let r = self.flip(r);
+        let t = self.t();
+        unsafe {
+            let k = 1. / self.scale();
+            let (cx, cy) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
+            let (kx, ky) = if band > 0. { (1. + (2.4 * band / r.w().max(1.)).min(0.2), 1. + (2.4 * band / r.h().max(1.)).min(0.5)) } else { (1., 1.) };
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: if band > 0. { 0.9 } else { 1. }, transform: Matrix3x2 { m11: k * kx, m12: 0., m21: 0., m22: k * ky, m31: cx * (1. - kx), m32: cy * (1. - ky) } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return false };
+            if band > 0. {
+                let rim = r.inset(band / 2., band / 2.);
+                t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rim.d2d(), radiusX: (radius - band / 2.).max(0.), radiusY: (radius - band / 2.).max(0.) }, &brush, band, None);
+            } else if radius > 0. {
+                t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &brush);
+            } else {
+                t.FillRectangle(&r.d2d(), &brush);
+            }
+        }
+        true
+    }
+
     /// The same, and for clear glass the picture that is blurred less.
     pub fn backdrop_of(&self, r: Rect, radius: f32, clear: bool) {
+        if self.behind(r, radius, 0.) {
+            return;
+        }
         let (id, picture) = crate::glass::wall_of(clear);
         if self.wall.borrow().as_ref().is_none_or(|w| w.0 != id) {
             *self.wall.borrow_mut() = self.bitmap(&picture).map(|b| (id, b));
@@ -904,6 +981,9 @@ impl Canvas {
     /// Glass bends what is behind it where it curves away, at its rim: there the picture behind is drawn a little
     /// larger, so that it does not line up with the middle.
     fn lens(&self, r: Rect, radius: f32, clear: bool) {
+        if self.behind(r, radius, (r.h() * 0.16).clamp(3., 7.)) {
+            return;
+        }
         let wall = self.wall.borrow();
         let Some((_, bitmap)) = wall.as_ref() else { return };
         let _ = clear;
