@@ -40,7 +40,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 21] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon"];
+const SWITCHES: [&str; 22] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -195,6 +195,7 @@ impl Edit {
             18 => s.left.iter().any(|l| l == "status"),
             19 => s.tests,
             20 => s.player_sign,
+            21 => s.motion,
             _ => starts_with_windows(),
         }
     }
@@ -317,6 +318,7 @@ impl Edit {
                 16 => s.bar_flip = !s.bar_flip,
                 19 => s.tests = !s.tests,
                 20 => s.player_sign = !s.player_sign,
+                21 => s.motion = !s.motion,
                 17 | 18 => {
                     let what = if i == 17 { "clock" } else { "status" };
                     if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
@@ -476,7 +478,7 @@ impl Edit {
             4 => self.widgets_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
-                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (13, 0), (19, 0)], HEAD + 24.);
+                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
                 let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);

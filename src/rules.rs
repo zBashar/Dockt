@@ -69,8 +69,9 @@ pub fn follow(at: f32, aim: f32, passed: f32) -> f32 {
     at + (aim - at) * (1. - (-passed / (SLIDE / 3.)).exp())
 }
 
-/// Whether the person turned "Animation effects" off in Windows: then nothing moves or grows, only short fades stay.
-/// Asked again every two seconds at most.
+/// Whether the person switched the animations of Dockt off: then nothing moves or grows, only short fades stay.
+/// What Windows is set to does not count: many keep its own animations off and still want these.
+/// Read from the settings every two seconds at most.
 pub fn still() -> bool {
     use std::sync::atomic::{AtomicU64, Ordering};
     static KNOWN: AtomicU64 = AtomicU64::new(0);
@@ -79,10 +80,7 @@ pub fn still() -> bool {
     if known != 0 && now.saturating_sub(known >> 1) < 2000 {
         return known & 1 == 1;
     }
-    let mut on = windows::core::BOOL(1);
-    // 0x1042: whether windows animate what is inside them.
-    unsafe { _ = windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_ACTION(0x1042), 0, Some(&mut on as *mut _ as *mut _), Default::default()) };
-    let still = !on.as_bool();
+    let still = !crate::settings::Settings::load().motion;
     KNOWN.store(now.max(1) << 1 | still as u64, Ordering::Relaxed);
     still
 }
