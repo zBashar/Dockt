@@ -2138,6 +2138,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.field.key(&mut secret, key);
                         s.secret = secret;
                         s.redraw();
+                    } else if s.kind == 0 && matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+                        // The arrow keys move the slider: the brightness on its page or under the mouse, else the sound.
+                        let up = matches!(key, VK_RIGHT | VK_UP) != (crate::words::arabic() && matches!(key, VK_LEFT | VK_RIGHT));
+                        if let Some(now) = s.bright.filter(|_| s.sub == 2 || s.hot == Some(Hit::Glow)) {
+                            s.dim_to((now as i32 + if up { 5 } else { -5 }).clamp(0, 100) as u32);
+                        } else if let Some(v) = crate::bar::glance().and_then(|g| g.now.volume) {
+                            crate::system::set_volume((v as f32 + if up { 2. } else { -2. }) / 100.);
+                            crate::bar::look_again();
+                        }
+                        s.redraw();
                     }
                 });
             }
