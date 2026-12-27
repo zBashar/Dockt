@@ -64,6 +64,7 @@ enum Hit {
     Add(usize),
     City(usize),
     Pair(usize),
+    Tone(usize),
     Switch(usize),
     /// A section on the left.
     Section(usize),
@@ -295,6 +296,7 @@ impl Edit {
             }
             Hit::City(i) => s.town = WORLD[i].0.into(),
             Hit::Pair(i) => s.rate = PAIRS[i].into(),
+            Hit::Tone(n) => s.tone = crate::settings::TONES[n],
             Hit::Switch(i) => match i {
                 0 => s.top = !s.top,
                 1 => s.seconds = !s.seconds,
@@ -543,12 +545,14 @@ impl Edit {
         let each = (RIGHT - LEFT - 3. * 12.) / 4.;
         let (top, foot) = (HEAD + 44., TALL - 60.);
         let pitch = 96. + 28. + 8.;
-        let rows = (to - from).div_ceil(4);
+        // A look that only was another colour of a look is no longer shown: the colour dots below do that.
+        let shown: Vec<usize> = (from..to).filter(|i| !crate::settings::MERGED.iter().any(|m| m.0 == LOOKS[*i].0)).collect();
+        let rows = shown.len().div_ceil(4);
         let seen = ((foot - top) / pitch) as usize;
         self.scroll = self.scroll.min(rows.saturating_sub(seen));
         self.canvas.push(rect(LEFT - 4., top - 4., RIGHT + 4., foot));
-        for i in from..to {
-            let (col, row) = ((i - from) % 4, (i - from) / 4);
+        for (n, i) in shown.into_iter().enumerate() {
+            let (col, row) = (n % 4, n / 4);
             if row < self.scroll || row > self.scroll + seen {
                 continue;
             }
@@ -594,6 +598,19 @@ impl Edit {
         };
         for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
+        }
+        // The colour, apart from the look: a row of dots. The first is the look's own.
+        x += 12.;
+        for (n, tone) in crate::settings::TONES.into_iter().enumerate() {
+            let c = dot(x + 10., TALL - 30.);
+            let colour = if tone == 0 { look.dim } else { crate::look::rgb(crate::look::PALETTES[tone].1[5], 1.) };
+            if self.settings.tone == tone {
+                self.canvas.circle(c, 11., look.text);
+                self.canvas.circle(c, 9.5, alpha(look.base, 1.));
+            }
+            self.canvas.circle(c, if self.hot == Some(Hit::Tone(n)) { 8.5 } else { 7.5 }, colour);
+            self.zones.push((rect(x - 2., TALL - 42., x + 22., TALL - 18.), Hit::Tone(n)));
+            x += 24.;
         }
         if !self.settings.before.is_empty() {
             // One press brings back the look this copy had before it was moved to the starting look.

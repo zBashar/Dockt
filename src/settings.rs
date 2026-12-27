@@ -91,6 +91,21 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
     ("Island", Style::Mac, 35, Some(true), 6),
 ];
 
+/// Looks that differed from another only in their colour. They are no longer offered: the colour is a choice of its
+/// own now. Each names the look that stands in for it and the colour (a place in the palettes) it brings along.
+pub const MERGED: [(&str, &str, usize); 26] = [
+    ("Sand", "Graphite", 2), ("Forest", "Graphite", 4), ("Mint", "Graphite", 13), ("Coffee", "Graphite", 14), ("Black", "Pure black", 0),
+    ("Rose", "Ocean", 3), ("Lavender", "Ocean", 6), ("Sunset", "Ocean", 12), ("Neon", "Midnight", 15),
+    ("Black ice", "Pure black", 17), ("Black mint", "Pure black", 20), ("Black gold", "Charcoal", 18), ("Black rose", "Charcoal", 19),
+    ("Paper", "Pure white", 22), ("Snow", "Milk", 23),
+    ("Ocean glass", "Frosted", 5), ("Rose glass", "Frosted", 3), ("Forest glass", "Frosted", 4), ("Lavender glass", "Frosted", 6), ("Sunset glass", "Frosted", 12),
+    ("Mint glass", "Frosted", 13), ("Midnight glass", "Smoke", 7), ("Neon glass", "Clear smoke", 15), ("Gold glass", "Smoke", 18),
+    ("Wall frost", "Frosted", 0), ("Glass", "Liquid", 0),
+];
+
+/// The colours offered beside the looks: places in the palettes. 0 is the look's own.
+pub const TONES: [usize; 11] = [0, 5, 3, 4, 6, 12, 13, 2, 14, 15, 18];
+
 /// Where the look Dockt starts with stands in `LOOKS`.
 pub const ISLAND: usize = LOOKS.len() - 1;
 
@@ -182,6 +197,8 @@ pub struct Settings {
     pub dock_sign: String,
     /// The two sides of the bar change places: the clock's side comes first.
     pub bar_flip: bool,
+    /// The colour chosen beside the look: a place in the palettes, 0 for the look's own.
+    pub tone: usize,
     /// What the bar always shows, taken off by hand: clock, date, network, sound, battery, arrow, song.
     pub hide: Vec<String>,
     /// After how many seconds the song in the bar goes small: 0 keeps it whole.
@@ -254,7 +271,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -274,6 +291,7 @@ impl Settings {
         let Ok(bytes) = std::fs::read(file()) else { return s };
         // A file from before there was the starting look names the look in the old way: none meant the first.
         let (mut moved, mut named) = (false, false);
+        let mut fused: Option<(usize, Option<bool>)> = None;
         for line in String::from_utf8_lossy(&bytes).lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
             let on = value == "1";
@@ -289,6 +307,14 @@ impl Settings {
                 "look" => {
                     // A look that was given another name keeps being chosen.
                     let name = match value.trim() { "Onyx" => "Charcoal", other => other };
+                    // A look that only was another colour of a look becomes that look with its colour.
+                    let name = match MERGED.iter().find(|m| m.0 == name) {
+                        Some((_, stands, tone)) => {
+                            fused = Some((*tone, LOOKS.iter().find(|l| l.0 == name).and_then(|l| l.3)));
+                            *stands
+                        }
+                        None => name,
+                    };
                     s.look = LOOKS.iter().position(|l| l.0 == name).unwrap_or(0);
                     named = true;
                 }
@@ -305,6 +331,7 @@ impl Settings {
                 "pill_all" => s.pill_all = on,
                 "title" => s.title = on,
                 "bar_flip" => s.bar_flip = on,
+                "tone" => s.tone = value.trim().parse().unwrap_or(0),
                 "hide" => s.hide = value.split(',').map(|v| v.trim().to_string()).filter(|v| FIXED.iter().any(|f| f.0 == v)).collect(),
                 "pill_small" => s.pill_small = value.trim().parse().unwrap_or(5).min(600),
                 "pill_colour" => s.pill_colour = on,
@@ -334,6 +361,14 @@ impl Settings {
             }
         }
         s.more.extend(old);
+        if let Some((tone, dark)) = fused {
+            if tone > 0 {
+                s.tone = tone;
+            }
+            if LOOKS[s.look].3.is_none() && s.dark.is_none() {
+                s.dark = dark;
+            }
+        }
         s.settle();
         if !moved {
             // Once: a copy from before moves to the starting look and remembers the one it had. All else stays.
@@ -386,9 +421,9 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\n",
+            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ntone={}\r\n",
             self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
-        );
+        , self.tone);
         _ = std::fs::write(file(), text);
     }
 
@@ -398,6 +433,7 @@ impl Settings {
 
     pub fn theme(&self) -> Theme {
         let (_, style, palette, dark, back) = LOOKS[self.look.min(LOOKS.len() - 1)];
+        let palette = if self.tone > 0 { self.tone } else { palette };
         let name = LOOKS[self.look.min(LOOKS.len() - 1)].0;
         let accent = if name.starts_with("Wall") { wallpaper() } else { None };
         Theme { style, palette, dark: self.dark.or(dark), back, accent, ..Default::default() }

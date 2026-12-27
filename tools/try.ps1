@@ -629,7 +629,7 @@ if (-not $env:DOCKT_COVERED) {
   Key 0x12; Tap 0x09; Start-Sleep 1; Shot "island-alt-tab"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
 }
 Settings "before=Mac`r`nlook=Sand`r`nmore=date,ping`r`n"; Start-Bar
-Check ((State | Where-Object { $_ -eq "look Sand" }).Count -eq 1) "and a look chosen afterwards stays"
+Check ((State | Where-Object { $_ -eq "look Graphite" }).Count -eq 1) "and a look chosen afterwards stays"
 # ---- frosted glass, over the picture that was just put on the desktop
 foreach ($look in "Frosted", "Clear smoke", "Milk glass", "Ocean glass", "Neon glass") { Settings "look=$look`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-$look" }
 Check ((State | Where-Object { $_ -eq "look Neon glass" }).Count -eq 1) "the frosted glass looks are there"
