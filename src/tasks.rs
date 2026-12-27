@@ -527,6 +527,56 @@ fn shrink(p: &mut Picture, size: i32) {
     (p.width, p.height, p.pixels) = (size, size, out);
 }
 
+/// A program that only has a small picture gets it back as a speck in a big empty frame. That speck is set on a
+/// quiet tile, at a whole multiple of its own size so that it stays sharp, and fills the place like other signs.
+fn tidy(p: &mut Picture) {
+    let side = p.width as usize;
+    if p.pixels.is_empty() || p.width != p.height || side < 64 {
+        return;
+    }
+    let (mut l, mut t, mut r, mut b) = (side, side, 0usize, 0usize);
+    for y in 0..side {
+        for x in 0..side {
+            if p.pixels[(y * side + x) * 4 + 3] > 24 {
+                (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
+            }
+        }
+    }
+    if r <= l || b <= t {
+        return;
+    }
+    let (w, h) = (r - l, b - t);
+    if w.max(h) * 2 > side {
+        return;
+    }
+    let by = (side * 56 / 100 / w.max(h)).max(1);
+    let mut out = vec![0u8; side * side * 4];
+    // The tile: a soft grey that sits on dark and on light grounds alike, with round corners.
+    let round = side as f32 * 0.22;
+    for y in 0..side {
+        for x in 0..side {
+            let dx = (round - x as f32 - 0.5).max(x as f32 + 0.5 - (side as f32 - round)).max(0.);
+            let dy = (round - y as f32 - 0.5).max(y as f32 + 0.5 - (side as f32 - round)).max(0.);
+            let cover = (round - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0., 1.);
+            let a = cover * 0.26;
+            out[(y * side + x) * 4..(y * side + x) * 4 + 4].copy_from_slice(&[(150. * a) as u8, (140. * a) as u8, (140. * a) as u8, (255. * a) as u8]);
+        }
+    }
+    let (ox, oy) = ((side - w * by) / 2, (side - h * by) / 2);
+    for y in 0..h * by {
+        for x in 0..w * by {
+            let from = ((t + y / by) * side + l + x / by) * 4;
+            let to = ((oy + y) * side + ox + x) * 4;
+            // The sign over the tile: both hold their colours already multiplied by how much of them is there.
+            let a = p.pixels[from + 3] as u32;
+            for i in 0..4 {
+                out[to + i] = (p.pixels[from + i] as u32 + out[to + i] as u32 * (255 - a) / 255).min(255) as u8;
+            }
+        }
+    }
+    p.pixels = out;
+}
+
 fn icon(path: &str, size: i32) -> Picture {
     // A well known program wears its logo as a drawing, made at exactly the size that is asked for.
     if !plain(path)
@@ -554,6 +604,7 @@ fn icon(path: &str, size: i32) -> Picture {
             _ = DeleteObject(bitmap.into());
         }
     }
+    tidy(&mut p);
     shrink(&mut p, wanted);
     p
 }
