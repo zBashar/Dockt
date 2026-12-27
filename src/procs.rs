@@ -30,7 +30,45 @@ fn whole(t: FILETIME) -> u64 {
 }
 
 /// A name people know it by: the file's name without its ending, with a capital.
+/// The name a program gives itself in its file ("Microsoft Edge", not "msedge"). Read once for each file.
+fn described(path: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::*;
+    static KNOWN: std::sync::Mutex<Option<HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
+    let mut known = KNOWN.lock().ok()?;
+    let known = known.get_or_insert_with(HashMap::new);
+    if let Some(found) = known.get(path) {
+        return found.clone();
+    }
+    let read = || unsafe {
+        let file = crate::base::h(path);
+        let size = GetFileVersionInfoSizeW(&file, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&file, None, size, data.as_mut_ptr() as *mut _).ok()?;
+        let (mut at, mut len) = (std::ptr::null_mut::<core::ffi::c_void>(), 0u32);
+        // The languages the file speaks; the name is read in the first.
+        if !VerQueryValueW(data.as_ptr() as *const _, windows::core::w!("\\VarFileInfo\\Translation"), &mut at, &mut len).as_bool() || len < 4 {
+            return None;
+        }
+        let pair = std::slice::from_raw_parts(at as *const u16, 2);
+        let key = crate::base::h(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", pair[0], pair[1]));
+        if !VerQueryValueW(data.as_ptr() as *const _, &key, &mut at, &mut len).as_bool() || len < 2 {
+            return None;
+        }
+        let name = String::from_utf16_lossy(std::slice::from_raw_parts(at as *const u16, len as usize - 1)).trim().to_string();
+        (name.len() > 1).then_some(name)
+    };
+    let found = read();
+    known.insert(path.to_string(), found.clone());
+    found
+}
+
 fn named(path: &str) -> String {
+    if let Some(name) = described(path) {
+        return name;
+    }
     let stem = leaf(path).rsplit_once('.').map_or(leaf(path), |s| s.0);
     let mut letters = stem.chars();
     match letters.next() {
@@ -43,13 +81,15 @@ fn named(path: &str) -> String {
 /// many thousandths of a second ago it was, for the share of the processor.
 pub fn look(before: &[App], passed: u64) -> Vec<App> {
     let mut apps: HashMap<String, App> = HashMap::new();
+    // Every process first: its number, the one that started it, its file, memory, time of the processor.
+    let mut all: Vec<(u32, u32, String, u64, u64)> = Vec::new();
     let windows: Vec<String> = crate::tasks::open_windows().into_iter().map(|w| w.3.to_lowercase()).collect();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snap, &mut entry).is_ok();
         while more {
-            let id = entry.th32ProcessID;
+            let (id, parent) = (entry.th32ProcessID, entry.th32ParentProcessID);
             more = Process32NextW(snap, &mut entry).is_ok();
             // What belongs to Windows itself or to someone else cannot be opened, and is left out.
             let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { continue };
@@ -64,12 +104,35 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
             if path.is_empty() {
                 continue;
             }
-            let app = apps.entry(path.to_lowercase()).or_insert_with(|| App { name: named(&path), window: windows.contains(&path.to_lowercase()), path, ..Default::default() });
-            app.memory += memory;
-            app.used += used;
-            app.ids.push(id);
+            all.push((id, parent, path, memory, used));
         }
         _ = CloseHandle(snap);
+        // A helper stands under the program that started it: followed upwards for as long as the one above is a
+        // program of this person and not a part of Windows (which starts everything).
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase();
+        // Dockt starts programs for people: they are not its helpers.
+        let own = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let of = |id: u32| all.iter().find(|p| p.0 == id);
+        for (id, parent, path, memory, used) in &all {
+            let mut top = path.clone();
+            let mut above = *parent;
+            for _ in 0..8 {
+                match of(above) {
+                    Some(p) if p.0 != *id && !p.2.to_lowercase().starts_with(&system) && p.2.to_lowercase() != own => {
+                        top = p.2.clone();
+                        above = p.1;
+                    }
+                    _ => break,
+                }
+            }
+            // A part of Windows that someone's program started stays its own line.
+            let top = if path.to_lowercase().starts_with(&system) { path.clone() } else { top };
+            let app = apps.entry(top.to_lowercase()).or_insert_with(|| App { name: named(&top), window: windows.contains(&top.to_lowercase()), path: top.clone(), ..Default::default() });
+            app.window |= windows.contains(&path.to_lowercase());
+            app.memory += memory;
+            app.used += used;
+            app.ids.push(*id);
+        }
         let mut info = SYSTEM_INFO::default();
         GetSystemInfo(&mut info);
         let cores = info.dwNumberOfProcessors.max(1) as f32;

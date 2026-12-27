@@ -1943,9 +1943,21 @@ impl Sheet {
             }
             Hit::App(n) => {
                 // In the background: a press brings the program out, as starting it again does for most.
-                if self.kind == 2 && let Some(app) = self.listed().get(n) {
-                    self.hide();
-                    open(&app.path, "");
+                if let Some(app) = self.listed().get(n).cloned() {
+                    // One with a window comes to the front; one in the background is brought out, as starting it
+                    // again does for most.
+                    let low = app.path.to_lowercase();
+                    match crate::tasks::open_windows().into_iter().find(|w| w.3.to_lowercase() == low) {
+                        Some(window) => {
+                            self.hide();
+                            crate::tasks::show(window.0);
+                        }
+                        None if self.kind == 2 => {
+                            self.hide();
+                            open(&app.path, "");
+                        }
+                        None => {}
+                    }
                 }
             }
             Hit::End(n) => {
