@@ -1501,7 +1501,8 @@ impl Bar {
             let on_panel = self.panel_open && at.x >= panel.left && at.x < panel.right && at.y >= panel.top.min(bar.top) && at.y < panel.bottom.max(bar.bottom);
             // The panel opens by a press on the pill, and closes by a press anywhere else.
             let _ = on_pill;
-            let pressed = windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 || windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(2) < 0;
+            // Down now, or pressed and let go since the last look: a quick press is not missed between two looks.
+            let pressed = [1, 2].iter().any(|&b| windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(b) as u16 & 0x8001 != 0);
             if self.panel_open && pressed && !on_pill && !on_panel {
                 self.held = false;
                 self.panel_hide();
