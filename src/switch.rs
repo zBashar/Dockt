@@ -40,7 +40,7 @@ const GAP: f32 = rules::GAP;
 /// How much of a card that is not the chosen one is there.
 const DIM: f32 = 0.88;
 /// What the keys do, as the foot says it.
-const HINTS: [(&str, &str); 4] = [("Tab", "next"), ("1 \u{2013} 9", "jump"), ("Del", "close"), ("Esc", "cancel")];
+const HINTS: [(&str, &str); 3] = [("Tab", "next"), ("Del", "close"), ("Esc", "cancel")];
 
 static ON: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
@@ -532,16 +532,14 @@ impl Switch {
             if let Some(icon) = icon {
                 self.canvas.image(icon, rect(head.l, middle - 10., head.l + 20., middle + 10.), much);
             }
-            // At the end of the head: the cross under the mouse, else the number that jumps to the card.
+            // At the end of the head: the cross, under the mouse only.
             let end = rect(head.r - 22., middle - 10., head.r, middle + 10.);
             if self.hot == Some(n) {
                 self.canvas.fill(end, ink(0.14), round(rules::inner(rules::CARD, EDGE)));
                 self.canvas.icon(glyph::CLOSE, end, 9., ink(0.9));
-            } else if n < 9 {
-                self.canvas.text_in(&(n + 1).to_string(), end, Font::Small, ink(rules::LABEL), Align::Center, false);
             }
             let _ = &program;
-            self.canvas.text(&title, rect(head.l + 30., head.t, end.l - 6., head.b), Font::Body, ink(1.));
+            self.canvas.text(&title, rect(head.l + 30., head.t, if self.hot == Some(n) { end.l - 6. } else { head.r - 4. }, head.b), Font::Body, ink(1.));
             // Where Windows has no picture of a window, its sign stands in.
             if self.thumbs.get(n).is_none_or(|&t| t == 0) {
                 let room = rect(zone.l + EDGE, zone.t + HEAD, zone.r - EDGE, zone.t + HEAD + shot);
