@@ -125,7 +125,12 @@ fn pins() -> Vec<Task> {
             .lines()
             .filter_map(|line| {
                 let f: Vec<&str> = line.split('\t').collect();
-                (f.len() == 3).then(|| Task { key: f[0].into(), name: f[1].into(), path: f[2].into(), pin: f[2].into(), windows: Vec::new() })
+                // A pin made while the program ran from its old file after an update is set right here.
+                (f.len() == 3).then(|| {
+                    let path = proper(f[2].to_string());
+                    let key = if path != f[2] && f[0].eq_ignore_ascii_case(f[2]) { path.to_lowercase() } else { f[0].to_string() };
+                    Task { key, name: f[1].into(), pin: path.clone(), path, windows: Vec::new() }
+                })
             })
             .collect(),
         Err(_) => {
