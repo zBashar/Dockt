@@ -18,6 +18,8 @@ const WM_OPEN: u32 = WM_APP + 110;
 const WM_READY: u32 = WM_APP + 111;
 /// Writes what it shows into `stack.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 112;
+/// What was chosen in the menu of a file: its number.
+const WM_MENU: u32 = WM_APP + 113;
 
 const COLUMNS: usize = 4;
 const CELL: f32 = 104.;
@@ -44,6 +46,8 @@ struct Stack {
     /// Raised with each opening, so that the things of an older one are dropped.
     turn: usize,
     hot: Option<usize>,
+    /// The thing the open menu is about.
+    menu_for: Option<usize>,
     born: u64,
     gone: u64,
     rest: (i32, i32),
@@ -324,7 +328,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_ACTIVATE => {
-                if w.0 & 0xFFFF == 0 {
+                // The panel stays while the menu of one of its files is up.
+                let mut class = [0u16; 32];
+                let n = GetClassNameW(HWND(l.0 as *mut _), &mut class) as usize;
+                if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" {
                     with(|s| s.hide());
                 }
             }
@@ -373,6 +380,43 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.hide();
                 });
             }
+            WM_RBUTTONUP => {
+                with(|s| {
+                    let Some(i) = s.at(l).filter(|i| *i < s.things.len()) else { return };
+                    s.menu_for = Some(i);
+                    use crate::menu::{line, rule};
+                    let lines = if s.folder == BIN {
+                        vec![line(1, 0xE7A7, "Restore")]
+                    } else {
+                        vec![line(2, 0xE8E5, "Open"), line(3, 0xE838, "Show in folder"), rule(), line(4, 0xE8C8, "Copy"), line(5, 0xE74D, "Move to Recycle Bin"), rule(), line(6, 0xE946, "Properties")]
+                    };
+                    crate::menu::show(hwnd, WM_MENU, lines, false);
+                });
+            }
+            WM_MENU => {
+                with(|s| {
+                    let Some(i) = s.menu_for.take().filter(|i| *i < s.things.len()) else { return };
+                    let path = s.things[i].1.clone();
+                    match w.0 {
+                        1 | 5 => {
+                            if (w.0 == 1 && put_back(&path)) || (w.0 == 5 && recycle(&path)) {
+                                s.things.remove(i);
+                                if i < s.bitmaps.len() {
+                                    s.bitmaps.remove(i);
+                                }
+                                s.place(None);
+                            }
+                            return s.redraw();
+                        }
+                        2 => _ = open(&path, ""),
+                        3 => _ = open(path.rsplit_once('\\').map_or(path.as_str(), |p| p.0), ""),
+                        4 => return copy(&path),
+                        6 => properties(&path),
+                        _ => return,
+                    }
+                    s.hide();
+                });
+            }
             WM_STATE => {
                 with(|s| s.state());
             }
@@ -380,6 +424,47 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
         }
         LRESULT(0)
     }
+}
+
+/// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good.
+fn recycle(path: &str) -> bool {
+    use windows::Win32::UI::Shell::*;
+    let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
+    let mut how = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16, ..Default::default() };
+    unsafe { SHFileOperationW(&mut how) == 0 && !how.fAnyOperationsAborted.as_bool() }
+}
+
+/// Puts the file on the clipboard, as File Explorer does on Ctrl+C.
+fn copy(path: &str) {
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    let units: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        _ = EmptyClipboard();
+        // A list of dropped files: twenty bytes that say where the names begin and that they are wide, then the names.
+        if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 20 + units.len() * 2) {
+            let to = GlobalLock(memory) as *mut u8;
+            if !to.is_null() {
+                *(to as *mut u32) = 20;
+                *(to.add(16) as *mut u32) = 1;
+                std::ptr::copy_nonoverlapping(units.as_ptr(), to.add(20) as *mut u16, units.len());
+                _ = GlobalUnlock(memory);
+                _ = SetClipboardData(15, Some(HANDLE(memory.0))); // 15: a list of files
+            }
+        }
+        _ = CloseClipboard();
+    }
+}
+
+/// Opens the Properties window of Windows for the file.
+fn properties(path: &str) {
+    use windows::Win32::UI::Shell::*;
+    let (file, verb) = (h(path), h("properties"));
+    let mut how = SHELLEXECUTEINFOW { cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_INVOKEIDLIST, lpVerb: PCWSTR(verb.as_ptr()), lpFile: PCWSTR(file.as_ptr()), nShow: 1, ..Default::default() };
+    unsafe { _ = ShellExecuteExW(&mut how) };
 }
 
 /// Makes the hidden window. On the thread that handles the messages.
@@ -392,7 +477,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), bitmaps: Vec::new(), turn: 0, hot: None, born: 0, gone: 0, rest: (0, 0), sure: 0 };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0 };
         THE.with(|s| *s.borrow_mut() = Some(stack));
     }
 }
