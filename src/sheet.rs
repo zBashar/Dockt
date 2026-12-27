@@ -83,6 +83,8 @@ enum Hit {
     Mute,
     /// How warm the night light is: 1 to 3.
     Warmth(u32),
+    /// The wide colours (HDR) on or off.
+    Hdr,
     Slider,
     /// Opens the list of sound devices; one that sound goes out of; one it comes in by.
     Out(usize),
@@ -501,7 +503,7 @@ impl Sheet {
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
                 1 => 44. + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
-                2 => 76. + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
+                2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
@@ -1433,6 +1435,17 @@ impl Sheet {
                     None => self.canvas.text("This screen does not let its brightness be set from the PC", rect(l + 2., y, r, y + 28.), Font::Body, second),
                 }
                 y += 44.;
+                // The wide colours (HDR), where a screen can show them: on and off right here.
+                if let Some(on) = crate::system::hdr(None) {
+                    let row = rect(l, y, r, y + 36.);
+                    self.plate(row.inset(0., 1.), Some(Hit::Hdr), crate::rules::ROW, false);
+                    self.canvas.text("HDR", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
+                    let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
+                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
+                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.zones.push((row, Hit::Hdr));
+                    y += 40.;
+                }
                 // The night light: on and off right here.
                 if let Some(on) = crate::system::warm() {
                     let row = rect(l, y, r, y + 36.);
@@ -1928,6 +1941,14 @@ impl Sheet {
             }
             Hit::MicOff => self.mic = crate::system::mic(None, true),
             Hit::Test => crate::system::test_sound(),
+            Hit::Hdr => {
+                let on = crate::system::hdr(None) == Some(true);
+                // The night light of Dockt cannot lie over the wide colours: it goes first.
+                if !on {
+                    crate::system::set_warm(false);
+                }
+                crate::system::hdr(Some(!on));
+            }
             Hit::Warmth(much) => {
                 let mut settings = crate::settings::Settings::load();
                 settings.warm = much;

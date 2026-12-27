@@ -287,6 +287,44 @@ fn screens() -> Vec<(Vec<u16>, bool)> {
     found
 }
 
+/// Whether the wide colours (HDR) are on: None where no screen can show them. With `set`, they are switched first,
+/// on every screen that can.
+pub fn hdr(set: Option<bool>) -> Option<bool> {
+    use windows::Win32::Devices::Display::*;
+    let (mut can, mut on) = (false, false);
+    unsafe {
+        let (mut paths, mut modes) = (0u32, 0u32);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes).is_err() {
+            return None;
+        }
+        let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+        let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None).is_err() {
+            return None;
+        }
+        for p in &path[..paths as usize] {
+            let read = |p: &DISPLAYCONFIG_PATH_INFO| {
+                let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+                colour.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+                // The first bit: the screen can show them. The second: they are on.
+                if DisplayConfigGetDeviceInfo(&mut colour.header) == 0 { colour.Anonymous.value } else { 0 }
+            };
+            if read(p) & 1 == 0 {
+                continue;
+            }
+            can = true;
+            if let Some(want) = set {
+                let mut state = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE::default();
+                state.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, size: size_of::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+                state.Anonymous.value = want as u32;
+                _ = DisplayConfigSetDeviceInfo(&state.header);
+            }
+            on |= read(p) & 2 != 0;
+        }
+    }
+    can.then_some(on)
+}
+
 fn ramp_file(n: usize) -> String {
     crate::base::join(&crate::settings::folder(), &format!("ramp-{n}.bin"))
 }
