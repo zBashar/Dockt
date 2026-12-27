@@ -556,7 +556,7 @@ impl Dock {
             let w = self.canvas.measure(&name, Font::Small) + 22.;
             let middle = middle.clamp(w / 2. + 4., wide - w / 2. - 4.);
             let plate = rect(middle - w / 2., (top - 34.).max(2.), middle + w / 2., (top - 34.).max(2.) + 26.);
-            self.canvas.fill(plate, if kashkool { look.base } else { alpha(look.card, 0.97) }, if kashkool { 0. } else { 13. });
+            self.canvas.fill(plate, if kashkool { look.base } else { alpha(crate::look::ground(&look), 0.97) }, if kashkool { 0. } else { 13. });
             self.canvas.stroke(plate, if kashkool { look.text } else { look.line }, if kashkool { 0. } else { 13. }, 1.);
             self.canvas.text_in(&name, plate, Font::Small, look.text, Align::Center, false);
         }

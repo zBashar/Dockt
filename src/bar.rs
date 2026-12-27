@@ -224,6 +224,11 @@ impl Bar {
     }
 }
 
+/// Previews of windows go away: something else takes the stage.
+pub fn calm() {
+    with(|b| b.peek_hide());
+}
+
 /// The cover of the song that plays, when there is one.
 pub fn cover() -> Option<Picture> {
     with(|b| (!b.cover.pixels.is_empty()).then(|| b.cover.clone())).flatten()

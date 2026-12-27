@@ -65,7 +65,7 @@ pub fn fade(c: Color, a: f32) -> Color {
 /// The solid ground of a window that is no pane of glass (the settings, the wallpapers): never see-through, and
 /// always the opposite of the words on it.
 pub fn ground(look: &Look) -> Color {
-    if look.back == 7 {
+    if look.back == 7 || look.card.a < 0.9 {
         rgb(if look.dark { 0x1E1F23 } else { 0xF3F3F6 }, 1.)
     } else {
         alpha(look.card, 1.)
