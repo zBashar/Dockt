@@ -302,6 +302,10 @@ impl Switch {
             // In the middle of the screen, where the eyes are.
             let _ = away;
             let y = area.top + (area.bottom - area.top - ph) / 2;
+            if !IsWindowVisible(self.hwnd).as_bool() {
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE);
+                self.canvas.ready(self.look.back == 7);
+            }
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             self.zones.clear();

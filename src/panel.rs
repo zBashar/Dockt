@@ -320,6 +320,10 @@ impl Panel {
             }
             // Also when it only got another height: the surface follows it step by step.
             crate::beat::on(self.hwnd, 2);
+            if !IsWindowVisible(self.hwnd).as_bool() {
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+                self.canvas.ready(self.look.back == 7);
+            }
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = InvalidateRect(Some(self.hwnd), None, false);

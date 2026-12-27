@@ -891,7 +891,9 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       Key 0x5B; Tap 0x4E; Key 0x5B $true; Start-Sleep 2
       Snap "review-$ground-$look-day"; Tap 0x1B; Start-Sleep 1
       Key 0x5B; Key 0x5B $true; Start-Sleep 2
-      Snap "review-$ground-$look-start"; Tap 0x1B; Start-Sleep 1
+      Snap "review-$ground-$look-start"
+      if ($look -eq "Mac") { Tap 0x4E; Tap 0x4F; Start-Sleep 2; Snap "review-$ground-$look-find" }
+      Tap 0x1B; Start-Sleep 1
     }
     if ($ground -eq "busy") {
       # How things come: the quick panel, the day, the Start menu, each from the press on.

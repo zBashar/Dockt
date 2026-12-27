@@ -887,6 +887,16 @@ impl Canvas {
         self.backdrop_of(r, radius, false)
     }
 
+    /// Before a window is shown: glass takes its picture of what is behind while the window is still hidden, and
+    /// every other ground forgets an old one. A window that already stands keeps the picture it has.
+    pub fn ready(&self, glass: bool) {
+        if !glass {
+            self.unsnap();
+        } else if unsafe { !IsWindowVisible(self.window).as_bool() } {
+            self.snap();
+        }
+    }
+
     /// Takes a picture of what is on the screen where this window will be, softly blurred, so that glass shows the
     /// windows that are really behind it and not only the desktop's picture. Call it while the window is hidden.
     pub fn snap(&self) {
