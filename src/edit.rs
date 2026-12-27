@@ -84,6 +84,8 @@ enum Hit {
     Desk(usize),
     /// How long a paused song keeps its pill.
     Rest(usize),
+    /// The style of the dock's icons.
+    Pack(usize),
 }
 
 struct Edit {
@@ -252,6 +254,7 @@ impl Edit {
             Hit::Size(i) => s.dock_size = SIZES[i].0,
             Hit::Small(i) => s.pill_small = SMALL[i].0,
             Hit::Rest(i) => s.pill_rest = REST[i].0,
+            Hit::Pack(i) => s.pack = crate::packs::STYLES[i].0.into(),
             Hit::Bring => {
                 // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
                 self.brought = Some(usize::MAX);
@@ -794,7 +797,13 @@ impl Edit {
             let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
             self.canvas.fill(rect(mx - half, my - half, mx + half, my + half), alpha(look.text, 0.3), if self.square { 0. } else { half * 0.5 });
         }
-        self.switches(&[(8, 0), (9, 0), (10, 0)], top + 24. + 88. + 12.);
+        let y = self.switches(&[(8, 0), (9, 0), (10, 0)], top + 24. + 88. + 12.);
+        self.label("Icon style", y + 4.);
+        let mut x = LEFT;
+        let pack = self.settings.pack.clone();
+        for (i, (name, words)) in crate::packs::STYLES.iter().enumerate() {
+            x = self.chip(x, y + 28., words, Hit::Pack(i), pack == *name, false);
+        }
     }
 
     /// The dock's first sign, as the dock draws it.

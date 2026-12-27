@@ -856,6 +856,14 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     [W]::SetCursorPos([int](($dr.l + $dr.r) / 2) - 60, $dr.b - 30) | Out-Null; Start-Sleep -Milliseconds 900
     Snap "logos-grown" $dr.l ($dr.t - 40) ($dr.r - $dr.l) ($dr.b - $dr.t + 40)
     [W]::SetCursorPos(20, 400) | Out-Null
+    # Every icon style, on the same row.
+    $plain = [IO.File]::ReadAllText("$env:DOCKT_FOLDER\settings.txt")
+    foreach ($style in "tile", "glass", "mono", "tint", "pastel", "line", "pixel") {
+      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", $plain + "`r`npack=$style`r`n")
+      [W]::PostMessageW((Bar), 0x800B, 0, 0) | Out-Null; Start-Sleep 3
+      Snap "pack-$style" $dr.l ($dr.t - 10) ($dr.r - $dr.l) ($dr.b - $dr.t + 10)
+    }
+    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", $plain)
     [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
     Remove-Item $home2 -Recurse -Force -ErrorAction SilentlyContinue
     if ($pinsWere) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", $pinsWere) } else { Remove-Item "$env:DOCKT_FOLDER\pins.txt" -ErrorAction SilentlyContinue }

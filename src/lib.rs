@@ -22,6 +22,7 @@ pub mod look;
 pub mod lyrics;
 pub mod media;
 pub mod notes;
+pub mod packs;
 pub mod panel;
 pub mod peek;
 pub mod procs;

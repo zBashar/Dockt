@@ -200,6 +200,7 @@ impl Dock {
 
     /// Reads the settings and takes its place at the bottom of the screen, or goes.
     fn read(&mut self) {
+        let (pack, dark) = (self.settings.pack.clone(), self.look.dark);
         self.settings = Settings::load();
         // The person's own picture for the first sign is read anew: it may be another one now.
         self.pictures.remove(&sign_file());
@@ -250,6 +251,12 @@ impl Dock {
             self.canvas.resize();
             self.open.1 = usize::MAX; // so that `reach` sets the part that takes the mouse anew
             self.reach();
+        }
+        // Another style or shade: every sign is fetched and drawn anew.
+        if pack != self.settings.pack || dark != self.look.dark {
+            let own = sign_file();
+            self.pictures.retain(|k, _| *k == own);
+            self.icons.clear();
         }
         self.items.iter_mut().for_each(|i| i.size = 0.);
         self.fill();
@@ -885,6 +892,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|d| {
                     // A sign of one dark colour would be lost on a dark shelf: it is turned light, and the other way round.
                     tasks::adapt(&mut picture, d.look.dark);
+                    // The chosen style, for every sign but the person's own picture.
+                    if picture.key != sign_file() {
+                        let a = d.look.accent;
+                        crate::packs::style(&mut picture, &d.settings.pack, ((a.r * 255.) as u8, (a.g * 255.) as u8, (a.b * 255.) as u8), d.look.dark);
+                    }
                     d.pictures.insert(picture.key.clone(), *picture);
                     d.redraw();
                 });
