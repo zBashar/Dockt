@@ -540,6 +540,11 @@ fn tidy(p: &mut Picture) {
         let at = (side / 8 * side + side / 8) * 4;
         (p.pixels[at + 3] > 24).then(|| [p.pixels[at], p.pixels[at + 1], p.pixels[at + 2], p.pixels[at + 3]])
     };
+    // Only a frame counts as one: its colour fills most of the picture. A sheet of paper or a window does not.
+    let ground = ground.filter(|g| {
+        let same = (0..side * side).filter(|i| (0..4).all(|c| p.pixels[i * 4 + c].abs_diff(g[c]) <= 14)).count();
+        same * 10 >= side * side * 7
+    });
     let rim = if ground.is_some() { side / 16 } else { 0 };
     let pixels = p.pixels.clone();
     let there = move |x: usize, y: usize| {

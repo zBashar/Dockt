@@ -562,9 +562,14 @@ if (-not $env:DOCKT_COVERED) {
   $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Downloads" }) -split " "
   Click $f[1] $f[2] 1800
   $stack = [W]::FindWindowW("DocktStack", [NullString]::Value)
-  Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
-  [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
-  $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+  # The folder is read beside the drawing: on a slow PC its things come a moment after the panel.
+  foreach ($try in 1..6) {
+    Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    if (@($st | Where-Object { $_ -match "^thing " }).Count -ge 3) { break }
+    Start-Sleep 1
+  }
   Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
   Shot "dock-stack"
   # A file is carried out of the panel and let go on the bin of the dock: it is gone from the folder.
