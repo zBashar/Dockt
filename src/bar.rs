@@ -63,6 +63,8 @@ enum Act {
     Start,
     Task(usize),
     Pill,
+    /// The moving bars or the play sign at the pill's end: plays and pauses.
+    Play,
     /// The small card by the clock.
     Card,
     Meters,
@@ -125,6 +127,7 @@ struct Bar {
     panel_open: bool,
     /// The pill on the bar, and since when the mouse has rested on it.
     pill: Rect,
+    #[allow(dead_code)]
     rested: u64,
     /// The cover the panel was given last.
     panel_cover: bool,
@@ -966,10 +969,11 @@ impl Bar {
         // A song alone goes small after a while: its cover and the moving bars. It is whole again under the mouse, with
         // its panel open, and for each new song.
         let alone = self.song.is_some() && !(self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
-        if self.hot == Some(Act::Pill) || self.panel_open {
+        if (matches!(self.hot, Some(Act::Pill | Act::Play)) || self.panel_open) && self.whole_since < ticks() {
             self.whole_since = ticks();
         }
-        let aim = if alone && self.settings.pill_small > 0 && ticks() > self.whole_since + self.settings.pill_small as u64 * 1000 { 1. } else { 0. };
+        // Small at rest; whole under the mouse, with its panel open, and for a moment for each new song.
+        let aim = if alone && self.settings.pill_small > 0 && ticks() > self.whole_since + 300 { 1. } else { 0. };
         let passed = ticks().saturating_sub(self.small_at).min(100) as f32;
         self.small_at = ticks();
         self.small = if (self.small - aim).abs() < 0.004 { aim } else { crate::rules::follow(self.small, aim, passed) };
@@ -1082,6 +1086,7 @@ impl Bar {
             self.canvas.text(&title, rect(r.l + 14., top, r.r - 12., bottom), Font::Body, look.dim);
         }
 
+        let mut sign: Option<Rect> = None;
         // ---- what the pill shows: a notification, the timer, or the song
         if out > 0.02 {
             self.island(pill);
@@ -1181,11 +1186,17 @@ impl Bar {
                     self.canvas.fill(rect(bx, cy - half, bx + 3., cy + half), look.accent, if look.radius == 0. { 0. } else { 1.5 });
                 }
             } else {
-                self.canvas.icon(0xE769, rect(end - 2., pill.t, end + 20., pill.b), 11., look.dim);
+                // Stopped: the sign says what a press does.
+                self.canvas.icon(0xE768, rect(end - 2., pill.t, end + 20., pill.b), 11., look.text);
             }
+            sign = Some(rect(end - 6., pill.t, pill.r, pill.b));
         }
         self.canvas.pop();
         if busy {
+            // The sign's own place lies over the pill's, so it is found first.
+            if let Some(sign) = sign {
+                zones.push((sign, Act::Play));
+            }
             zones.push((pill, Act::Pill));
         }
         self.pill = self.canvas.flip(pill); // where it is on the screen
@@ -1237,9 +1248,17 @@ impl Bar {
                     _ => self.note = None,
                 }
             }
-            Act::Pill => {
-                if (self.timer.is_none() || !self.settings.pill_all) && self.song.is_some() {
+            Act::Play => {
+                if self.song.is_some() {
                     _ = self.keys.send(Key::PlayPause);
+                }
+            }
+            Act::Pill => {
+                // A press on the pill opens the large panel under it; the same press again closes it.
+                if self.panel_open {
+                    self.panel_hide();
+                } else if self.song.is_some() {
+                    self.panel_show();
                 }
                 self.rang = 0;
             }
@@ -1471,24 +1490,12 @@ impl Bar {
             _ = GetWindowRect(self.panel.hwnd(), &mut panel);
             // The strip between the pill and the panel counts too, or the panel would close on the way to it.
             let on_panel = self.panel_open && at.x >= panel.left && at.x < panel.right && at.y >= panel.top.min(bar.top) && at.y < panel.bottom.max(bar.bottom);
-            if self.held {
-                // Opened by a press: it stays until the mouse has been on it.
-                if on_panel {
-                    self.held = false;
-                }
-                return;
-            }
-            if on_pill && !self.panel_open {
-                if self.rested == 0 {
-                    self.rested = ticks();
-                } else if ticks() - self.rested >= 350 {
-                    self.panel_show();
-                }
-            } else if !on_pill {
-                self.rested = 0;
-                if !on_panel {
-                    self.panel_hide();
-                }
+            // The panel opens by a press on the pill, and closes by a press anywhere else.
+            let _ = on_pill;
+            let pressed = windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 || windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(2) < 0;
+            if self.panel_open && pressed && !on_pill && !on_panel {
+                self.held = false;
+                self.panel_hide();
             }
         }
     }
@@ -1744,7 +1751,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let song = take::<Option<Song>>(l);
                 with(|b| {
                     if b.song.as_ref().map(|s| &s.title) != song.as_ref().as_ref().map(|s| &s.title) {
-                        b.whole_since = ticks();
+                        b.whole_since = ticks() + 2700;
                     }
                     b.song = *song;
                     b.find_source();
