@@ -137,14 +137,31 @@ pub fn place() -> u64 {
     place.0 + if place.2 { ticks().saturating_sub(place.1) } else { 0 }
 }
 
+/// Waits for an answer of Windows, but never for ever: a player that does not answer must not stop the song for
+/// all the others. Gives nothing when the time is up or the answer is an error.
+macro_rules! wait {
+    ($asked:expr, $most:expr) => {{
+        match $asked {
+            Ok(asked) => {
+                let from = ticks();
+                while asked.Status().is_ok_and(|s| s == windows::Foundation::AsyncStatus::Started) && ticks() - from < $most {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                if asked.Status().is_ok_and(|s| s == windows::Foundation::AsyncStatus::Completed) { asked.GetResults().ok() } else { None }
+            }
+            Err(_) => None,
+        }
+    }};
+}
+
 fn cover(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Picture> {
-    let stream = of.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+    let stream = wait!(of.Thumbnail().ok()?.OpenReadAsync(), 1500)?;
     let size = stream.Size().ok()? as u32;
     if size == 0 || size > 16 << 20 {
         return None;
     }
     let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
-    reader.LoadAsync(size).ok()?.join().ok()?;
+    wait!(reader.LoadAsync(size), 1500)?;
     let mut bytes = vec![0u8; size as usize];
     reader.ReadBytes(&mut bytes).ok()?;
     decode(&bytes, 192)
@@ -154,8 +171,18 @@ fn cover(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Optio
 /// with `picture` and a `Picture` (empty: none) for each new song.
 pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
     std::thread::spawn(move || {
-        let _com = Com::start();
-        let Ok(manager) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|m| m.join()) else { return };
+        // Many threads may answer here: Windows' answers then never wait for this thread to look for messages.
+        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        // Windows may not be ready for the question in the first moments, or not answer: asked again until it does.
+        let manager = loop {
+            match wait!(GlobalSystemMediaTransportControlsSessionManager::RequestAsync(), 5000) {
+                Some(manager) => break manager,
+                None => {
+                    _ = std::fs::write(join(&crate::settings::folder(), "media.txt"), "players: Windows did not answer the question\r\n");
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
+            }
+        };
         let mut before: Option<Song> = None;
         let mut covered = String::new();
         let mut first = true;
@@ -192,7 +219,7 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            let about = session.as_ref().and_then(|s| s.TryGetMediaPropertiesAsync().ok()?.join().ok());
+            let about = session.as_ref().and_then(|s| wait!(s.TryGetMediaPropertiesAsync(), 1500));
             let now = session.as_ref().zip(about.as_ref()).and_then(|(s, a)| {
                 let title = a.Title().map_or(String::new(), |t| t.to_string_lossy());
                 let artist = a.Artist().map_or(String::new(), |t| t.to_string_lossy());
@@ -213,7 +240,7 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                 }
                 said += &format!("followed {}\r\n", session.as_ref().map_or("none".to_string(), |s| s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy())));
                 said += &match (&session, &about) {
-                    (Some(s), None) => format!("its song: could not be read ({})\r\n", s.TryGetMediaPropertiesAsync().and_then(|o| o.join()).map_or_else(|e| format!("{:08X}", e.code().0), |_| "now it could".into())),
+                    (Some(_), None) => "its song: could not be read\r\n".into(),
                     (Some(_), Some(a)) => format!("its song: name of {} letters, by {} letters, cover {}\r\n", a.Title().map_or(0, |t| t.len()), a.Artist().map_or(0, |t| t.len()), if a.Thumbnail().is_ok() { "yes" } else { "no" }),
                     _ => "its song: none\r\n".into(),
                 };
@@ -261,19 +288,20 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
             }
             if now != before || first {
                 first = false;
+                // The song first: its cover may take a moment, and must never hold the name back.
+                window.send(song, 0, now.clone());
                 let name = now.as_ref().map_or(String::new(), |s| format!("{}\n{}", s.title, s.artist));
                 if name != covered {
                     // Some programs give the cover a moment after the name.
                     let mut found = about.as_ref().and_then(cover);
                     if found.is_none() && now.is_some() {
                         std::thread::sleep(std::time::Duration::from_millis(400));
-                        found = session.as_ref().and_then(|s| s.TryGetMediaPropertiesAsync().ok()?.join().ok()).as_ref().and_then(cover);
+                        found = session.as_ref().and_then(|s| wait!(s.TryGetMediaPropertiesAsync(), 1500)).as_ref().and_then(cover);
                     }
                     bare = if found.is_none() && now.is_some() { 14 } else { 0 };
                     window.send(picture, 0, found.unwrap_or_default());
                     covered = name;
                 }
-                window.send(song, 0, now.clone());
                 before = now;
             }
         }
