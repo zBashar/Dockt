@@ -680,7 +680,8 @@ impl Panel {
                 }
                 for note in notes.iter().take(6) {
                     let line = if note.title.is_empty() { &note.body } else { &note.title };
-                    self.canvas.text(&note.app, rect(l, y, r, y + 20.), Font::Strong, look.text);
+                    self.canvas.text(&note.app, rect(l, y, r - 60., y + 20.), Font::Strong, look.text);
+                    self.canvas.text_in(&crate::notes::ago(note.when), rect(r - 60., y, r, y + 20.), Font::Small, look.dim, Align::Right, false);
                     self.canvas.text(line.lines().next().unwrap_or_default(), rect(l, y + 19., r, y + 40.), Font::Body, second);
                     y += 44.;
                 }

@@ -98,6 +98,9 @@ enum Hit {
     /// On the page of Bluetooth: take a device out of the paired ones, pair a new one.
     Forget(usize),
     Pair,
+    /// A waiting notification: open its program, take it away.
+    Note(usize),
+    NoteGone(usize),
     /// On the page of the display: the next or the one before of the sizes (0) or the rates (1) of the screen, keep
     /// the new way, go back to the old one.
     Step(u8, bool),
@@ -1714,10 +1717,44 @@ impl Sheet {
         } else if notes.is_empty() {
             self.canvas.text("Nothing waits", rect(cl, cy, cr, cy + 24.), Font::Body, second);
         }
-        for note in notes.iter().take(shown) {
-            let from = if note.app.is_empty() { note.title.clone() } else { format!("{}  ·  {}", note.app, note.title) };
-            self.canvas.text(&from, rect(cl, cy, cr, cy + 20.), Font::Small, look.text);
-            self.canvas.text(&note.body, rect(cl, cy + 19., cr, cy + 40.), Font::Small, second);
+        // Each with the sign of its program and how long ago it came; those of one program stand together. A press
+        // opens the program; under the mouse a cross takes the one away.
+        let notes = crate::notes::grouped();
+        let keys: Vec<String> = notes.iter().take(shown).map(|n| format!("shell:AppsFolder\\{}", n.from)).collect();
+        let wanted: Vec<String> = keys.iter().filter(|k| k.len() > 16 && !self.pictures.contains_key(*k)).cloned().collect();
+        if !wanted.is_empty() {
+            for k in &wanted {
+                self.pictures.insert(k.clone(), Default::default());
+            }
+            crate::tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, (28. * self.canvas.scale()).round() as i32);
+        }
+        for (i, note) in notes.iter().take(shown).enumerate() {
+            let row = rect(cl - 6., cy, cr + 6., cy + 44.);
+            let hot = self.hot == Some(Hit::Note(i)) || self.hot == Some(Hit::NoteGone(i));
+            if hot {
+                self.canvas.fill(row, look.hover, crate::rules::ROW);
+            }
+            let first = i == 0 || notes[i - 1].from != note.from || notes[i - 1].app != note.app;
+            if first {
+                match self.sign(&keys[i]) {
+                    Some(icon) => self.canvas.image(&icon, rect(cl, cy + 8., cl + 28., cy + 36.), 1.),
+                    None => self.canvas.icon(0xEA8F, rect(cl, cy + 8., cl + 28., cy + 36.), 14., second),
+                }
+            }
+            let from = if note.app.is_empty() || !first { note.title.clone() } else { format!("{}  \u{00B7}  {}", note.app, note.title) };
+            self.canvas.text(&from, rect(cl + 38., cy + 3., cr - 44., cy + 23.), Font::Small, look.text);
+            self.canvas.text(&note.body, rect(cl + 38., cy + 21., cr - 8., cy + 41.), Font::Small, second);
+            let end = rect(cr - 26., cy + 2., cr + 2., cy + 24.);
+            if hot {
+                if self.hot == Some(Hit::NoteGone(i)) {
+                    self.canvas.fill(end, alpha(look.text, 0.14), 8.);
+                }
+                self.canvas.icon(0xE711, end, 9., look.text);
+                self.zones.push((end, Hit::NoteGone(i)));
+            } else {
+                self.canvas.text_in(&crate::notes::ago(note.when), rect(cr - 60., cy + 3., cr, cy + 23.), Font::Small, look.dim, Align::Right, false);
+            }
+            self.zones.push((row, Hit::Note(i)));
             cy += 44.;
         }
     }
@@ -1886,6 +1923,19 @@ impl Sheet {
             Hit::Clear => {
                 crate::notes::clear();
                 self.fit();
+            }
+            Hit::Note(i) => {
+                // The program of the notification comes to the front.
+                if let Some(note) = crate::notes::grouped().get(i).filter(|n| !n.from.is_empty()) {
+                    self.hide();
+                    open(&format!("shell:AppsFolder\\{}", note.from), "");
+                }
+            }
+            Hit::NoteGone(i) => {
+                if let Some(note) = crate::notes::grouped().get(i) {
+                    crate::notes::remove(note.id);
+                    self.fit();
+                }
             }
             Hit::Allow => {
                 self.hide();

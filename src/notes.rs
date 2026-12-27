@@ -33,6 +33,45 @@ pub fn clear() {
     });
 }
 
+/// Takes one notification out of the list of Windows.
+pub fn remove(id: u32) {
+    if let Ok(mut r) = RECENT.lock() {
+        r.retain(|n| n.id != id);
+    }
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        if let Ok(listener) = UserNotificationListener::Current() {
+            _ = listener.RemoveNotification(id);
+        }
+    });
+}
+
+/// How long ago a notification came, in few words.
+pub fn ago(when: i64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let passed = (now - when).max(0);
+    match passed {
+        _ if when == 0 => String::new(),
+        0..60 => crate::words::said("now").to_string(),
+        60..3600 => crate::words::with("{} min", &[&(passed / 60).to_string()]),
+        3600..86400 => crate::words::with("{} h", &[&(passed / 3600).to_string()]),
+        _ => crate::words::with("{} d", &[&(passed / 86400).to_string()]),
+    }
+}
+
+/// The waiting notifications with those of one program standing together, the program of the newest first.
+pub fn grouped() -> Vec<Note> {
+    let all = recent();
+    let mut out: Vec<Note> = Vec::new();
+    for note in &all {
+        if out.iter().any(|o| o.id == note.id) {
+            continue;
+        }
+        out.extend(all.iter().filter(|n| n.from == note.from && n.app == note.app).cloned());
+    }
+    out
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Note {
     pub app: String,
@@ -40,6 +79,10 @@ pub struct Note {
     pub body: String,
     /// The login code in it, when there is one.
     pub code: String,
+    /// The number Windows knows it by, the name Windows knows its program by, and when it came (seconds since 1970).
+    pub id: u32,
+    pub from: String,
+    pub when: i64,
 }
 
 /// A number of four to eight figures in a text that speaks of a code.
@@ -75,7 +118,10 @@ fn read(note: &UserNotification) -> Option<Note> {
     let title = lines.first().cloned().unwrap_or_default();
     let body = lines.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
     let code = code(&format!("{title} {body}"));
-    (!title.is_empty()).then_some(Note { app, title, body, code })
+    let id = note.Id().unwrap_or(0);
+    let from = note.AppInfo().and_then(|a| a.AppUserModelId()).map_or(String::new(), |n| n.to_string_lossy());
+    let when = note.CreationTime().map_or(0, |t| t.universal_time / 10_000_000 - 11_644_473_600);
+    (!title.is_empty()).then_some(Note { app, title, body, code, id, from, when })
 }
 
 /// Runs for as long as the program does. Answers with `message` and a `Note` for each notification that comes in.
