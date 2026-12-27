@@ -1074,7 +1074,7 @@ impl Canvas {
                 self.lens(r, radius, true);
                 // Over something bright the glass darkens (or, in a light look, whitens) more, as much as words need.
                 let more = if self.behind.borrow().is_some() { self.behind_light.get() } else { 0. };
-                self.fill(r, if look.dark { rgb(0x101216, 0.2 + 0.42 * more) } else { rgb(0xFFFFFF, 0.16 + 0.4 * (1. - more)) }, radius);
+                self.fill(r, if look.dark { rgb(0x101216, 0.16 + 0.24 * more) } else { rgb(0xFFFFFF, 0.16 + 0.4 * (1. - more)) }, radius);
                 self.lit(r, radius, look.dark);
             }
             4 | 5 => {

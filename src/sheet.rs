@@ -347,7 +347,7 @@ impl Sheet {
             let nets = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
             let rows = self.pages().len().div_ceil(3) as f32;
             let sounds = self.sounds.as_ref().map_or(0., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32. + 10.);
-                        2. * PAD + 64. + 14. + 36. + 14. + if song { 58. + 14. } else { 0. } + 24. + nets + 8. + rows * 44. + (rows - 1.) * gap + sounds
+                        2. * PAD + if self.facts.wifi.is_some() || self.facts.bluetooth.is_some() { 64. + 14. } else { 0. } + 36. + 20. + if song { 58. + 14. } else { 0. } + 24. + nets + 8. + rows * 44. + (rows - 1.) * gap + sounds
         } else {
             2. * PAD + TODAY + gap + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
@@ -799,11 +799,14 @@ impl Sheet {
             return self.small_page(whole);
         }
 
-        // ---- Wi-Fi and Bluetooth
+        // ---- Wi-Fi and Bluetooth. Glass pieces reach a little further out, so everything shares one edge.
         self.group(0);
-        let half = (r - l - crate::rules::GAP) / 2.;
-        for (n, (name, sign, state, hit)) in [("Wi-Fi", 0xE701u16, self.facts.wifi, Hit::Wifi), ("Bluetooth", 0xE702, self.facts.bluetooth, Hit::Bluetooth)].into_iter().enumerate() {
-            let tile = rect(l + n as f32 * (half + crate::rules::GAP), y, l + n as f32 * (half + crate::rules::GAP) + half, y + 64.);
+        let (tl, tr) = if self.pieces() { (l - 8., r + 8.) } else { (l, r) };
+        let half = (tr - tl - crate::rules::GAP) / 2.;
+        // A PC with neither has no tiles for them: the best place is not spent on saying so.
+        let tiles = self.facts.wifi.is_some() || self.facts.bluetooth.is_some();
+        for (n, (name, sign, state, hit)) in [("Wi-Fi", 0xE701u16, self.facts.wifi, Hit::Wifi), ("Bluetooth", 0xE702, self.facts.bluetooth, Hit::Bluetooth)].into_iter().enumerate().filter(|_| tiles) {
+            let tile = rect(tl + n as f32 * (half + crate::rules::GAP), y, tl + n as f32 * (half + crate::rules::GAP) + half, y + 64.);
             let on = state == Some(true);
             self.plate(tile, if state.is_some() { Some(hit) } else { None }, crate::rules::CARD, on);
             // What this PC does not have stays as quiet as a label.
@@ -823,7 +826,9 @@ impl Sheet {
                 self.zones.push((tile, hit));
             }
         }
-        y += 64. + 14.;
+        if tiles {
+            y += 64. + 14.;
+        }
 
         // ---- how loud
         self.group(1);
@@ -899,7 +904,7 @@ impl Sheet {
         // ---- the networks around
         self.group(3);
         let nets_tall = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
-        self.piece(rect(l - 8., y - 6., r + 8., y + 24. + nets_tall + 2.));
+        self.piece(rect(l - 8., y - 6., r + 8., y + 24. + nets_tall));
         self.inside.set(true);
         self.canvas.text("Networks", rect(l, y, r, y + 22.), Font::Small, look.dim);
         y += 24.;
@@ -933,8 +938,8 @@ impl Sheet {
             // Three in a row; a last row with fewer shares the whole width.
             let row = place / 3;
             let here = (pages.len() - row * 3).min(3) as f32;
-            let each = (r - l - (here - 1.) * gap) / here;
-            let b = rect(l + (place % 3) as f32 * (each + gap), y + row as f32 * (44. + gap), l + (place % 3) as f32 * (each + gap) + each, y + row as f32 * (44. + gap) + 44.);
+            let each = (tr - tl - (here - 1.) * gap) / here;
+            let b = rect(tl + (place % 3) as f32 * (each + gap), y + row as f32 * (44. + gap), tl + (place % 3) as f32 * (each + gap) + each, y + row as f32 * (44. + gap) + 44.);
             // Night light is a switch: lit while it is on.
             let lit = n == 2 && crate::system::night_light() == Some(true);
             self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, lit);
