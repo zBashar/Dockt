@@ -561,6 +561,19 @@ impl Switch {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_INPUT => {
+                use windows::Win32::UI::Input::*;
+                let mut raw = RAWINPUT::default();
+                let mut size = size_of::<RAWINPUT>() as u32;
+                if GetRawInputData(HRAWINPUT(l.0 as *mut _), RID_INPUT, Some(&mut raw as *mut _ as *mut _), &mut size, size_of::<RAWINPUTHEADER>() as u32) as i32 > 0 && raw.header.dwType == RIM_TYPEKEYBOARD.0 {
+                    let key = raw.data.keyboard;
+                    let other = ![VK_LWIN.0, VK_RWIN.0, 0xE8, 0xFF].contains(&key.VKey);
+                    if other && key.Flags & 1 == 0 && WIN.load(Ordering::Relaxed) {
+                        WIN_USED.store(true, Ordering::Relaxed);
+                    }
+                }
+                return DefWindowProcW(hwnd, message, w, l);
+            }
             WM_PAINT => {
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);
@@ -656,6 +669,12 @@ pub fn start(on: bool) {
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);
+        // The keys as the keyboard itself reports them, also those another program holds back before this one sees
+        // them (Kept takes the E of Windows + E that way): so the Windows key is known not to have been pressed alone.
+        {
+            use windows::Win32::UI::Input::*;
+            _ = RegisterRawInputDevices(&[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd }], size_of::<RAWINPUTDEVICE>() as u32);
+        }
         HOOK.store(SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0).map_or(0, |h| h.0 as isize), Ordering::Relaxed);
         crate::tasks::watch_front();
         crate::bring::first();
