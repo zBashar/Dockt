@@ -33,7 +33,7 @@ const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("S
 /// After how many seconds the song goes small.
 const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
 const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
-const SIGNS: [(&str, &str); 4] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("none", "None")];
+const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("image", "Your image"), ("none", "None")];
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
@@ -68,6 +68,7 @@ enum Hit {
     /// The dock's first sign, its size, and when the song goes small.
     Sign(usize),
     Size(usize),
+    Step(i32),
     Small(usize),
     Donate,
     Bring,
@@ -221,7 +222,17 @@ impl Edit {
                 let name = crate::settings::FIXED[i].0;
                 if s.hides(name) { s.hide.retain(|h| h != name) } else { s.hide.push(name.into()) }
             }
+            Hit::Sign(i) if SIGNS[i].0 == "image" => {
+                // Their own picture: asked for with the window of Windows, and a copy of it is kept, so that moving
+                // the file later breaks nothing.
+                let Some(file) = pick_image(self.hwnd) else { return };
+                if std::fs::copy(&file, crate::dock::sign_file()).is_err() {
+                    return;
+                }
+                s.dock_sign = "image".into();
+            }
             Hit::Sign(i) => s.dock_sign = SIGNS[i].0.into(),
+            Hit::Step(by) => s.dock_size = (s.dock_size as i32 + by).clamp(28, 96) as u32,
             Hit::Size(i) => s.dock_size = SIZES[i].0,
             Hit::Small(i) => s.pill_small = SMALL[i].0,
             Hit::Bring => {
@@ -681,20 +692,36 @@ impl Edit {
         }
 
         self.label("Start button", card.b + 12.);
-        let each = (RIGHT - LEFT - 24.) / 4.;
+        let each = (RIGHT - LEFT - 32.) / 5.;
         let top = card.b + 36.;
         for (i, (name, words)) in SIGNS.iter().enumerate() {
             let r = rect(LEFT + i as f32 * (each + 8.), top, LEFT + i as f32 * (each + 8.) + each, top + 88.);
             let picture = self.choice(r, words, s.dock_sign == *name, Hit::Sign(i));
             let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
-            if *name == "none" {
+            if *name == "image" {
+                self.canvas.icon(0xEB9F, rect(mx - 20., my - 20., mx + 20., my + 20.), 22., look.dim);
+            } else if *name == "none" {
                 self.canvas.stroke(rect(mx - 18., my - 18., mx + 18., my + 18.), look.line, 9., 1.5);
             } else {
                 self.first_sign(rect(mx - 20., my - 20., mx + 20., my + 20.), name);
             }
         }
-        let top = top + 88. + 12.;
+        self.canvas.text("Your image: a square PNG or JPG, 256 x 256 px or larger looks best", rect(LEFT, top + 92., RIGHT, top + 110.), Font::Small, look.faint);
+        let top = top + 88. + 32.;
+        let each = (RIGHT - LEFT - 24.) / 4.;
         self.label("Size", top);
+        // The exact size, a step at a time, beside the four ready ones.
+        {
+            let round = if self.square { 0. } else { rules::CHIP };
+            let said = crate::words::with("{} px", &[&s.dock_size.to_string()]);
+            for (n, (by, sign)) in [(-2, "-"), (2, "+")].into_iter().enumerate() {
+                let r = if n == 1 { rect(RIGHT - 28., top - 4., RIGHT, top + 20.) } else { rect(RIGHT - 124., top - 4., RIGHT - 96., top + 20.) };
+                self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Step(by)) { 0.14 } else { 0.07 }), round);
+                self.canvas.text_in(sign, r, Font::Body, look.text, Align::Center, false);
+                self.zones.push((r, Hit::Step(by)));
+            }
+            self.canvas.text_in(&said, rect(RIGHT - 96., top - 4., RIGHT - 28., top + 20.), Font::Small, look.text, Align::Center, false);
+        }
         for (i, (size, words)) in SIZES.iter().enumerate() {
             let r = rect(LEFT + i as f32 * (each + 8.), top + 24., LEFT + i as f32 * (each + 8.) + each, top + 24. + 88.);
             let picture = self.choice(r, words, s.dock_size == *size, Hit::Size(i));
@@ -978,5 +1005,22 @@ pub fn open() {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_OPEN, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+
+/// Asks for a picture file with the window of Windows for opening files.
+fn pick_image(owner: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        _ = ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp") }]);
+        ask.Show(Some(owner)).ok()?;
+        let name = ask.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
     }
 }

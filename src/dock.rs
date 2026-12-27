@@ -119,6 +119,11 @@ fn add_folder(folder: &str) {
 }
 
 /// Asks for a folder with the window of Windows for choosing one.
+/// Where the person's own picture for the first sign is kept.
+pub fn sign_file() -> String {
+    join(&crate::settings::folder(), "sign.img")
+}
+
 fn pick_folder(owner: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     unsafe {
@@ -191,6 +196,14 @@ impl Dock {
     /// Reads the settings and takes its place at the bottom of the screen, or goes.
     fn read(&mut self) {
         self.settings = Settings::load();
+        // The person's own picture for the first sign is read anew: it may be another one now.
+        self.pictures.remove(&sign_file());
+        self.icons.remove(&sign_file());
+        if self.settings.dock_sign == "image"
+            && let Some(picture) = std::fs::read(sign_file()).ok().and_then(|bytes| crate::media::decode(&bytes, 256))
+        {
+            self.pictures.insert(sign_file(), picture);
+        }
         self.theme = self.settings.theme();
         self.look = Look::read(&self.theme);
         _ = self.canvas.set_fonts(&self.theme);
@@ -477,6 +490,16 @@ impl Dock {
                         self.canvas.stroke(spot.inset(2. * unit, 2. * unit), look.text, 0., 1.5);
                     }
                     match self.settings.dock_sign.as_str() {
+                        "image" => {
+                            // Their own picture, whole and never stretched: fitted into the square by its longer side.
+                            let file = sign_file();
+                            let shape = self.pictures.get(&file).map(|p| (p.width.max(1) as f32, p.height.max(1) as f32));
+                            if let (Some(bitmap), Some((w, h))) = (self.picture(&file), shape) {
+                                let side = spot.w() - 6. * unit;
+                                let (w, h) = if w >= h { (side, side * h / w) } else { (side * w / h, side) };
+                                self.canvas.image(&bitmap, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), 1.);
+                            }
+                        }
                         "dockt" => {
                             let round = if kashkool { 0. } else { 3.2 * unit };
                             self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
