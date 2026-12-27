@@ -943,8 +943,10 @@ impl Sheet {
             // Night light is a switch: lit while it is on.
             let lit = n == 2 && crate::system::night_light() == Some(true);
             self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, lit);
-            self.canvas.icon(*sign, rect(b.l + 4., b.t, b.l + 34., b.b), 14., alpha(look.text, look.text.a * 0.7));
-            self.canvas.text(name, rect(b.l + 36., b.t, b.r - 4., b.b), Font::Small, look.text);
+            // On a lit button the words take the colour that reads on its fill.
+            let ink = if lit { look.on_accent } else { look.text };
+            self.canvas.icon(*sign, rect(b.l + 4., b.t, b.l + 34., b.b), 14., if lit { ink } else { alpha(ink, ink.a * 0.7) });
+            self.canvas.text(name, rect(b.l + 36., b.t, b.r - 4., b.b), Font::Small, ink);
             self.zones.push((b, Hit::Page(n)));
         }
     }
