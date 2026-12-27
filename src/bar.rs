@@ -224,6 +224,11 @@ impl Bar {
     }
 }
 
+/// The programs that run, as the bar knows them.
+pub fn tasks() -> Vec<Task> {
+    with(|b| b.tasks.clone()).unwrap_or_default()
+}
+
 /// Previews of windows go away: something else takes the stage.
 pub fn calm() {
     with(|b| b.peek_hide());
@@ -2050,6 +2055,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_READ => {
                 crate::desk::read();
+                crate::second::read();
                 with(|b| {
                     b.settings = Settings::load();
                     b.weather = Weather::default();
@@ -2149,6 +2155,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_DESTROY => {
                 crate::dock::leave();
                 crate::live::leave();
+                crate::second::close();
+                crate::desk::close();
                 let leaving = with(|b| {
                     b.unplace();
                     b.leaving
@@ -2326,6 +2334,7 @@ pub fn run() {
         crate::menu::start();
         crate::live::start();
         crate::desk::start();
+        crate::second::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);

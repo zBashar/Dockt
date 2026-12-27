@@ -883,6 +883,25 @@ function Frames($name, $count = 9) {
   "FRAMES $name at " + ($at -join ",")
   "SHOT frames-$name " + [Convert]::ToBase64String($m.ToArray())
 }
+# ---- the slim bar of another screen. This PC has one screen, so for the test the first screen counts as another:
+# the strip lies at the edge the bar does not use.
+[W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+$env:DOCKT_SECOND_TEST = "1"
+Settings "look=Island`r`ndock=0`r`n"; Start-Bar; Start-Sleep 3
+function SecondState {
+  Remove-Item "$env:DOCKT_FOLDER\second.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW([W]::FindWindowW("DocktSecond", [NullString]::Value), 0x8073, 0, 0) | Out-Null
+  Wait { Test-Path "$env:DOCKT_FOLDER\second.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  Get-Content "$env:DOCKT_FOLDER\second.txt" -ErrorAction SilentlyContinue
+}
+$sec = SecondState
+Check ($sec -contains "strips 1") "another screen gets its slim bar: $($sec -join ' | ')"
+if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") { Snap "second-bar" }
+Settings "look=Island`r`ndock=0`r`nsecond=0`r`n"; [W]::PostMessageW((Bar), 0x800B, 0, 0) | Out-Null; Start-Sleep 2
+Check ([W]::FindWindowW("DocktSecond", [NullString]::Value) -eq 0) "and its switch takes it away"
+[W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+Remove-Item Env:DOCKT_SECOND_TEST
+Start-Bar
 # ---- widgets on the desktop itself: they come from their file, lie under the windows, and are carried to a new place
 [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\desk.txt", "clock`t60`t120`t1`r`ncalendar`t60`t300`t1`r`nweather`t380`t120`t1`r`nsong`t380`t300`t0`r`npc`t380`t440`t1`r`ntodo`t700`t120`t2`r`n")

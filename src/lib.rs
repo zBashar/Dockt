@@ -27,6 +27,7 @@ pub mod peek;
 pub mod procs;
 pub mod rate;
 pub mod rules;
+pub mod second;
 pub mod settings;
 pub mod stack;
 pub mod sheet;

@@ -40,7 +40,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 22] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations"];
+const SWITCHES: [&str; 23] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -199,6 +199,7 @@ impl Edit {
             19 => s.tests,
             20 => s.player_sign,
             21 => s.motion,
+            22 => s.second,
             _ => starts_with_windows(),
         }
     }
@@ -327,6 +328,7 @@ impl Edit {
                 19 => s.tests = !s.tests,
                 20 => s.player_sign = !s.player_sign,
                 21 => s.motion = !s.motion,
+                22 => s.second = !s.second,
                 17 | 18 => {
                     let what = if i == 17 { "clock" } else { "status" };
                     if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
@@ -718,7 +720,7 @@ impl Edit {
         tile(self, 0xE916, SWITCHES[1], s.seconds, Hit::Switch(1));
         let y = top + 4. * 56. + 8.;
         self.label("Position", y);
-        self.switches(&[(0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701)], y + 24.);
+        self.switches(&[(0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701), (22, 0xE7F4)], y + 24.);
     }
 
     /// The dock: a picture of it as it is set, its first sign, its size, and how it behaves.
