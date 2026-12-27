@@ -172,7 +172,7 @@ impl Panel {
                 2 => self.todo.len().clamp(1, 8) as f32 * LINE + 24.,
                 3 => 22. + 6. * 30. + 26.,
                 4 => crate::notes::recent().len().clamp(1, 6) as f32 * 44.,
-                _ => 150.,
+                _ => if crate::bar::glance().is_some_and(|g| !g.weather.town.is_empty()) { 150. } else { 76. },
             }));
             return parts;
         }
@@ -640,7 +640,7 @@ impl Panel {
             4 => {
                 let notes = crate::notes::recent();
                 if notes.is_empty() {
-                    self.canvas.text("Nothing waits", rect(l, y, r, y + 40.), Font::Body, look.faint);
+                    self.canvas.text("No notifications", rect(l, y, r, y + 40.), Font::Body, look.faint);
                 } else {
                     self.button(rect(r - 84., back.t + 2., r, back.b - 2.), CLEAR, 0, "Clear all", look);
                 }

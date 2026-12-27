@@ -178,7 +178,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Calendar", "التقويم"),
     ("Choose a city", "اختر مدينة"),
     ("To add one, type \"todo\" and the task in the search", "للإضافة اكتب todo ثم المهمة في البحث"),
-    ("Nothing waits", "لا شيء في الانتظار"),
+    ("No notifications", "لا إشعارات"),
     ("Clear all", "مسح الكل"),
     ("No city yet. It is chosen under Widgets.", "لم تُحدَّد مدينة بعد. تُختار من الأدوات."),
     ("{} km/h", "{} كم/س"),
