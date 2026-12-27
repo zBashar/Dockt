@@ -851,7 +851,23 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     DragQueryFileW(drop, i, Some(&mut path));
                     paths.push(text(&path));
                 }
+                // On a folder of the dock or on the bin, it goes in there.
+                let mut at = POINT::default();
+                _ = DragQueryPoint(drop, &mut at);
                 DragFinish(drop);
+                let onto = with(|d| {
+                    let (_, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
+                    match n.and_then(|n| d.items.get(n)) {
+                        Some(Item { what: What::Folder(_) | What::Downloads, icon, .. }) => Some(icon.clone()),
+                        Some(Item { what: What::Bin, .. }) => Some(crate::stack::BIN.to_string()),
+                        _ => None,
+                    }
+                })
+                .flatten();
+                if let Some(folder) = onto {
+                    crate::stack::take_in(&folder, &paths);
+                    return LRESULT(0);
+                }
                 with(|d| {
                     for path in paths {
                         if std::path::Path::new(&path).is_dir() {

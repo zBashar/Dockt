@@ -42,6 +42,8 @@ struct Stack {
     name: String,
     /// Name, path and picture of each thing, newest first.
     things: Vec<(String, String, Picture)>,
+    /// The file the mouse went down on, and where: pulled a little from there, it is carried away.
+    down: Option<(usize, i32, i32)>,
     bitmaps: Vec<Option<ID2D1Bitmap>>,
     /// Raised with each opening, so that the things of an older one are dropped.
     turn: usize,
@@ -274,6 +276,13 @@ impl Stack {
         self.canvas.end();
     }
 
+    /// Reads the folder anew: something was carried out of it or let go on it.
+    fn again(&mut self) {
+        self.turn += 1;
+        let (window, turn, folder) = (Win::of(self.hwnd), self.turn, self.folder.clone());
+        std::thread::spawn(move || window.send(WM_READY, turn, newest(&folder)));
+    }
+
     fn at(&self, l: LPARAM) -> Option<usize> {
         let scale = self.canvas.scale();
         let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
@@ -333,7 +342,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The panel stays while the menu of one of its files is up.
                 let mut class = [0u16; 32];
                 let n = GetClassNameW(HWND(l.0 as *mut _), &mut class) as usize;
-                if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" {
+                if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" && !CARRIED.load(std::sync::atomic::Ordering::Relaxed) {
                     with(|s| s.hide());
                 }
             }
@@ -342,7 +351,46 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     with(|s| s.hide());
                 }
             }
+            WM_LBUTTONDOWN => {
+                with(|s| {
+                    let at = s.at(l);
+                    s.down = at.filter(|i| *i < s.things.len()).map(|i| (i, (l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32));
+                });
+            }
+            WM_DROPFILES => {
+                // What is let go on the panel goes into its folder, or into the bin.
+                use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+                let drop = HDROP(w.0 as *mut _);
+                let mut paths = Vec::new();
+                for i in 0..DragQueryFileW(drop, u32::MAX, None) {
+                    let mut path = [0u16; 1024];
+                    DragQueryFileW(drop, i, Some(&mut path));
+                    paths.push(text(&path));
+                }
+                DragFinish(drop);
+                if let Some(folder) = with(|s| s.folder.clone()) {
+                    take_in(&folder, &paths);
+                    with(|s| s.again());
+                }
+            }
             WM_MOUSEMOVE => {
+                // A file pulled a little way is carried: to the bin, a folder of the dock, the desktop, a program.
+                let pulled = with(|s| {
+                    let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32);
+                    match s.down {
+                        Some((i, fx, fy)) if w.0 & 1 != 0 && ((x - fx).abs() > 6 || (y - fy).abs() > 6) && s.folder != BIN => {
+                            s.down = None;
+                            s.things.get(i).map(|t| t.1.clone())
+                        }
+                        _ => None,
+                    }
+                })
+                .flatten();
+                if let Some(path) = pulled {
+                    carry(hwnd, &path);
+                    with(|s| s.again());
+                    return LRESULT(0);
+                }
                 with(|s| {
                     let hot = s.at(l);
                     if hot != s.hot {
@@ -353,6 +401,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
+                    s.down = None;
                     let bin = s.folder == BIN;
                     match s.at(l) {
                         Some(usize::MAX) => _ = open(&s.folder, ""),
@@ -429,6 +478,50 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 }
 
 /// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good.
+/// A file is being carried out of the panel: it stays open meanwhile.
+static CARRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Carries a file out of the panel the way Windows does it: its picture under the pointer, and whatever it is let
+/// go on decides whether it is moved, copied or linked. Esc lets it fall back.
+fn carry(hwnd: HWND, path: &str) {
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::*;
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        _ = OleInitialize(None);
+        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None) else { return };
+        let Ok(data) = item.BindToHandler::<_, IDataObject>(None, &BHID_DataObject) else { return };
+        CARRIED.store(true, std::sync::atomic::Ordering::Relaxed);
+        _ = SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+        CARRIED.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Moves files into a folder, or into the bin, with the undo of Windows. Files already there are left alone.
+pub fn take_in(folder: &str, paths: &[String]) {
+    use windows::Win32::UI::Shell::*;
+    if folder == BIN {
+        for path in paths {
+            recycle(path);
+        }
+        return;
+    }
+    let from: Vec<u16> = paths
+        .iter()
+        .filter(|p| std::path::Path::new(p).parent().is_none_or(|parent| !parent.to_string_lossy().eq_ignore_ascii_case(folder)))
+        .flat_map(|p| p.encode_utf16().chain([0]))
+        .chain([0])
+        .collect();
+    if from.len() < 2 {
+        return;
+    }
+    let to: Vec<u16> = folder.encode_utf16().chain([0, 0]).collect();
+    let mut how = SHFILEOPSTRUCTW { wFunc: FO_MOVE, pFrom: PCWSTR(from.as_ptr()), pTo: PCWSTR(to.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0) as u16, ..Default::default() };
+    unsafe { _ = SHFileOperationW(&mut how) };
+}
+
+const WM_DROPFILES: u32 = 0x0233;
+
 fn recycle(path: &str) -> bool {
     use windows::Win32::UI::Shell::*;
     let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
@@ -477,9 +570,10 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0 };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0 };
         THE.with(|s| *s.borrow_mut() = Some(stack));
     }
 }
