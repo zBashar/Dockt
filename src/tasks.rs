@@ -276,6 +276,28 @@ pub fn used(window: HWND) {
 
 unsafe extern "system" fn came(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
     used(window);
+    // The desktop came to the front: Windows was told to show the desktop (Windows+D), which lays it over everything.
+    // The bar and the dock belong to the desktop and come back above it: at once, and again when Windows has
+    // finished putting the windows away. Only then; nothing raises them all the time.
+    if matches!(class_of(window).as_str(), "Progman" | "WorkerW") {
+        std::thread::spawn(|| {
+            for wait in [60, 250, 700] {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                for class in [crate::bar::CLASS, crate::dock::CLASS] {
+                    unsafe {
+                        if let Ok(own) = FindWindowW(class, None)
+                            && IsWindowVisible(own).as_bool()
+                        {
+                            // Taken off the top and put back: asking for the top alone changes nothing for a window
+                            // that already counts as being there.
+                            _ = SetWindowPos(own, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            _ = SetWindowPos(own, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        }
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// Starts noting which window comes to the front. On a thread that handles messages.

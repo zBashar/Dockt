@@ -71,6 +71,9 @@ struct Dock {
     /// The program whose sign is held down, where that began, and whether it has been pulled away from there.
     held: Option<(usize, f32)>,
     pulled: bool,
+    /// How far each sign still stands from its place, by what it shows: after a change of order the signs glide
+    /// to their new places and do not jump.
+    shift: HashMap<String, f32>,
     /// Where the mouse is over the dock, from the left of the window.
     mouse: Option<f32>,
     hot: Option<usize>,
@@ -308,8 +311,45 @@ impl Dock {
     }
 
     /// One step of every movement. False: all is at rest.
+    /// Where each sign begins, counted from the left end of the row, by what it shows.
+    fn places(&self) -> Vec<(String, f32)> {
+        let mut x = 0.;
+        self.items.iter().map(|i| {
+            let at = x;
+            x += self.width(i, i.size) + GAP;
+            (i.icon.clone(), at)
+        }).collect()
+    }
+
+    /// Changes the order with `change`; every sign that got another place glides there from where it stood.
+    fn glide(&mut self, change: impl FnOnce(&mut Dock)) {
+        let before = self.places();
+        let wide: f32 = before.last().map_or(0., |l| l.1);
+        change(self);
+        let after = self.places();
+        let now: f32 = after.last().map_or(0., |l| l.1);
+        for (key, at) in &after {
+            if key.is_empty() {
+                continue;
+            }
+            if let Some((_, was)) = before.iter().find(|b| &b.0 == key) {
+                // The row stands in the middle: a row that grew moved each sign by half of that too.
+                let by = (was - wide / 2.) - (at - now / 2.);
+                if by.abs() > 0.5 {
+                    *self.shift.entry(key.clone()).or_insert(0.) += by;
+                }
+            }
+        }
+    }
+
     fn step(&mut self) -> bool {
         let mut moving = false;
+        // Signs on their way to a new place: quick first, soft at the end.
+        self.shift.retain(|_, by| {
+            *by *= 0.74;
+            by.abs() > 0.3
+        });
+        moving |= !self.shift.is_empty();
         let wanted = self.wanted();
         for (i, want) in self.items.iter_mut().zip(wanted) {
             if (i.size - want).abs() > 0.15 {
@@ -418,7 +458,14 @@ impl Dock {
             }
             // A program that is starting hops, each hop a little lower than the one before would be on a hard floor.
             let up = if hop > 0 { ((ticks() - hop) as f32 / 620. * std::f32::consts::PI).sin().abs() * base * 0.42 } else { 0. };
-            let spot = rect(x, floor - AROUND - size - up, x + size, floor - AROUND - up);
+            // On its way to a new place it stands a little off; held and pulled, it follows the mouse, lifted.
+            let lifted = self.pulled && matches!((what, self.held), (What::Task(t), Some((h, _))) if t == h);
+            let dx = match self.mouse {
+                Some(m) if lifted => m - size / 2. - x,
+                _ => self.shift.get(&icon).copied().unwrap_or(0.),
+            };
+            let up = up + if lifted { 7. } else { 0. };
+            let spot = rect(x + dx, floor - AROUND - size - up, x + dx + size, floor - AROUND - up);
             zones.push((rect(x - GAP / 2., shelf.t - (size - base), x + size + GAP / 2., high), n));
             match what {
                 What::Sign => {
@@ -699,13 +746,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             && t < d.tasks.len()
                             && (u < count || !d.tasks[t].pin.is_empty())
                         {
-                            let mut task = d.tasks.remove(t);
-                            let to = tasks::place(&task, u);
-                            task.pin = task.path.clone();
-                            let to = to.min(d.tasks.len());
-                            d.tasks.insert(to, task);
-                            d.held = Some((to, from));
-                            d.fill();
+                            d.glide(|d| {
+                                let mut task = d.tasks.remove(t);
+                                let to = tasks::place(&task, u);
+                                task.pin = task.path.clone();
+                                let to = to.min(d.tasks.len());
+                                d.tasks.insert(to, task);
+                                d.held = Some((to, from));
+                                d.fill();
+                            });
                         }
                     }
                     if d.mouse.is_none() {
@@ -729,6 +778,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP | WM_MBUTTONUP => {
                 with(|d| {
                     let pulled = d.pulled;
+                    // Let go, the sign settles softly into its place from where the mouse left it.
+                    if pulled && let (Some((t, _)), Some(m)) = (d.held, d.mouse) {
+                        let scale = d.canvas.scale();
+                        let wide = (d.at.right - d.at.left) as f32 / scale;
+                        let places = d.places();
+                        let total = places.last().map_or(0., |l| l.1) + d.items.last().map_or(0., |i| d.width(i, i.size));
+                        if let Some(n) = d.items.iter().position(|i| i.what == What::Task(t)) {
+                            let at = (wide - total) / 2. + places[n].1;
+                            d.shift.insert(d.items[n].icon.clone(), m - d.items[n].size / 2. - at);
+                        }
+                        d.animate();
+                    }
                     if message == WM_LBUTTONUP {
                         (d.held, d.pulled) = (None, false);
                         _ = ReleaseCapture();
@@ -806,7 +867,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { shift: HashMap::new(), hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         with(|d| d.read());
