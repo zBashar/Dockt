@@ -72,6 +72,41 @@ pub fn ground(look: &Look) -> Color {
     }
 }
 
+/// How well text reads on its ground in every look, light and dark, as the rule for the web counts it
+/// (4.5 to 1 or more for running text). One line a look: for whoever checks, and for the test.
+pub fn contrast_report() -> String {
+    fn light(c: Color) -> f32 {
+        let part = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    }
+    fn over(c: Color, under: Color) -> Color {
+        Color { r: c.r * c.a + under.r * (1. - c.a), g: c.g * c.a + under.g * (1. - c.a), b: c.b * c.a + under.b * (1. - c.a), a: 1. }
+    }
+    fn ratio(a: Color, b: Color) -> f32 {
+        let (x, y) = (light(a), light(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+    let mut out = String::new();
+    for (i, (name, ..)) in crate::settings::LOOKS.iter().enumerate() {
+        if crate::settings::MERGED.iter().any(|m| m.0 == *name) {
+            continue;
+        }
+        for dark in [false, true] {
+            let mut settings = crate::settings::Settings::default();
+            settings.look = i;
+            settings.dark = Some(dark);
+            let look = Look::read(&settings.theme());
+            let under = ground(&look);
+            // Text on the ground of a panel, and on a card and a hovered line that lie on it.
+            let card = over(alpha(look.text, 0.07), under);
+            let hover = over(look.hover, under);
+            let worst = |c: Color| ratio(over(c, under), under).min(ratio(over(c, card), card)).min(ratio(over(c, hover), hover));
+            out += &format!("contrast {name} {} text {:.2} dim {:.2}\r\n", if look.dark { "dark" } else { "light" }, worst(look.text), worst(look.dim));
+        }
+    }
+    out
+}
+
 pub fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }

@@ -60,6 +60,11 @@ function Start-Bar { Start-Process $Exe; Wait { (Bar) -ne 0 } | Out-Null; Start-
 $env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null; $env:DOCKT_FULL_TEST = "1"
 "Windows " + [Environment]::OSVersion.Version
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+# How well text reads on its ground, in every look, light and dark: counted, not judged by eye.
+Start-Process $Exe "--contrast" -Wait
+$contrast = @(Get-Content "$env:DOCKT_FOLDER\contrast.txt" -ErrorAction SilentlyContinue); $contrast
+$low = @($contrast | Where-Object { $p = $_ -split " "; ([double]$p[4] -lt 4.5) -or ([double]$p[6] -lt 4.5) })
+Check (($contrast.Count -ge 20) -and ($low.Count -eq 0)) "text reads at 4.5 to 1 or better in every look: $($low.Count) of $($contrast.Count) lines below"
 Check ((Tray) -ne 0) "this machine has a taskbar to begin with"
 Check (TrayShows) "and it shows"
 $stateBefore = [W]::TaskbarState(); $areaBefore = [W]::WorkArea()

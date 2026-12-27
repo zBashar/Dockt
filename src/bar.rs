@@ -2277,6 +2277,10 @@ pub fn run() {
         }
         Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
         Some("--notes") => return crate::notes::try_out(),
+        Some("--contrast") => {
+            _ = std::fs::write(join(&folder(), "contrast.txt"), crate::look::contrast_report());
+            return;
+        }
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
     }
