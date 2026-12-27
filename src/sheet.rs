@@ -114,6 +114,8 @@ struct Sheet {
     hot: Option<Hit>,
     /// The slider is held, and where its track is.
     held: bool,
+    /// True while things are drawn that lie on a piece of glass already: they get no glass of their own.
+    inside: std::cell::Cell<bool>,
     /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
     sounds: Option<(Vec<(String, String, bool)>, Vec<(String, String, bool)>)>,
     track: (f32, f32),
@@ -423,9 +425,32 @@ impl Sheet {
         }
     }
 
+    /// Liquid glass draws the quick panel as separate pieces of glass.
+    fn pieces(&self) -> bool {
+        self.look.back == 7 && self.kind == 0 && !self.square
+    }
+
+    /// A piece of glass under a group of things that have no plate of their own.
+    fn piece(&self, r: Rect) {
+        if self.pieces() {
+            self.canvas.surface(r, 20., &self.look);
+        }
+    }
+
     fn plate(&self, r: Rect, hit: Option<Hit>, round: f32, on: bool) {
         let look = self.look;
         let hot = hit.is_some() && self.hot == hit;
+        if self.pieces() && !self.inside.get() {
+            // Liquid glass: each control is a piece of glass of its own, with nothing under them all.
+            let round = round + 8.;
+            self.canvas.surface(r, round, &look);
+            if on {
+                self.canvas.fill(r, alpha(look.accent, 0.92), round);
+            } else if hot {
+                self.canvas.fill(r, look.hover, round);
+            }
+            return;
+        }
         let colour = if on { look.accent } else if hot { look.hover } else { alpha(look.text, 0.06) };
         self.canvas.fill(r, colour, if self.square { 0. } else { round });
         if self.square {
@@ -449,7 +474,9 @@ impl Sheet {
         let look = self.look;
         let round = if self.square { 0. } else { crate::rules::PANEL };
         self.canvas.veil(self.risen());
-        self.canvas.surface(whole, round, &look);
+        if !self.pieces() {
+            self.canvas.surface(whole, round, &look);
+        }
         self.zones.clear();
         self.canvas.push(whole);
         if self.canvas.lost.replace(false) {
@@ -775,6 +802,9 @@ impl Sheet {
         // ---- how loud
         self.group(1);
         let (volume, muted) = (glance.now.volume, glance.now.muted);
+        let sounds_tall = self.sounds.as_ref().map_or(0., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32. + 4.);
+        self.piece(rect(l - 8., y - 6., r + 8., y + 42. + sounds_tall));
+        self.inside.set(true);
         let spot = rect(l, y, l + 36., y + 36.);
         self.plate(spot, Some(Hit::Mute), crate::rules::ROW, false);
         self.canvas.icon(if muted || volume == Some(0) { 0xE74F } else { 0xE767 }, spot, 16., if volume.is_some() { look.text } else { look.faint });
@@ -820,6 +850,7 @@ impl Sheet {
             }
             y += 16.;
         }
+        self.inside.set(false);
 
         // ---- what plays
         self.group(2);
@@ -841,6 +872,9 @@ impl Sheet {
 
         // ---- the networks around
         self.group(3);
+        let nets_tall = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
+        self.piece(rect(l - 8., y - 6., r + 8., y + 24. + nets_tall + 2.));
+        self.inside.set(true);
         self.canvas.text("Networks", rect(l, y, r, y + 22.), Font::Small, look.dim);
         y += 24.;
         if self.facts.nets.is_empty() {
@@ -862,6 +896,7 @@ impl Sheet {
             y += 34.;
         }
         y += 8.;
+        self.inside.set(false);
 
         // ---- the pages of the settings people go to
         self.group(5);
@@ -1277,7 +1312,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

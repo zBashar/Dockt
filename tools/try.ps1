@@ -673,6 +673,11 @@ foreach ($look in "Liquid", "Mac") {
   Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
   Shot "glass7-$look"; Tap 0x1B; Start-Sleep 1
 }
+# The same with no window open: the pieces of glass right over the colours.
+$shell = New-Object -ComObject Shell.Application; $shell.MinimizeAll(); Start-Sleep 2
+Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
+Shot "glass7-bare"; Tap 0x1B; Start-Sleep 1
+$shell.UndoMinimizeAll(); Start-Sleep 2
 if ($was) { [D.Desk]::SystemParametersInfoW(20, 0, $was, 3) | Out-Null } else { [D.Desk]::SystemParametersInfoW(20, 0, "", 3) | Out-Null }
 # ---- an installed copy: the setup's task puts a newer program in place, and the bar starts anew by itself
 $env:DOCKT_INSTALLED = "1"
