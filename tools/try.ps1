@@ -347,6 +347,11 @@ if (-not $env:DOCKT_COVERED) {
   Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Clock" }).Count -eq 0) "and with the date off too, the island is gone"
   Press "Fixed(6)"; Press "Fixed(5)"
   Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Clock" }).Count -eq 1) "a press brings them back"
+  $was = [int](((State | Where-Object { $_ -match "^zone \d+ \d+ Clock" }) -split " ")[1])
+  Press "Switch(17)"
+  $is = [int](((State | Where-Object { $_ -match "^zone \d+ \d+ Clock" }) -split " ")[1])
+  Check ($is -lt $was - 300) "the clock alone goes to the left side: from $was to $is"
+  Shot "clock-left"; Press "Switch(17)"
   Press "Section(4)"
   Press "Off(0)"; Check ((Edit | Select-Object -First 1) -eq "more date,hijri,year,address,ping,bin") "the cross takes a widget off"
   Press "Add(2)"; Check ((Edit | Select-Object -First 1) -like "more date,*,bin,world") "a press adds one"

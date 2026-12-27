@@ -672,33 +672,16 @@ impl Bar {
         self.peek_rested = 0;
     }
 
-    fn paint(&mut self) {
-        self.canvas.nudge(self.care.0.0, self.care.0.1);
-        if !self.canvas.begin(rgb(0, 0.)) {
-            return;
-        }
-        self.canvas.veil(self.care.1);
-        if self.canvas.lost.replace(false) {
-            self.icons.clear();
-            self.cover_bitmap = None;
-        }
-        let mut client = RECT::default();
-        unsafe { _ = GetClientRect(self.hwnd, &mut client) }
-        let scale = self.canvas.scale();
-        let (wide, high) = (client.right as f32 / scale, client.bottom as f32 / scale);
-        self.canvas.mirror(crate::words::arabic() != self.settings.bar_flip, wide);
-        let (top, bottom) = ((high - ISLAND) / 2., (high + ISLAND) / 2.);
+    /// The island of the clock and the date, ending at `at` or, from the left, beginning there.
+    fn clock_island(&mut self, at: f32, from_left: bool, top: f32, bottom: f32, zones: &mut Vec<(Rect, Act)>) -> Option<Rect> {
         let look = self.look;
-        let mut zones = Vec::new();
-
-        // ---- the right side, from the edge inwards
-        let mut right = wide - EDGE;
         let (time, date) = clock(self.settings.seconds);
         let (time_w, date_w) = (self.canvas.measure(&time, Font::Strong), self.canvas.measure(&date, Font::Small));
         let (no_time, no_date) = (self.settings.hides("clock"), self.settings.hides("date"));
         let (time_w, date_w) = (if no_time { 0. } else { time_w }, if no_date { 0. } else { date_w });
         if !(no_time && no_date) {
-            let r = rect(right - time_w - date_w - if no_time || no_date { 24. } else { 34. }, top, right, bottom);
+            let w = time_w + date_w + if no_time || no_date { 24. } else { 34. };
+            let r = if from_left { rect(at, top, at + w, bottom) } else { rect(at - w, top, at, bottom) };
             self.island(r);
             self.under(r, Act::Clock);
             if !no_time {
@@ -708,9 +691,14 @@ impl Bar {
                 self.canvas.text(&date, rect(r.l + if no_time { 12. } else { 22. + time_w }, r.t, r.r, r.b), Font::Small, look.dim);
             }
             zones.push((r, Act::Clock));
-            right = r.l - GAP;
+            return Some(r);
         }
+        None
+    }
 
+    /// The island of network, sound and battery, with the arrow to the programs in the background.
+    fn status_island(&mut self, at: f32, from_left: bool, top: f32, bottom: f32, zones: &mut Vec<(Rect, Act)>) -> Option<Rect> {
+        let look = self.look;
         let now = self.now;
         // How this PC is on its network: by cable, by Wi-Fi, some other way, or not at all.
         let mut parts: Vec<(u16, String)> = Vec::new();
@@ -728,7 +716,8 @@ impl Bar {
         let arrow = if self.settings.hides("arrow") { 0. } else { 24. };
         let width = if parts.is_empty() { 6. } else { width };
         if !parts.is_empty() || arrow > 0. {
-            let r = rect(right - width - arrow, top, right, bottom);
+            let w = width + arrow;
+            let r = if from_left { rect(at, top, at + w, bottom) } else { rect(at - w, top, at, bottom) };
             self.island(r);
             if arrow > 0. {
                 let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
@@ -750,6 +739,40 @@ impl Bar {
             if !parts.is_empty() {
                 zones.push((r, Act::Status));
             }
+            return Some(r);
+        }
+        None
+    }
+
+    fn paint(&mut self) {
+        self.canvas.nudge(self.care.0.0, self.care.0.1);
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        self.canvas.veil(self.care.1);
+        if self.canvas.lost.replace(false) {
+            self.icons.clear();
+            self.cover_bitmap = None;
+        }
+        let mut client = RECT::default();
+        unsafe { _ = GetClientRect(self.hwnd, &mut client) }
+        let scale = self.canvas.scale();
+        let (wide, high) = (client.right as f32 / scale, client.bottom as f32 / scale);
+        self.canvas.mirror(crate::words::arabic() != self.settings.bar_flip, wide);
+        let (top, bottom) = ((high - ISLAND) / 2., (high + ISLAND) / 2.);
+        let look = self.look;
+        let mut zones = Vec::new();
+
+        // ---- the right side, from the edge inwards
+        let mut right = wide - EDGE;
+        let now = self.now;
+        // Each of the two islands sits on the right, or on the left when the settings say so.
+        let on_left = |s: &Settings, what: &str| s.left.iter().any(|l| l == what);
+        let (clock_left, status_left) = (on_left(&self.settings, "clock"), on_left(&self.settings, "status"));
+        if !clock_left && let Some(r) = self.clock_island(right, false, top, bottom, &mut zones) {
+            right = r.l - GAP;
+        }
+        if !status_left && let Some(r) = self.status_island(right, false, top, bottom, &mut zones) {
             right = r.l - GAP;
         }
 
@@ -1027,6 +1050,12 @@ impl Bar {
         }
 
         let mut left = r.r + GAP;
+        if clock_left && let Some(r) = self.clock_island(left, true, top, bottom, &mut zones) {
+            left = r.r + GAP;
+        }
+        if status_left && let Some(r) = self.status_island(left, true, top, bottom, &mut zones) {
+            left = r.r + GAP;
+        }
         for i in later {
             let (sign, name, value, _) = &widgets[i];
             let w = self.widget_width(*sign, name, value);

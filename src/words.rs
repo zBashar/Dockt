@@ -220,6 +220,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", "الطقس والعملات: اضغط مفتاح ويندوز ثم اكتب \"الطقس الرياض\" أو \"سعر usd sar\"."),
     ("Switches", "المفاتيح"),
     ("Show all", "عرض الكل"),
+    ("Clock on the left", "الساعة على اليسار"),
+    ("Network and sound on the left", "الشبكة والصوت على اليسار"),
     ("From Windows", "من Windows"),
     ("Bring my Windows pins", "إحضار ما ثبّتُّه في Windows"),
     ("What is pinned to the taskbar and the Start menu of Windows comes to the dock and the menu", "ما ثُبّت في شريط المهام وقائمة ابدأ في Windows يأتي إلى المرسى والقائمة"),

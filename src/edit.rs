@@ -38,7 +38,7 @@ const SIGNS: [(&str, &str); 4] = [("windows", "Windows"), ("search", "A looking 
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 17] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows", "The song takes the colour of its cover", "The name of the window in front", "Swap the two sides of the bar"];
+const SWITCHES: [&str; 19] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows", "The song takes the colour of its cover", "The name of the window in front", "Swap the two sides of the bar", "Clock on the left", "Network and sound on the left"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -185,6 +185,8 @@ impl Edit {
             14 => s.pill_colour,
             15 => s.title,
             16 => s.bar_flip,
+            17 => s.left.iter().any(|l| l == "clock"),
+            18 => s.left.iter().any(|l| l == "status"),
             _ => starts_with_windows(),
         }
     }
@@ -278,6 +280,10 @@ impl Edit {
                 14 => s.pill_colour = !s.pill_colour,
                 15 => s.title = !s.title,
                 16 => s.bar_flip = !s.bar_flip,
+                17 | 18 => {
+                    let what = if i == 17 { "clock" } else { "status" };
+                    if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
+                }
                 _ => start_with_windows(!starts_with_windows()),
             },
         }
@@ -643,7 +649,7 @@ impl Edit {
         tile(self, 0xE916, SWITCHES[1], s.seconds, Hit::Switch(1));
         let y = top + 4. * 56. + 8.;
         self.label("Where it stands", y);
-        self.switches(&[(0, 0xE74A), (16, 0xE8AB)], y + 24.);
+        self.switches(&[(0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701)], y + 24.);
     }
 
     /// The dock: a picture of it as it is set, its first sign, its size, and how it behaves.
