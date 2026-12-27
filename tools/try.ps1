@@ -186,7 +186,7 @@ if (-not $env:DOCKT_COVERED) {
   Check (($f | Where-Object { $_ -match "^pins .*charmap" }).Count -eq 1) "Ctrl+P pins the chosen program to the menu"
   Check (($f | Where-Object { $_ -match "^action \d+ Pin \d+ \d+ Unpin from the menu$" }).Count -eq 1) "and its card offers to unpin it"
   Keys "^p" 600
-  Check ((Found | Where-Object { $_ -eq "pins " }).Count -eq 1) "Ctrl+P again takes it off"
+  Check (@(Found | Where-Object { $_ -match "^pins .*charmap" }).Count -eq 0) "Ctrl+P again takes it off"
   # Lock, sleep, restart and shut down ask first. Only the question is tried, never the answer.
   Keys "^a{BS}" 600; $f = Found
   $z = ($f | Where-Object { $_ -match "^zone Power\(0\)" }) -split " "

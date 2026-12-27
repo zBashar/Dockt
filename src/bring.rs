@@ -77,8 +77,9 @@ pub fn start_pins() -> Vec<String> {
 /// Adds the Start menu's pins to the menu's own, the ones of Windows first, and none twice. Says how many came.
 pub fn bring() -> usize {
     let file = join(&crate::settings::folder(), "menu.txt");
-    let own: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     let mut all = start_pins();
+    // Read only now: asking Windows took seconds, and a pin may have been set meanwhile.
+    let own: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     let came = all.iter().filter(|p| !own.iter().any(|o| o.eq_ignore_ascii_case(p))).count();
     for pin in own {
         if !all.iter().any(|p| p.eq_ignore_ascii_case(&pin)) {
