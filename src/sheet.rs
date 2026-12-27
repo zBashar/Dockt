@@ -820,13 +820,14 @@ impl Sheet {
             let (x, top) = (tl + (n % 2) as f32 * (half + crate::rules::GAP), y + (n / 2) as f32 * (64. + crate::rules::GAP));
             let tile = rect(x, top, x + half, top + 64.);
             let on = state == Some(true);
-            self.plate(tile, Some(hit), crate::rules::CARD, on);
-            let ink = if on { look.on_accent } else { look.text };
-            let quiet = if on { look.on_accent } else { second };
-            let pad = crate::rules::CARD_PAD;
-            self.canvas.icon(sign, rect(tile.l + pad - 4., tile.t + 8., tile.l + pad + 16., tile.t + 30.), 13., quiet);
-            self.canvas.text(name, rect(tile.l + pad + 20., tile.t + 8., tile.r - 40., tile.t + 30.), Font::Small, quiet);
-            self.canvas.text(&says, rect(tile.l + pad, tile.t + 30., tile.r - 40., tile.b - 8.), Font::Strong, ink);
+            // A quiet tile; what is on shows as a round sign filled with the accent, never as a flooded tile.
+            self.plate(tile, Some(hit), crate::rules::CARD, false);
+            let (ink, quiet) = (look.text, second);
+            let spot = dot(tile.l + 30., (tile.t + tile.b) / 2.);
+            self.canvas.circle(spot, 17., if on { look.accent } else { alpha(look.text, 0.1) });
+            self.canvas.icon(sign, rect(spot.x - 17., spot.y - 17., spot.x + 17., spot.y + 17.), 15., if on { look.on_accent } else { look.text });
+            self.canvas.text(name, rect(tile.l + 56., tile.t + 12., tile.r - 40., tile.t + 34.), Font::Strong, ink);
+            self.canvas.text(&says, rect(tile.l + 56., tile.t + 32., tile.r - 40., tile.b - 10.), Font::Small, quiet);
             // The arrow: its own place to press, lit by itself under the mouse.
             let arrow = rect(tile.r - 38., tile.t + 6., tile.r - 6., tile.b - 6.);
             if self.hot == Some(Hit::Page(page)) {
