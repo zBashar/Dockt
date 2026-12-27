@@ -545,17 +545,15 @@ fn tidy(p: &mut Picture) {
         let same = (0..side * side).filter(|i| (0..4).all(|c| p.pixels[i * 4 + c].abs_diff(g[c]) <= 14)).count();
         same * 10 >= side * side * 7
     });
-    let rim = if ground.is_some() { side / 16 } else { 0 };
+    // The frame's thin line lies at the rim, also where the frame is empty inside: the rim never counts.
+    let rim = side / 12;
     let pixels = p.pixels.clone();
     let there = move |x: usize, y: usize| {
         let at = (y * side + x) * 4;
         if pixels[at + 3] <= 24 {
             return false;
         }
-        match ground {
-            Some(g) => x >= rim && y >= rim && x < side - rim && y < side - rim && (0..4).any(|i| pixels[at + i].abs_diff(g[i]) > 14),
-            None => true,
-        }
+        x >= rim && y >= rim && x < side - rim && y < side - rim && ground.is_none_or(|g| (0..4).any(|i| pixels[at + i].abs_diff(g[i]) > 14))
     };
     let (mut l, mut t, mut r, mut b) = (side, side, 0usize, 0usize);
     for y in 0..side {
