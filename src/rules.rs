@@ -29,6 +29,12 @@ pub const AFTER: f32 = 45.;
 pub const SLIDE: f32 = 100.;
 
 /// Quick first, soft at the end: the one curve for everything. 0 at the start, 1 at rest.
+/// The corner of a thing that sits inside something round: the outer corner less the room between the two, so that
+/// both curves run side by side. Never below a small corner of its own, and square where the outer one is square.
+pub fn inner(outer: f32, gap: f32) -> f32 {
+    if outer <= 0. { 0. } else { (outer - gap).max(2.) }
+}
+
 pub fn ease(part: f32) -> f32 {
     let left = 1. - part.clamp(0., 1.);
     1. - left * left * left

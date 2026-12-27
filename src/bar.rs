@@ -490,18 +490,22 @@ impl Bar {
     // ---------------------------------------------------------------- drawing
 
     /// The shape and colour every island has in this look.
+    /// How round an island of this size is in the chosen look.
+    fn round_of(&self, r: Rect) -> f32 {
+        match self.settings.theme().style {
+            Style::Kashkool => 0.,
+            Style::Mac => r.h() / 2.,
+            Style::Aero => 7.,
+            Style::Windows => 9.,
+        }
+    }
+
     fn island(&self, r: Rect) {
         // The Mac look has one bar across the screen: what stands on it has no ground of its own.
         if self.settings.mac() {
             return;
         }
-        let round = match self.settings.theme().style {
-            Style::Kashkool => 0.,
-            Style::Mac => r.h() / 2.,
-            Style::Aero => 7.,
-            Style::Windows => 9.,
-        };
-        self.canvas.surface(r, round, &self.look);
+        self.canvas.surface(r, self.round_of(r), &self.look);
     }
 
     /// The small widgets that are switched on: a sign or a short name, what it says, and which one it is.
@@ -1258,19 +1262,18 @@ impl Bar {
             self.canvas.text("Timer finished", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
         } else if let Some(song) = self.song.clone() {
             let cy = (pill.t + pill.b) / 2.;
-            let round = if look.radius == 0. { 0. } else { 6. };
-            let side = 22.;
-            let tile = rect(inner.l - 5., cy - side / 2., inner.l - 5. + side, cy + side / 2.);
+            // The cover rounds with the pill: the same room at the start, above and below, and its corner is the
+            // pill's corner less that room. In a fully round pill it is a circle.
+            let room = 4.;
+            let side = pill.h() - 2. * room;
+            let round = crate::rules::inner(self.round_of(pill), room);
+            let tile = rect(pill.l + room, cy - side / 2., pill.l + room + side, cy + side / 2.);
             if self.cover_bitmap.is_none() && !self.cover.pixels.is_empty() {
                 self.cover_bitmap = self.canvas.bitmap(&self.cover);
             }
             if let Some(cover) = &self.cover_bitmap {
-                // The cover fills its square: what does not fit is cut off at the sides, as on a record sleeve.
-                let (w, h) = (self.cover.width as f32, self.cover.height as f32);
-                let (cw, ch) = if w >= h { (side * w / h, side) } else { (side, side * h / w) };
-                self.canvas.push(tile);
-                self.canvas.image(cover, rect(tile.l + (side - cw) / 2., cy - ch / 2., tile.l + (side + cw) / 2., cy + ch / 2.), 1.);
-                self.canvas.pop();
+                // The cover fills its shape: what does not fit is cut off at the sides, as on a record sleeve.
+                self.canvas.picture(cover, tile, round, 1.);
             } else {
                 // Sound from a browser comes without a cover: a tile in the look's own colour stands in.
                 self.canvas.fill(tile, alpha(look.accent, 0.22), round);

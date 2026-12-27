@@ -390,10 +390,7 @@ impl Panel {
         }
         match &self.bitmap {
             Some(cover) => {
-                let (w, h) = (self.cover.width as f32, self.cover.height as f32);
-                let (cw, ch) = if w >= h { (side, side * h / w) } else { (side * w / h, side) };
-                let (cx, cy) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
-                self.canvas.image(cover, rect(cx - cw / 2., cy - ch / 2., cx + cw / 2., cy + ch / 2.), look.text.a / self.look.text.a.max(0.01));
+                self.canvas.picture(cover, spot, if self.square { 0. } else { crate::rules::inner(crate::rules::CARD, p).max(6.) }, look.text.a / self.look.text.a.max(0.01));
             }
             None => {
                 self.canvas.fill(spot, look.hover, if self.square { 0. } else { crate::rules::ROW });

@@ -279,16 +279,17 @@ impl Widget {
                 }
             }
             "song" => {
-                let art = rect(inner.l, inner.t + 4., inner.l + 118., inner.t + 122.);
+                // The cover keeps the same room on three sides and rounds with the card.
+                let art = rect(whole.l + 14., whole.t + 14., whole.l + h - 14., whole.b - 14.);
                 match &glance.song {
                     Some(song) => {
                         if self.cover.as_ref().is_none_or(|c| c.0 != song.title) {
                             self.cover = crate::bar::cover().and_then(|p| self.canvas.bitmap(&p)).map(|b| (song.title.clone(), b));
                         }
                         match &self.cover {
-                            Some((_, cover)) => self.canvas.picture(cover, art, round(16.), 1.),
+                            Some((_, cover)) => self.canvas.picture(cover, art, round(crate::rules::inner(26., 14.)), 1.),
                             None => {
-                                self.canvas.fill(art, alpha(look.text, 0.08), round(16.));
+                                self.canvas.fill(art, alpha(look.text, 0.08), round(crate::rules::inner(26., 14.)));
                                 self.canvas.icon(0xE8D6, art, 40., look.faint);
                             }
                         }
@@ -307,7 +308,7 @@ impl Widget {
                     }
                     None => {
                         self.cover = None;
-                        self.canvas.fill(art, alpha(look.text, 0.08), round(16.));
+                        self.canvas.fill(art, alpha(look.text, 0.08), round(crate::rules::inner(26., 14.)));
                         self.canvas.icon(0xE8D6, art, 40., look.faint);
                         self.canvas.large(&crate::words::said("Nothing plays"), rect(art.r + 18., art.t, inner.r, art.b), 20., true, look.dim, Align::Left);
                     }

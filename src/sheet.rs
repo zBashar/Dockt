@@ -1118,7 +1118,7 @@ impl Sheet {
             }
             let sleeve = rect(card.l + 14., card.t + 14., card.l + 58., card.t + 58.);
             match &self.cover {
-                Some((_, bitmap)) => self.canvas.picture(bitmap, sleeve, 9., 1.),
+                Some((_, bitmap)) => self.canvas.picture(bitmap, sleeve, crate::rules::inner(26., 14.), 1.),
                 None => {
                     self.canvas.fill(sleeve, alpha(look.text, 0.12), 9.);
                     self.canvas.icon(0xE8D6, sleeve, 18., second);
