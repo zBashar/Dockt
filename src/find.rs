@@ -1588,7 +1588,7 @@ impl Find {
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 13., cy), 13., alpha(look.text, 0.12));
         self.canvas.text_in(&user.chars().take(1).collect::<String>().to_uppercase(), rect(l, cy - 13., l + 26., cy + 13.), Font::Strong, look.text, Align::Center, false);
-        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Settings, 0xE713, "Settings of Windows"), (Hit::Yours, 0xE771, "Dockt settings"), (Hit::Walls, 0xE91B, "Wallpapers")];
+        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Yours, 0xE713, "Dockt Settings"), (Hit::Walls, 0xE91B, "Wallpapers")];
         let mut x = r;
         for (hit, sign, _) in buttons {
             let b = rect(x - 36., cy - 18., x, cy + 18.);
@@ -1599,9 +1599,13 @@ impl Find {
         }
         // Beside the name: what the button under the mouse does, or what waits for a second press.
         let says = match self.hot {
+            Some(Hit::Settings) => "Windows Settings".to_string(),
             Some(hot) => buttons.iter().find(|b| b.0 == hot).map_or(user.clone(), |b| b.2.to_string()),
             _ => user.clone(),
         };
+        // The name and the picture open the settings of Windows; the gear opens Dockt's own.
+        let who = rect(10., strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
+        zones.push((who, Hit::Settings));
         self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);
         self.zones = zones;
