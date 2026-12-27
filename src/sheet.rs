@@ -27,6 +27,8 @@ const WM_FACTS: u32 = WM_APP + 81;
 pub const WM_STATE: u32 = WM_APP + 82;
 const WM_APPS: u32 = WM_APP + 83;
 const WM_ICON: u32 = WM_APP + 84;
+/// What was chosen in the small menu of a tile.
+const WM_MENU: u32 = WM_APP + 85;
 /// How many programs the two lists show, and how tall a line of them is.
 const APPS: usize = 10;
 const SCREEN_ROWS: usize = 8;
@@ -1063,7 +1065,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| if s.visible() && s.kind == w.0 { s.hide() } else { s.show(w.0) });
             }
             WM_ACTIVATE => {
-                if w.0 & 0xFFFF == 0 {
+                // The panel stays while the small menu of one of its tiles is up.
+                let mut class = [0u16; 32];
+                let n = GetClassNameW(HWND(l.0 as *mut _), &mut class) as usize;
+                if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" {
                     with(|s| s.hide());
                 }
             }
@@ -1146,6 +1151,31 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.redraw();
                     }
                 });
+            }
+            WM_RBUTTONUP => {
+                // A right press on Wi-Fi, Bluetooth, the sound or a network: the way to its settings in Windows.
+                let lines = with(|s| match s.at(l).1 {
+                    Some(Hit::Wifi) => vec![crate::menu::line(1, 0xE701, "Wi-Fi settings")],
+                    Some(Hit::Bluetooth) => vec![crate::menu::line(2, 0xE702, "Bluetooth settings")],
+                    Some(Hit::Mute | Hit::Slider) => vec![crate::menu::line(3, 0xE767, "Sound settings"), crate::menu::line(4, 0xE9E9, "Volume mixer")],
+                    Some(Hit::Net(_)) => vec![crate::menu::line(1, 0xE701, "Wi-Fi settings"), crate::menu::line(5, 0xE774, "Network settings")],
+                    _ => Vec::new(),
+                })
+                .unwrap_or_default();
+                if !lines.is_empty() {
+                    crate::menu::show(hwnd, WM_MENU, lines, false);
+                }
+            }
+            WM_MENU => {
+                let page = match w.0 {
+                    1 => "ms-settings:network-wifi",
+                    2 => "ms-settings:bluetooth",
+                    3 => "ms-settings:sound",
+                    4 => "ms-settings:apps-volume",
+                    _ => "ms-settings:network",
+                };
+                open(page, "");
+                with(|s| s.hide());
             }
             WM_LBUTTONUP => {
                 with(|s| {
