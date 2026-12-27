@@ -945,7 +945,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
 }
 Remove-Item "$env:DOCKT_FOLDER\desk.txt" -ErrorAction SilentlyContinue
 # Something that fills the whole screen without a border (a film, a game): the bar goes, and comes back with its end.
-$film = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = "Black"; $t = New-Object Windows.Forms.Timer; $t.Interval = 5000; $t.add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()'
+$film = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None; $f.StartPosition = [Windows.Forms.FormStartPosition]::Manual; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = [Drawing.Color]::Black; $t = New-Object Windows.Forms.Timer; $t.Interval = 5000; $t.add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()'
 $gone = 0; $back = 0
 foreach ($round in 1..4) {
   $p = Start-Process powershell.exe -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-Command", $film -PassThru

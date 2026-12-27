@@ -673,7 +673,7 @@ pub fn filled(own: HWND) -> bool {
                 return false;
             }
             let class = class_of(window);
-            if class.starts_with("Dockt") || matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow") {
+            if class.starts_with("Dockt") || matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow" | "Windows.UI.Core.CoreWindow" | "LockScreenBackstopFrame") {
                 return false;
             }
             // A tool's veil over the screen (a screenshot being taken) is no film.
