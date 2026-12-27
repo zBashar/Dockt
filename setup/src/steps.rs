@@ -275,6 +275,36 @@ pub fn open_program(again: bool) {
     unsafe { ShellExecuteW(None, w!("open"), &file, &with, &folder, SW_SHOWNORMAL) };
 }
 
+/// Tells the program whether it stands in for the part of Windows it can replace, with the words app.txt gives for
+/// yes ("default on") and for no ("default off"). The program does the switching itself, as the person, and is waited
+/// for, so that it is done before the program is opened.
+pub fn stand_in(yes: bool) {
+    let with = about(if yes { "default on" } else { "default off" });
+    if with.is_empty() {
+        return;
+    }
+    let mut command = std::process::Command::new(home().join(about("exe")));
+    command.args(with.split_whitespace()).current_dir(home()).creation_flags(0x0800_0000);
+    let Ok(mut child) = command.spawn() else { return };
+    for _ in 0..80 {
+        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// When the releases were last asked, in seconds since 1970, kept with the program's line in Settings > Apps.
+pub fn asked(now: Option<u64>) -> u64 {
+    match now {
+        Some(now) => {
+            reg_write(HKEY_LOCAL_MACHINE, &listed(), "Asked", &now.to_string());
+            now
+        }
+        None => reg_text(HKEY_LOCAL_MACHINE, &listed(), "Asked").and_then(|t| t.parse().ok()).unwrap_or(0),
+    }
+}
+
 /// Starts this same program with an administrator's rights and waits for it. Windows asks the person first.
 fn as_administrator(arguments: &str) -> Done {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -353,7 +383,7 @@ pub fn sweep(patient: bool) {
     }
 }
 
-/// The task that looks for a newer version every hour and when someone signs in. It runs as Windows itself, because
+/// The task that comes round every five minutes and when someone signs in to look for a newer version. It runs as Windows itself, because
 /// only that may write to Program Files without asking. Everyone may start it, nobody but an administrator change it.
 fn make_task(remover: &Path) -> bool {
     let xml = format!(
@@ -362,7 +392,7 @@ fn make_task(remover: &Path) -> bool {
   <RegistrationInfo><Description>Keeps {name} up to date, from {about}</Description><SecurityDescriptor>D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;AU)</SecurityDescriptor></RegistrationInfo>
   <Triggers>
     <LogonTrigger><Enabled>true</Enabled><Delay>PT3M</Delay></LogonTrigger>
-    <TimeTrigger><StartBoundary>2026-01-01T00:{minute:02}:00</StartBoundary><Enabled>true</Enabled><Repetition><Interval>PT1H</Interval></Repetition></TimeTrigger>
+    <TimeTrigger><StartBoundary>2026-01-01T00:{minute:02}:00</StartBoundary><Enabled>true</Enabled><Repetition><Interval>PT5M</Interval></Repetition></TimeTrigger>
   </Triggers>
   <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>
@@ -373,7 +403,8 @@ fn make_task(remover: &Path) -> bool {
 </Task>"#,
         name = name(),
         about = about("about"),
-        // Not every PC at the full hour, and not all our programs in the same minute.
+        // It comes round every five minutes; update.rs decides how often it really asks. Not all our programs in the
+        // same minute.
         minute = name().bytes().map(|b| b as u32).sum::<u32>() % 60,
         remover = remover.to_string_lossy()
     );
