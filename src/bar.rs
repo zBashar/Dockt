@@ -1091,11 +1091,13 @@ impl Bar {
         if alone && self.settings.pill_colour && self.tint.is_some() && out > 0.02 {
             let c = self.tint_now;
             let round = match self.settings.theme().style { Style::Kashkool => 0., Style::Mac => pill.h() / 2., Style::Aero => 7., Style::Windows => 9. };
-            self.canvas.fill(pill, alpha(c, 0.86), round);
+            self.canvas.fill(pill, alpha(c, 0.92), round);
             let light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b < 0.6;
             look.text = if light { rgb(0xFFFFFF, 1.) } else { rgb(0x101010, 1.) };
             look.dim = alpha(look.text, 0.72);
-            look.accent = look.text;
+            // The bars and the line of the song carry the stronger colour.
+            let strong = |x: f32| if light { (x * 3.2).min(1.) } else { x * 0.55 };
+            look.accent = Color { r: strong(c.r), g: strong(c.g), b: strong(c.b), a: 1. };
         }
         let look = &look;
         self.under(pill, Act::Pill);
@@ -1763,12 +1765,21 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     for p in cover.pixels.chunks_exact(4).step_by(7) {
                         (bl, g, r, n) = (bl + p[0] as u64, g + p[1] as u64, r + p[2] as u64, n + 1);
                     }
-                    b.tint = (n > 0).then(|| {
-                        let (r, g, bl) = (r as f32 / n as f32 / 255., g as f32 / n as f32 / 255., bl as f32 / n as f32 / 255.);
-                        let mean = (r + g + bl) / 3.;
-                        let deep = |x: f32| (mean + (x - mean) * 1.5).clamp(0., 1.);
-                        Color { r: deep(r), g: deep(g), b: deep(bl), a: 1. }
+                    // Only the hue is taken from the cover, never its brightness: the pill stays dark in a dark
+                    // look and light in a light one. A grey or white cover gives the usual pill.
+                    let dark = b.look.dark;
+                    b.tint = (n > 0).then(|| (r as f32 / n as f32 / 255., g as f32 / n as f32 / 255., bl as f32 / n as f32 / 255.)).and_then(|(r, g, bl)| {
+                        let (most, least) = (r.max(g).max(bl), r.min(g).min(bl));
+                        if most - least < 0.08 {
+                            return None;
+                        }
+                        // The pure hue, then mixed towards black or white.
+                        let pure = |x: f32| (x - least) / (most - least);
+                        let (ground, much) = if dark { (0.07, 0.3) } else { (0.95, 0.22) };
+                        let mix = |x: f32| ground + (pure(x) - ground) * much;
+                        Some(Color { r: mix(r), g: mix(g), b: mix(bl), a: 1. })
                     });
+                    b.cover = *cover;
                     b.cover_bitmap = None;
                     b.panel_cover = false;
                     b.redraw();
