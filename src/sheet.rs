@@ -484,7 +484,7 @@ impl Sheet {
         let apps = crate::usage::today();
         let mut y = whole.t + PAD;
         self.group(0);
-        self.canvas.text("Time at the screen", rect(l + 2., y, r, y + 22.), Font::Strong, look.text);
+        self.canvas.text("Screen time", rect(l + 2., y, r, y + 22.), Font::Strong, look.text);
         self.canvas.text("Today", rect(l + 2., y + 22., r, y + 40.), Font::Small, label);
         let whole_day = week[6].max(apps.iter().map(|a| a.1).sum());
         self.canvas.text_in(&crate::usage::spoken(whole_day), rect(l, y, r - 2., y + 44.), Font::Title, look.text, Align::Right, false);
@@ -522,7 +522,7 @@ impl Sheet {
         let card = rect(l, y, r, y + 2. * pad + shown as f32 * APP);
         self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
         if apps.is_empty() {
-            self.canvas.text_in("Counted from now on, program by program", card, Font::Small, second, Align::Center, false);
+            self.canvas.text_in("Tracking starts now, app by app", card, Font::Small, second, Align::Center, false);
         }
         let wanted: Vec<String> = apps.iter().take(SCREEN_ROWS).map(|a| a.0.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
         if !wanted.is_empty() {
@@ -577,7 +577,7 @@ impl Sheet {
         self.canvas.glow(at, 64., alpha(look.text, 0.10));
         crate::bar::draw_moon(&self.canvas, at, 44., turn, &look);
         let x = card.l + 132.;
-        self.canvas.text("The moon tonight", rect(x, card.t + 14., card.r - 8., card.t + 32.), Font::Small, label);
+        self.canvas.text("Moon tonight", rect(x, card.t + 14., card.r - 8., card.t + 32.), Font::Small, label);
         self.canvas.text(name, rect(x, card.t + 32., card.r - 8., card.t + 62.), Font::Title, look.text);
         self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
         let to = |aim: f64| (((aim - turn).rem_euclid(1.)) * 29.530588).round() as i64;
@@ -605,7 +605,7 @@ impl Sheet {
         let pad = crate::rules::CARD_PAD - 4.;
         let card = rect(l, y, r, y + 2. * pad + 30. + SKY_ROWS as f32 * 32.);
         self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
-        self.canvas.text("Coming in the sky", rect(card.l + 12., card.t + pad, card.r, card.t + pad + 26.), Font::Small, label);
+        self.canvas.text("Upcoming sky events", rect(card.l + 12., card.t + pad, card.r, card.t + pad + 26.), Font::Small, label);
         for (n, (days, what)) in crate::usage::sky().into_iter().take(SKY_ROWS).enumerate() {
             let row = rect(card.l + 4., card.t + pad + 30. + n as f32 * 32., card.r - 4., card.t + pad + 30. + (n + 1) as f32 * 32.);
             let sign = if what.contains("moon") || what.contains("quarter") { 0xE708u16 } else if what.contains("meteors") { 0xE734 } else { 0xE706 };
@@ -651,7 +651,7 @@ impl Sheet {
             }
             y += 74.;
         } else {
-            self.canvas.text("In the background", rect(l + 2., y, r, y + 22.), Font::Strong, look.text);
+            self.canvas.text("Background apps", rect(l + 2., y, r, y + 22.), Font::Strong, look.text);
             let count = crate::procs::background(&self.apps).len();
             if count > 0 {
                 self.canvas.text_in(&count.to_string(), rect(r - 60., y, r - 2., y + 22.), Font::Small, label, Align::Right, false);
@@ -665,7 +665,7 @@ impl Sheet {
         let card = rect(l, y, r, y + 2. * pad + rows.len().max(1) as f32 * APP);
         self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
         if rows.is_empty() {
-            let says = if self.apps.is_empty() { "Looking..." } else { "Nothing runs in the background" };
+            let says = if self.apps.is_empty() { "Loading..." } else { "No background apps" };
             self.canvas.text_in(says, rect(card.l, card.t, card.r, card.b), Font::Small, second, Align::Center, false);
         }
         for (n, app) in rows.iter().enumerate() {

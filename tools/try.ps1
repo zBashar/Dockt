@@ -332,7 +332,7 @@ Check (($state | Where-Object { $_ -match "^widget \d+ hijri Hijri \S" }).Count 
 Shot "widgets-more"
 $z = ($state | Where-Object { $_ -match "^zone \d+ \d+ Widget\(0\)" }) -split " "
 if ($z -and -not $env:DOCKT_COVERED) { Click $z[1] $z[2] 1500; Shot "shelf-open"; Click $z[1] $z[2] 1000 }
-# ---- "Make it yours": every press changes the bar at once
+# ---- "Dockt settings": every press changes the bar at once
 if (-not $env:DOCKT_COVERED) {
   $edit = [W]::FindWindowW("DocktEdit", [NullString]::Value)
   function Edit {

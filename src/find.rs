@@ -857,11 +857,11 @@ impl Find {
         let mut found = Vec::new();
         (self.armed, self.copied) = (false, false);
         if let Some(answer) = sum(&typed) {
-            found.push(Found { name: format!("= {answer}"), kind: "Enter copies it".into(), icon: String::new(), sign: 0xE8EF, act: Do::Copy(answer) });
+            found.push(Found { name: format!("= {answer}"), kind: "Press Enter to copy".into(), icon: String::new(), sign: 0xE8EF, act: Do::Copy(answer) });
         }
         if let Some(seconds) = timer(&typed) {
             let focus = typed.starts_with("focus");
-            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Counts down in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
+            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Countdown in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
         }
         if let Some(town) = ["weather ", "الطقس "].iter().find_map(|w| typed.strip_prefix(w)).map(str::trim).filter(|t| t.chars().count() >= 2) {
             let town: String = self.typed.trim().split_once(' ').map_or(town.to_string(), |t| t.1.trim().to_string());
@@ -875,7 +875,7 @@ impl Find {
             let thing = self.typed.trim().split_once(' ').map_or("", |t| t.1).trim_start();
             let thing = thing.strip_prefix("do ").filter(|_| typed.starts_with("to do ")).unwrap_or(thing).trim().to_string();
             if !thing.is_empty() {
-                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Kept in the pill until it is done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
+                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Stays in the pill until done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
             }
         }
         // ---- everything else gets points: how well the name fits, how often it was opened, and above all what was
@@ -912,7 +912,7 @@ impl Find {
             }
             for (i, (name, sign, words)) in POWER.iter().enumerate() {
                 if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::said(name).starts_with(&typed) {
-                    scored.push((250, Found { name: (*name).into(), kind: if i >= 2 { "Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) }));
+                    scored.push((250, Found { name: (*name).into(), kind: if i >= 2 { "Press Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) }));
                 }
             }
             let words: Vec<&str> = typed.split_whitespace().collect();
@@ -1262,7 +1262,7 @@ impl Find {
         self.acts.clear();
         if self.found.is_empty() {
             self.split = whole.r;
-            self.canvas.text_in("Nothing with that name", rect(0., top + 8., whole.r, top + 8. + ROW), Font::Body, look.dim, Align::Center, false);
+            self.canvas.text_in("No results", rect(0., top + 8., whole.r, top + 8. + ROW), Font::Body, look.dim, Align::Center, false);
             return;
         }
         let square = self.square;
@@ -1297,7 +1297,7 @@ impl Find {
             let mut right = row.r - 12.;
             if i == self.chosen {
                 if self.armed {
-                    kind = "Enter again to do it".into();
+                    kind = "Press Enter again to confirm".into();
                 } else if self.copied {
                     kind = "Copied".into();
                 }
@@ -1588,7 +1588,7 @@ impl Find {
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 13., cy), 13., alpha(look.text, 0.12));
         self.canvas.text_in(&user.chars().take(1).collect::<String>().to_uppercase(), rect(l, cy - 13., l + 26., cy + 13.), Font::Strong, look.text, Align::Center, false);
-        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Settings, 0xE713, "Settings of Windows"), (Hit::Yours, 0xE771, "Make it yours"), (Hit::Walls, 0xE91B, "Wallpapers")];
+        let buttons = [(Hit::Power(3), 0xE7E8u16, "Shut down"), (Hit::Power(2), 0xE777, "Restart"), (Hit::Power(1), 0xE708, "Sleep"), (Hit::Power(0), 0xE72E, "Lock"), (Hit::Settings, 0xE713, "Settings of Windows"), (Hit::Yours, 0xE771, "Dockt settings"), (Hit::Walls, 0xE91B, "Wallpapers")];
         let mut x = r;
         for (hit, sign, _) in buttons {
             let b = rect(x - 36., cy - 18., x, cy + 18.);

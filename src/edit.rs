@@ -1,4 +1,4 @@
-//! "Make it yours": one window for the look, which widgets are on the bar, their order and side, and the switches.
+//! "Dockt settings": one window for the look, which widgets are on the bar, their order and side, and the switches.
 //! Every press is saved and shown on the bar at once; there is nothing to confirm.
 use crate::base::*;
 use crate::look::*;
@@ -403,7 +403,7 @@ impl Edit {
         self.canvas.fill(whole, alpha(look.text, 0.05), round);
         self.canvas.pop();
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
-        self.canvas.text("Make it yours", rect(20., 16., SECTIONS - 8., 48.), Font::Strong, look.text);
+        self.canvas.text("Dockt settings", rect(20., 16., SECTIONS - 8., 48.), Font::Strong, look.text);
         let close = rect(WIDE - 48., 16., WIDE - 16., 48.);
         if self.hot == Some(Hit::Close) {
             self.canvas.fill(close, look.hover, if self.square { 0. } else { 16. });
@@ -478,7 +478,7 @@ impl Edit {
                     _ => 0,
                 };
                 let each = (RIGHT - LEFT - 16.) / 3.;
-                for (i, (words, letters)) in [("Language as Windows", "Aa ع"), ("English", "Aa"), ("العربية", "ع")].into_iter().enumerate() {
+                for (i, (words, letters)) in [("Match Windows", "Aa ع"), ("English", "Aa"), ("العربية", "ع")].into_iter().enumerate() {
                     let r = rect(LEFT + i as f32 * (each + 8.), HEAD + 24., LEFT + i as f32 * (each + 8.) + each, HEAD + 24. + 120.);
                     let picture = self.choice(r, words, language == i, Hit::Language(i));
                     self.canvas.text_in(letters, picture, Font::Title, look.text, Align::Center, false);
@@ -572,12 +572,12 @@ impl Edit {
             Some(false) => 1,
             Some(true) => 2,
         };
-        for (i, words) in ["Light or dark as Windows", "Light", "Dark"].into_iter().enumerate() {
+        for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
         }
         if !self.settings.before.is_empty() {
             // One press brings back the look this copy had before it was moved to the starting look.
-            let words = "Back to the look before";
+            let words = "Restore previous look";
             let w = self.canvas.measure(words, Font::Small) + 24.;
             let r = rect(RIGHT - w, TALL - 44., RIGHT, TALL - 16.);
             self.canvas.fill(r, if self.hot == Some(Hit::Before) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
@@ -633,7 +633,7 @@ impl Edit {
             let mid = (card.l + card.r) / 2.;
             pill(&self.canvas, mid - 62., mid + 62.);
             self.canvas.fill(rect(mid - 54., t + 5., mid - 40., b - 5.), look.accent, 3.);
-            self.canvas.text("A song", rect(mid - 34., t, mid + 30., b), Font::Small, look.text);
+            self.canvas.text("Song", rect(mid - 34., t, mid + 30., b), Font::Small, look.text);
             for k in 0..3 {
                 self.canvas.fill(rect(mid + 40. + k as f32 * 5., t + 7. + k as f32 * 2., mid + 43. + k as f32 * 5., b - 7. - k as f32 * 2.), look.accent, 1.5);
             }
@@ -826,9 +826,9 @@ impl Edit {
             let side_w = self.canvas.measure("Right", Font::Small) + 20.;
             let side = rect(off.l - side_w - 4., row.t + 4., off.l - 4., row.b - 4.);
             let words = match name.as_str() {
-                "weather" => crate::words::with("Weather of {}", &[&self.settings.town]),
-                "rate" => crate::words::with("What {} is worth", &[&self.settings.rate.to_uppercase()]),
-                "world" => crate::words::with("Clock of {}  ·  press for the next town", &[&self.settings.world]),
+                "weather" => crate::words::with("Weather in {}", &[&self.settings.town]),
+                "rate" => crate::words::with("{} rate", &[&self.settings.rate.to_uppercase()]),
+                "world" => crate::words::with("{} time  ·  click to change city", &[&self.settings.world]),
                 other => words_of(other).to_string(),
             };
             // A long name takes the smaller letters before it is cut.
@@ -847,11 +847,11 @@ impl Edit {
             self.zones.push((row, Hit::Row(n)));
         }
         if more.len() > ROWS {
-            self.canvas.text(&crate::words::with("{} to {} of {}  ·  the wheel shows the rest", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
+            self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
         }
 
         // ---- what can be added
-        self.canvas.text("Add to the bar", rect(middle + 16., HEAD + 4., RIGHT, HEAD + 26.), Font::Small, look.dim);
+        self.canvas.text("Add to bar", rect(middle + 16., HEAD + 4., RIGHT, HEAD + 26.), Font::Small, look.dim);
         let (mut x, mut y) = (middle + 14., LIST);
         for (i, (name, words)) in MORE.iter().enumerate() {
             if self.settings.has(name) {

@@ -110,7 +110,7 @@ pub fn sky() -> Vec<(i64, &'static str)> {
         let this = number(now.wYear as i64, m, d);
         all.push((if this >= today { this } else { number(now.wYear as i64 + 1, m, d) } - today, name));
     }
-    const ONCE: [(i64, i64, i64, &str); 10] = [(2027, 2, 6, "Ring eclipse of the sun"), (2027, 2, 20, "Faint eclipse of the moon"), (2027, 7, 18, "Faint eclipse of the moon"), (2027, 8, 2, "Total eclipse of the sun"), (2027, 8, 17, "Faint eclipse of the moon"), (2028, 1, 12, "Partial eclipse of the moon"), (2028, 1, 26, "Ring eclipse of the sun"), (2028, 7, 6, "Partial eclipse of the moon"), (2028, 7, 22, "Total eclipse of the sun"), (2028, 12, 31, "Total eclipse of the moon")];
+    const ONCE: [(i64, i64, i64, &str); 10] = [(2027, 2, 6, "Annular solar eclipse"), (2027, 2, 20, "Penumbral lunar eclipse"), (2027, 7, 18, "Penumbral lunar eclipse"), (2027, 8, 2, "Total solar eclipse"), (2027, 8, 17, "Penumbral lunar eclipse"), (2028, 1, 12, "Partial lunar eclipse"), (2028, 1, 26, "Annular solar eclipse"), (2028, 7, 6, "Partial lunar eclipse"), (2028, 7, 22, "Total solar eclipse"), (2028, 12, 31, "Total lunar eclipse")];
     for (y, m, d, name) in ONCE {
         let at = number(y, m, d);
         if at >= today {

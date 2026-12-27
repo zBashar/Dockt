@@ -641,6 +641,13 @@ impl Dock {
             lines.push(rule());
         }
         lines.push(line(8, 0xE8F4, "Add a folder"));
+        let mut hide = line(4, 0xE70D, "Auto-hide");
+        hide.on = self.settings.dock_hide;
+        lines.push(hide);
+        let mut zoom = line(5, 0xE8A3, "Magnify on hover");
+        zoom.on = self.settings.dock_zoom;
+        lines.push(zoom);
+        lines.push(rule());
         lines.push(line(3, 0xE771, "Customize Dockt"));
         self.menu_for = n;
         crate::menu::show(self.hwnd, WM_MENU, lines, true);

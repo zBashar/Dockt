@@ -241,9 +241,9 @@ impl Stack {
             self.canvas.text_in(if sure { "Sure?" } else { "Empty" }, empty, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
         }
         if self.things.is_empty() {
-            self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "Nothing in it yet" }, rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "This folder is empty" }, rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
         } else if bin {
-            self.canvas.text_in("A press puts a thing back where it was", rect(0., h - PAD - 16., w, h - 8.), Font::Small, look.faint, Align::Center, false);
+            self.canvas.text_in("Click an item to restore it", rect(0., h - PAD - 16., w, h - 8.), Font::Small, look.faint, Align::Center, false);
         }
         for i in 0..self.things.len() {
             // Each card comes a little after the one before it, from a little lower: like a fan that opens.

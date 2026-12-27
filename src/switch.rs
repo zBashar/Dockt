@@ -413,7 +413,7 @@ impl Switch {
         self.canvas.surface(whole, round(rules::PANEL), &look);
         let mut moving = self.gone > 0 || there < 1.;
         if self.shown.is_empty() {
-            self.canvas.text_in("No window with that name", rect(0., 0., whole.r, whole.b - FOOT), Font::Body, look.dim, Align::Center, false);
+            self.canvas.text_in("No matching windows", rect(0., 0., whole.r, whole.b - FOOT), Font::Body, look.dim, Align::Center, false);
         }
         // The frame of the chosen card glides from the one before: quick at first, soft at the end.
         let passed = now.saturating_sub(self.glide_at).min(100) as f32;
@@ -532,7 +532,7 @@ impl Switch {
         c.icon(glyph::SEARCH, rect(r.l, r.t, r.l + 20., r.b), 12., alpha(look.text, rules::LABEL * much));
         let words = rect(r.l + 26., r.t, right - 8., r.b);
         if self.typed.is_empty() {
-            c.text("Type to find a window", words, Font::Small, alpha(look.text, rules::LABEL * much));
+            c.text("Type to search windows", words, Font::Small, alpha(look.text, rules::LABEL * much));
         } else {
             c.text(&self.typed, words, Font::Strong, alpha(look.text, much));
         }

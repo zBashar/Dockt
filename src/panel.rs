@@ -434,7 +434,7 @@ impl Panel {
                     self.canvas.text(first, low, Font::Strong, look.text);
                 }
             }
-            None => self.canvas.text("Nothing to do", low, Font::Body, look.faint),
+            None => self.canvas.text("No tasks", low, Font::Body, look.faint),
         }
     }
 

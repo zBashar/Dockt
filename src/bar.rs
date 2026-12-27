@@ -490,7 +490,7 @@ impl Bar {
                 "disk" => all.push((0, "Disk".into(), crate::words::with("{} GB free", &[&format!("{:.0}", now.disk_free as f64 / (1u64 << 30) as f64)]), "disk")),
                 "uptime" => {
                     let minutes = ticks() / 60_000;
-                    all.push((0, "On for".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
+                    all.push((0, "Uptime".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
                 }
                 "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(PCWSTR::null(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
                 "hijri" => all.push((0, "Hijri".into(), format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy"))), "hijri")),
@@ -501,7 +501,7 @@ impl Bar {
                     all.push((0, "Day · Year".into(), format!("{}% · {}%", minutes * 100 / 1440, (day - 1) * 100 / days), "year"));
                 }
                 "address" if now.address != [0; 4] => all.push((0, "Address".into(), now.address.map(|n| n.to_string()).join("."), "address")),
-                "ping" => all.push((0, "Ping".into(), now.ping.map_or("no answer".into(), |p| format!("{p} ms")), "ping")),
+                "ping" => all.push((0, "Ping".into(), now.ping.map_or("No response".into(), |p| format!("{p} ms")), "ping")),
                 "sun" if !self.weather.sunset.is_empty() => {
                     let clock = local_clock();
                     let (w, at) = (&self.weather, |t: &str| t > clock.as_str());
@@ -903,7 +903,7 @@ impl Bar {
                 self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, alpha(look.text, there(0)), Align::Right, false);
             } else if card {
                 self.canvas.circle(dot(inner.l + 4., cy), 4., alpha(look.danger, there(0)));
-                self.canvas.text("The timer is done", rect(inner.l + 16., top + rise(0), inner.r, bottom + rise(0)), Font::Strong, alpha(look.text, there(0)));
+                self.canvas.text("Timer finished", rect(inner.l + 16., top + rise(0), inner.r, bottom + rise(0)), Font::Strong, alpha(look.text, there(0)));
             }
             self.canvas.pop();
             if card {
@@ -958,7 +958,7 @@ impl Bar {
         let mut pill_wide = 320f32.min(wide * 0.3).min(right - least).max(120.);
         // With only a timer in it the pill is as wide as what it says, and no wider.
         if self.song.is_none() && self.settings.pill_all && self.note.is_none() {
-            let says = if self.timer.is_some() { Some(self.canvas.measure("Timer", Font::Strong) + 14. + self.canvas.measure("00:00", Font::Strong)) } else if ticks() < self.rang { Some(self.canvas.measure("The timer is done", Font::Strong)) } else { None };
+            let says = if self.timer.is_some() { Some(self.canvas.measure("Timer", Font::Strong) + 14. + self.canvas.measure("00:00", Font::Strong)) } else if ticks() < self.rang { Some(self.canvas.measure("Timer finished", Font::Strong)) } else { None };
             if let Some(says) = says {
                 pill_wide = pill_wide.min((says + 18. + 28.).min(220.));
             }
@@ -1130,7 +1130,7 @@ impl Bar {
             self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.r - 80., pill.t, inner.r, pill.b), Font::Strong, look.text, Align::Right, false);
         } else if all && ticks() < self.rang {
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.danger);
-            self.canvas.text("The timer is done", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
+            self.canvas.text("Timer finished", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
         } else if let Some(song) = self.song.clone() {
             let cy = (pill.t + pill.b) / 2.;
             let round = if look.radius == 0. { 0. } else { 6. };
@@ -1332,7 +1332,7 @@ impl Bar {
             214 => start_with_windows(!starts_with_windows()),
             215 => self.settings.tests = !self.settings.tests,
             216 => {
-                self.update = "Looking for updates...".into();
+                self.update = "Checking for updates...".into();
                 update::look(Win::of(self.hwnd), WM_UPDATE, self.settings.tests, true);
             }
             217 => _ = open("taskmgr.exe", ""),
@@ -1774,12 +1774,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let answer = take::<update::Answer>(l);
                 let ready = with(|b| {
                     b.update = match answer.what {
-                        update::What::Latest => crate::words::with("This is the newest version ({})", &[crate::VERSION]),
+                        update::What::Latest => crate::words::with("Dockt is up to date ({})", &[crate::VERSION]),
                         update::What::Ready if answer.version.is_empty() => "A new version is ready".into(),
                         update::What::Ready => crate::words::with("Version {} is ready", &[&answer.version]),
-                        update::What::Unreachable => "The update page could not be reached".into(),
-                        update::What::Refused => "The update was damaged and was not used".into(),
-                        update::What::Blocked => "The update could not be put in place".into(),
+                        update::What::Unreachable => "Couldn't reach the update server".into(),
+                        update::What::Refused => "The update file was damaged".into(),
+                        update::What::Blocked => "Couldn't install the update".into(),
                     };
                     answer.what == update::What::Ready
                 });

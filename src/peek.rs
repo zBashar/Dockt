@@ -219,7 +219,7 @@ impl Peek {
                 self.canvas.icon(0xE711, *cross, 10., if on_cross { rgb(0xFFFFFF, 1.) } else { look.dim });
             }
             if self.thumbs.get(n).is_none_or(|&t| t == 0) {
-                self.canvas.text_in("No picture of this window yet", rect(card.l + 8., card.t + NAME, card.r - 8., card.b - 6.), Font::Small, alpha(look.dim, risen), Align::Center, false);
+                self.canvas.text_in("No preview available", rect(card.l + 8., card.t + NAME, card.r - 8., card.b - 6.), Font::Small, alpha(look.dim, risen), Align::Center, false);
             }
         }
         self.canvas.end();
