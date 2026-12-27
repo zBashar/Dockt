@@ -143,6 +143,9 @@ struct Bar {
     fade_out: bool,
     /// When a press outside last closed the panel.
     shut_at: u64,
+    /// A song name too long for the pill travels: seen at the last drawing, and whether the timer runs at its pace.
+    runs: bool,
+    fast: bool,
     update: String,
     leaving: bool,
     beat: u32,
@@ -1357,12 +1360,29 @@ impl Bar {
             let from_right = |t: &str| t.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c) || ('\u{FB1D}'..='\u{FEFC}').contains(&c));
             let said = (1. - small * 1.6).max(0.);
             if said <= 0. || end - x < 24. {
-            } else if song.artist.is_empty() {
-                self.canvas.text_in(&song.title, rect(x, pill.t, end - 6., pill.b), Font::Strong, fade(look.text, said), if from_right(&song.title) { Align::Right } else { Align::Left }, false);
             } else {
-                let title_w = self.canvas.measure(&song.title, Font::Strong).min((end - x) * 0.64);
-                self.canvas.text(&song.title, rect(x, pill.t, x + title_w + 1., pill.b), Font::Strong, fade(look.text, said));
-                self.canvas.text(&song.artist, rect(x + title_w + 9., pill.t, end - 6., pill.b), Font::Small, fade(look.dim, said));
+                let full = self.canvas.measure(&song.title, Font::Strong);
+                let room = if song.artist.is_empty() { end - 6. - x } else { full.min((end - x) * 0.64) };
+                let ink = fade(look.text, said);
+                if full > room + 2. && song.playing && small <= 0. && !rules::still() {
+                    // A name too long for its room travels: it rests, glides to its end, rests, and glides back.
+                    let (way, pace) = (full - room, 26.);
+                    let (rest, go) = (2600., way / pace * 1000.);
+                    let at = (ticks() % (2. * (rest + go)) as u64) as f32;
+                    let part = if at < rest { 0. } else if at < rest + go { (at - rest) / go } else if at < 2. * rest + go { 1. } else { 1. - (at - 2. * rest - go) / go };
+                    let part = if from_right(&song.title) { 1. - part } else { part };
+                    self.canvas.push(rect(x, pill.t, x + room, pill.b));
+                    self.canvas.text(&song.title, rect(x - way * part, pill.t, x - way * part + full + 4., pill.b), Font::Strong, ink);
+                    self.canvas.pop();
+                    self.runs = true;
+                } else if song.artist.is_empty() {
+                    self.canvas.text_in(&song.title, rect(x, pill.t, x + room, pill.b), Font::Strong, ink, if from_right(&song.title) { Align::Right } else { Align::Left }, false);
+                } else {
+                    self.canvas.text(&song.title, rect(x, pill.t, x + room + 1., pill.b), Font::Strong, ink);
+                }
+                if !song.artist.is_empty() {
+                    self.canvas.text(&song.artist, rect(x + room + 9., pill.t, end - 6., pill.b), Font::Small, fade(look.dim, said));
+                }
             }
             if song.playing {
                 // Four bars that swell and sink around the middle line, each at its own pace.
@@ -1771,6 +1791,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The bars beside a song that plays.
                 with(|b| {
                     if b.song.as_ref().is_some_and(|s| s.playing) && b.timer.is_none() && !b.full_screen {
+                        // A travelling name is drawn at every frame; the bars alone need far fewer.
+                        let runs = std::mem::take(&mut b.runs);
+                        if runs != b.fast {
+                            b.fast = runs;
+                            SetTimer(Some(hwnd), 3, if runs { 16 } else { 70 }, None);
+                        }
                         b.redraw();
                     } else {
                         _ = KillTimer(Some(hwnd), 3);
@@ -1825,7 +1851,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                         b.redraw();
                     } else if playing {
-                        SetTimer(Some(hwnd), 3, 70, None); // in case it was stopped for a timer or a film
+                        SetTimer(Some(hwnd), 3, 70, None);
+                        b.fast = false; // in case it was stopped for a timer or a film
                     }
                     if b.beat % 8 == 0 {
                         b.refresh();
@@ -2051,6 +2078,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.find_source();
                     if b.song.as_ref().is_some_and(|s| s.playing) {
                         SetTimer(Some(hwnd), 3, 70, None);
+                        b.fast = false;
                     }
                     b.redraw();
                     if b.panel_open {
@@ -2372,6 +2400,8 @@ pub fn run() {
             fade_from: 0,
             fade_out: false,
             shut_at: 0,
+            runs: false,
+            fast: false,
             update: String::new(),
             leaving: false,
             beat: 0,
