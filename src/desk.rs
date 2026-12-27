@@ -24,17 +24,21 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Every kind: its name in the file, what people read, and how wide and tall it is at its largest.
 pub const KINDS: [(&str, &str, f32, f32); 6] = [
-    ("clock", "Clock", 340., 170.),
-    ("calendar", "Calendar", 320., 330.),
-    ("weather", "Weather", 340., 170.),
-    ("song", "Now playing", 340., 170.),
-    ("pc", "This PC", 340., 170.),
-    ("todo", "To do", 320., 250.),
+    // One width for all, and heights of one or two rows with the room between them: side by side or stacked,
+    // their edges line up.
+    ("clock", "Clock", 336., 168.),
+    ("calendar", "Calendar", 336., 352.),
+    ("weather", "Weather", 336., 168.),
+    ("song", "Now playing", 336., 168.),
+    ("pc", "This PC", 336., 168.),
+    ("todo", "To do", 336., 352.),
 ];
 /// How much of that the three sizes take.
 const SIZES: [f32; 3] = [0.64, 0.8, 1.];
 /// The grid they settle on, and the room they keep from the edge of the screen, in pixels of the screen.
 const GRID: i32 = 12;
+/// The room cards keep from each other and from the icons of the desktop.
+const ROOM: i32 = 16;
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -138,6 +142,72 @@ impl Desk {
         }
     }
 
+    /// Everything finds its place: the card that was let go (or, with none, each in turn) stays clear of the icons
+    /// of the desktop, and a card that lies under another moves aside, down or to the side, whichever is nearer.
+    fn arrange(&mut self, moved: Option<usize>) {
+        let icons = icons();
+        let scale = self.widgets.first().map_or(1., |w| unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(w.hwnd) } as f32 / 96.);
+        let room = (ROOM as f32 * scale) as i32;
+        let area = work_area();
+        let mut rects: Vec<RECT> = self.widgets.iter().map(|w| {
+            let mut at = RECT::default();
+            unsafe { _ = GetWindowRect(w.hwnd, &mut at) };
+            let (x, y) = w.aim.unwrap_or((at.left, at.top));
+            let (wide, tall) = w.pixels();
+            RECT { left: x, top: y, right: x + wide, bottom: y + tall }
+        }).collect();
+        let before = rects.clone();
+        // The one that was let go keeps its place; the others give way in the order they stand.
+        let mut order: Vec<usize> = (0..rects.len()).collect();
+        if let Some(m) = moved.filter(|m| *m < rects.len()) {
+            order.retain(|i| *i != m);
+            order.insert(0, m);
+        }
+        let hits = |a: &RECT, b: &RECT, by: i32| a.left < b.right + by && b.left < a.right + by && a.top < b.bottom + by && b.top < a.bottom + by;
+        let held = |r: &mut RECT| {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            r.left = r.left.clamp(area.left + GRID, (area.right - w - GRID).max(area.left + GRID));
+            r.top = r.top.clamp(area.top + GRID, (area.bottom - h - GRID).max(area.top + GRID));
+            (r.right, r.bottom) = (r.left + w, r.top + h);
+        };
+        for _ in 0..6 {
+            for (n, &i) in order.iter().enumerate() {
+                // Clear of the icons: to the right of the ones it lies on.
+                for _ in 0..8 {
+                    let Some(edge) = icons.iter().filter(|c| hits(&rects[i], c, 0)).map(|c| c.right).max() else { break };
+                    let w = rects[i].right - rects[i].left;
+                    if edge + room + w > area.right {
+                        break;
+                    }
+                    (rects[i].left, rects[i].right) = (edge + room, edge + room + w);
+                }
+                // Clear of the cards that come before it.
+                for &j in &order[..n] {
+                    if !hits(&rects[i], &rects[j], room) {
+                        continue;
+                    }
+                    let (w, h) = (rects[i].right - rects[i].left, rects[i].bottom - rects[i].top);
+                    let (down, right) = (rects[j].bottom + room - rects[i].top, rects[j].right + room - rects[i].left);
+                    let (up, left) = (rects[i].bottom + room - rects[j].top, rects[i].right + room - rects[j].left);
+                    // The nearest way out that stays on the screen.
+                    let mut ways = vec![(down, 0, down, rects[i].bottom + down <= area.bottom), (right, right, 0, rects[i].right + right <= area.right), (up, 0, -up, rects[i].top - up >= area.top), (left, -left, 0, rects[i].left - left >= area.left)];
+                    ways.retain(|w| w.3);
+                    ways.sort_by_key(|w| w.0);
+                    if let Some(&(_, dx, dy, _)) = ways.first() {
+                        rects[i] = RECT { left: rects[i].left + dx, top: rects[i].top + dy, right: rects[i].left + dx + w, bottom: rects[i].top + dy + h };
+                    }
+                }
+                held(&mut rects[i]);
+            }
+        }
+        for (i, w) in self.widgets.iter_mut().enumerate() {
+            if rects[i].left != before[i].left || rects[i].top != before[i].top {
+                w.aim = Some((rects[i].left, rects[i].top));
+                crate::beat::on(w.hwnd, 1);
+            }
+        }
+    }
+
     fn remove(&mut self, hwnd: HWND) {
         if let Some(n) = self.widgets.iter().position(|w| w.hwnd == hwnd) {
             let w = self.widgets.remove(n);
@@ -148,6 +218,59 @@ impl Desk {
         }
         self.save();
     }
+}
+
+/// Where the icons of the desktop lie, on the screen. Empty when they are hidden or Windows does not say.
+fn icons() -> Vec<RECT> {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::*;
+    let mut found = Vec::new();
+    unsafe {
+        let look = || -> Result<Vec<RECT>> {
+            let mut found = Vec::new();
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+            let mut hwnd = 0i32;
+            use windows::Win32::System::Variant::{VARIANT, VT_I4};
+            // The desktop among the places of the shell: the whole number 0.
+            let mut desktop = VARIANT::default();
+            (*desktop.Anonymous.Anonymous).vt = VT_I4;
+            let none = VARIANT::default();
+            let shown = windows.FindWindowSW(&desktop, &none, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
+            let provider: IServiceProvider = shown.cast()?;
+            let browser: IShellBrowser = provider.QueryService(&SID_STopLevelBrowser)?;
+            let view = browser.QueryActiveShellView()?;
+            let folder: IFolderView2 = view.cast()?;
+            if folder.GetCurrentFolderFlags()? & FWF_NOICONS.0 as u32 != 0 {
+                return Ok(found);
+            }
+            let mut step = POINT::default();
+            _ = folder.GetSpacing(&mut step);
+            let (step_x, step_y) = (if step.x > 0 { step.x } else { 76 }, if step.y > 0 { step.y } else { 100 });
+            // The list of icons spans every screen: its corner is the corner of all of them together.
+            let (ox, oy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+            let all: IEnumIDList = folder.Items(SVGIO_ALLVIEW)?;
+            loop {
+                let mut one: [*mut ITEMIDLIST; 1] = [std::ptr::null_mut()];
+                let mut got = 0u32;
+                if all.Next(&mut one, Some(&mut got)).is_err() || got == 0 || one[0].is_null() {
+                    break;
+                }
+                if let Ok(at) = folder.GetItemPosition(one[0]) {
+                    found.push(RECT { left: ox + at.x, top: oy + at.y, right: ox + at.x + step_x, bottom: oy + at.y + step_y });
+                }
+                CoTaskMemFree(Some(one[0] as *const _));
+                if found.len() > 600 {
+                    break;
+                }
+            }
+            Ok(found)
+        };
+        if let Ok(list) = look() {
+            found = list;
+        }
+    }
+    found
 }
 
 fn work_area() -> RECT {
@@ -428,6 +551,7 @@ pub fn toggle(kind: &str) {
             Some(hwnd) => d.remove(hwnd),
             None => {
                 d.add(n, None, 1);
+                d.arrange(None);
                 d.save();
             }
         }
@@ -546,6 +670,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = GetWindowRect(hwnd, &mut at);
                         x.aim = Some(x.settled(at.left, at.top));
                         crate::beat::on(hwnd, 1);
+                        let moved = d.widgets.iter().position(|x| x.hwnd == hwnd);
+                        d.arrange(moved);
                         d.save();
                     } else if let Some(hit) = x.at(l) {
                         x.press(hit);
@@ -621,6 +747,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     9 => d.remove(hwnd),
                     n if n >= 20 && n - 20 < KINDS.len() => {
                         d.add(n - 20, None, 1);
+                        d.arrange(None);
                         d.save();
                     }
                     _ => {}
@@ -680,6 +807,8 @@ pub fn start() {
                 }
             }
         }
+        // None on the icons of the desktop, none on another.
+        d.arrange(None);
     });
 }
 
