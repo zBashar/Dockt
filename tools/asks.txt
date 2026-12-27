@@ -1,6 +1,6 @@
-cm:AlUla Hegra
-cm:Elephant Rock AlUla
-cm:Diriyah At-Turaif
-cm:Jeddah Al-Balad
-cm:Hail Saudi Arabia Jubbah
-cm:Edge of the World Tuwaiq
+incategory:"Quality images" AlUla
+incategory:"Quality images" Hegra
+incategory:"Quality images" Diriyah
+incategory:"Quality images" Jeddah
+incategory:"Quality images" Saudi Arabia desert
+incategory:"Quality images" Riyadh
