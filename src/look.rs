@@ -516,6 +516,7 @@ pub struct Canvas {
     nudge: Cell<(f32, f32)>,
     /// How big everything is drawn, and around which point: a pane that comes or goes grows out of where it comes from.
     grown: Cell<(f32, f32, f32)>,
+    from_x: Cell<Option<f32>>,
     /// How much of what is drawn right now is there, and how far below its place it still is: for parts that arrive.
     arriving: Cell<(f32, f32)>,
     /// How much smaller than the screen's scale all is drawn, for a window that has less room than it wants.
@@ -578,6 +579,7 @@ impl Canvas {
                 veiled: Cell::new(false),
                 nudge: Cell::new((0., 0.)),
                 grown: Cell::new((1., 0., 0.)),
+                from_x: Cell::new(None),
                 arriving: Cell::new((1., 0.)),
                 fit: Cell::new(1.),
                 wall: RefCell::new(None),
@@ -859,14 +861,22 @@ impl Canvas {
     pub fn grow_from(&self, much: f32, top: bool) {
         let (w, h) = self.size();
         let scale = self.scale();
-        let s = 0.95 + 0.05 * much.clamp(0., 1.);
-        self.grown.set((s, w as f32 / scale / 2., if top { 0. } else { h as f32 / scale }));
+        // Out of the thing that was pressed, when that is known: from half its size. Else from the middle of its edge,
+        // and from nearer its full size, since nothing marks where it comes from.
+        let from = self.from_x.get();
+        let start = if from.is_some() { 0.5 } else { 0.82 };
+        let s = start + (1. - start) * much.clamp(0., 1.);
+        self.grown.set((s, from.unwrap_or(w as f32 / scale / 2.).clamp(0., w as f32 / scale), if top { 0. } else { h as f32 / scale }));
+    }
+    /// Where along the window's width (from its left, as on the screen) the thing lies that it grows out of.
+    pub fn grow_at(&self, x: Option<f32>) {
+        self.from_x.set(x);
     }
     /// The same about the middle of the window: for what comes up in place.
     pub fn grow_mid(&self, much: f32) {
         let (w, h) = self.size();
         let scale = self.scale();
-        let s = 0.95 + 0.05 * much.clamp(0., 1.);
+        let s = 0.88 + 0.12 * much.clamp(0., 1.);
         self.grown.set((s, w as f32 / scale / 2., h as f32 / scale / 2.));
     }
     /// From the next picture on, everything is drawn this far from its place.

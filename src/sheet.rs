@@ -453,7 +453,7 @@ impl Sheet {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
+        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW * 1.25)) }
     }
 
     /// One step of coming out of the bar or going back into it. False: nothing moves any more.
@@ -610,6 +610,7 @@ impl Sheet {
             // Opened from a pill: its middle under the pill's middle, as far as the screen lets it.
             let under = UNDER.load(std::sync::atomic::Ordering::Relaxed);
             let x = if under != 0 { (under - w / 2).clamp(area.left + gap, (area.right - gap - w).max(area.left + gap)) } else { x };
+            self.canvas.grow_at((under != 0).then(|| (under - x) as f32 / scale));
             self.rest = (x, if self.top { area.top + gap } else { area.bottom - gap - h });
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, h, SWP_NOACTIVATE);
             self.canvas.resize();

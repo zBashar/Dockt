@@ -1046,8 +1046,13 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     if ($ground -eq "busy") {
       # How things come: the quick panel, the day, the Start menu, each from the press on.
       # Time passes six times slower for these, so that the copies of the screen can follow what moves.
-      $env:DOCKT_SLOW = "6"; Start-Bar
-      Key 0x5B; Tap 0x41; Key 0x5B $true; Frames "quick-opens"; Start-Sleep 2; Tap 0x1B; Frames "quick-closes"; Start-Sleep 2
+      [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+      Settings "look=Mac`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"
+      $env:DOCKT_SLOW = "6"; Start-Bar; Start-Sleep 3
+      # Opened by a press on its pill, so that it is seen growing out of it.
+      $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Status" } | Select-Object -First 1) -split " "
+      if ($z) { Click $z[1] $z[2] 0 } else { Key 0x5B; Tap 0x41; Key 0x5B $true }
+      Frames "quick-opens" 12; Start-Sleep 2; Tap 0x1B; Frames "quick-closes"; Start-Sleep 2
       Key 0x5B; Key 0x5B $true; Frames "start-opens"; Start-Sleep 2; Tap 0x1B; Frames "start-closes"; Start-Sleep 2
       Key 0x12; Tap 0x09; Frames "alt-tab-opens"; Start-Sleep 2; Tap 0x1B; Key 0x12 $true; Start-Sleep 2
       Remove-Item Env:DOCKT_SLOW; Start-Bar

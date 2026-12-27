@@ -140,7 +140,7 @@ impl Stack {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
+        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW * 1.25)) }
     }
 
     fn size(&self) -> (f32, f32) {
@@ -156,6 +156,8 @@ impl Stack {
             if let Some(from) = from {
                 let wide = GetSystemMetrics(SM_CXSCREEN);
                 self.rest = ((from.0 - w / 2).clamp(8, (wide - w - 8).max(8)), from.1 - h - (10. * scale) as i32);
+                // It grows out of the folder's sign on the dock.
+                self.canvas.grow_at(Some((from.0 - self.rest.0) as f32 / scale));
             } else {
                 // More or fewer rows than before: it stays standing on the same line.
                 let mut at = RECT::default();

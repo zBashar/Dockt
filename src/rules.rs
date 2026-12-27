@@ -18,13 +18,13 @@ pub const SECOND: f32 = 0.6;
 pub const LABEL: f32 = 0.4;
 
 /// A surface grows out of where it comes from, then what is on it comes, then all of it settles.
-pub const GROW: f32 = 130.;
-pub const CONTENT: f32 = 120.;
+pub const GROW: f32 = 210.;
+pub const CONTENT: f32 = 170.;
 pub const SETTLE: f32 = 250.;
 /// Going away is the same way back, and quicker.
 pub const LEAVE: f32 = 160.;
 /// Things in a row come one after another, this far apart.
-pub const AFTER: f32 = 45.;
+pub const AFTER: f32 = 28.;
 /// The frame or ground of what is chosen slides to the next in about this time.
 pub const SLIDE: f32 = 100.;
 
@@ -55,7 +55,8 @@ pub fn content(since: u64, place: usize) -> f32 {
         // Only a short fade is left, all of it at once.
         return ease(since as f32 / CONTENT);
     }
-    ease((since as f32 - GROW / 2. - place as f32 * AFTER) / CONTENT)
+    // What is on it comes with it, not after it: the first thing at once, the next ones close behind.
+    ease((since as f32 - place as f32 * AFTER) / CONTENT)
 }
 
 /// A small way still to go while everything settles, `since` the start: from 1 to 0, soft, without a bounce.
