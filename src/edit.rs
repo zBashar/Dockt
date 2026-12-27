@@ -17,18 +17,27 @@ const WM_OPEN: u32 = WM_APP + 60;
 /// Writes what the window shows into `edit.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 61;
 
-const WIDE: f32 = 900.;
-const TALL: f32 = 690.;
-const SIDE: f32 = 22.;
-const HEAD: f32 = 56.;
-const ROW: f32 = 34.;
-const ROWS: usize = 7;
-const LIST: f32 = 258.;
+const WIDE: f32 = 940.;
+const TALL: f32 = 640.;
+/// The sections stand on the left, this wide; what a section holds is on the right of them.
+const SECTIONS: f32 = 200.;
+const LEFT: f32 = SECTIONS + 16.;
+const RIGHT: f32 = WIDE - 20.;
+const HEAD: f32 = 64.;
+const ROW: f32 = 36.;
+const ROWS: usize = 8;
+const LIST: f32 = HEAD + 28.;
+/// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
+const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946)];
+/// After how many seconds the song goes small.
+const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
+const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
+const SIGNS: [(&str, &str); 4] = [("windows", "Windows"), ("search", "A looking glass"), ("dockt", "Dockt"), ("none", "No sign")];
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 14] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows"];
+const SWITCHES: [&str; 17] = ["Bar at the top", "Seconds on the clock", "Processor and memory", "Alt+Tab with live cards", "The Windows key opens the search", "Put the taskbar of Windows away", "Words of the song, from lrclib.net", "Notifications and login codes on the bar", "Programs in a dock at the bottom", "Dock signs grow under the mouse", "The dock hides until the mouse comes", "Care for an OLED screen", "Timers and notifications in the song pill", "Start with Windows", "The song takes the colour of its cover", "The name of the window in front", "Swap the two sides of the bar"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -51,6 +60,15 @@ enum Hit {
     Town,
     Add(usize),
     Switch(usize),
+    /// A section on the left.
+    Section(usize),
+    /// One of the bar's own things, shown or not.
+    Fixed(usize),
+    /// The dock's first sign, its size, and when the song goes small.
+    Sign(usize),
+    Size(usize),
+    Small(usize),
+    Donate,
 }
 
 struct Edit {
@@ -71,6 +89,10 @@ struct Edit {
     group: usize,
     /// When it was opened: it grows first, then its parts arrive from the top.
     born: u64,
+    /// The section that is shown, when it was turned to, and how many rows of looks are scrolled past.
+    page: usize,
+    turned: u64,
+    scroll: usize,
 }
 
 thread_local! {
@@ -156,6 +178,9 @@ impl Edit {
             10 => s.dock_hide,
             11 => s.oled,
             12 => s.pill_all,
+            14 => s.pill_colour,
+            15 => s.title,
+            16 => s.bar_flip,
             _ => starts_with_windows(),
         }
     }
@@ -180,8 +205,26 @@ impl Edit {
                 }
                 s.before.clear();
             }
+            Hit::Section(i) => {
+                (self.page, self.turned) = (i, ticks());
+                crate::beat::on(self.hwnd, 5);
+                self.redraw();
+                return;
+            }
+            Hit::Fixed(i) => {
+                let name = crate::settings::FIXED[i].0;
+                if s.hides(name) { s.hide.retain(|h| h != name) } else { s.hide.push(name.into()) }
+            }
+            Hit::Sign(i) => s.dock_sign = SIGNS[i].0.into(),
+            Hit::Size(i) => s.dock_size = SIZES[i].0,
+            Hit::Small(i) => s.pill_small = SMALL[i].0,
+            Hit::Donate => {
+                crate::base::open("https://github.com/sponsors/zBashar", "");
+                return;
+            }
             Hit::Group(i) => {
                 self.group = i;
+                self.scroll = 0;
                 self.redraw();
                 return;
             }
@@ -215,6 +258,9 @@ impl Edit {
                 10 => s.dock_hide = !s.dock_hide,
                 11 => s.oled = !s.oled,
                 12 => s.pill_all = !s.pill_all,
+                14 => s.pill_colour = !s.pill_colour,
+                15 => s.title = !s.title,
+                16 => s.bar_flip = !s.bar_flip,
                 _ => start_with_windows(!starts_with_windows()),
             },
         }
@@ -250,6 +296,58 @@ impl Edit {
         r.r + 8.
     }
 
+    /// A small heading over a group of choices.
+    fn label(&self, words: &str, y: f32) {
+        self.canvas.text(words, rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, self.look.dim);
+    }
+
+    /// A tile with a sign, words and a switch at its end.
+    fn switch(&mut self, r: Rect, sign: u16, words: &str, on: bool, hit: Hit) {
+        let look = self.look;
+        let round = if self.square { 0. } else { rules::CARD };
+        let hot = self.hot == Some(hit);
+        self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), round);
+        let mut x = r.l + 12.;
+        if sign != 0 {
+            self.canvas.icon(sign, rect(r.l + 8., r.t, r.l + 40., r.b), 15., if on { look.text } else { look.dim });
+            x = r.l + 44.;
+        }
+        let end = rect(r.r - 48., (r.t + r.b) / 2. - 10., r.r - 12., (r.t + r.b) / 2. + 10.);
+        let room = rect(x, r.t, end.l - 8., r.b);
+        let font = if self.canvas.measure(&crate::words::said(words), Font::Body) > room.w() - 2. { Font::Small } else { Font::Body };
+        self.canvas.text(words, room, font, if on { look.text } else { look.dim });
+        self.canvas.fill(end, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
+        let knob = if on != crate::words::arabic() { end.r - 10. } else { end.l + 10. };
+        self.canvas.circle(dot(knob, (end.t + end.b) / 2.), 7., rgb(0xFFFFFF, 1.));
+        self.zones.push((r, hit));
+    }
+
+    /// The ground of a tile that holds a picture of a choice, with its name under the picture.
+    fn choice(&mut self, r: Rect, words: &str, on: bool, hit: Hit) -> Rect {
+        let look = self.look;
+        let round = if self.square { 0. } else { rules::CARD };
+        let hot = self.hot == Some(hit);
+        self.canvas.fill(r, alpha(look.text, if on { 0.14 } else if hot { 0.10 } else { 0.06 }), round);
+        if on {
+            self.canvas.stroke(r, look.accent, round, 2.);
+        }
+        self.canvas.text_in(words, rect(r.l + 4., r.b - 26., r.r - 4., r.b - 6.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
+        self.zones.push((r, hit));
+        rect(r.l, r.t + 6., r.r, r.b - 28.)
+    }
+
+    /// Switches in two columns, from `y` on. Gives back where they end.
+    fn switches(&mut self, which: &[(usize, u16)], y: f32) -> f32 {
+        let each = (RIGHT - LEFT - 8.) / 2.;
+        for (n, (i, sign)) in which.iter().enumerate() {
+            let (col, row) = (n % 2, n / 2);
+            let r = rect(LEFT + col as f32 * (each + 8.), y + row as f32 * 56., LEFT + col as f32 * (each + 8.) + each, y + row as f32 * 56. + 48.);
+            let on = self.switched(*i);
+            self.switch(r, *sign, SWITCHES[*i], on, Hit::Switch(*i));
+        }
+        y + which.len().div_ceil(2) as f32 * 56.
+    }
+
     fn paint(&mut self) {
         // The pane grows out of its top edge first, then its groups arrive one after another.
         let since = ticks().saturating_sub(self.born);
@@ -262,100 +360,389 @@ impl Edit {
         let look = self.look;
         let whole = rect(0., 0., WIDE, TALL);
         let round = if self.square { 0. } else { rules::PANEL };
-        let card = if self.square { 0. } else { rules::CARD };
-        let ground = alpha(look.text, 0.06);
-        let below = LIST + ROWS as f32 * ROW + 20.;
         self.canvas.veil(rules::grown(since));
         self.canvas.fill(whole, alpha(look.card, 1.), round);
+        // The sections stand on a ground of their own, a shade apart from what they open.
+        self.canvas.push(rect(0., 0., SECTIONS, TALL));
+        self.canvas.fill(whole, alpha(look.text, 0.05), round);
+        self.canvas.pop();
         self.canvas.stroke(whole, if self.square { look.text } else { look.line }, round, if self.square { 1.5 } else { 1. });
-        self.canvas.text("Make it yours", rect(SIDE, 12., 400., HEAD), Font::Title, look.text);
-        let close = rect(WIDE - 50., 14., WIDE - 16., 46.);
+        self.canvas.text("Make it yours", rect(20., 16., SECTIONS - 8., 48.), Font::Strong, look.text);
+        let close = rect(WIDE - 48., 16., WIDE - 16., 48.);
         if self.hot == Some(Hit::Close) {
-            self.canvas.fill(close, look.hover, if self.square { 0. } else { 8. });
+            self.canvas.fill(close, look.hover, if self.square { 0. } else { 16. });
         }
         self.canvas.icon(0xE711, close, 12., look.dim);
         self.zones.push((close, Hit::Close));
 
-        // ---- the look: one tile each, in its own colours
+        // ---- the sections
         self.canvas.part(rules::content(since, 0), 6.);
-        self.canvas.fill(rect(SIDE - 10., 52., WIDE - SIDE + 10., 226.), ground, card);
-        self.canvas.text("Look", rect(SIDE, 58., 300., 80.), Font::Small, look.dim);
-        let mut x = SIDE + self.canvas.measure("Look", Font::Small) + 18.;
+        for (n, (words, sign)) in PAGES.iter().enumerate() {
+            let r = rect(12., HEAD + n as f32 * 40., SECTIONS - 12., HEAD + n as f32 * 40. + ROW);
+            let on = self.page == n;
+            let hot = self.hot == Some(Hit::Section(n));
+            if on || hot {
+                self.canvas.fill(r, if on { alpha(look.text, 0.12) } else { alpha(look.text, 0.06) }, if self.square { 0. } else { rules::ROW });
+            }
+            let ink = if on { look.text } else { look.dim };
+            let spot = rect(r.l + 6., r.t, r.l + 38., r.b);
+            let (mx, my) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
+            match sign {
+                // The bar: a screen with a strip at its top. The dock: one with a shelf at its foot.
+                0 | 1 => {
+                    self.canvas.stroke(rect(mx - 9., my - 7., mx + 9., my + 7.), ink, 3., 1.2);
+                    if *sign == 0 { self.canvas.fill(rect(mx - 6., my - 4.5, mx + 6., my - 2.), ink, 1.) } else { self.canvas.fill(rect(mx - 5., my + 1.5, mx + 5., my + 4.5), ink, 1.5) }
+                }
+                2 => {
+                    for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                        self.canvas.fill(rect(mx + dx * 4. - 3., my + dy * 4. - 3., mx + dx * 4. + 3., my + dy * 4. + 3.), ink, 1.);
+                    }
+                }
+                glyph => self.canvas.icon(*glyph, spot, 15., ink),
+            }
+            self.canvas.text(words, rect(r.l + 42., r.t, r.r - 6., r.b), if on { Font::Strong } else { Font::Body }, ink);
+            self.zones.push((r, Hit::Section(n)));
+        }
+
+        // ---- what the section holds: it arrives a little after a turn, from just below its place
+        let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
+        self.canvas.part(turn, 6.);
+        self.canvas.text(PAGES[self.page].0, rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
+        match self.page {
+            0 => self.looks_page(),
+            1 => self.bar_page(),
+            2 => self.dock_page(),
+            3 => self.song_page(),
+            4 => self.widgets_page(),
+            5 => {
+                self.label("What Dockt takes over from Windows", HEAD);
+                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (13, 0)], HEAD + 24.);
+                self.label("Care", y + 8.);
+                self.switches(&[(11, 0), (7, 0)], y + 32.);
+            }
+            6 => {
+                self.label("The words of Dockt", HEAD);
+                let language = match self.settings.language.as_str() {
+                    "en" => 1,
+                    "ar" => 2,
+                    _ => 0,
+                };
+                let each = (RIGHT - LEFT - 16.) / 3.;
+                for (i, (words, letters)) in [("Language as Windows", "Aa ع"), ("English", "Aa"), ("العربية", "ع")].into_iter().enumerate() {
+                    let r = rect(LEFT + i as f32 * (each + 8.), HEAD + 24., LEFT + i as f32 * (each + 8.) + each, HEAD + 24. + 120.);
+                    let picture = self.choice(r, words, language == i, Hit::Language(i));
+                    self.canvas.text_in(letters, picture, Font::Title, look.text, Align::Center, false);
+                }
+            }
+            _ => {
+                let card = rect(LEFT, HEAD, RIGHT, HEAD + 96.);
+                self.canvas.fill(card, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
+                self.canvas.text(crate::NAME, rect(card.l + 16., card.t + 12., card.r, card.t + 48.), Font::Title, look.text);
+                self.canvas.text(&crate::words::with("Version {}", &[crate::VERSION]), rect(card.l + 16., card.t + 52., card.r, card.t + 72.), Font::Small, look.dim);
+                // One quiet line, here and nowhere else.
+                let r = rect(LEFT, card.b + 8., RIGHT, card.b + 8. + 56.);
+                let hot = self.hot == Some(Hit::Donate);
+                self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
+                self.canvas.icon(0xEB51, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
+                self.canvas.text("Donate", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                self.canvas.text("Dockt is free, and donations help", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
+                self.zones.push((r, Hit::Donate));
+            }
+        }
+        self.canvas.part(1., 0.);
+        self.canvas.end();
+    }
+
+    /// The looks: each as a small picture of the bar and the dock in its own colours.
+    fn looks_page(&mut self) {
+        let look = self.look;
+        let mut x = LEFT;
         // The kind the program starts with comes first in the row, though its look is the last in the list.
         let order = std::iter::once(GROUPS.len() - 1).chain(0..GROUPS.len() - 1);
         for (g, (words, _)) in order.map(|g| (g, GROUPS[g])) {
-            let w = self.canvas.measure(words, Font::Small) + 18.;
-            let r = rect(x, 58., x + w, 80.);
-            let on = self.group == g;
-            if on || self.hot == Some(Hit::Group(g)) {
-                self.canvas.fill(r, if on { look.selected } else { look.hover }, if self.square { 0. } else { 11. });
-            }
-            self.canvas.text_in(words, r, Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
-            self.zones.push((r, Hit::Group(g)));
-            x += w + 4.;
+            x = self.chip(x, HEAD, words, Hit::Group(g), self.group == g, false);
         }
-        if !self.settings.before.is_empty() {
-            // One press brings back the look this copy had before it was moved to the starting look.
-            let words = "Back to the look before";
-            let w = self.canvas.measure(words, Font::Small) + 18.;
-            let r = rect(x + 10., 58., x + 10. + w, 80.);
-            self.canvas.fill(r, if self.hot == Some(Hit::Before) { look.selected } else { look.hover }, if self.square { 0. } else { 11. });
-            self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
-            self.zones.push((r, Hit::Before));
-        }
-        let each = (WIDE - 2. * SIDE - 10. * 6.) / 11.;
-        let from = GROUPS[self.group].1;
-        let to = GROUPS.get(self.group + 1).map_or(LOOKS.len(), |g| g.1);
+        let (from, to) = (GROUPS[self.group].1, GROUPS.get(self.group + 1).map_or(LOOKS.len(), |g| g.1));
+        let each = (RIGHT - LEFT - 3. * 12.) / 4.;
+        let (top, foot) = (HEAD + 44., TALL - 60.);
+        let pitch = 96. + 28. + 8.;
+        let rows = (to - from).div_ceil(4);
+        let seen = ((foot - top) / pitch) as usize;
+        self.scroll = self.scroll.min(rows.saturating_sub(seen));
+        self.canvas.push(rect(LEFT - 4., top - 4., RIGHT + 4., foot));
         for i in from..to {
-            let (col, row) = ((i - from) % 11, (i - from) / 11);
-            let l = SIDE + col as f32 * (each + 6.);
-            let t = 84. + row as f32 * 50.;
-            let tile = rect(l, t, l + each, t + 42.);
+            let (col, row) = ((i - from) % 4, (i - from) / 4);
+            if row < self.scroll || row > self.scroll + seen {
+                continue;
+            }
+            let l = LEFT + col as f32 * (each + 12.);
+            let t = top + (row - self.scroll) as f32 * pitch;
+            let tile = rect(l, t, l + each, t + 96.);
             let its = self.looks.get(i).copied().unwrap_or(look);
-            let round = match LOOKS[i].1 {
-                Style::Kashkool => 0.,
-                Style::Mac => 14.,
-                _ => 8.,
+            let (round, small): (f32, f32) = match LOOKS[i].1 {
+                Style::Kashkool => (0., 0.),
+                Style::Mac => (16., 6.),
+                _ => (rules::CARD, 4.),
             };
             // A glass look shows its glass: the desktop behind this very tile.
-            if its.back >= 2 && !its.square { self.canvas.surface(tile, round, &its) } else { self.canvas.fill(tile, alpha(its.card, 1.), round) }
-            self.canvas.stroke(tile, if self.settings.look == i { look.accent } else { look.line }, round, if self.settings.look == i { 2.5 } else { 1. });
-            self.canvas.fill(rect(tile.l + 10., tile.b - 9., tile.l + 26., tile.b - 6.), its.accent, 1.5);
-            self.canvas.text_in(LOOKS[i].0, rect(tile.l + 2., tile.t + 2., tile.r - 2., tile.b - 10.), Font::Small, its.text, Align::Center, false);
-            self.zones.push((tile, Hit::Look(i)));
+            if its.back >= 2 && !its.square { self.canvas.surface(tile, round, &its) } else { self.canvas.fill(tile, alpha(its.base, 1.), round) }
+            // The bar as three islands, the dock as a shelf with four signs, a word in the look's own letters.
+            let island = if its.back >= 2 { alpha(its.text, 0.16) } else { alpha(its.card, 1.) };
+            for (a, b) in [(10., 44.), (each / 2. - 22., each / 2. + 22.), (each - 40., each - 10.)] {
+                self.canvas.fill(rect(l + a, t + 10., l + b, t + 21.), island, small.min(5.5));
+            }
+            self.canvas.circle(dot(l + each / 2. - 14., t + 15.5), 2.5, its.accent);
+            self.canvas.text_in("Aa", rect(l, t + 26., l + each, t + 62.), Font::Strong, its.text, Align::Center, false);
+            let shelf = rect(l + each / 2. - 38., t + 66., l + each / 2. + 38., t + 86.);
+            self.canvas.fill(shelf, island, small * 1.5);
+            for k in 0..4 {
+                let sx = shelf.l + 7. + k as f32 * 17.;
+                self.canvas.fill(rect(sx, shelf.t + 4., sx + 12., shelf.b - 4.), if k == 0 { its.accent } else { alpha(its.text, 0.5) }, small.min(3.));
+            }
+            let chosen = self.settings.look == i;
+            let hot = self.hot == Some(Hit::Look(i));
+            self.canvas.stroke(tile, if chosen { look.accent } else if hot { look.dim } else { look.line }, round, if chosen { 2.5 } else { 1. });
+            self.canvas.text_in(LOOKS[i].0, rect(l - 4., t + 100., l + each + 4., t + 120.), Font::Small, if chosen { look.text } else { look.dim }, Align::Center, false);
+            self.zones.push((rect(l, t, l + each, (t + 122.).min(foot)), Hit::Look(i)));
         }
-        let mut x = SIDE;
+        self.canvas.pop();
+        if rows > seen {
+            self.canvas.text_in("The wheel shows more", rect(LEFT, foot, RIGHT, foot + 16.), Font::Small, look.faint, Align::Right, false);
+        }
+        let mut x = LEFT;
         let shade = match self.settings.dark {
             None => 0,
             Some(false) => 1,
             Some(true) => 2,
         };
         for (i, words) in ["Light or dark as Windows", "Light", "Dark"].into_iter().enumerate() {
-            x = self.chip(x, 190., words, Hit::Shade(i), shade == i, false);
+            x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
         }
-        x += 14.;
-        let language = match self.settings.language.as_str() {
-            "en" => 1,
-            "ar" => 2,
-            _ => 0,
-        };
-        for (i, words) in ["Language as Windows", "English", "العربية"].into_iter().enumerate() {
-            x = self.chip(x, 190., words, Hit::Language(i), language == i, false);
+        if !self.settings.before.is_empty() {
+            // One press brings back the look this copy had before it was moved to the starting look.
+            let words = "Back to the look before";
+            let w = self.canvas.measure(words, Font::Small) + 24.;
+            let r = rect(RIGHT - w, TALL - 44., RIGHT, TALL - 16.);
+            self.canvas.fill(r, if self.hot == Some(Hit::Before) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
+            self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
+            self.zones.push((r, Hit::Before));
+        }
+    }
+
+    /// The bar: a picture of it as it is set, and each of its own things to show or to take off.
+    fn bar_page(&mut self) {
+        let look = self.look;
+        let s = self.settings.clone();
+        let card = rect(LEFT, HEAD, RIGHT, HEAD + 72.);
+        let round = if self.square { 0. } else { rules::CARD };
+        self.canvas.backdrop(card, round);
+        self.canvas.fill(card, alpha(look.base, 0.25), round);
+        let (t, b) = if s.top { (card.t + 12., card.t + 36.) } else { (card.b - 36., card.b - 12.) };
+        let pill = |c: &Canvas, l: f32, r: f32| c.surface(rect(l, t, r, b), if look.radius == 0. { 0. } else { 12. }, &look);
+        // What stands at the end with the clock: from the edge inwards. Swapped, the picture is turned around.
+        let turned = s.bar_flip;
+        let at = |from_end: f32, w: f32| if turned { (card.l + 12. + from_end, card.l + 12. + from_end + w) } else { (card.r - 12. - from_end - w, card.r - 12. - from_end) };
+        let mut used = 0.;
+        let (clock, date) = (!s.hides("clock"), !s.hides("date"));
+        if clock || date {
+            let w = if clock && date { 104. } else { 60. };
+            let (l, r) = at(used, w);
+            pill(&self.canvas, l, r);
+            let says = match (clock, date) {
+                (true, true) => "11:57  ·  Sat 26",
+                (true, false) => "11:57",
+                _ => "Sat 26",
+            };
+            self.canvas.text_in(says, rect(l, t, r, b), Font::Small, look.text, Align::Center, false);
+            used += w + 6.;
+        }
+        let signs: Vec<u16> = [("arrow", 0xE70Du16), ("network", 0xE701), ("sound", 0xE767), ("battery", 0xE83F)].iter().filter(|f| !s.hides(f.0)).map(|f| f.1).collect();
+        if !signs.is_empty() {
+            let w = 14. + signs.len() as f32 * 22.;
+            let (l, r) = at(used, w);
+            pill(&self.canvas, l, r);
+            for (n, sign) in signs.iter().enumerate() {
+                let x = if turned { l + 7. + (signs.len() - 1 - n) as f32 * 22. } else { l + 7. + n as f32 * 22. };
+                self.canvas.icon(*sign, rect(x, t, x + 22., b), 12., look.text);
+            }
+            used += w + 6.;
+        }
+        if s.meters {
+            let (l, r) = at(used, 74.);
+            pill(&self.canvas, l, r);
+            self.canvas.text_in("CPU  RAM", rect(l, t, r, b), Font::Small, look.dim, Align::Center, false);
+        }
+        if !s.hides("song") {
+            let mid = (card.l + card.r) / 2.;
+            pill(&self.canvas, mid - 62., mid + 62.);
+            self.canvas.fill(rect(mid - 54., t + 5., mid - 40., b - 5.), look.accent, 3.);
+            self.canvas.text("A song", rect(mid - 34., t, mid + 30., b), Font::Small, look.text);
+            for k in 0..3 {
+                self.canvas.fill(rect(mid + 40. + k as f32 * 5., t + 7. + k as f32 * 2., mid + 43. + k as f32 * 5., b - 7. - k as f32 * 2.), look.accent, 1.5);
+            }
+        }
+        if s.title {
+            let (l, r) = if turned { (card.r - 12. - 110., card.r - 12.) } else { (card.l + 12., card.l + 122.) };
+            pill(&self.canvas, l, r);
+            self.canvas.text_in("The window in front", rect(l, t, r, b), Font::Small, look.dim, Align::Center, false);
         }
 
-        // ---- what is on the bar, in its order
-        let middle = 456.;
-        self.canvas.part(rules::content(since, 1), 6.);
-        self.canvas.fill(rect(SIDE - 10., 230., middle - 12., below), ground, card);
-        self.canvas.fill(rect(middle - 6., 230., WIDE - SIDE + 10., below), ground, card);
-        self.canvas.text("On the bar  ·  pull a line to move it", rect(SIDE, 232., middle - 12., 254.), Font::Small, look.dim);
+        self.label("Shown on the bar", card.b + 12.);
+        let each = (RIGHT - LEFT - 16.) / 3.;
+        let top = card.b + 36.;
+        let mut n = 0;
+        let mut tile = |e: &mut Edit, sign: u16, words: &str, on: bool, hit: Hit| {
+            let (col, row) = (n % 3, n / 3);
+            let r = rect(LEFT + col as f32 * (each + 8.), top + row as f32 * 56., LEFT + col as f32 * (each + 8.) + each, top + row as f32 * 56. + 48.);
+            e.switch(r, sign, words, on, hit);
+            n += 1;
+        };
+        for (i, (name, words, sign)) in crate::settings::FIXED.iter().enumerate() {
+            tile(self, *sign, words, !s.hides(name), Hit::Fixed(i));
+        }
+        tile(self, 0xE9D9, SWITCHES[2], s.meters, Hit::Switch(2));
+        tile(self, 0xE8A7, SWITCHES[15], s.title, Hit::Switch(15));
+        tile(self, 0xE916, SWITCHES[1], s.seconds, Hit::Switch(1));
+        let y = top + 4. * 56. + 8.;
+        self.label("Where it stands", y);
+        self.switches(&[(0, 0xE74A), (16, 0xE8AB)], y + 24.);
+    }
+
+    /// The dock: a picture of it as it is set, its first sign, its size, and how it behaves.
+    fn dock_page(&mut self) {
+        let look = self.look;
+        let s = self.settings.clone();
+        let round = if self.square { 0. } else { rules::CARD };
+        let card = rect(LEFT, HEAD, RIGHT, HEAD + 104.);
+        self.canvas.backdrop(card, round);
+        self.canvas.fill(card, alpha(look.base, 0.25), round);
+        if s.dock {
+            let size = s.dock_size as f32;
+            let count = if s.dock_sign == "none" { 5. } else { 6. };
+            let w = count * (size + 6.) + 14.;
+            let shelf = rect((card.l + card.r - w) / 2., card.b - 14. - size - 12., (card.l + card.r + w) / 2., card.b - 14.);
+            self.canvas.surface(shelf, if look.radius == 0. { 0. } else { (size + 12.) * 0.3 }, &look);
+            let mut x = shelf.l + 7.;
+            if s.dock_sign != "none" {
+                self.first_sign(rect(x + 3., shelf.t + 6., x + 3. + size, shelf.t + 6. + size), &s.dock_sign);
+                x += size + 6.;
+            }
+            for k in 0..5 {
+                let spot = rect(x + 3., shelf.t + 6., x + 3. + size, shelf.t + 6. + size);
+                self.canvas.fill(spot.inset(size * 0.08, size * 0.08), alpha(look.text, 0.16 + 0.08 * (k % 3) as f32), if self.square { 0. } else { size * 0.22 });
+                x += size + 6.;
+            }
+        } else {
+            self.canvas.text_in("The dock is off: the programs stand on the bar", card, Font::Small, look.dim, Align::Center, false);
+        }
+
+        self.label("The first sign", card.b + 12.);
+        let each = (RIGHT - LEFT - 24.) / 4.;
+        let top = card.b + 36.;
+        for (i, (name, words)) in SIGNS.iter().enumerate() {
+            let r = rect(LEFT + i as f32 * (each + 8.), top, LEFT + i as f32 * (each + 8.) + each, top + 88.);
+            let picture = self.choice(r, words, s.dock_sign == *name, Hit::Sign(i));
+            let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
+            if *name == "none" {
+                self.canvas.stroke(rect(mx - 18., my - 18., mx + 18., my + 18.), look.line, 9., 1.5);
+            } else {
+                self.first_sign(rect(mx - 20., my - 20., mx + 20., my + 20.), name);
+            }
+        }
+        let top = top + 88. + 12.;
+        self.label("Size", top);
+        for (i, (size, words)) in SIZES.iter().enumerate() {
+            let r = rect(LEFT + i as f32 * (each + 8.), top + 24., LEFT + i as f32 * (each + 8.) + each, top + 24. + 88.);
+            let picture = self.choice(r, words, s.dock_size == *size, Hit::Size(i));
+            let half = *size as f32 * 0.36;
+            let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
+            self.canvas.fill(rect(mx - half, my - half, mx + half, my + half), alpha(look.text, 0.3), if self.square { 0. } else { half * 0.5 });
+        }
+        self.switches(&[(8, 0), (9, 0), (10, 0)], top + 24. + 88. + 12.);
+    }
+
+    /// The dock's first sign, as the dock draws it.
+    fn first_sign(&self, spot: Rect, which: &str) {
+        let look = self.look;
+        let unit = spot.w() / 44.;
+        let (mx, my) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
+        self.canvas.fill(spot.inset(2. * unit, 2. * unit), alpha(look.text, 0.09), if self.square { 0. } else { spot.w() * 0.26 });
+        match which {
+            "dockt" => {
+                let round = if self.square { 0. } else { 3.2 * unit };
+                self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
+                self.canvas.fill(rect(mx - 1.5 * unit, my - 6. * unit, mx + 12. * unit, my + 6. * unit), look.text, round);
+            }
+            "search" => self.canvas.icon(0xE721, spot, 19. * unit, look.text),
+            _ => {
+                let (pane, gap) = (9.5 * unit, 1.6 * unit);
+                for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                    let (cx, cy) = (mx + dx * (pane + gap) / 2., my + dy * (pane + gap) / 2.);
+                    self.canvas.fill(rect(cx - pane / 2., cy - pane / 2., cx + pane / 2., cy + pane / 2.), look.accent, if self.square { 0. } else { 1.6 * unit });
+                }
+            }
+        }
+    }
+
+    /// The song in the bar: whole and small, when it goes small, and what it wears.
+    fn song_page(&mut self) {
+        let look = self.look;
+        let s = self.settings.clone();
+        let round = if self.square { 0. } else { rules::CARD };
+        let card = rect(LEFT, HEAD, RIGHT, HEAD + 88.);
+        self.canvas.backdrop(card, round);
+        self.canvas.fill(card, alpha(look.base, 0.25), round);
+        // The two shapes side by side: the whole one, and the small one it draws back to.
+        let colour = rgb(0x8E5BD9, 1.);
+        let my = (card.t + card.b) / 2.;
+        for (l, r, whole) in [(card.l + 40., card.l + 300., true), (card.r - 200., card.r - 124., false)] {
+            let pill = rect(l, my - 16., r, my + 16.);
+            self.canvas.surface(pill, if look.radius == 0. { 0. } else { 16. }, &look);
+            if s.pill_colour {
+                self.canvas.fill(pill, alpha(colour, 0.86), if look.radius == 0. { 0. } else { 16. });
+            }
+            let ink = if s.pill_colour { rgb(0xFFFFFF, 1.) } else { look.text };
+            self.canvas.fill(rect(l + 8., my - 11., l + 30., my + 11.), if s.pill_colour { alpha(ink, 0.9) } else { colour }, if self.square { 0. } else { 6. });
+            if whole {
+                self.canvas.text("The name of the song", rect(l + 40., pill.t, r - 34., pill.b), Font::Small, ink);
+            }
+            for k in 0..4 {
+                let half = [5., 8., 4., 7.][k];
+                self.canvas.fill(rect(r - 32. + k as f32 * 5., my - half, r - 29. + k as f32 * 5., my + half), if s.pill_colour { ink } else { look.accent }, 1.5);
+            }
+        }
+        self.canvas.icon(0xE72A, rect(card.l + 300., card.t, card.r - 200., card.b), 14., look.dim);
+
+        self.label("It goes small", card.b + 12.);
+        let mut x = LEFT;
+        for (i, (seconds, words)) in SMALL.iter().enumerate() {
+            x = self.chip(x, card.b + 36., words, Hit::Small(i), s.pill_small == *seconds, false);
+        }
+        self.label("What it shows", card.b + 80.);
+        self.switches(&[(14, 0xE790), (6, 0xE8C1), (12, 0xE916)], card.b + 104.);
+        let each = (RIGHT - LEFT - 8.) / 2.;
+        let r = rect(LEFT + each + 8., card.b + 104. + 56., RIGHT, card.b + 104. + 104.);
+        self.switch(r, 0xE8D6, crate::settings::FIXED[0].1, !s.hides("song"), Hit::Fixed(0));
+    }
+
+    /// The small widgets: what is on the bar, in its order, and what can be added.
+    fn widgets_page(&mut self) {
+        let look = self.look;
+        let card = if self.square { 0. } else { rules::CARD };
+        let ground = alpha(look.text, 0.06);
+        let middle = LEFT + (RIGHT - LEFT) * 0.5;
+        let below = LIST + ROWS as f32 * ROW + 28.;
+        self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
+        self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
+        self.canvas.text("On the bar  ·  pull a line to move it", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
         let more = self.settings.more.clone();
         if more.is_empty() {
-            self.canvas.text("Nothing yet. Press one on the right.", rect(SIDE, LIST, middle - 12., LIST + ROW), Font::Body, look.faint);
+            self.canvas.text("Nothing yet. Press one on the right.", rect(LEFT + 12., LIST, middle - 12., LIST + ROW), Font::Body, look.faint);
         }
         for (n, name) in more.iter().enumerate().skip(self.first).take(ROWS) {
             let t = LIST + (n - self.first) as f32 * ROW;
-            let row = rect(SIDE - 6., t, middle - 16., t + ROW - 3.);
+            let row = rect(LEFT + 6., t, middle - 10., t + ROW - 4.);
             let round = if self.square { 0. } else { rules::ROW };
             let pulled = self.pulled == Some(n);
             if pulled || matches!(self.hot, Some(Hit::Row(i) | Hit::Side(i) | Hit::Off(i)) if i == n) {
@@ -388,40 +775,24 @@ impl Edit {
             self.zones.push((row, Hit::Row(n)));
         }
         if more.len() > ROWS {
-            self.canvas.text(&crate::words::with("{} to {} of {}  ·  the wheel shows the rest", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(SIDE, LIST + ROWS as f32 * ROW, middle - 12., LIST + ROWS as f32 * ROW + 20.), Font::Small, look.faint);
+            self.canvas.text(&crate::words::with("{} to {} of {}  ·  the wheel shows the rest", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
         }
 
         // ---- what can be added
-        self.canvas.text("Add to the bar", rect(middle + 6., 232., WIDE - SIDE, 254.), Font::Small, look.dim);
-        let (mut x, mut y) = (middle + 6., LIST);
+        self.canvas.text("Add to the bar", rect(middle + 16., HEAD + 4., RIGHT, HEAD + 26.), Font::Small, look.dim);
+        let (mut x, mut y) = (middle + 14., LIST);
         for (i, (name, words)) in MORE.iter().enumerate() {
             if self.settings.has(name) {
                 continue;
             }
             // Weather and money need a word that is typed into the search.
             let asleep = matches!(*name, "weather" | "rate") || matches!(*name, "sun" | "prayer") && self.settings.town.is_empty();
-            if x + self.canvas.measure(words, Font::Small) + 24. > WIDE - SIDE {
-                (x, y) = (middle + 6., y + 34.);
+            if x + self.canvas.measure(words, Font::Small) + 24. > RIGHT - 8. {
+                (x, y) = (middle + 14., y + 36.);
             }
             x = self.chip(x, y, words, Hit::Add(i), false, asleep);
         }
-        let hint = rect(300., LIST + ROWS as f32 * ROW + 28., WIDE - SIDE, LIST + ROWS as f32 * ROW + 50.);
-        self.canvas.text_in("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", hint, Font::Small, look.faint, Align::Right, false);
-
-        // ---- the switches
-        let top = LIST + ROWS as f32 * ROW + 28.;
-        self.canvas.part(rules::content(since, 2), 6.);
-        self.canvas.fill(rect(SIDE - 10., top - 4., WIDE - SIDE + 10., TALL - 10.), ground, card);
-        self.canvas.text("Switches", rect(SIDE, top, 300., top + 22.), Font::Small, look.dim);
-        let (mut x, mut y) = (SIDE, top + 26.);
-        for (i, words) in SWITCHES.into_iter().enumerate() {
-            if x + self.canvas.measure(words, Font::Small) + 24. > WIDE - SIDE {
-                (x, y) = (SIDE, y + 34.);
-            }
-            let on = self.switched(i);
-            x = self.chip(x, y, words, Hit::Switch(i), on, false);
-        }
-        self.canvas.end();
+        self.canvas.text_in("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", rect(LEFT, below + 8., RIGHT, below + 28.), Font::Small, look.faint, Align::Left, false);
     }
 
     fn spot(&self, l: LPARAM) -> Dot {
@@ -459,7 +830,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
                     e.redraw();
-                    ticks().saturating_sub(e.born) < ARRIVED && IsWindowVisible(e.hwnd).as_bool()
+                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260) && IsWindowVisible(e.hwnd).as_bool()
                 });
                 if still != Some(true) {
                     crate::beat::off(hwnd, 5);
@@ -472,7 +843,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ScreenToClient(hwnd, &mut at);
                 let caption = with(|e| {
                     let scale = e.canvas.scale();
-                    (at.y as f32) < HEAD * scale && e.canvas.flip_x(at.x as f32 / scale) < WIDE - 56.
+                    (at.y as f32) < 52. * scale && e.canvas.flip_x(at.x as f32 / scale) < WIDE - 56.
                 });
                 return LRESULT(if caption == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }
@@ -512,6 +883,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|e| {
                     let up = (w.0 >> 16) as i16 > 0;
+                    if e.page == 0 {
+                        e.scroll = if up { e.scroll.saturating_sub(1) } else { e.scroll + 1 };
+                    }
                     let most = e.settings.more.len().saturating_sub(ROWS);
                     e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };
                     e.redraw();
@@ -536,7 +910,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0 };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0 };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

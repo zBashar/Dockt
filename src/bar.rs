@@ -686,7 +686,7 @@ impl Bar {
         unsafe { _ = GetClientRect(self.hwnd, &mut client) }
         let scale = self.canvas.scale();
         let (wide, high) = (client.right as f32 / scale, client.bottom as f32 / scale);
-        self.canvas.mirror(crate::words::arabic(), wide);
+        self.canvas.mirror(crate::words::arabic() != self.settings.bar_flip, wide);
         let (top, bottom) = ((high - ISLAND) / 2., (high + ISLAND) / 2.);
         let look = self.look;
         let mut zones = Vec::new();
