@@ -6,11 +6,11 @@
 pub const PANEL: f32 = 22.;
 pub const CARD: f32 = 12.;
 pub const ROW: f32 = 8.;
-pub const CHIP: f32 = 5.;
+pub const CHIP: f32 = 4.;
 
 /// Room: between islands and between cards, inside a panel, inside a card.
 pub const GAP: f32 = 8.;
-pub const PAD: f32 = 18.;
+pub const PAD: f32 = 16.;
 pub const CARD_PAD: f32 = 12.;
 
 /// How much of the text colour the second line and the labels have.
@@ -36,22 +36,53 @@ pub fn ease(part: f32) -> f32 {
 
 /// How far a surface has grown, `since` its start: 0 to 1.
 pub fn grown(since: u64) -> f32 {
+    if still() {
+        return 1.;
+    }
     ease(since as f32 / GROW)
 }
 
 /// How much of what is on a surface is there, `since` the surface began to grow: it starts when the surface is half
 /// grown. `place` counts things from the top, so that they come one after another.
 pub fn content(since: u64, place: usize) -> f32 {
+    if still() {
+        // Only a short fade is left, all of it at once.
+        return ease(since as f32 / CONTENT);
+    }
     ease((since as f32 - GROW / 2. - place as f32 * AFTER) / CONTENT)
 }
 
 /// A small way still to go while everything settles, `since` the start: from 1 to 0, soft, without a bounce.
 pub fn settling(since: u64) -> f32 {
+    if still() {
+        return 0.;
+    }
     let part = (since as f32 / (GROW + SETTLE)).clamp(0., 1.);
     (1. - part) * (1. - part) * (1. - part)
 }
 
 /// One step of something that follows its aim (a chosen frame, a size): where it is after `passed` thousandths.
 pub fn follow(at: f32, aim: f32, passed: f32) -> f32 {
+    if still() {
+        return aim;
+    }
     at + (aim - at) * (1. - (-passed / (SLIDE / 3.)).exp())
+}
+
+/// Whether the person turned "Animation effects" off in Windows: then nothing moves or grows, only short fades stay.
+/// Asked again every two seconds at most.
+pub fn still() -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static KNOWN: AtomicU64 = AtomicU64::new(0);
+    let now = crate::base::ticks();
+    let known = KNOWN.load(Ordering::Relaxed);
+    if known != 0 && now.saturating_sub(known >> 1) < 2000 {
+        return known & 1 == 1;
+    }
+    let mut on = windows::core::BOOL(1);
+    // 0x1042: whether windows animate what is inside them.
+    unsafe { _ = windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_ACTION(0x1042), 0, Some(&mut on as *mut _ as *mut _), Default::default()) };
+    let still = !on.as_bool();
+    KNOWN.store(now.max(1) << 1 | still as u64, Ordering::Relaxed);
+    still
 }
