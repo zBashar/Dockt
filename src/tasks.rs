@@ -599,6 +599,12 @@ pub fn adapt(p: &mut Picture, dark: bool) {
 
 /// A small copy of a picture file, as File Explorer shows it.
 pub fn small(path: &str, size: i32) -> Picture {
+    // A PDF shows its first page, like a picture shows itself.
+    if path.to_ascii_lowercase().ends_with(".pdf")
+        && let Some(page) = crate::media::page(path, size as u32 * 2)
+    {
+        return page;
+    }
     let mut p = Picture { key: path.into(), ..Default::default() };
     unsafe {
         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)

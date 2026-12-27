@@ -168,6 +168,28 @@ fn cover(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Optio
     found.ok()
 }
 
+/// The first page of a PDF as a small picture, drawn by Windows itself. Nothing when the file cannot be read as one,
+/// asks for a password, or takes too long.
+pub fn page(path: &str, side: u32) -> Option<Picture> {
+    use windows::Storage::Streams::InMemoryRandomAccessStream;
+    let file = wait!(windows::Storage::StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path)), 2000)?;
+    let whole = wait!(windows::Data::Pdf::PdfDocument::LoadFromFileAsync(&file), 4000)?;
+    let first = whole.GetPage(0).ok()?;
+    let stream = InMemoryRandomAccessStream::new().ok()?;
+    wait!(first.RenderToStreamAsync(&stream), 4000)?;
+    let size = stream.Size().ok()? as u32;
+    if size == 0 || size > 32 << 20 {
+        return None;
+    }
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+    let got = wait!(reader.LoadAsync(size), 3000)?;
+    let mut bytes = vec![0u8; got as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    let mut picture = decode_fit(&bytes, side, side, true)?;
+    picture.key = path.into();
+    Some(picture)
+}
+
 fn cover_of(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<Picture, &'static str> {
     let stream = wait!(of.Thumbnail().map_err(|_| "the player gives none")?.OpenReadAsync(), 3000).ok_or("it could not be opened in time")?;
     let size = stream.Size().map_err(|_| "its size is not told")? as u32;

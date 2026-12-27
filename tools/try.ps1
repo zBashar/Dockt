@@ -534,6 +534,8 @@ if (-not $env:DOCKT_COVERED) {
   # a folder on the dock opens as a stack of its newest things
   $down = (New-Object -ComObject Shell.Application).NameSpace("shell:Downloads").Self.Path
   "notes.txt", "plan.txt", "list.txt" | ForEach-Object { Set-Content (Join-Path $down $_) "for the test" }
+  # A PDF shows its first page: a blue band and two words.
+  [IO.File]::WriteAllBytes((Join-Path $down "paper.pdf"), [Convert]::FromBase64String("JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAzMDAgNDAwXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA4NCA+PgpzdHJlYW0KMC4xIDAuNCAwLjkgcmcgMCAzMDAgMzAwIDEwMCByZSBmIDAgMCAwIHJnIEJUIC9GMSAyOCBUZiAzMCAyMDAgVGQgKEZpcnN0IHBhZ2UpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzc1IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNDQ1CiUlRU9GCg=="))
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Downloads" }) -split " "
   Click $f[1] $f[2] 1800
