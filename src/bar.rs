@@ -1223,6 +1223,8 @@ impl Bar {
                 }
                 Some("bin") => _ = open("shell:RecycleBinFolder", ""),
                 Some("date" | "hijri" | "year") => crate::sheet::toggle(1),
+                Some("screen") => crate::sheet::toggle(4),
+                Some("moon" | "sun") => crate::sheet::toggle(5),
                 Some("awake") => self.keep_awake(false),
                 _ => {}
             },
@@ -1629,6 +1631,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let used = GetLastInputInfo(&mut last).as_bool() && windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(last.dwTime) < 60_000;
                         let (today, minutes) = screen_read();
                         b.screen = (today, minutes + used as u32);
+                        if used {
+                            crate::usage::note();
+                        }
                         _ = std::fs::write(join(&folder(), "screen.txt"), format!("{} {}", b.screen.0, b.screen.1));
                     }
                     // A new picture on the desktop: glass shows what is behind it, so it is drawn anew.

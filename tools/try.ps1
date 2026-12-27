@@ -401,6 +401,13 @@ if (-not $env:DOCKT_COVERED) {
   $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
   Check ([W]::IsWindowVisible($sheet) -and -not (TrayShows)) "the arrow opens the bar's own list of what runs in the background, and the taskbar stays away"
   Shot "background"; Tap 0x1B; Start-Sleep 1
+  # the panels for the time at the screen and for the sky
+  [W]::PostMessageW($sheet, 0x8050, 4, 0) | Out-Null; Start-Sleep 3
+  Check ([W]::IsWindowVisible($sheet)) "the panel for the time at the screen opens"
+  Shot "screen-time"; Tap 0x1B; Start-Sleep 1
+  [W]::PostMessageW($sheet, 0x8050, 5, 0) | Out-Null; Start-Sleep 3
+  Check ([W]::IsWindowVisible($sheet)) "the panel for the sky opens"
+  Shot "sky"; Tap 0x1B; Start-Sleep 1
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Meters" }) -split " "
   if ($z.Count -gt 2) {
     Click $z[1] $z[2] 2500

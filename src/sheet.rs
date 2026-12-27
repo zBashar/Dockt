@@ -29,6 +29,8 @@ const WM_APPS: u32 = WM_APP + 83;
 const WM_ICON: u32 = WM_APP + 84;
 /// How many programs the two lists show, and how tall a line of them is.
 const APPS: usize = 10;
+const SCREEN_ROWS: usize = 8;
+const SKY_ROWS: usize = 6;
 const APP: f32 = 40.;
 
 const WIDE: f32 = 380.;
@@ -297,6 +299,13 @@ impl Sheet {
     /// How tall the panel has to be for what is on it, and nothing more.
     fn needed(&self) -> f32 {
         let gap = crate::rules::GAP;
+        if self.kind == 4 {
+            let rows = crate::usage::today().len().clamp(1, SCREEN_ROWS);
+            return 2. * PAD + 66. + gap + 118. + gap + 2. * crate::rules::CARD_PAD - 8. + rows as f32 * APP;
+        }
+        if self.kind == 5 {
+            return 2. * PAD + 132. + gap + 92. + gap + 2. * crate::rules::CARD_PAD - 8. + 30. + SKY_ROWS as f32 * 32.;
+        }
         if self.kind >= 2 {
             let rows = self.listed().len();
             return 2. * PAD + if self.kind == 3 { 74. } else { 30. } + 2. * crate::rules::CARD_PAD - 8. + rows.max(1) as f32 * APP + if self.kind == 3 { gap + 36. } else { 0. };
@@ -334,7 +343,7 @@ impl Sheet {
         self.tall = self.aim;
         self.place();
         gather(Win::of(self.hwnd));
-        if kind >= 2 {
+        if kind == 2 || kind == 3 {
             self.ending.clear();
             self.read_apps();
         }
@@ -430,6 +439,8 @@ impl Sheet {
         match self.kind {
             0 => self.pc(whole),
             1 => self.day(whole),
+            4 => self.screen(whole),
+            5 => self.sky(whole),
             _ => self.running(whole),
         }
         self.canvas.part(1., 0.);
@@ -458,6 +469,157 @@ impl Sheet {
             self.icons.insert(path.to_string(), made);
         }
         self.icons.get(path).cloned()
+    }
+
+    /// Time at the screen: today's whole, the last seven days, and the programs it went to.
+    fn screen(&mut self, whole: Rect) {
+        let look = self.look;
+        let (l, r) = (PAD, whole.r - PAD);
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let label = alpha(look.text, look.text.a * crate::rules::LABEL);
+        let square = self.square;
+        let round = move |v: f32| if square { 0. } else { v };
+        let gap = crate::rules::GAP;
+        let week = crate::usage::week();
+        let apps = crate::usage::today();
+        let mut y = whole.t + PAD;
+        self.group(0);
+        self.canvas.text("Time at the screen", rect(l + 2., y, r, y + 22.), Font::Strong, look.text);
+        self.canvas.text("Today", rect(l + 2., y + 22., r, y + 40.), Font::Small, label);
+        let whole_day = week[6].max(apps.iter().map(|a| a.1).sum());
+        self.canvas.text_in(&crate::usage::spoken(whole_day), rect(l, y, r - 2., y + 44.), Font::Title, look.text, Align::Right, false);
+        let before = week[5];
+        if before > 0 {
+            let says = if whole_day >= before { crate::words::with("{} more than yesterday", &[&crate::usage::spoken(whole_day - before)]) } else { crate::words::with("{} less than yesterday", &[&crate::usage::spoken(before - whole_day)]) };
+            self.canvas.text_in(&says, rect(l, y + 44., r - 2., y + 62.), Font::Small, second, Align::Right, false);
+        }
+        y += 66. + gap;
+
+        // ---- the last seven days as bars, today in the look's colour
+        self.group(1);
+        let card = rect(l, y, r, y + 118.);
+        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        let most = week.iter().copied().max().unwrap_or(0).max(whole_day).max(60) as f32;
+        let each = (card.w() - 24.) / 7.;
+        let now = unsafe { GetLocalTime() };
+        for (n, minutes) in week.iter().enumerate() {
+            let minutes = if n == 6 { whole_day } else { *minutes };
+            let x = card.l + 12. + n as f32 * each;
+            let (floor, top) = (card.b - 30., card.t + 14.);
+            let tall = ((floor - top) * minutes as f32 / most * crate::rules::content(ticks() - self.born, 1 + n / 2)).max(3.);
+            self.canvas.fill(rect(x + each * 0.24, floor - tall, x + each * 0.76, floor), if n == 6 { look.accent } else { alpha(look.text, 0.22) }, round(4.));
+            // The day's first letters, from Windows' own names of the days.
+            let (yy, mm, dd) = crate::usage::date(crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - (6 - n as i64));
+            let names = if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() };
+            self.canvas.text_in(&written(yy, mm, dd, names, w!("ddd")), rect(x, floor + 4., x + each, card.b - 6.), Font::Small, if n == 6 { look.text } else { label }, Align::Center, false);
+        }
+        y = card.b + gap;
+
+        // ---- the programs the time went to
+        self.group(2);
+        let pad = crate::rules::CARD_PAD - 4.;
+        let shown = apps.len().clamp(1, SCREEN_ROWS);
+        let card = rect(l, y, r, y + 2. * pad + shown as f32 * APP);
+        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        if apps.is_empty() {
+            self.canvas.text_in("Counted from now on, program by program", card, Font::Small, second, Align::Center, false);
+        }
+        let wanted: Vec<String> = apps.iter().take(SCREEN_ROWS).map(|a| a.0.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
+        if !wanted.is_empty() {
+            for p in &wanted {
+                self.pictures.insert(p.clone(), Picture::default());
+            }
+            crate::tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, (32. * self.canvas.scale()).round() as i32);
+        }
+        let first = apps.first().map_or(1, |a| a.1).max(1) as f32;
+        for (n, (path, minutes)) in apps.iter().take(SCREEN_ROWS).enumerate() {
+            let row = rect(card.l + 4., card.t + pad + n as f32 * APP, card.r - 4., card.t + pad + (n + 1) as f32 * APP);
+            let spot = rect(row.l + 8., row.t + 8., row.l + 32., row.b - 8.);
+            match self.sign(path) {
+                Some(sign) => self.canvas.image(&sign, spot, 1.),
+                None => self.canvas.fill(spot, look.line, round(5.)),
+            }
+            let time = crate::usage::spoken(*minutes);
+            let w = self.canvas.measure(&time, Font::Small);
+            self.canvas.text_in(&time, rect(row.r - w - 12., row.t, row.r - 8., row.b), Font::Small, second, Align::Right, false);
+            self.canvas.text(&crate::usage::name(path), rect(spot.r + 10., row.t, row.r - w - 20., row.b - 8.), Font::Body, look.text);
+            let line = rect(spot.r + 10., row.b - 9., row.r - w - 24., row.b - 6.);
+            self.canvas.fill(line, look.line, 1.5);
+            self.canvas.fill(rect(line.l, line.t, line.l + line.w() * *minutes as f32 / first, line.b), alpha(look.accent, 0.9), 1.5);
+        }
+    }
+
+    /// The sky: the moon as it is tonight, the week ahead, and what comes next.
+    fn sky(&mut self, whole: Rect) {
+        let look = self.look;
+        let (l, r) = (PAD, whole.r - PAD);
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let label = alpha(look.text, look.text.a * crate::rules::LABEL);
+        let square = self.square;
+        let round = move |v: f32| if square { 0. } else { v };
+        let gap = crate::rules::GAP;
+        let turn = crate::bar::moon_round();
+        let (name, lit) = crate::bar::moon();
+        let names = if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() };
+        let now = unsafe { GetLocalTime() };
+        let today = crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
+        let on = |days: i64, shape: PCWSTR| {
+            let (y, m, d) = crate::usage::date(today + days);
+            written(y, m, d, names, shape)
+        };
+        let mut y = whole.t + PAD;
+
+        // ---- the moon tonight, large
+        self.group(0);
+        let card = rect(l, y, r, y + 132.);
+        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        let at = dot(card.l + 66., card.t + 66.);
+        self.canvas.glow(at, 64., alpha(look.text, 0.10));
+        crate::bar::draw_moon(&self.canvas, at, 44., turn, &look);
+        let x = card.l + 132.;
+        self.canvas.text("The moon tonight", rect(x, card.t + 14., card.r - 8., card.t + 32.), Font::Small, label);
+        self.canvas.text(name, rect(x, card.t + 32., card.r - 8., card.t + 62.), Font::Title, look.text);
+        self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
+        let to = |aim: f64| (((aim - turn).rem_euclid(1.)) * 29.530588).round() as i64;
+        self.canvas.text(&crate::words::with("Full moon  {}", &[&on(to(0.5), w!("ddd d MMM"))]), rect(x, card.t + 86., card.r - 8., card.t + 104.), Font::Small, look.text);
+        self.canvas.text(&crate::words::with("New moon  {}", &[&on(to(0.), w!("ddd d MMM"))]), rect(x, card.t + 104., card.r - 8., card.t + 122.), Font::Small, look.text);
+        y = card.b + gap;
+
+        // ---- the seven nights ahead
+        self.group(1);
+        let card = rect(l, y, r, y + 92.);
+        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        let each = (card.w() - 16.) / 7.;
+        for n in 0..7 {
+            let x = card.l + 8. + n as f32 * each;
+            let then = (turn + n as f64 / 29.530588).rem_euclid(1.);
+            self.canvas.text_in(&on(n, w!("ddd")), rect(x, card.t + 8., x + each, card.t + 26.), Font::Small, if n == 0 { look.text } else { label }, Align::Center, false);
+            crate::bar::draw_moon(&self.canvas, dot(x + each / 2., card.t + 46.), 13., then, &look);
+            let lit = ((1. - (then * std::f64::consts::TAU).cos()) / 2. * 100.).round() as u32;
+            self.canvas.text_in(&format!("{lit}%"), rect(x, card.t + 66., x + each, card.t + 84.), Font::Small, second, Align::Center, false);
+        }
+        y = card.b + gap;
+
+        // ---- what the sky brings next
+        self.group(2);
+        let pad = crate::rules::CARD_PAD - 4.;
+        let card = rect(l, y, r, y + 2. * pad + 30. + SKY_ROWS as f32 * 32.);
+        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.text("Coming in the sky", rect(card.l + 12., card.t + pad, card.r, card.t + pad + 26.), Font::Small, label);
+        for (n, (days, what)) in crate::usage::sky().into_iter().take(SKY_ROWS).enumerate() {
+            let row = rect(card.l + 4., card.t + pad + 30. + n as f32 * 32., card.r - 4., card.t + pad + 30. + (n + 1) as f32 * 32.);
+            let sign = if what.contains("moon") || what.contains("quarter") { 0xE708u16 } else if what.contains("meteors") { 0xE734 } else { 0xE706 };
+            self.canvas.icon(sign, rect(row.l + 6., row.t, row.l + 34., row.b), 13., second);
+            let when = match days {
+                0 => crate::words::said("Tonight").to_string(),
+                1 => crate::words::said("Tomorrow").to_string(),
+                d if d < 7 => on(d, w!("dddd")),
+                d => on(d, w!("d MMM")),
+            };
+            let w = self.canvas.measure(&when, Font::Small);
+            self.canvas.text_in(&when, rect(row.r - w - 12., row.t, row.r - 8., row.b), Font::Small, second, Align::Right, false);
+            self.canvas.text(what, rect(row.l + 38., row.t, row.r - w - 16., row.b), Font::Body, look.text);
+        }
     }
 
     /// The two lists of programs: what runs in the background, and what takes the processor and the memory.
@@ -902,7 +1064,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_TIMER => {
                 with(|s| {
-                    if s.kind >= 2 && s.visible() && ticks() - s.apps_at >= 1900 {
+                    if (s.kind == 2 || s.kind == 3) && s.visible() && ticks() - s.apps_at >= 1900 {
                         s.read_apps();
                     }
                     // The radios and the networks are looked at again every few seconds.

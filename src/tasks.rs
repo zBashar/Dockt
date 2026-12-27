@@ -40,7 +40,7 @@ fn app_id(window: HWND) -> String {
     }
 }
 
-fn program_of(window: HWND) -> String {
+pub fn program_of(window: HWND) -> String {
     unsafe {
         let mut id = 0;
         GetWindowThreadProcessId(window, Some(&mut id));
