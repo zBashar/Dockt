@@ -423,7 +423,7 @@ impl Edit {
         let whole = rect(0., 0., WIDE, TALL);
         let round = if self.square { 0. } else { rules::PANEL };
         self.canvas.veil(rules::grown(since));
-        self.canvas.fill(whole, alpha(look.card, 1.), round);
+        self.canvas.fill(whole, crate::look::ground(&look), round);
         // The sections stand on a ground of their own, a shade apart from what they open.
         self.canvas.push(rect(0., 0., SECTIONS, TALL));
         self.canvas.fill(whole, alpha(look.text, 0.05), round);

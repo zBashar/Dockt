@@ -62,6 +62,16 @@ pub const fn rgb(c: u32, a: f32) -> Color {
 pub fn fade(c: Color, a: f32) -> Color {
     Color { a: c.a * a, ..c }
 }
+/// The solid ground of a window that is no pane of glass (the settings, the wallpapers): never see-through, and
+/// always the opposite of the words on it.
+pub fn ground(look: &Look) -> Color {
+    if look.back == 7 {
+        rgb(if look.dark { 0x1E1F23 } else { 0xF3F3F6 }, 1.)
+    } else {
+        alpha(look.card, 1.)
+    }
+}
+
 pub fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
@@ -1073,8 +1083,10 @@ impl Canvas {
                 self.backdrop_of(r, radius, true);
                 self.lens(r, radius, true);
                 // Over something bright the glass darkens (or, in a light look, whitens) more, as much as words need.
-                let more = if self.behind.borrow().is_some() { self.behind_light.get() } else { 0. };
-                self.fill(r, if look.dark { rgb(0x101216, 0.16 + 0.24 * more) } else { rgb(0xFFFFFF, 0.16 + 0.4 * (1. - more)) }, radius);
+                // The glass has a body of its own: lighter than a black window behind it, darker than a white one, so it
+                // is seen as a pane on both and words read on it. More of it the brighter the things behind are.
+                let more = if self.behind.borrow().is_some() { self.behind_light.get() } else { 0.5 };
+                self.fill(r, if look.dark { rgb(0x2B2D33, 0.56 + 0.28 * more) } else { rgb(0xF6F6F8, 0.6 + 0.26 * (1. - more)) }, radius);
                 self.lit(r, radius, look.dark);
             }
             4 | 5 => {

@@ -383,7 +383,14 @@ impl Sheet {
         self.tall = self.aim;
         self.place();
         // Liquid glass shows what is really behind the panel: taken now, while the panel is not yet there.
-        if self.look.back == 7 && !self.visible() {
+        // Also when another panel stood here a moment ago: it goes first, so that it is not in the picture itself.
+        if self.look.back == 7 {
+            unsafe {
+                if self.visible() {
+                    _ = ShowWindow(self.hwnd, SW_HIDE);
+                    _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                }
+            }
             self.canvas.snap();
         } else {
             self.canvas.unsnap();
@@ -455,7 +462,8 @@ impl Sheet {
 
     /// Liquid glass draws the quick panel as separate pieces of glass.
     fn pieces(&self) -> bool {
-        self.look.back == 7 && self.kind == 0 && !self.square
+        // One frame with cards in every look: separate pieces read as clutter over a busy window.
+        false
     }
 
     /// A piece of glass under a group of things that have no plate of their own.
