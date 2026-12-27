@@ -782,8 +782,9 @@ impl Bar {
         let look = self.look;
         let mut zones = Vec::new();
         if self.settings.mac() {
-            // One quiet strip from edge to edge, so thin that the picture behind keeps its colours.
-            self.canvas.fill(rect(0., 0., wide, high), if look.dark { rgb(0x0A0B0E, 0.26) } else { rgb(0xFFFFFF, 0.42) }, 0.);
+            // One quiet strip from edge to edge. Dense enough that its words stay readable over anything, a white
+            // page as well as a black one (4.5 to 1 at the least); the picture behind still shows through.
+            self.canvas.fill(rect(0., 0., wide, high), if look.dark { rgb(0x0A0B0E, 0.6) } else { rgb(0xFFFFFF, 0.64) }, 0.);
         }
 
         // ---- the right side, from the edge inwards
