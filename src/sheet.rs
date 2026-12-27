@@ -33,6 +33,8 @@ const WM_MENU: u32 = WM_APP + 85;
 const WM_BRIGHT: u32 = WM_APP + 86;
 /// The devices paired over Bluetooth came back.
 const WM_BLUES: u32 = WM_APP + 87;
+/// The time of a new way of the screen on trial is over; with its number.
+const WM_TRIAL: u32 = WM_APP + 88;
 /// How many programs the two lists show, and how tall a line of them is.
 const APPS: usize = 10;
 const SCREEN_ROWS: usize = 8;
@@ -91,6 +93,11 @@ enum Hit {
     /// On the page of Bluetooth: take a device out of the paired ones, pair a new one.
     Forget(usize),
     Pair,
+    /// On the page of the display: the next or the one before of the sizes (0) or the rates (1) of the screen, keep
+    /// the new way, go back to the old one.
+    Step(u8, bool),
+    Keep,
+    Undo,
     /// On the page of the network: leave or forget the network of a row, the field of the password, go onto it.
     Drop(usize),
     Secret,
@@ -153,6 +160,11 @@ struct Sheet {
     /// The devices paired over Bluetooth (None: still asked for), and the one whose removal waits for a second press.
     blues: Option<Vec<Blue>>,
     /// The network whose password is being typed, the password, its field, and a word on how a joining went.
+    /// How the main screen is set, every way it can be, and the way before a change that is still on trial with its
+    /// number: it goes back by itself unless it is kept.
+    mode: Option<(u32, u32, u32)>,
+    modes: Vec<(u32, u32, u32)>,
+    trial: Option<((u32, u32, u32), usize)>,
     asking: Option<String>,
     secret: String,
     field: crate::field::Field,
@@ -470,7 +482,7 @@ impl Sheet {
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
                 1 => 44. + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
-                2 => 76.,
+                2 => 76. + if crate::system::warm().is_some() { 40. } else { 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
                 _ => 3. * 36. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
@@ -1081,6 +1093,73 @@ impl Sheet {
         self.inside.set(false);
     }
 
+    /// The sizes the main screen can take, the biggest first.
+    fn sizes(&self) -> Vec<(u32, u32)> {
+        let mut all: Vec<(u32, u32)> = self.modes.iter().map(|m| (m.0, m.1)).collect();
+        all.dedup();
+        all
+    }
+
+    /// The rates the main screen can run at in its size of now, the quickest first.
+    fn rates(&self) -> Vec<u32> {
+        let Some(now) = self.mode else { return Vec::new() };
+        let mut all: Vec<u32> = self.modes.iter().filter(|m| (m.0, m.1) == (now.0, now.1)).map(|m| m.2).collect();
+        all.dedup();
+        all
+    }
+
+    /// One step through the sizes (0) or the rates (1). The new way is on trial: kept by a press, else it goes back.
+    fn step(&mut self, which: u8, back: bool) {
+        let Some(now) = self.mode else { return };
+        let to = if which == 0 {
+            let all = self.sizes();
+            let Some(at) = all.iter().position(|s| *s == (now.0, now.1)) else { return };
+            // Back is towards the smaller ones, which stand later.
+            let next = if back { at + 1 } else { at.wrapping_sub(1) };
+            let Some(size) = all.get(next) else { return };
+            // The quickest rate of the new size that is not quicker than now, else its quickest.
+            let rates: Vec<u32> = self.modes.iter().filter(|m| (m.0, m.1) == *size).map(|m| m.2).collect();
+            (size.0, size.1, rates.iter().copied().find(|r| *r <= now.2).or(rates.first().copied()).unwrap_or(now.2))
+        } else {
+            let all = self.rates();
+            let Some(at) = all.iter().position(|r| *r == now.2) else { return };
+            let next = if back { at + 1 } else { at.wrapping_sub(1) };
+            let Some(rate) = all.get(next) else { return };
+            (now.0, now.1, *rate)
+        };
+        let before = self.trial.map_or(now, |t| t.0);
+        if crate::system::set_mode(to, false) {
+            let number = self.trial.map_or(1, |t| t.1 + 1);
+            self.trial = (to != before).then_some((before, number));
+            self.mode = crate::system::mode();
+            let window = Win::of(self.hwnd);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(12));
+                window.tell(WM_TRIAL, number);
+            });
+            self.fit();
+        }
+    }
+
+    /// The trial of a new way of the screen ends: kept for good, or back to the way before.
+    fn settle(&mut self, keep: bool) {
+        if let Some((before, _)) = self.trial.take() {
+            match (keep, self.mode) {
+                (true, Some(now)) => _ = crate::system::set_mode(now, true),
+                _ => {
+                    crate::system::mode_back();
+                    if crate::system::mode() != Some(before) {
+                        crate::system::set_mode(before, false);
+                    }
+                }
+            }
+            self.mode = crate::system::mode();
+            if self.visible() {
+                self.fit();
+            }
+        }
+    }
+
     /// A level to pull, with a sign at its start that can be pressed: the sound or the microphone on their page.
     fn level(&mut self, l: f32, r: f32, y: f32, sign: u16, now: Option<u32>, off: bool, slider: Hit, mute: Hit) {
         let look = self.look;
@@ -1210,6 +1289,47 @@ impl Sheet {
                 match self.bright {
                     Some(now) => self.glow(l, r, y - 4., now, None),
                     None => self.canvas.text("This screen does not let its brightness be set from the PC", rect(l + 2., y, r, y + 28.), Font::Body, second),
+                }
+                y += 44.;
+                // The night light: on and off right here.
+                if let Some(on) = crate::system::warm() {
+                    let row = rect(l, y, r, y + 36.);
+                    self.plate(row.inset(0., 1.), Some(Hit::Warm), crate::rules::ROW, false);
+                    self.canvas.text("Night light", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
+                    let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
+                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
+                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.zones.push((row, Hit::Warm));
+                    y += 40.;
+                }
+                // Size and rate of the screen: a step to each side; a new way must be kept, or it goes back.
+                if let Some(now) = self.mode {
+                    for (which, name, says) in [(0u8, "Resolution", format!("{} \u{00D7} {}", now.0, now.1)), (1, "Refresh rate", crate::words::with("{} Hz", &[&now.2.to_string()]))] {
+                        let row = rect(l, y, r, y + 36.);
+                        self.canvas.text(name, rect(row.l + 12., row.t, row.r - 190., row.b), Font::Body, look.text);
+                        let many = if which == 0 { self.sizes().len() } else { self.rates().len() };
+                        for (back, x) in [(true, row.r - 178.), (false, row.r - 30.)] {
+                            let spot = rect(x, row.t + 4., x + 28., row.b - 4.);
+                            if many > 1 {
+                                self.plate(spot, Some(Hit::Step(which, back)), crate::rules::ROW, false);
+                                self.canvas.icon(if back { 0xE76B } else { 0xE76C }, spot, 11., look.text);
+                                self.zones.push((spot, Hit::Step(which, back)));
+                            }
+                        }
+                        self.canvas.text_in(&says, rect(row.r - 148., row.t, row.r - 32., row.b), Font::Strong, look.text, Align::Center, false);
+                        y += 38.;
+                    }
+                    if self.trial.is_some() {
+                        self.canvas.text("Keep this? It goes back in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
+                        let keep = rect(r - 142., y + 4., r - 74., y + 32.);
+                        self.canvas.fill(keep, look.accent, crate::rules::ROW);
+                        self.canvas.text_in("Keep", keep, Font::Strong, look.on_accent, Align::Center, false);
+                        self.zones.push((keep, Hit::Keep));
+                        let undo = rect(r - 68., y + 4., r, y + 32.);
+                        self.plate(undo, Some(Hit::Undo), crate::rules::ROW, false);
+                        self.canvas.text_in("Revert", undo, Font::Small, look.text, Align::Center, false);
+                        self.zones.push((undo, Hit::Undo));
+                    }
                 }
             }
             3 => {
@@ -1535,6 +1655,7 @@ impl Sheet {
                         self.mic = crate::system::mic(None, false);
                     }
                     2 => {
+                        (self.mode, self.modes) = (crate::system::mode(), crate::system::modes());
                         self.bright = None;
                         let window = self.hwnd.0 as isize;
                         std::thread::spawn(move || bright_back(window, None));
@@ -1566,6 +1687,9 @@ impl Sheet {
             }
             Hit::Glow => {}
             Hit::Mic => {}
+            Hit::Step(which, back) => self.step(which, back),
+            Hit::Keep => self.settle(true),
+            Hit::Undo => self.settle(false),
             Hit::Forget(i) => {
                 if self.sure == Some(i) {
                     if let Some(device) = self.blues.as_ref().and_then(|b| b.get(i)).cloned() {
@@ -1697,6 +1821,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| {
                     s.pictures.insert(picture.key.clone(), *picture);
                     s.redraw();
+                });
+            }
+            WM_TRIAL => {
+                with(|s| {
+                    if s.trial.is_some_and(|t| t.1 == w.0) {
+                        s.settle(false);
+                        s.redraw();
+                    }
                 });
             }
             WM_BLUES => {
@@ -1888,7 +2020,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

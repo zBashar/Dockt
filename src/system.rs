@@ -560,3 +560,51 @@ impl Default for Meter {
         Meter::new()
     }
 }
+
+/// How the main screen is set now: width, height, pictures a second.
+pub fn mode() -> Option<(u32, u32, u32)> {
+    use windows::Win32::Graphics::Gdi::*;
+    let mut now = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    unsafe { EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut now).as_bool() }.then_some((now.dmPelsWidth, now.dmPelsHeight, now.dmDisplayFrequency))
+}
+
+/// Every way the main screen can be set, each once, the biggest first.
+pub fn modes() -> Vec<(u32, u32, u32)> {
+    use windows::Win32::Graphics::Gdi::*;
+    let mut all = Vec::new();
+    let mut n = 0;
+    loop {
+        let mut one = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+        if !unsafe { EnumDisplaySettingsW(None, ENUM_DISPLAY_SETTINGS_MODE(n), &mut one) }.as_bool() {
+            break;
+        }
+        let mode = (one.dmPelsWidth, one.dmPelsHeight, one.dmDisplayFrequency);
+        if one.dmBitsPerPel == 32 && one.dmPelsWidth >= 1024 && one.dmPelsHeight >= 720 && !all.contains(&mode) {
+            all.push(mode);
+        }
+        n += 1;
+    }
+    all.sort_by(|a, b| b.cmp(a));
+    all
+}
+
+/// Sets the main screen. Without `keep` it holds only until `mode_back` or the next start of Windows: a way that
+/// shows nothing can so be left again without seeing anything.
+pub fn set_mode(mode: (u32, u32, u32), keep: bool) -> bool {
+    use windows::Win32::Graphics::Gdi::*;
+    let mut now = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    unsafe {
+        if !EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut now).as_bool() {
+            return false;
+        }
+        (now.dmPelsWidth, now.dmPelsHeight, now.dmDisplayFrequency) = mode;
+        now.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        ChangeDisplaySettingsW(Some(&now), if keep { CDS_UPDATEREGISTRY } else { CDS_TYPE(0) }) == DISP_CHANGE_SUCCESSFUL
+    }
+}
+
+/// The main screen goes back to the way that was kept last.
+pub fn mode_back() {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe { _ = ChangeDisplaySettingsW(None, CDS_TYPE(0)) };
+}
