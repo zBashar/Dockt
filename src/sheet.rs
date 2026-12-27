@@ -31,6 +31,8 @@ const WM_ICON: u32 = WM_APP + 84;
 const WM_MENU: u32 = WM_APP + 85;
 /// How bright the screen is came back from the screen: the number, or 1000 for none.
 const WM_BRIGHT: u32 = WM_APP + 86;
+/// The devices paired over Bluetooth came back.
+const WM_BLUES: u32 = WM_APP + 87;
 /// How many programs the two lists show, and how tall a line of them is.
 const APPS: usize = 10;
 const SCREEN_ROWS: usize = 8;
@@ -84,6 +86,9 @@ enum Hit {
     Mic,
     MicOff,
     Test,
+    /// On the page of Bluetooth: take a device out of the paired ones, pair a new one.
+    Forget(usize),
+    Pair,
     /// Dockt's own night light.
     Warm,
     Wifi,
@@ -139,6 +144,9 @@ struct Sheet {
     bright_held: bool,
     bright_track: (f32, f32),
     mic: Option<(u32, bool)>,
+    /// The devices paired over Bluetooth (None: still asked for), and the one whose removal waits for a second press.
+    blues: Option<Vec<Blue>>,
+    sure: Option<usize>,
     mic_held: bool,
     mic_track: (f32, f32),
     /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
@@ -179,6 +187,49 @@ fn radios() -> (Option<bool>, Option<bool>) {
         }
     }
     (wifi, bluetooth)
+}
+
+/// A device that is paired with this PC over Bluetooth.
+#[derive(Clone, Debug)]
+struct Blue {
+    id: String,
+    name: String,
+    connected: bool,
+}
+
+/// The devices paired over Bluetooth, the connected ones first. Asked of Windows; takes a moment.
+fn blue_devices() -> Vec<Blue> {
+    use windows::Devices::Bluetooth::*;
+    use windows::Devices::Enumeration::DeviceInformation;
+    let _com = Com::start();
+    let mut found: Vec<Blue> = Vec::new();
+    let mut add = |selector: windows::core::Result<windows::core::HSTRING>, low: bool| {
+        let Ok(all) = selector.and_then(|s| DeviceInformation::FindAllAsyncAqsFilter(&s)).and_then(|a| a.join()) else { return };
+        for d in all {
+            let (Ok(id), Ok(name)) = (d.Id(), d.Name()) else { continue };
+            let name = name.to_string_lossy();
+            if name.is_empty() || found.iter().any(|f| f.name == name) {
+                continue;
+            }
+            let connected = if low {
+                BluetoothLEDevice::FromIdAsync(&id).and_then(|a| a.join()).and_then(|b| b.ConnectionStatus()).is_ok_and(|s| s == BluetoothConnectionStatus::Connected)
+            } else {
+                BluetoothDevice::FromIdAsync(&id).and_then(|a| a.join()).and_then(|b| b.ConnectionStatus()).is_ok_and(|s| s == BluetoothConnectionStatus::Connected)
+            };
+            found.push(Blue { id: id.to_string_lossy(), name, connected });
+        }
+    };
+    add(BluetoothDevice::GetDeviceSelectorFromPairingState(true), false);
+    add(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true), true);
+    found.sort_by_key(|f| !f.connected);
+    found
+}
+
+/// Takes a device out of the paired ones: it has to be paired anew to be used again.
+fn blue_forget(id: String) {
+    use windows::Devices::Enumeration::DeviceInformation;
+    let _com = Com::start();
+    _ = DeviceInformation::CreateFromIdAsync(&windows::core::HSTRING::from(id)).and_then(|a| a.join()).and_then(|d| d.Pairing()).and_then(|p| p.UnpairAsync()).and_then(|a| a.join());
 }
 
 fn radio_turn(kind: RadioKind, on: bool) {
@@ -344,7 +395,7 @@ impl Sheet {
             let body = match self.sub {
                 1 => 44. + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
                 2 => 76.,
-                3 => 44.,
+                3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. },
                 _ => 3. * 36. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
@@ -1086,13 +1137,45 @@ impl Sheet {
                 }
             }
             3 => {
-                let says = match self.facts.bluetooth {
-                    Some(true) => "Bluetooth is on. Devices are paired in its settings.",
-                    Some(false) => "Bluetooth is off",
-                    None => "This PC has no Bluetooth",
-                };
-                self.canvas.icon(0xE702, rect(l, y, l + 32., y + 34.), 15., second);
-                self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
+                // The switch, the paired devices with what they are doing, and the way to pair another.
+                let on = self.facts.bluetooth == Some(true);
+                let row = rect(l, y, r, y + 36.);
+                self.plate(row.inset(0., 1.), Some(Hit::Bluetooth), crate::rules::ROW, false);
+                self.canvas.text("Bluetooth", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
+                let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
+                self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
+                self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                self.zones.push((row, Hit::Bluetooth));
+                y += 40.;
+                match (&self.blues.clone(), on) {
+                    (_, false) => {}
+                    (None, _) => self.canvas.text("Looking for your devices...", rect(l + 12., y, r, y + 34.), Font::Body, second),
+                    (Some(list), _) if list.is_empty() => self.canvas.text("No paired devices", rect(l + 12., y, r, y + 34.), Font::Body, second),
+                    (Some(list), _) => {
+                        for (i, device) in list.iter().enumerate() {
+                            let row = rect(l, y, r, y + 36.);
+                            self.canvas.icon(0xE702, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if device.connected { look.accent } else { second });
+                            self.canvas.text(&device.name, rect(row.l + 36., row.t, row.r - 150., row.b), if device.connected { Font::Strong } else { Font::Body }, look.text);
+                            let remove = rect(row.r - 76., row.t + 5., row.r, row.b - 5.);
+                            let asked = self.sure == Some(i);
+                            if self.hot == Some(Hit::Forget(i)) || asked {
+                                self.plate(remove, Some(Hit::Forget(i)), crate::rules::ROW, false);
+                                self.canvas.text_in(if asked { "Sure?" } else { "Remove" }, remove, Font::Small, if asked { look.danger } else { look.text }, Align::Center, false);
+                            } else {
+                                self.canvas.text_in(if device.connected { "Connected" } else { "Paired" }, rect(row.r - 150., row.t, row.r - 6., row.b), Font::Small, look.dim, Align::Right, false);
+                            }
+                            self.zones.push((row, Hit::Forget(i)));
+                            y += 36.;
+                        }
+                    }
+                }
+                if on {
+                    let add = rect(l, y + 2., r, y + 36.);
+                    self.plate(add.inset(0., 1.), Some(Hit::Pair), crate::rules::ROW, false);
+                    self.canvas.icon(0xE710, rect(add.l + 4., add.t, add.l + 32., add.b), 12., second);
+                    self.canvas.text("Add a device", rect(add.l + 36., add.t, add.r - 8., add.b), Font::Body, look.text);
+                    self.zones.push((add, Hit::Pair));
+                }
             }
             4 => {
                 if self.facts.nets.is_empty() {
@@ -1332,6 +1415,11 @@ impl Sheet {
                         std::thread::spawn(move || bright_back(window, None));
                     }
                     5 => self.power = crate::system::power_mode(),
+                    3 => {
+                        (self.blues, self.sure) = (None, None);
+                        let window = Win::of(self.hwnd);
+                        std::thread::spawn(move || window.send(WM_BLUES, 0, blue_devices()));
+                    }
                     _ => {}
                 }
                 self.fit();
@@ -1352,6 +1440,25 @@ impl Sheet {
             }
             Hit::Glow => {}
             Hit::Mic => {}
+            Hit::Forget(i) => {
+                if self.sure == Some(i) {
+                    if let Some(device) = self.blues.as_ref().and_then(|b| b.get(i)).cloned() {
+                        let window = Win::of(self.hwnd);
+                        std::thread::spawn(move || {
+                            blue_forget(device.id);
+                            window.send(WM_BLUES, 0, blue_devices());
+                        });
+                    }
+                    self.sure = None;
+                } else {
+                    self.sure = Some(i);
+                }
+            }
+            Hit::Pair => {
+                // The small window of Windows that finds devices near by and pairs them: no settings page.
+                self.hide();
+                open("ms-settings-connectabledevices:devicediscovery", "");
+            }
             Hit::MicOff => self.mic = crate::system::mic(None, true),
             Hit::Test => crate::system::test_sound(),
             Hit::Warm => {
@@ -1463,6 +1570,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let picture = take::<Picture>(l);
                 with(|s| {
                     s.pictures.insert(picture.key.clone(), *picture);
+                    s.redraw();
+                });
+            }
+            WM_BLUES => {
+                let found = take::<Vec<Blue>>(l);
+                with(|s| {
+                    s.blues = Some(*found);
+                    if s.visible() && s.sub == 3 {
+                        s.fit();
+                    }
                     s.redraw();
                 });
             }
@@ -1601,7 +1718,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mic_held: false, mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }
