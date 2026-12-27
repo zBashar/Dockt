@@ -1008,9 +1008,12 @@ impl Sheet {
         self.group(0);
         let (tl, tr) = if self.pieces() { (l - 8., r + 8.) } else { (l, r) };
         let half = (tr - tl - crate::rules::GAP) / 2.;
+        // An odd number of tiles: the first one is wide and the rest stand in pairs, so that no row ends in a hole.
+        let odd = self.tiles().len() % 2 == 1;
         for (n, (name, sign, state, says, hit, page)) in self.tiles().into_iter().enumerate() {
-            let (x, top) = (tl + (n % 2) as f32 * (half + crate::rules::GAP), y + (n / 2) as f32 * (64. + crate::rules::GAP));
-            let tile = rect(x, top, x + half, top + 64.);
+            let place = if odd && n > 0 { n + 1 } else { n };
+            let (x, top) = (tl + (place % 2) as f32 * (half + crate::rules::GAP), y + (place / 2) as f32 * (64. + crate::rules::GAP));
+            let tile = rect(x, top, if odd && n == 0 { tr } else { x + half }, top + 64.);
             let on = state == Some(true);
             // A quiet tile; what is on shows as a round sign filled with the accent, never as a flooded tile.
             self.plate(tile, Some(hit), crate::rules::CARD, false);
@@ -1104,11 +1107,13 @@ impl Sheet {
             if n < beside {
                 spots.push(rect(l, y + n as f32 * (MAC_TILE + gap), l + half, y + n as f32 * (MAC_TILE + gap) + MAC_TILE));
             } else {
-                let m = n - beside;
+                // An odd number of them: the first is wide and the rest stand in pairs, so that no row ends in a hole
+                // and none is stretched alone at the end.
+                let odd = (tiles.len() - beside) % 2 == 1;
+                let wide = odd && n == beside;
+                let m = if odd && n > beside { n - beside + 1 } else { n - beside };
                 let top = y + if song.is_some() { 2. * (MAC_TILE + gap) } else { 0. } + (m / 2) as f32 * (MAC_TILE + gap);
                 let x = l + (m % 2) as f32 * (half + gap);
-                // A last one alone takes the whole width.
-                let wide = m % 2 == 0 && n + 1 == tiles.len();
                 spots.push(rect(x, top, if wide { r } else { x + half }, top + MAC_TILE));
             }
         }
