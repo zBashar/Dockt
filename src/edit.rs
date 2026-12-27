@@ -31,6 +31,8 @@ const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
 const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946)];
 /// After how many seconds the song goes small.
+/// Currency pairs offered as chips.
+const PAIRS: [&str; 6] = ["usd sar", "eur sar", "gbp sar", "eur usd", "btc usd", "usd egp"];
 const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
 const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
 const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("image", "Your image"), ("none", "None")];
@@ -60,6 +62,8 @@ enum Hit {
     /// The next town for the second clock.
     Town,
     Add(usize),
+    City(usize),
+    Pair(usize),
     Switch(usize),
     /// A section on the left.
     Section(usize),
@@ -274,7 +278,23 @@ impl Edit {
                 let at = WORLD.iter().position(|w| w.0 == s.world).map_or(0, |at| (at + 1) % WORLD.len());
                 s.world = WORLD[at].0.into();
             }
-            Hit::Add(i) => s.turn(MORE[i].0, true),
+            Hit::Add(i) => {
+                let name = MORE[i].0;
+                let on = !s.has(name);
+                // Weather and currency start with a choice that can be changed in the row below.
+                if on && name == "weather" && s.town.is_empty() {
+                    s.town = "Riyadh".into();
+                }
+                if on && matches!(name, "sun" | "prayer") && s.town.is_empty() {
+                    s.town = "Riyadh".into();
+                }
+                if on && name == "rate" && s.rate.is_empty() {
+                    s.rate = PAIRS[0].into();
+                }
+                s.turn(name, on);
+            }
+            Hit::City(i) => s.town = WORLD[i].0.into(),
+            Hit::Pair(i) => s.rate = PAIRS[i].into(),
             Hit::Switch(i) => match i {
                 0 => s.top = !s.top,
                 1 => s.seconds = !s.seconds,
@@ -625,17 +645,17 @@ impl Edit {
             used += w + 6.;
         }
         if s.meters {
-            let (l, r) = at(used, 74.);
+            let (l, r) = at(used, 66.);
             pill(&self.canvas, l, r);
             self.canvas.text_in("CPU  RAM", rect(l, t, r, b), Font::Small, look.dim, Align::Center, false);
         }
         if !s.hides("song") {
             let mid = (card.l + card.r) / 2.;
-            pill(&self.canvas, mid - 62., mid + 62.);
-            self.canvas.fill(rect(mid - 54., t + 5., mid - 40., b - 5.), look.accent, 3.);
-            self.canvas.text("Song", rect(mid - 34., t, mid + 30., b), Font::Small, look.text);
+            pill(&self.canvas, mid - 50., mid + 50.);
+            self.canvas.fill(rect(mid - 43., t + 5., mid - 29., b - 5.), look.accent, 3.);
+            self.canvas.text("Song", rect(mid - 23., t, mid + 26., b), Font::Small, look.text);
             for k in 0..3 {
-                self.canvas.fill(rect(mid + 40. + k as f32 * 5., t + 7. + k as f32 * 2., mid + 43. + k as f32 * 5., b - 7. - k as f32 * 2.), look.accent, 1.5);
+                self.canvas.fill(rect(mid + 28. + k as f32 * 5., t + 7. + k as f32 * 2., mid + 31. + k as f32 * 5., b - 7. - k as f32 * 2.), look.accent, 1.5);
             }
         }
         if s.title {
@@ -850,21 +870,63 @@ impl Edit {
             self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
         }
 
-        // ---- what can be added
+        // ---- every widget as a tile: a press puts it on the bar or takes it off
         self.canvas.text("Add to bar", rect(middle + 16., HEAD + 4., RIGHT, HEAD + 26.), Font::Small, look.dim);
-        let (mut x, mut y) = (middle + 14., LIST);
+        let battery = unsafe {
+            let mut power = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
+            windows::Win32::System::Power::GetSystemPowerStatus(&mut power).is_ok() && power.BatteryFlag & 128 == 0 && power.BatteryFlag != 255
+        };
+        let each = (RIGHT - middle - 4. - 24. - 12.) / 3.;
+        let mut shown = 0;
         for (i, (name, words)) in MORE.iter().enumerate() {
-            if self.settings.has(name) {
+            // A PC without a battery is not offered one.
+            if *name == "battery" && !battery && !self.settings.has(name) {
                 continue;
             }
-            // Weather and money need a word that is typed into the search.
-            let asleep = matches!(*name, "weather" | "rate") || matches!(*name, "sun" | "prayer") && self.settings.town.is_empty();
-            if x + self.canvas.measure(words, Font::Small) + 24. > RIGHT - 8. {
-                (x, y) = (middle + 14., y + 36.);
+            let (col, row) = (shown % 3, shown / 3);
+            shown += 1;
+            let l = middle + 16. + col as f32 * (each + 6.);
+            let t = LIST + row as f32 * 50.;
+            let tile = rect(l, t, l + each, t + 44.);
+            let on = self.settings.has(name);
+            let hot = self.hot == Some(Hit::Add(i));
+            let round = if self.square { 0. } else { rules::ROW };
+            self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
+            if on {
+                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent, 0.8), round, 1.);
             }
-            x = self.chip(x, y, words, Hit::Add(i), false, asleep);
+            let sign = match *name {
+                "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
+                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, _ => 0xE83F,
+            };
+            self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 32., tile.b), 14., if on { look.text } else { look.dim });
+            self.canvas.text(words, rect(tile.l + 34., tile.t, tile.r - 4., tile.b), Font::Small, look.text);
+            self.zones.push((tile, Hit::Add(i)));
         }
-        self.canvas.text_in("Weather and money: press the Windows key, then type \"weather Riyadh\" or \"rate usd sar\".", rect(LEFT, below + 8., RIGHT, below + 28.), Font::Small, look.faint, Align::Left, false);
+        // ---- what the weather, the sun, the prayers and the currency need, chosen right here
+        let mut y = below + 10.;
+        if self.settings.has("weather") || self.settings.has("sun") || self.settings.has("prayer") {
+            let mut x = LEFT;
+            self.canvas.text("City", rect(x, y, x + 60., y + 28.), Font::Small, look.dim);
+            x += self.canvas.measure("City", Font::Small) + 14.;
+            for (i, (town, _)) in WORLD.iter().enumerate() {
+                if x + self.canvas.measure(town, Font::Small) + 24. > RIGHT {
+                    break;
+                }
+                x = self.chip(x, y, town, Hit::City(i), self.settings.town.eq_ignore_ascii_case(town), false);
+            }
+            y += 36.;
+        }
+        if self.settings.has("rate") {
+            let mut x = LEFT;
+            self.canvas.text("Currency", rect(x, y, x + 90., y + 28.), Font::Small, look.dim);
+            x += self.canvas.measure("Currency", Font::Small) + 14.;
+            for (i, pair) in PAIRS.iter().enumerate() {
+                x = self.chip(x, y, &pair.to_uppercase().replace(' ', " / "), Hit::Pair(i), self.settings.rate == *pair, false);
+            }
+            y += 36.;
+        }
+        self.canvas.text_in("Another city or currency: press the Windows key and type \"weather Jeddah\" or \"rate eur usd\"", rect(LEFT, y, RIGHT, y + 20.), Font::Small, look.faint, Align::Left, false);
     }
 
     fn spot(&self, l: LPARAM) -> Dot {
