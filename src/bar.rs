@@ -13,6 +13,7 @@ use crate::{taskbar, update};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{Sender, channel};
+use crate::rules;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
@@ -137,6 +138,9 @@ struct Bar {
     full_screen: bool,
     /// What Windows itself said about something filling the screen.
     told_full: bool,
+    /// The bar goes softly before a film and comes softly after it: since when, and which way.
+    fade_from: u64,
+    fade_out: bool,
     update: String,
     leaving: bool,
     beat: u32,
@@ -810,7 +814,7 @@ impl Bar {
         crate::second::full();
         if full == self.full_screen {
             // Whatever showed the bar meanwhile, it stays away as long as the screen is filled.
-            if full && !self.leaving && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+            if full && !self.leaving && ticks().saturating_sub(self.fade_from) > 400 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
             }
             return;
@@ -822,9 +826,14 @@ impl Bar {
             self.peek_hide();
         }
         if !self.aside && !self.leaving {
+            (self.fade_from, self.fade_out, self.woke) = (ticks(), full, ticks());
+            crate::beat::on(self.hwnd, 4);
             unsafe {
                 if full {
-                    _ = ShowWindow(self.hwnd, SW_HIDE);
+                    // It fades first; the beat takes it away when it is gone.
+                    if rules::still() {
+                        _ = ShowWindow(self.hwnd, SW_HIDE);
+                    }
                 } else {
                     _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -917,7 +926,8 @@ impl Bar {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
-        self.canvas.veil(self.care.1);
+        let part = rules::ease(ticks().saturating_sub(self.fade_from) as f32 / rules::LEAVE);
+        self.canvas.veil(self.care.1 * if self.fade_out { 1. - part } else { part });
         if self.canvas.lost.replace(false) {
             self.icons.clear();
             self.cover_bitmap = None;
@@ -1740,6 +1750,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         *by *= 0.74f32.powf(passed / 16.7);
                         by.abs() > 0.3
                     });
+                    if b.full_screen && b.fade_out && !b.leaving && ticks().saturating_sub(b.fade_from) as f32 >= rules::LEAVE && IsWindowVisible(hwnd).as_bool() {
+                        _ = ShowWindow(hwnd, SW_HIDE);
+                    }
                     // The card's parts come one after another, and a copied code goes on moving for a while.
                     let still = (b.small == 0. || b.small == 1.) && b.slide.is_empty();
                     let worn = b.tint.is_none_or(|t| (b.tint_now.r - t.r).abs() + (b.tint_now.g - t.g).abs() + (b.tint_now.b - t.b).abs() <= 0.01);
@@ -2347,6 +2360,8 @@ pub fn run() {
             registered: false,
             full_screen: false,
             told_full: false,
+            fade_from: 0,
+            fade_out: false,
             update: String::new(),
             leaving: false,
             beat: 0,
