@@ -61,6 +61,8 @@ struct Widget {
     born: u64,
     /// Lifted above the desktop while Windows shows the desktop over everything.
     raised: bool,
+    /// Until when it looks whether the desktop was laid over it.
+    look_until: u64,
 }
 
 struct Desk {
@@ -108,7 +110,7 @@ impl Desk {
             let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
             let theme = Settings::load().theme();
             let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-            let mut widget = Widget { hwnd, canvas, kind, size: size.min(2), held: None, carried: false, aim: None, zones: Vec::new(), hot: None, cover: None, born: ticks(), raised: false };
+            let mut widget = Widget { hwnd, canvas, kind, size: size.min(2), held: None, carried: false, aim: None, zones: Vec::new(), hot: None, cover: None, born: ticks(), raised: false, look_until: 0 };
             // A new one takes the first free place down the right side of the screen.
             let area = work_area();
             let (w, h) = widget.pixels();
@@ -376,6 +378,7 @@ pub fn fore(desktop: bool) {
             unsafe {
                 if desktop {
                     // Looked at a few times: Windows takes a moment to put the windows away.
+                    w.look_until = ticks() + 1500;
                     SetTimer(Some(w.hwnd), 3, 120, None);
                 } else if w.raised {
                     w.raised = false;
@@ -453,7 +456,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                         }
                         // Not for ever: a second and a half after the desktop came.
-                        if ticks() % 4000 > 3800 {
+                        if ticks() > x.look_until {
                             _ = KillTimer(Some(hwnd), 3);
                         }
                     }
