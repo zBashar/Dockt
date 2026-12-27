@@ -725,7 +725,10 @@ $pinsOld = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw -ErrorAction SilentlyCo
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "c:\windows\system32\charmap.exe`tCharacter Map`tC:\Windows\System32\charmap.exe`r`nc:\windows\system32\mspaint.exe`tPaint`tC:\Windows\System32\mspaint.exe`r`n")
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "buy milk`r`n")
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nbefore=`r`ntop=1`r`ndock=1`r`ndock_zoom=1`r`ndock_size=52`r`nreplace=1`r`nlook=Liquid`r`ndark=1`r`nseconds=1`r`nalt_tab=1`r`nwin_key=1`r`npill_small=5`r`ndock_sign=dockt`r`nlanguage=en`r`nmore=moon,date`r`nmotion=1`r`n")
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\version.txt", "0.0.9-test.1")
 Start-Bar
+Check ((State | Where-Object { $_ -like "note Updated to*" }).Count -eq 1) "after an update a note by the clock says so"
+Shot "updated-note"
 $after = Get-Content "$env:DOCKT_FOLDER\settings.txt"
 $pinsNow = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw
 Check (($pinsNow -match "charmap") -and ($pinsNow -match "mspaint")) "after an update the pins are kept"

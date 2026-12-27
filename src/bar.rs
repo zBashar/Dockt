@@ -1730,6 +1730,10 @@ impl Bar {
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
         let scale = self.canvas.scale();
         let mut out = format!("version {}\r\nbar {} {} {} {}\r\ntaskbar away={} showing={}\r\nlook {}\r\nfront {}\r\n", crate::VERSION, r.left, r.top, r.right, r.bottom, taskbar::away() as u8, taskbar::showing() as u8, LOOKS[self.settings.look].0, self.front);
+        if let Some((note, _, _)) = &self.note {
+            // Only Dockt's own notes are named: those of other programs are private.
+            out += &format!("note {}\r\n", if note.app == "Dockt" { note.title.as_str() } else { "other" });
+        }
         for (zone, act) in &self.zones {
             let zone = self.canvas.flip(*zone);
             let (x, y) = (r.left + ((zone.l + zone.r) / 2. * scale) as i32, r.top + ((zone.t + zone.b) / 2. * scale) as i32);
@@ -2473,6 +2477,17 @@ pub fn run() {
         weather::watch(window, WM_WEATHER, towns_end);
         rate::watch(window, WM_RATE, pairs_end);
         crate::notes::watch(window, WM_NOTE);
+        // A copy that has just updated itself says so once, by the clock.
+        let seen = join(&crate::settings::folder(), "version.txt");
+        let before = std::fs::read_to_string(&seen).unwrap_or_default();
+        if before.trim() != crate::VERSION {
+            _ = std::fs::write(&seen, crate::VERSION);
+            if !before.trim().is_empty() {
+                // "0.1.0-test.153" reads as "test 153"; a public version as its number.
+                let short = crate::VERSION.split_once('-').map_or(crate::VERSION.to_string(), |v| v.1.replace('.', " "));
+                window.send(WM_NOTE, 0, crate::notes::Note { app: "Dockt".into(), title: crate::words::with("Updated to {}", &[&short]), ..Default::default() });
+            }
+        }
         std::thread::spawn(move || {
             let _com = Com::start();
             let mut meter = Meter::new();
