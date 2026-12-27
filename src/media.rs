@@ -160,6 +160,7 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
         let mut covered = String::new();
         let mut first = true;
         let (mut gap, mut bare) = (0, 0);
+        let mut told = String::new();
         loop {
             // Which player is listened to: one that plays, else the one listened to before, else the one Windows names.
             // Windows' own choice jumps to any program that only opens a player, and the song would go away.
@@ -193,10 +194,39 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
             }
             let about = session.as_ref().and_then(|s| s.TryGetMediaPropertiesAsync().ok()?.join().ok());
             let now = session.as_ref().zip(about.as_ref()).and_then(|(s, a)| {
-                let title = a.Title().ok()?.to_string_lossy();
-                let playing = s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-                (!title.is_empty()).then(|| Song { title, artist: a.Artist().map_or(String::new(), |t| t.to_string_lossy()), playing, source: s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy()) })
+                let title = a.Title().map_or(String::new(), |t| t.to_string_lossy());
+                let artist = a.Artist().map_or(String::new(), |t| t.to_string_lossy());
+                // A player that does not say whether it plays is taken to play.
+                let playing = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map_or(true, |p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                let source = s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy());
+                // A song without a name goes by who it is by, or by its album.
+                let title = if !title.is_empty() { title } else if !artist.is_empty() { artist.clone() } else { a.AlbumTitle().map_or(String::new(), |t| t.to_string_lossy()) };
+                (!title.is_empty()).then(|| Song { artist: if artist == title { String::new() } else { artist }, title, playing, source })
             });
+            // What Windows says about its players, for finding out why a song does not show: no names of songs.
+            {
+                let all: Vec<GlobalSystemMediaTransportControlsSession> = manager.GetSessions().map(|l| l.into_iter().collect()).unwrap_or_default();
+                let mut said = format!("players {}\r\n", all.len());
+                for s in &all {
+                    let status = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map_or_else(|e| format!("error {:08X}", e.code().0), |p| p.0.to_string());
+                    said += &format!("player {} status {}\r\n", s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy()), status);
+                }
+                said += &format!("followed {}\r\n", session.as_ref().map_or("none".to_string(), |s| s.SourceAppUserModelId().map_or(String::new(), |t| t.to_string_lossy())));
+                said += &match (&session, &about) {
+                    (Some(s), None) => format!("its song: could not be read ({})\r\n", s.TryGetMediaPropertiesAsync().and_then(|o| o.join()).map_or_else(|e| format!("{:08X}", e.code().0), |_| "now it could".into())),
+                    (Some(_), Some(a)) => format!("its song: name of {} letters, by {} letters, cover {}\r\n", a.Title().map_or(0, |t| t.len()), a.Artist().map_or(0, |t| t.len()), if a.Thumbnail().is_ok() { "yes" } else { "no" }),
+                    _ => "its song: none\r\n".into(),
+                };
+                said += &format!("shown {}\r\n", now.is_some() as u8);
+                if said != told {
+                    _ = std::fs::write(join(&crate::settings::folder(), "media.txt"), &said);
+                    told = said;
+                }
+            }
+            // The player is there, but its song could not be read this time: what was shown stays.
+            if session.is_some() && about.is_none() && before.is_some() {
+                continue;
+            }
             // Where the player is in the song: what it said last, and the time that has passed since it said so.
             if let Some(line) = session.as_ref().and_then(|s| s.GetTimelineProperties().ok()) {
                 LENGTH.store(line.EndTime().map_or(0, |p| p.duration).max(0) as u64 / 10_000, std::sync::atomic::Ordering::Relaxed);

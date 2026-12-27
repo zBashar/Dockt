@@ -49,7 +49,17 @@ pub fn program_of(window: HWND) -> String {
         let mut size = out.len() as u32;
         let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(out.as_mut_ptr()), &mut size);
         _ = CloseHandle(process);
-        if got.is_ok() { text(&out) } else { String::new() }
+        if got.is_ok() { proper(text(&out)) } else { String::new() }
+    }
+}
+
+/// A program that was updated while it ran goes on running from its old file, which was given another name
+/// ("Kept.exe.old..."). It is the program at its proper place all the same: so its sign and its pin are found.
+fn proper(path: String) -> String {
+    let lower = path.to_lowercase();
+    match lower.find(".exe.") {
+        Some(at) if std::path::Path::new(&path[..at + 4]).exists() => path[..at + 4].to_string(),
+        _ => path,
     }
 }
 
@@ -222,10 +232,47 @@ pub fn list(before: &[Task]) -> Vec<Task> {
     tasks
 }
 
+/// The windows in the order they were last in front, newest first. Windows' own order from front to back is not that:
+/// a window put away goes to the back at once, and one kept on top is always first.
+static USED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+/// A window came to the front.
+pub fn used(window: HWND) {
+    let root = unsafe { GetAncestor(window, GA_ROOTOWNER) };
+    let root = if root.is_invalid() { window } else { root };
+    if root.is_invalid() {
+        return;
+    }
+    if let Ok(mut all) = USED.lock() {
+        all.retain(|w| *w != root.0 as isize);
+        all.insert(0, root.0 as isize);
+        all.truncate(200);
+    }
+}
+
+unsafe extern "system" fn came(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
+    used(window);
+}
+
+/// Starts noting which window comes to the front. On a thread that handles messages.
+pub fn watch_front() {
+    unsafe {
+        used(GetForegroundWindow());
+        // 3: a window came to the front. 0x17: a window was brought back from being put away.
+        _ = windows::Win32::UI::Accessibility::SetWinEventHook(3, 3, None, Some(came), 0, 0, 0);
+    }
+}
+
 /// Every open window, the one used last first: its number, its title, the name of its program, and what gives its icon.
 pub fn open_windows() -> Vec<(isize, String, String, String)> {
     let mut windows: Vec<HWND> = Vec::new();
     unsafe { _ = EnumWindows(Some(each), LPARAM(&mut windows as *mut _ as isize)) }
+    // The one in front now is first whatever was noted, then the others as they were last used; a window never
+    // seen in front keeps its place behind them.
+    let front = unsafe { GetForegroundWindow() };
+    let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
+    let place = |w: &HWND| if *w == front { 0 } else { order.iter().position(|o| *o == w.0 as isize).map_or(usize::MAX, |p| p + 1) };
+    windows.sort_by_key(place);
     windows
         .into_iter()
         .map(|window| {

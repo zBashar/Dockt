@@ -1656,6 +1656,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 7200 == 0 && std::env::var("DOCKT_QUIET").is_err() {
                         update::look(Win::of(b.hwnd), WM_UPDATE, b.settings.tests, false);
                     }
+                    // Every two minutes the keys are watched anew.
+                    if b.beat % 480 == 0 {
+                        crate::switch::watch_again();
+                    }
                     // An installed copy: the setup's task has put a newer program in place. It takes over at once.
                     if b.beat % 20 == 0 && update::installed() && update::replaced() {
                         // Once only: a slow machine may need longer than this to bring the new one up.

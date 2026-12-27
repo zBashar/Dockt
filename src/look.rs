@@ -880,6 +880,71 @@ impl Canvas {
         }
     }
 
+    /// A brush that runs from one colour to the next along a line.
+    fn run(&self, from: Dot, to: Dot, stops: &[(f32, Color)]) -> Option<ID2D1LinearGradientBrush> {
+        let t = self.t();
+        unsafe {
+            let stops: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|s| D2D1_GRADIENT_STOP { position: s.0, color: s.1 }).collect();
+            let stops = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
+            t.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: from, endPoint: to }, None, &stops).ok()
+        }
+    }
+
+    /// Glass bends what is behind it where it curves away, at its rim: there the picture behind is drawn a little
+    /// larger, so that it does not line up with the middle.
+    fn lens(&self, r: Rect, radius: f32, clear: bool) {
+        let wall = self.wall.borrow();
+        let Some((_, bitmap)) = wall.as_ref() else { return };
+        let _ = clear;
+        let r = self.flip(r);
+        let t = self.t();
+        let band = (r.h() * 0.16).clamp(3., 7.);
+        unsafe {
+            let mut at = RECT::default();
+            _ = GetWindowRect(self.window, &mut at);
+            let scale = self.scale();
+            let size = bitmap.GetSize();
+            let (sx, sy) = (GetSystemMetrics(SM_CXSCREEN) as f32 / scale / size.width, GetSystemMetrics(SM_CYSCREEN) as f32 / scale / size.height);
+            // Larger by a part of the pane's own height, about the pane's middle.
+            let (cx, cy) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
+            let (kx, ky) = (1. + (2.4 * band / r.w().max(1.)).min(0.2), 1. + (2.4 * band / r.h().max(1.)).min(0.5));
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: 0.9, transform: Matrix3x2 { m11: sx * kx, m12: 0., m21: 0., m22: sy * ky, m31: -at.left as f32 / scale * kx + cx * (1. - kx), m32: -at.top as f32 / scale * ky + cy * (1. - ky) } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
+            let rim = r.inset(band / 2., band / 2.);
+            t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rim.d2d(), radiusX: (radius - band / 2.).max(0.), radiusY: (radius - band / 2.).max(0.) }, &brush, band, None);
+        }
+    }
+
+    /// The light on a pane of glass, as Apple draws it: light falls in from above and fades, the foot is a little
+    /// darker, and the rim catches the light where it comes from and, fainter, on the far side. A hair of dark outside
+    /// sets the pane off from what is behind.
+    fn lit(&self, r: Rect, radius: f32, dark: bool) {
+        self.stroke(rect(r.l - 0.5, r.t - 0.5, r.r + 0.5, r.b + 0.5), rgb(0, if dark { 0.3 } else { 0.1 }), radius + 0.5, 1.);
+        let r = self.flip(r);
+        let t = self.t();
+        let shape = D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius };
+        let white = |a: f32| rgb(0xFFFFFF, a);
+        unsafe {
+            let high = (r.h() * 0.55).min(90.);
+            if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.t + high), &[(0., white(if dark { 0.09 } else { 0.3 })), (1., white(0.))]) {
+                t.FillRoundedRectangle(&shape, &b);
+            }
+            let low = (r.h() * 0.4).min(60.);
+            if let Some(b) = self.run(dot(r.l, r.b - low), dot(r.l, r.b), &[(0., rgb(0, 0.)), (1., rgb(0, if dark { 0.2 } else { 0.06 }))]) {
+                t.FillRoundedRectangle(&shape, &b);
+            }
+            // The rim: bright where the light comes in, at the top and a little from the left; nearly gone at the
+            // sides; and a second, fainter light at the foot.
+            let lean = r.h() * 0.5;
+            let stops = if dark { [(0., white(0.46)), (0.3, white(0.1)), (0.72, white(0.05)), (1., white(0.24))] } else { [(0., white(0.95)), (0.3, white(0.4)), (0.72, white(0.25)), (1., white(0.7))] };
+            if let Some(b) = self.run(dot(r.l, r.t), dot(r.l + lean, r.b), &stops) {
+                let rim = r.inset(0.5, 0.5);
+                t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rim.d2d(), radiusX: (radius - 0.5).max(0.), radiusY: (radius - 0.5).max(0.) }, &b, 1., None);
+            }
+        }
+    }
+
     /// The ground of a card, a bar or a shelf, in the way of the look: plain, frosted, or glass like a drop of water.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
         if look.square {
@@ -891,36 +956,35 @@ impl Canvas {
             6 => {
                 // Dark glass: the desktop far blurred, nearly black over it, and one thin line of light.
                 self.backdrop(r, radius);
-                self.fill(r, rgb(0, 0.74), radius);
-                self.stroke(r.inset(0.5, 0.5), rgb(0xFFFFFF, 0.1), (radius - 0.5).max(0.), 1.);
+                self.lens(r, radius, false);
+                self.fill(r, rgb(0, 0.6), radius);
+                self.lit(r, radius, true);
             }
             4 | 5 => {
+                // Frosted glass evens out what is behind it, so that words read on it; clear glass lets more through.
                 self.backdrop_of(r, radius, look.back == 5);
+                self.lens(r, radius, look.back == 5);
                 let tint = match (look.back, look.dark) {
-                    (4, true) => 0.5,
-                    (4, false) => 0.56,
-                    (_, true) => 0.28,
-                    _ => 0.3,
+                    (4, true) => 0.44,
+                    (4, false) => 0.48,
+                    (_, true) => 0.24,
+                    _ => 0.22,
                 };
                 self.fill(r, alpha(look.base, tint), radius);
-                if look.dark {
-                    self.stroke(r.inset(0.5, 0.5), rgb(0xFFFFFF, 0.14), (radius - 0.5).max(0.), 1.);
-                } else {
-                    self.stroke(r, rgb(0, 0.1), radius, 1.);
-                    self.stroke(r.inset(1., 1.), rgb(0xFFFFFF, 0.7), (radius - 1.).max(0.), 1.);
-                }
+                self.lit(r, radius, look.dark);
             }
             2 | 3 => {
                 self.backdrop(r, radius);
                 let tint = match (look.back, look.dark) {
-                    (3, true) => 0.46,
-                    (3, false) => 0.34,
+                    (3, true) => 0.34,
+                    (3, false) => 0.26,
                     (_, true) => 0.74,
                     _ => 0.7,
                 };
                 self.fill(r, alpha(look.card, tint), radius);
                 if look.back == 3 {
-                    self.sheen(r, radius, look.dark);
+                    self.lens(r, radius, false);
+                    self.lit(r, radius, look.dark);
                 } else {
                     self.stroke(r, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.1 } else { 0.12 }), radius, 1.);
                 }

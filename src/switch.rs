@@ -69,7 +69,10 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 if k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32 {
                     if down {
-                        if !WIN.swap(true, Ordering::Relaxed) {
+                        // A press is new when the key was up until now. What was believed does not count: the lock
+                        // screen and questions of Windows take the letting go of a key away from this program.
+                        let was_down = GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
+                        if !WIN.swap(true, Ordering::Relaxed) || !was_down {
                             WIN_USED.store(false, Ordering::Relaxed);
                         }
                     } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) {
@@ -80,6 +83,9 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         crate::find::toggle();
                         return LRESULT(1);
                     }
+                } else if down && WIN.load(Ordering::Relaxed) && GetAsyncKeyState(VK_LWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_RWIN.0 as i32) >= 0 {
+                    // The Windows key was let go where this program could not see it.
+                    WIN.store(false, Ordering::Relaxed);
                 } else if down && WIN.load(Ordering::Relaxed) {
                     WIN_USED.store(true, Ordering::Relaxed);
                     // The shortcuts of Windows for things this program has its own of: quick controls (A), the day
@@ -121,7 +127,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if !down && OPEN.swap(false, Ordering::Relaxed) {
                         tell(WM_DONE, 1);
                     }
-                } else if ALT.load(Ordering::Relaxed) && down {
+                } else if (ALT.load(Ordering::Relaxed) || GetAsyncKeyState(VK_MENU.0 as i32) < 0) && down {
                     let open = OPEN.load(Ordering::Relaxed);
                     let other = [VK_CONTROL, VK_LWIN, VK_RWIN].iter().any(|&m| GetAsyncKeyState(m.0 as i32) < 0);
                     if key == VK_TAB && !other {
@@ -638,6 +644,28 @@ pub fn start(on: bool) {
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);
-        _ = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0);
+        HOOK.store(SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0).map_or(0, |h| h.0 as isize), Ordering::Relaxed);
+        crate::tasks::watch_front();
+    }
+}
+
+static HOOK: AtomicIsize = AtomicIsize::new(0);
+
+/// Windows drops a watcher of the keys without a word when it once answered too slowly. So it is set anew now and
+/// then, and what was believed about held keys is forgotten. On the thread that handles the messages.
+pub fn watch_again() {
+    unsafe {
+        // Never while a key of ours is held: its letting go must still be seen.
+        if WIN.load(Ordering::Relaxed) || ALT.load(Ordering::Relaxed) || OPEN.load(Ordering::Relaxed) {
+            return;
+        }
+        let old = HOOK.load(Ordering::Relaxed);
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0) {
+            HOOK.store(new.0 as isize, Ordering::Relaxed);
+            if old != 0 {
+                _ = UnhookWindowsHookEx(HHOOK(old as *mut _));
+            }
+        }
     }
 }

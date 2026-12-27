@@ -448,6 +448,12 @@ impl Edit {
                 self.canvas.text("Dockt is free, and donations help", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
                 self.zones.push((r, Hit::Donate));
+                // What Windows says about its players right now: for finding out why a song does not show.
+                self.label("Players Windows reports", r.b + 16.);
+                let said = std::fs::read_to_string(join(&crate::settings::folder(), "media.txt")).unwrap_or_default();
+                for (n, line) in said.lines().take(9).enumerate() {
+                    self.canvas.text_in(line, rect(LEFT + 2., r.b + 40. + n as f32 * 20., RIGHT, r.b + 60. + n as f32 * 20.), Font::Small, look.dim, Align::Left, false);
+                }
             }
         }
         self.canvas.part(1., 0.);
