@@ -63,7 +63,7 @@ $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 # How well text reads on its ground, in every look, light and dark: counted, not judged by eye.
 Start-Process $Exe "--contrast" -Wait
 $contrast = @(Get-Content "$env:DOCKT_FOLDER\contrast.txt" -ErrorAction SilentlyContinue); $contrast
-$low = @($contrast | Where-Object { $p = $_ -split " "; ([double]$p[4] -lt 4.5) -or ([double]$p[6] -lt 4.5) })
+$low = @($contrast | Where-Object { $_ -match "text ([\d.]+) dim ([\d.]+)" -and (([double]$Matches[1] -lt 4.5) -or ([double]$Matches[2] -lt 4.5)) })
 Check (($contrast.Count -ge 20) -and ($low.Count -eq 0)) "text reads at 4.5 to 1 or better in every look: $($low.Count) of $($contrast.Count) lines below"
 Check ((Tray) -ne 0) "this machine has a taskbar to begin with"
 Check (TrayShows) "and it shows"
@@ -701,6 +701,17 @@ Check ((State | Where-Object { $_ -eq "look Frosted" }).Count -eq 1) "the froste
 Settings "look=Neon glass`r`ndock=1`r`n"; Start-Bar; Start-Sleep 1
 $moved = (State | Where-Object { $_ -match "^look " })
 Check ($moved -and $moved -ne "look Neon glass") "a look that is no longer offered moves to the nearest one: $moved"
+# ---- memory: the panels are opened and closed many times, and the program must not keep growing.
+if (-not $env:DOCKT_COVERED) {
+  function Mem { $p = Get-Process Dockt -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -Last 1; if ($p) { $p.Refresh(); [int]($p.PrivateMemorySize64 / 1MB) } else { 0 } }
+  # Once round first, so that what is made once (fonts, pictures of icons) is not counted as growth.
+  foreach ($round in 1..3) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Tap 0x5B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 400; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 300 }
+  $before = Mem
+  foreach ($round in 1..25) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Tap 0x5B; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 350; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 250 }
+  Start-Sleep 2; $after = Mem
+  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $after MB after"
+  if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
+}
 # ---- an update from the last published version: its settings file, pins and lists as that version wrote them all stay.
 $pinsOld = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw -ErrorAction SilentlyContinue
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "c:\windows\system32\charmap.exe`tCharacter Map`tC:\Windows\System32\charmap.exe`r`nc:\windows\system32\mspaint.exe`tPaint`tC:\Windows\System32\mspaint.exe`r`n")
