@@ -35,6 +35,8 @@ const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("S
 const PAIRS: [&str; 6] = ["usd sar", "eur sar", "gbp sar", "eur usd", "btc usd", "usd egp"];
 /// How long a paused song keeps its pill on the bar.
 const REST: [(i32, &str); 4] = [(0, "At once"), (30, "After 30 seconds"), (300, "After 5 minutes"), (-1, "Never")];
+const GROW: [(u32, &str); 4] = [(100, "Off"), (130, "Gentle"), (160, "Normal"), (200, "Strong")];
+const GAPS: [(u32, &str); 3] = [(4, "Tight"), (8, "Normal"), (14, "Wide")];
 const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
 const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
 const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("image", "Your image"), ("none", "None")];
@@ -86,6 +88,9 @@ enum Hit {
     Rest(usize),
     /// The style of the dock's icons.
     Pack(usize),
+    /// How much the dock's signs grow under the mouse, and the room between them.
+    Grow(usize),
+    Gap(usize),
 }
 
 struct Edit {
@@ -255,6 +260,13 @@ impl Edit {
             Hit::Small(i) => s.pill_small = SMALL[i].0,
             Hit::Rest(i) => s.pill_rest = REST[i].0,
             Hit::Pack(i) => s.pack = crate::packs::STYLES[i].0.into(),
+            Hit::Grow(i) => {
+                s.dock_zoom = GROW[i].0 > 100;
+                if s.dock_zoom {
+                    s.dock_grow = GROW[i].0;
+                }
+            }
+            Hit::Gap(i) => s.dock_gap = GAPS[i].0,
             Hit::Bring => {
                 // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
                 self.brought = Some(usize::MAX);
@@ -797,7 +809,21 @@ impl Edit {
             let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
             self.canvas.fill(rect(mx - half, my - half, mx + half, my + half), alpha(look.text, 0.3), if self.square { 0. } else { half * 0.5 });
         }
-        let y = self.switches(&[(8, 0), (9, 0), (10, 0)], top + 24. + 88. + 12.);
+        let y = self.switches(&[(8, 0), (10, 0)], top + 24. + 88. + 12.);
+        // How much the signs grow under the mouse, and beside it the room between them.
+        self.label("Magnify on hover", y + 4.);
+        let mut x = LEFT;
+        for (i, (grow, words)) in GROW.iter().enumerate() {
+            let on = if *grow == 100 { !s.dock_zoom } else { s.dock_zoom && s.dock_grow == *grow };
+            x = self.chip(x, y + 28., words, Hit::Grow(i), on, false);
+        }
+        let half = LEFT + (RIGHT - LEFT) / 2. + 4.;
+        self.canvas.text("Spacing", rect(half, y + 4., RIGHT, y + 24.), Font::Small, look.dim);
+        let mut x = half;
+        for (i, (gap, words)) in GAPS.iter().enumerate() {
+            x = self.chip(x, y + 28., words, Hit::Gap(i), s.dock_gap == *gap, false);
+        }
+        let y = y + 64.;
         self.label("Icon style", y + 4.);
         let mut x = LEFT;
         let pack = self.settings.pack.clone();

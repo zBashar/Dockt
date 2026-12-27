@@ -29,7 +29,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Room under the shelf, around the signs in it, between them, and above everything for a name.
 const UNDER: f32 = 8.;
 const AROUND: f32 = 9.;
-const GAP: f32 = 8.;
+
 const NAME: f32 = 40.;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -152,7 +152,12 @@ impl Dock {
     }
 
     fn grows(&self) -> f32 {
-        if self.settings.dock_zoom { 1.6 } else { 1. }
+        if self.settings.dock_zoom { self.settings.dock_grow as f32 / 100. } else { 1. }
+    }
+
+    /// The room between two signs.
+    fn gap(&self) -> f32 {
+        self.settings.dock_gap as f32
     }
 
     fn shelf(&self) -> f32 {
@@ -200,7 +205,7 @@ impl Dock {
 
     /// Reads the settings and takes its place at the bottom of the screen, or goes.
     fn read(&mut self) {
-        let (pack, dark) = (self.settings.pack.clone(), self.look.dark);
+        let (pack, dark, grown) = (self.settings.pack.clone(), self.look.dark, self.base() * self.grows());
         self.settings = Settings::load();
         // The person's own picture for the first sign is read anew: it may be another one now.
         self.pictures.remove(&sign_file());
@@ -253,7 +258,7 @@ impl Dock {
             self.reach();
         }
         // Another style or shade: every sign is fetched and drawn anew.
-        if pack != self.settings.pack || dark != self.look.dark {
+        if pack != self.settings.pack || dark != self.look.dark || self.base() * self.grows() > grown + 0.5 {
             let own = sign_file();
             self.pictures.retain(|k, _| *k == own);
             self.icons.clear();
@@ -320,7 +325,7 @@ impl Dock {
     fn wanted(&self) -> Vec<f32> {
         let (base, grows) = (self.base(), self.grows());
         let wide = self.at.right as f32 / self.canvas.scale();
-        let total: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + GAP * (self.items.len() as f32 - 1.);
+        let total: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let mut x = (wide - total) / 2.;
         let reach = base * 2.6;
         self.items
@@ -328,7 +333,7 @@ impl Dock {
             .map(|i| {
                 let w = self.width(i, base);
                 let middle = x + w / 2.;
-                x += w + GAP;
+                x += w + self.gap();
                 match self.mouse {
                     Some(mouse) if i.what != What::Line && (mouse - middle).abs() < reach => {
                         let near = (std::f32::consts::FRAC_PI_2 * (mouse - middle).abs() / reach).cos();
@@ -350,7 +355,7 @@ impl Dock {
         let mut x = 0.;
         self.items.iter().map(|i| {
             let at = x;
-            x += self.width(i, i.size) + GAP;
+            x += self.width(i, i.size) + self.gap();
             (i.icon.clone(), at)
         }).collect()
     }
@@ -432,7 +437,7 @@ impl Dock {
             } else if self.shown < 0.5 {
                 CreateRectRgn(wide / 4, high - (3. * scale) as i32, wide * 3 / 4, high)
             } else {
-                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + GAP * (self.items.len() as f32 - 1.) + 2. * AROUND + 8.;
+                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * AROUND + 8.;
                 let (l, r) = ((wide as f32 - total * scale) / 2., (wide as f32 + total * scale) / 2.);
                 CreateRectRgn(l as i32, high - ((UNDER + self.shelf()) * scale) as i32, r as i32, high)
             };
@@ -464,7 +469,7 @@ impl Dock {
         let (look, base) = (self.look, self.base());
         let kashkool = self.theme.style == Style::Kashkool;
         let sunk = (1. - self.shown) * (UNDER + self.shelf() + 6.);
-        let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + GAP * (self.items.len() as f32 - 1.);
+        let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let floor = high - UNDER + sunk;
         let shelf = rect((wide - total) / 2. - AROUND - 4., floor - self.shelf(), (wide + total) / 2. + AROUND + 4., floor);
 
@@ -490,7 +495,7 @@ impl Dock {
             let w = self.width(&self.items[n], size);
             if what == What::Line {
                 self.canvas.fill(rect(x + 4., shelf.t + 12., x + 5., shelf.b - 12.), look.line, 0.);
-                x += w + GAP;
+                x += w + self.gap();
                 continue;
             }
             // A program that is starting hops, each hop a little lower than the one before would be on a hard floor.
@@ -503,7 +508,7 @@ impl Dock {
             };
             let up = up + if lifted { 7. } else { 0. };
             let spot = rect(x + dx, floor - AROUND - size - up, x + dx + size, floor - AROUND - up);
-            zones.push((rect(x - GAP / 2., shelf.t - (size - base), x + size + GAP / 2., high), n));
+            zones.push((rect(x - self.gap() / 2., shelf.t - (size - base), x + size + self.gap() / 2., high), n));
             match what {
                 What::Sign => {
                     // The program's own sign: a square and a pill on a plate.
@@ -557,7 +562,7 @@ impl Dock {
             if self.hot == Some(n) && self.mouse.is_some() {
                 name = Some((self.items[n].name.clone(), (spot.l + spot.r) / 2., spot.t));
             }
-            x += w + GAP;
+            x += w + self.gap();
         }
 
         // ---- the name of what is under the mouse, above it
