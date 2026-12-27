@@ -479,6 +479,8 @@ pub struct Canvas {
     wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
     /// What really was on the screen where the window is, taken just before it showed: for glass over open windows.
     behind: RefCell<Option<ID2D1Bitmap>>,
+    /// How bright that picture is, 0 to 1: bright things behind call for more tint, so that words stay readable.
+    behind_light: std::cell::Cell<f32>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -535,6 +537,7 @@ impl Canvas {
                 fit: Cell::new(1.),
                 wall: RefCell::new(None),
                 behind: RefCell::new(None),
+                behind_light: std::cell::Cell::new(0.),
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
@@ -879,6 +882,7 @@ impl Canvas {
     pub fn snap(&self) {
         use windows::Win32::Graphics::Gdi::*;
         *self.behind.borrow_mut() = None;
+        self.behind_light.set(0.);
         unsafe {
             let mut at = RECT::default();
             _ = GetWindowRect(self.window, &mut at);
@@ -905,6 +909,11 @@ impl Canvas {
                         crate::glass::smear(&mut pixels, w as usize, h as usize, reach, false);
                         crate::glass::smear(&mut pixels, w as usize, h as usize, reach, true);
                     }
+                    let (mut sum, mut n) = (0u64, 0u64);
+                    for p in pixels.chunks_exact(4).step_by(23) {
+                        (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
+                    }
+                    self.behind_light.set(sum as f32 / n.max(1) as f32 / 255.);
                     *self.behind.borrow_mut() = self.bitmap(&Picture { key: String::new(), width: w, height: h, pixels });
                 }
                 SelectObject(memory, old);
@@ -1063,7 +1072,9 @@ impl Canvas {
                 // of tint so that words read, and a hairline of light around it.
                 self.backdrop_of(r, radius, true);
                 self.lens(r, radius, true);
-                self.fill(r, if look.dark { rgb(0x101216, 0.2) } else { rgb(0xFFFFFF, 0.16) }, radius);
+                // Over something bright the glass darkens (or, in a light look, whitens) more, as much as words need.
+                let more = if self.behind.borrow().is_some() { self.behind_light.get() } else { 0. };
+                self.fill(r, if look.dark { rgb(0x101216, 0.2 + 0.42 * more) } else { rgb(0xFFFFFF, 0.16 + 0.4 * (1. - more)) }, radius);
                 self.lit(r, radius, look.dark);
             }
             4 | 5 => {
