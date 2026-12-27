@@ -327,6 +327,8 @@ pub fn warm() -> Option<bool> {
 /// colour profile had loaded. What was there is kept in a file first, so that it comes back after a crash too.
 /// True: the screens took it, read back from them.
 pub fn set_warm(on: bool) -> bool {
+    // How warm: a little, as a lamp, or as a candle.
+    let much = match crate::settings::Settings::load().warm { 1 => 0.5, 3 => 1.5, _ => 1. };
     let mut fine = false;
     for (n, (screen, hdr)) in screens().iter().enumerate() {
         let file = ramp_file(n);
@@ -355,8 +357,8 @@ pub fn set_warm(on: bool) -> bool {
         // The warmth of a lamp: all of the red, less green, much less blue, on top of what was there.
         let mut new = was;
         for i in 0..256 {
-            new[256 + i] = (was[256 + i] as f32 * 0.84) as u16;
-            new[512 + i] = (was[512 + i] as f32 * 0.62) as u16;
+            new[256 + i] = (was[256 + i] as f32 * (1. - 0.16 * much)) as u16;
+            new[512 + i] = (was[512 + i] as f32 * (1. - 0.38 * much)) as u16;
         }
         match ramp(screen, Some(&new)) {
             Some(now) if now[600].abs_diff(new[600]) < 512 => fine = true,
