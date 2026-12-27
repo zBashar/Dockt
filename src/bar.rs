@@ -343,6 +343,11 @@ fn screen_read() -> (String, u32) {
     (today, minutes)
 }
 
+/// Today as the Hijri calendar writes it, in Arabic.
+pub fn hijri() -> String {
+    date_in(w!("ar-SA"), w!("d MMMM yyyy"))
+}
+
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
     let mut date = [0u16; 96];
     unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, shape, Some(&mut date), None) };

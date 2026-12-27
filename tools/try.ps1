@@ -275,6 +275,14 @@ if (-not $env:DOCKT_COVERED) {
   Click $z[1] $z[2] 1500
   Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "a press on the pill opens it"
   Shot "dashboard"
+  # Each card opens in place of the others, and a way back leads to them again.
+  $dash = [W]::FindWindowW("DocktPanel", [NullString]::Value)
+  foreach ($card in 1..5) {
+    [W]::PostMessageW($dash, 0x802A, 500 + $card, 0) | Out-Null; Start-Sleep -Milliseconds 900
+    Shot "card-$card"
+    [W]::PostMessageW($dash, 0x802A, 510, 0) | Out-Null; Start-Sleep -Milliseconds 500
+  }
+  Check ([W]::IsWindowVisible($dash)) "the cards of the dashboard open in place and lead back"
   Click 300 300 1500
   Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a press elsewhere folds it up"
   # What the islands open: the bar's own panels for the PC and for the day.
