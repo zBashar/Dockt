@@ -43,6 +43,8 @@ enum Hit {
     Play,
     Next,
     Done(usize),
+    /// The line for a new task.
+    Add,
 }
 
 struct Widget {
@@ -63,6 +65,9 @@ struct Widget {
     raised: bool,
     /// Until when it looks whether the desktop was laid over it.
     look_until: u64,
+    /// The to-do widget's line for a new task.
+    typed: String,
+    line: crate::field::Field,
 }
 
 struct Desk {
@@ -110,7 +115,7 @@ impl Desk {
             let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
             let theme = Settings::load().theme();
             let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-            let mut widget = Widget { hwnd, canvas, kind, size: size.min(2), held: None, carried: false, aim: None, zones: Vec::new(), hot: None, cover: None, born: ticks(), raised: false, look_until: 0 };
+            let mut widget = Widget { hwnd, canvas, kind, size: size.min(2), held: None, carried: false, aim: None, zones: Vec::new(), hot: None, cover: None, born: ticks(), typed: String::new(), line: Default::default(), raised: false, look_until: 0 };
             // A new one takes the first free place down the right side of the screen.
             let area = work_area();
             let (w, h) = widget.pixels();
@@ -335,10 +340,18 @@ impl Widget {
                 let things = crate::lists::read(crate::lists::TODO);
                 self.canvas.large(&crate::words::said("To do"), rect(inner.l + 2., inner.t, inner.r, inner.t + 34.), 22., true, look.text, Align::Left);
                 self.canvas.large(&things.len().to_string(), rect(inner.l, inner.t, inner.r - 2., inner.t + 34.), 18., false, look.dim, Align::Right);
+                // A new task is typed on the widget itself: a press on the line takes the keyboard, Enter adds it.
+                let field = rect(inner.l - 2., inner.b - 32., inner.r + 2., inner.b);
+                self.canvas.fill(field, alpha(look.text, if self.hot == Some(Hit::Add) { 0.14 } else { 0.08 }), round(10.));
+                self.canvas.icon(0xE710, rect(field.l + 2., field.t, field.l + 30., field.b), 12., look.dim);
+                let typed = self.typed.clone();
+                self.line.draw(&self.canvas, &typed, "Add a task", rect(field.l + 32., field.t, field.r - 8., field.b), Font::Body, &look);
+                zones.push((field, Hit::Add));
+                let fit = (((field.t - 6. - inner.t - 42.) / 34.).floor() as usize).max(1);
                 if things.is_empty() {
-                    self.canvas.text_in("Nothing to do. Type \"todo buy milk\" in the search to add one.", rect(inner.l + 2., inner.t + 44., inner.r, inner.b), Font::Body, look.dim, Align::Left, true);
+                    self.canvas.text_in("Nothing to do", rect(inner.l + 2., inner.t + 44., inner.r, inner.t + 74.), Font::Body, look.dim, Align::Left, false);
                 }
-                for (n, thing) in things.iter().enumerate().take(5) {
+                for (n, thing) in things.iter().enumerate().take(fit) {
                     let row = rect(inner.l - 6., inner.t + 42. + n as f32 * 34., inner.r + 6., inner.t + 42. + (n + 1) as f32 * 34.);
                     let hit = Hit::Done(n);
                     if self.hot == Some(hit) {
@@ -366,6 +379,10 @@ impl Widget {
             Hit::Play => crate::bar::media_key(Key::PlayPause),
             Hit::Next => crate::bar::media_key(Key::Next),
             Hit::Done(n) => crate::lists::remove(crate::lists::TODO, n),
+            Hit::Add => {
+                self.line.end();
+                unsafe { _ = SetForegroundWindow(self.hwnd) };
+            }
         }
         self.redraw();
     }
@@ -533,6 +550,37 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     } else if let Some(hit) = x.at(l) {
                         x.press(hit);
                     }
+                });
+            }
+            WM_CHAR => {
+                with(|d| {
+                    if let Some(x) = d.widgets.iter_mut().find(|x| x.hwnd == hwnd) {
+                        if x.line.letter(&mut x.typed, w.0 as u32) {
+                            x.redraw();
+                        }
+                    }
+                });
+            }
+            WM_KEYDOWN => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
+                with(|d| {
+                    let Some(x) = d.widgets.iter_mut().find(|x| x.hwnd == hwnd) else { return };
+                    let key = VIRTUAL_KEY(w.0 as u16);
+                    if key == VK_RETURN {
+                        let task = x.typed.trim().to_string();
+                        if !task.is_empty() {
+                            crate::lists::add(crate::lists::TODO, &task);
+                            x.typed.clear();
+                            x.line.end();
+                            crate::bar::look_again();
+                        }
+                    } else if key == VK_ESCAPE {
+                        x.typed.clear();
+                        x.line.end();
+                    } else if x.line.key(&mut x.typed, key) == crate::field::Did::Nothing {
+                        return;
+                    }
+                    x.redraw();
                 });
             }
             WM_RBUTTONUP => {

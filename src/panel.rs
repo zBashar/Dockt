@@ -47,6 +47,8 @@ pub const STOP: usize = 9;
 pub const CHANGED: usize = 10;
 /// From these on, the lines of the lists: done with a thing to do, open a file of the shelf, take it off the shelf.
 const DONE: usize = 1000;
+/// The line for a new task.
+const FIELD: usize = 900;
 const OPEN: usize = 2000;
 const OFF: usize = 3000;
 /// No more lines than this of the shelf are shown, and no more than this of the things to do.
@@ -91,6 +93,10 @@ struct Panel {
     zones: Vec<(Rect, usize)>,
     hot: Option<usize>,
     todo: Vec<String>,
+    /// The line for a new task in the to-do card: what is typed, its field, where it lies.
+    typed: String,
+    line: crate::field::Field,
+    line_at: Rect,
     shelf: Vec<String>,
     /// How many notifications wait in Windows, and the newest: whose it is and its first line.
     notes: usize,
@@ -173,7 +179,7 @@ impl Panel {
             let p = 2. * crate::rules::CARD_PAD + 34.;
             parts.push((10 + self.open, p + match self.open {
                 1 => 86.,
-                2 => self.todo.len().clamp(1, 8) as f32 * LINE + 24.,
+                2 => self.todo.len().clamp(1, 8) as f32 * LINE + 44.,
                 3 => 22. + self.weeks() as f32 * 30. + 26.,
                 4 => crate::notes::recent().len().clamp(1, 6) as f32 * 44.,
                 _ => {
@@ -582,6 +588,12 @@ impl Panel {
         }
         self.hot = None;
         self.show();
+        if self.open == 2 {
+            // The to-do card takes the keyboard, so that a task can be typed at once.
+            self.typed.clear();
+            self.line.end();
+            unsafe { _ = SetForegroundWindow(self.hwnd) };
+        }
     }
 
     /// The weather as a small card: the sky and the degrees of the town.
@@ -648,7 +660,14 @@ impl Panel {
                     self.zones.push((row, id));
                     y += LINE;
                 }
-                self.canvas.text("To add one, type \"todo\" and the task in the search", rect(l, y + 2., r, y + 24.), Font::Small, look.faint);
+                // A new task is typed right here; Enter adds it.
+                let field = rect(l - 4., y + 8., r + 4., y + 40.);
+                self.canvas.fill(field, alpha(look.text, 0.08), if self.square { 0. } else { crate::rules::ROW });
+                self.canvas.icon(0xE710, rect(field.l + 2., field.t, field.l + 30., field.b), 12., look.dim);
+                self.line_at = rect(field.l + 32., field.t, field.r - 8., field.b);
+                let typed = self.typed.clone();
+                self.line.draw(&self.canvas, &typed, "Add a task", self.line_at, Font::Body, &look);
+                self.zones.push((field, FIELD));
             }
             3 => {
                 let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -894,6 +913,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         with(|p| p.own(id));
                         return LRESULT(0);
                     }
+                    if id == FIELD {
+                        with(|p| p.line.end());
+                        _ = SetForegroundWindow(hwnd);
+                        return LRESULT(0);
+                    }
                     if id >= DONE {
                         // The lists are this window's own business; the bar only hears that they changed.
                         if with(|p| p.press(id)) != Some(true) {
@@ -903,6 +927,46 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
                         _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(id), LPARAM(0));
+                    }
+                }
+            }
+            WM_CHAR => {
+                with(|p| {
+                    if p.open == 2 && p.line.letter(&mut p.typed, w.0 as u32) {
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
+            }
+            WM_KEYDOWN => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
+                let added = with(|p| {
+                    if p.open != 2 {
+                        return false;
+                    }
+                    let key = VIRTUAL_KEY(w.0 as u16);
+                    if key == VK_RETURN {
+                        let task = p.typed.trim().to_string();
+                        if task.is_empty() {
+                            return false;
+                        }
+                        lists::add(lists::TODO, &task);
+                        p.todo = lists::read(lists::TODO);
+                        p.typed.clear();
+                        p.line.end();
+                        p.show();
+                        return true;
+                    }
+                    if key == VK_ESCAPE {
+                        p.open = 0;
+                        p.show();
+                    } else if p.line.key(&mut p.typed, key) != crate::field::Did::Nothing {
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    false
+                });
+                if added == Some(true) {
+                    if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                        _ = PostMessageW(Some(bar), crate::bar::WM_PANEL, WPARAM(CHANGED), LPARAM(0));
                     }
                 }
             }
@@ -923,7 +987,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
+        let panel = Panel { typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

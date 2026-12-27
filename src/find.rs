@@ -792,10 +792,10 @@ impl Find {
                 self.launch(&folder);
             }
             Hit::Tile(n) => match self.tiles.get(n).map(String::as_str) {
-                Some("weather" | "sun" | "prayer") => {
-                    self.typed = crate::words::said("weather ").into_owned();
-                    self.field.end();
-                    self.search();
+                Some("weather" | "sun" | "prayer" | "rate") => {
+                    // The city and the currencies are chosen in the settings, with chips and a line for any other.
+                    self.hide();
+                    crate::edit::open_at("Widgets");
                 }
                 Some("playing") => {
                     crate::bar::play_pause();
@@ -812,11 +812,6 @@ impl Find {
                 Some("network" | "battery") => {
                     self.hide();
                     crate::sheet::toggle(0);
-                }
-                Some("rate") => {
-                    self.typed = "rate ".into();
-                    self.field.end();
-                    self.search();
                 }
                 Some("disk") => self.launch("ms-settings:storagesense"),
                 Some("bin") => self.launch("shell:RecycleBinFolder"),
@@ -1443,7 +1438,7 @@ impl Find {
                 "weather" if glance.weather.town.is_empty() => {
                     // The sign small above, and under it room for the words on two lines.
                     self.canvas.icon(0xE753, rect(inner.l - 4., inner.t, inner.l + 22., inner.t + 24.), 18., look.faint);
-                    self.canvas.text_in("Weather: press and type a town", rect(inner.l, inner.t + 26., inner.r, t.b - 6.), Font::Small, look.dim, Align::Left, true);
+                    self.canvas.text_in("Choose a city", rect(inner.l, inner.t + 26., inner.r, t.b - 6.), Font::Small, look.dim, Align::Left, true);
                 }
                 "weather" => {
                     let (sky, sign) = crate::weather::sky(glance.weather.code);

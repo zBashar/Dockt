@@ -291,6 +291,14 @@ if (-not $env:DOCKT_COVERED) {
   }
   tzutil /s $zoneWas
   Check ([W]::IsWindowVisible($dash)) "the cards of the dashboard open in place and lead back"
+  # A task is typed in the to-do card itself and added with Enter.
+  [W]::PostMessageW($dash, 0x802A, 502, 0) | Out-Null; Start-Sleep -Milliseconds 900
+  foreach ($c in "water the palms".ToCharArray()) { [W]::PostMessageW($dash, 0x0102, [int]$c, 0) | Out-Null }
+  Start-Sleep -Milliseconds 400; Shot "todo-typed"
+  [W]::PostMessageW($dash, 0x0100, 0x0D, 0) | Out-Null; Start-Sleep -Milliseconds 800
+  Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw -ErrorAction SilentlyContinue) -match "water the palms") "a task typed in the to-do card is added"
+  Check ([W]::IsWindowVisible($dash)) "and the card stays open for the next one"
+  [W]::PostMessageW($dash, 0x802A, 510, 0) | Out-Null; Start-Sleep -Milliseconds 500
   Click 300 300 1500
   Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a press elsewhere folds it up"
   # What the islands open: the bar's own panels for the PC and for the day.

@@ -61,6 +61,8 @@ enum Hit {
     Close,
     /// Copies what helps to find a fault.
     Tell,
+    /// The line for another city (0) or another pair of currencies (1).
+    Other(usize),
     /// The search line, and one of the settings it found.
     Find,
     Found(usize),
@@ -139,6 +141,10 @@ struct Edit {
     led: Option<&'static str>,
     /// The diagnostics were just copied.
     told: bool,
+    /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
+    focus: usize,
+    other: [String; 2],
+    other_line: [crate::field::Field; 2],
 }
 
 thread_local! {
@@ -244,9 +250,14 @@ impl Edit {
         if hit != Hit::Tell {
             self.told = false;
         }
+        self.focus = if let Hit::Other(n) = hit { n + 1 } else { 0 };
+        if let Hit::Other(n) = hit {
+            self.other_line[n].end();
+            return self.redraw();
+        }
         let s = &mut self.settings;
         match hit {
-            Hit::Find => {}
+            Hit::Find | Hit::Other(_) => {}
             Hit::Found(n) => self.lead(n),
             Hit::Close => {
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
@@ -1120,7 +1131,28 @@ impl Edit {
             }
             y += 36.;
         }
-        self.canvas.text_in("Another city or currency: press the Windows key and type \"weather Jeddah\" or \"rate eur usd\"", rect(LEFT, y, RIGHT, y + 20.), Font::Small, look.faint, Align::Left, false);
+        // Any other city or pair of currencies is typed right here; Enter takes it.
+        let mut x = LEFT;
+        for (n, (words, hint, shown)) in [("Other city", "Jeddah", self.settings.has("weather") || self.settings.has("sun") || self.settings.has("prayer")), ("Other currencies", "EUR / USD", self.settings.has("rate"))].into_iter().enumerate() {
+            if !shown {
+                continue;
+            }
+            self.canvas.text(words, rect(x, y, x + 150., y + 30.), Font::Small, look.dim);
+            x += self.canvas.measure(&crate::words::said(words), Font::Small) + 12.;
+            let field = rect(x, y, x + 170., y + 30.);
+            self.canvas.fill(field, alpha(look.text, if self.focus == n + 1 { 0.12 } else { 0.07 }), if self.square { 0. } else { rules::ROW });
+            if self.focus == n + 1 {
+                self.canvas.stroke(field, look.accent, if self.square { 0. } else { rules::ROW }, 1.5);
+            }
+            let typed = self.other[n].clone();
+            if self.focus == n + 1 {
+                self.other_line[n].draw(&self.canvas, &typed, hint, rect(field.l + 10., field.t, field.r - 8., field.b), Font::Body, &look);
+            } else {
+                self.canvas.text(if typed.is_empty() { hint } else { &typed }, rect(field.l + 10., field.t, field.r - 8., field.b), Font::Body, look.faint);
+            }
+            self.zones.push((field, Hit::Other(n)));
+            x = field.r + 28.;
+        }
     }
 
     fn spot(&self, l: LPARAM) -> Dot {
@@ -1200,7 +1232,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|e| {
-                    if e.line.letter(&mut e.typed, w.0 as u32) {
+                    let did = match e.focus {
+                        0 => e.line.letter(&mut e.typed, w.0 as u32),
+                        n => e.other_line[n - 1].letter(&mut e.other[n - 1], w.0 as u32),
+                    };
+                    if did {
                         e.redraw();
                     }
                 });
@@ -1213,6 +1249,26 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.redraw();
                     }
                     windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN if e.focus > 0 => {
+                        // Another city, or another pair of currencies ("eur usd"), taken as typed.
+                        let typed = e.other[e.focus - 1].trim().to_string();
+                        if !typed.is_empty() {
+                            if e.focus == 1 {
+                                e.settings.town = typed;
+                            } else {
+                                e.settings.rate = typed.to_lowercase().replace(['/', ',', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+                            }
+                            e.other[e.focus - 1].clear();
+                            e.focus = 0;
+                            e.apply();
+                        }
+                    }
+                    key if e.focus > 0 => {
+                        let n = e.focus - 1;
+                        if e.other_line[n].key(&mut e.other[n], key) != crate::field::Did::Nothing {
+                            e.redraw();
+                        }
+                    }
                     windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN => e.lead(0),
                     key => {
                         if e.line.key(&mut e.typed, key) != crate::field::Did::Nothing {
@@ -1292,7 +1348,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, told: false, brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, told: false, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
