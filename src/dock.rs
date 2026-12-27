@@ -990,6 +990,19 @@ pub fn give_way(below: bool, aside: bool) {
     });
 }
 
+/// Something bigger opens over the screen (switching windows, the menu): the small pictures above the dock go.
+pub fn calm() {
+    with(|d| {
+        if d.peeked.take().is_some()
+            && let Some(peek) = crate::bar::peek_window()
+        {
+            crate::peek::hide(peek);
+        }
+        d.hot = None;
+        d.redraw();
+    });
+}
+
 /// Before the program ends: the room at the bottom is given back.
 pub fn leave() {
     with(|d| {

@@ -228,6 +228,7 @@ impl Switch {
     }
 
     fn open(&mut self) {
+        crate::dock::calm();
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
