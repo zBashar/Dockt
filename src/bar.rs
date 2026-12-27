@@ -33,6 +33,7 @@ const WM_UPDATE: u32 = WM_APP + 5;
 /// Writes what is on the bar into `state.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 6;
 const WM_APPBAR: u32 = WM_APP + 7;
+const WM_MENU: u32 = WM_APP + 29;
 /// Another run takes over: leave without bringing Windows' taskbar back.
 const WM_LEAVE: u32 = WM_APP + 8;
 /// A timer of so many seconds, asked for by the search.
@@ -135,6 +136,8 @@ struct Bar {
     held: bool,
     /// The PC is kept from sleeping. Never saved, so a new start lets it sleep again.
     awake: bool,
+    /// What the menu was opened on.
+    menu_for: Option<Act>,
     /// How many things there are to do, and how many files lie on the shelf.
     lists: (usize, usize),
     peek: Win,
@@ -1265,95 +1268,43 @@ impl Bar {
     }
 
     fn menu(&mut self, act: Option<Act>) {
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            let add = |to: HMENU, id: usize, words: &str, checked: bool| {
-                _ = AppendMenuW(to, if checked { MF_CHECKED } else { MF_STRING }, id, &h(&crate::words::said(words)));
-            };
-            let line = |to: HMENU| _ = AppendMenuW(to, MF_SEPARATOR, 0, None);
-            match act {
-                Some(Act::Task(i)) if i < self.tasks.len() => {
-                    let t = &self.tasks[i];
-                    _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &h(&t.name));
-                    line(menu);
-                    add(menu, 300, if t.windows.is_empty() { "Open" } else { "New window" }, false);
-                    if !t.windows.is_empty() {
-                        add(menu, 301, if t.windows.len() > 1 { "Close all windows" } else { "Close window" }, false);
-                    }
-                }
-                Some(Act::Pill) => {
-                    if self.song.is_some() {
-                        add(menu, 310, "Previous", false);
-                        add(menu, 311, if self.song.as_ref().is_some_and(|s| s.playing) { "Pause" } else { "Play" }, false);
-                        add(menu, 312, "Next", false);
-                        line(menu);
-                    }
-                    for (id, minutes) in [(320, 5), (321, 10), (322, 25), (323, 60)] {
-                        add(menu, id, &crate::words::with("Timer for {} minutes", &[&minutes.to_string()]), false);
-                    }
-                    if self.timer.is_some() {
-                        add(menu, 329, "Stop the timer", false);
-                    }
-                }
-                _ => {
-                    let s = &self.settings;
-                    let looks = CreatePopupMenu().unwrap_or_default();
-                    for (i, l) in LOOKS.iter().enumerate() {
-                        add(looks, 100 + i, l.0, s.look == i);
-                    }
-                    _ = AppendMenuW(menu, MF_POPUP, looks.0 as usize, &h(&crate::words::said("Look")));
-                    let shade = CreatePopupMenu().unwrap_or_default();
-                    add(shade, 200, "As Windows", s.dark.is_none());
-                    add(shade, 201, "Light", s.dark == Some(false));
-                    add(shade, 202, "Dark", s.dark == Some(true));
-                    _ = AppendMenuW(menu, MF_POPUP, shade.0 as usize, &h(&crate::words::said("Light or dark")));
-                    line(menu);
-                    add(menu, 210, "Bar at the top of the screen", s.top);
-                    add(menu, 211, "Processor and memory on the bar", s.meters);
-                    add(menu, 212, "Seconds on the clock", s.seconds);
-                    let widgets = CreatePopupMenu().unwrap_or_default();
-                    for (i, (name, words)) in MORE.iter().enumerate() {
-                        let words = match *name {
-                            "weather" if s.town.is_empty() => "Weather: press the Windows key and type \"weather\" and a town".to_string(),
-                            "weather" => crate::words::with("Weather of {}", &[&s.town]),
-                            "rate" if s.rate.is_empty() => "Money: press the Windows key and type \"rate usd sar\"".to_string(),
-                            "rate" => crate::words::with("What {} is worth", &[&s.rate.to_uppercase()]),
-                            _ => words.to_string(),
-                        };
-                        let asleep = matches!(*name, "weather" | "rate") && !s.has(name) || matches!(*name, "sun" | "prayer") && s.town.is_empty();
-                        _ = AppendMenuW(widgets, if asleep { MF_STRING | MF_GRAYED } else if s.has(name) { MF_STRING | MF_CHECKED } else { MF_STRING }, 260 + i, &h(&crate::words::said(&words)));
-                    }
-                    let world = CreatePopupMenu().unwrap_or_default();
-                    for (i, w) in WORLD.iter().enumerate() {
-                        add(world, 241 + i, w.0, s.world == w.0);
-                    }
-                    _ = AppendMenuW(widgets, MF_POPUP, world.0 as usize, &h(&crate::words::said("Town of the second clock")));
-                    _ = AppendMenuW(menu, MF_POPUP, widgets.0 as usize, &h(&crate::words::said("Widgets")));
-                    add(menu, 219, "Make it yours: looks, widgets and their order...", false);
-                    add(menu, 218, "Keep the PC awake", self.awake);
-                    if s.replace {
-                    }
-                    add(menu, 209, "Alt+Tab with live cards", s.alt_tab);
-                    add(menu, 208, "The Windows key opens the search", s.win_key);
-                    line(menu);
-                    add(menu, 213, "Put the taskbar of Windows away", s.replace);
-                    add(menu, 214, "Start with Windows", starts_with_windows());
-                    line(menu);
-                    add(menu, 215, "Get test versions too", s.tests);
-                    let about = if self.update.is_empty() { crate::words::with("Look for updates ({})", &[crate::VERSION]) } else { self.update.clone() };
-                    add(menu, 216, &about, false);
-                    line(menu);
-                    add(menu, 217, "Task Manager", false);
-                    add(menu, 299, &crate::words::with("Quit {} and bring the taskbar back", &[crate::NAME]), false);
+        use crate::menu::{line, rule};
+        let mut lines = Vec::new();
+        match act {
+            Some(Act::Task(i)) if i < self.tasks.len() => {
+                let t = &self.tasks[i];
+                lines.push(line(300, 0xE8A7, if t.windows.is_empty() { "Open" } else { "New window" }));
+                if !t.windows.is_empty() {
+                    lines.push(line(301, 0xE8BB, if t.windows.len() > 1 { "Close all windows" } else { "Close window" }));
                 }
             }
-            let mut at = POINT::default();
-            _ = GetCursorPos(&mut at);
-            _ = SetForegroundWindow(self.hwnd);
-            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, at.x, at.y, None, self.hwnd, None).0 as usize;
-            _ = DestroyMenu(menu);
-            self.choose(chosen, act);
+            Some(Act::Pill) => {
+                if self.song.is_some() {
+                    lines.push(line(310, 0xE892, "Previous"));
+                    lines.push(line(311, if self.song.as_ref().is_some_and(|s| s.playing) { 0xE769 } else { 0xE768 }, if self.song.as_ref().is_some_and(|s| s.playing) { "Pause" } else { "Play" }));
+                    lines.push(line(312, 0xE893, "Next"));
+                    lines.push(rule());
+                }
+                for (id, minutes) in [(320, 5), (321, 10), (322, 25), (323, 60)] {
+                    lines.push(line(id, 0xE916, &crate::words::with("Timer for {} minutes", &[&minutes.to_string()])));
+                }
+                if self.timer.is_some() {
+                    lines.push(line(329, 0xE71A, "Stop the timer"));
+                }
+            }
+            _ => {
+                lines.push(line(219, 0xE771, "Customize Dockt"));
+                let mut awake = line(218, 0xE708, "Keep awake");
+                awake.on = self.awake;
+                lines.push(awake);
+                lines.push(line(217, 0xE9D9, "Task Manager"));
+                lines.push(line(216, 0xE895, "Check for updates"));
+                lines.push(rule());
+                lines.push(line(299, 0xE7E8, &crate::words::with("Quit {}", &[crate::NAME])));
+            }
         }
+        self.menu_for = act;
+        crate::menu::show(self.hwnd, WM_MENU, lines, !self.settings.top);
     }
 
     fn choose(&mut self, id: usize, act: Option<Act>) {
@@ -1732,13 +1683,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_RBUTTONUP => {
-                // The menu runs a message loop of its own, so the bar must not be held while it is open.
-                let act = with(|b| b.at(l)).flatten();
-                let taken = THE.with(|b| b.borrow_mut().take());
-                if let Some(mut bar) = taken {
-                    bar.menu(act);
-                    THE.with(|b| *b.borrow_mut() = Some(bar));
-                }
+                with(|b| {
+                    let act = b.at(l);
+                    b.menu(act);
+                });
+            }
+            WM_MENU => {
+                with(|b| {
+                    let act = b.menu_for.take();
+                    b.choose(w.0, act);
+                });
             }
             WM_MOUSEWHEEL => {
                 with(|b| {
@@ -2079,6 +2033,7 @@ pub fn run() {
             pairs,
             held: false,
             awake: false,
+            menu_for: None,
             lists: (0, 0),
             peek: crate::peek::start(),
             peeked: None,
@@ -2120,6 +2075,7 @@ pub fn run() {
         crate::sheet::start();
         crate::walls::start();
         crate::stack::start();
+        crate::menu::start();
         crate::live::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);

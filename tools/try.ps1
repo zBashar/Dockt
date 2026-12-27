@@ -509,6 +509,17 @@ if (-not $env:DOCKT_COVERED) {
   $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
   Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
   Shot "dock-stack"; Tap 0x1B; Start-Sleep 1
+  # ---- a right press opens Dockt's own short menu, in its look
+  $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Bin" }) -split " "
+  [W]::SetCursorPos($f[1], $f[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(8,0,0,0,0); [W]::mouse_event(0x10,0,0,0,0); Start-Sleep -Milliseconds 900
+  $own = [W]::FindWindowW("DocktMenu", [NullString]::Value)
+  Remove-Item "$env:DOCKT_FOLDER\menu-state.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW($own, 0x8083, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\menu-state.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  $ms = Get-Content "$env:DOCKT_FOLDER\menu-state.txt" -ErrorAction SilentlyContinue
+  Check (($ms -contains "visible 1") -and @($ms | Where-Object { $_ -match "Customize Dockt" }).Count -eq 1) "a right press opens the menu of Dockt itself"
+  Shot "own-menu"; Tap 0x1B; Start-Sleep 1
+  [W]::PostMessageW($own, 0x8083, 0, 0) | Out-Null; Start-Sleep -Milliseconds 500
+  Check ((Get-Content "$env:DOCKT_FOLDER\menu-state.txt") -contains "visible 0") "Esc closes it"
   # ---- the first run asks Windows for what is pinned to its Start menu
   $b = Wait { Test-Path "$env:DOCKT_FOLDER\brought.txt" } 60
   Check $b "the Start menu's pins were brought over on the first run: $(Get-Content "$env:DOCKT_FOLDER\brought.txt" -ErrorAction SilentlyContinue) came, the menu keeps $(@(Get-Content "$env:DOCKT_FOLDER\menu.txt" -ErrorAction SilentlyContinue).Count)"

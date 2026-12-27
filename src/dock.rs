@@ -23,6 +23,7 @@ const WM_ICON: u32 = WM_APP + 70;
 /// Writes what the dock shows into `dock.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 71;
 const WM_APPBAR: u32 = WM_APP + 72;
+const WM_MENU: u32 = WM_APP + 73;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Room under the shelf, around the signs in it, between them, and above everything for a name.
@@ -74,6 +75,8 @@ struct Dock {
     /// How far each sign still stands from its place, by what it shows: after a change of order the signs glide
     /// to their new places and do not jump.
     shift: HashMap<String, f32>,
+    /// The sign the menu was opened on.
+    menu_for: Option<usize>,
     /// Where the mouse is over the dock, from the left of the window.
     mouse: Option<f32>,
     hot: Option<usize>,
@@ -618,47 +621,43 @@ impl Dock {
     }
 
     fn menu(&mut self, n: Option<usize>) {
+        use crate::menu::{line, rule};
         let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
             Some(What::Task(t)) => self.tasks.get(t).cloned(),
             _ => None,
         });
+        let folder = matches!(n.and_then(|n| self.items.get(n)), Some(Item { what: What::Folder(_), .. }));
+        let mut lines = Vec::new();
+        if let Some(task) = &task {
+            lines.push(line(1, 0xE8A7, "New window"));
+            if !task.windows.is_empty() {
+                lines.push(line(2, 0xE8BB, if task.windows.len() > 1 { "Close all windows" } else { "Close window" }));
+            }
+            lines.push(line(6, 0xE718, if tasks::kept(&task.key) { "Unpin from the dock" } else { "Pin to the dock" }));
+            lines.push(rule());
+        }
+        if folder {
+            lines.push(line(7, 0xE74D, "Remove from the dock"));
+            lines.push(rule());
+        }
+        lines.push(line(8, 0xE8F4, "Add a folder"));
+        lines.push(line(3, 0xE771, "Customize Dockt"));
+        self.menu_for = n;
+        crate::menu::show(self.hwnd, WM_MENU, lines, true);
+    }
+
+    /// What was chosen in the menu, for the sign it was opened on.
+    fn chosen(&mut self, chosen: i32) {
+        let n = self.menu_for.take();
+        let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
+            Some(What::Task(t)) => self.tasks.get(t).cloned(),
+            _ => None,
+        });
+        let folder = n.and_then(|n| match self.items.get(n) {
+            Some(Item { what: What::Folder(_), icon, .. }) => Some(icon.clone()),
+            _ => None,
+        });
         unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            let add = |id: usize, words: &str| _ = AppendMenuW(menu, MF_STRING, id, &h(&crate::words::said(words)));
-            if let Some(task) = &task {
-                add(1, "New window");
-                if !task.windows.is_empty() {
-                    add(2, if task.windows.len() > 1 { "Close all its windows" } else { "Close the window" });
-                }
-                _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            }
-            if let Some(task) = &task {
-                add(6, if tasks::kept(&task.key) { "Take it off the dock" } else { "Keep it on the dock" });
-                _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            }
-            let folder = n.and_then(|n| match self.items.get(n) {
-                Some(Item { what: What::Folder(_), icon, .. }) => Some(icon.clone()),
-                _ => None,
-            });
-            if folder.is_some() {
-                add(7, "Take it off the dock");
-                _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            }
-            // The first sign: what it looks like, or none at all.
-            let signs = CreatePopupMenu().unwrap_or_default();
-            for (id, name, words) in [(20, "windows", "Windows"), (21, "search", "A looking glass"), (22, "dockt", "Dockt"), (23, "none", "No sign")] {
-                _ = AppendMenuW(signs, if self.settings.dock_sign == name { MF_CHECKED } else { MF_STRING }, id, &h(&crate::words::said(words)));
-            }
-            _ = AppendMenuW(menu, MF_POPUP, signs.0 as usize, &h(&crate::words::said("The first sign")));
-            add(8, "Add a folder to the dock...");
-            add(3, "Make it yours: looks, widgets, the dock...");
-            add(4, if self.settings.dock_hide { "Keep the dock in sight" } else { "Hide the dock until the mouse comes" });
-            add(5, if self.settings.dock_zoom { "Signs stay as they are under the mouse" } else { "Signs grow under the mouse" });
-            let mut at = POINT::default();
-            _ = GetCursorPos(&mut at);
-            _ = SetForegroundWindow(self.hwnd);
-            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.x, at.y, None, self.hwnd, None).0;
-            _ = DestroyMenu(menu);
             match chosen {
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
@@ -854,6 +853,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     d.menu(n);
                 });
             }
+            WM_MENU => {
+                with(|d| d.chosen(w.0 as i32));
+            }
             WM_ICON => {
                 let picture = take::<Picture>(l);
                 with(|d| {
@@ -890,7 +892,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { shift: HashMap::new(), hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         with(|d| d.read());

@@ -6,6 +6,7 @@ pub mod beat;
 pub mod dock;
 pub mod base;
 pub mod bring;
+pub mod menu;
 pub mod whole;
 pub mod edit;
 pub mod field;
