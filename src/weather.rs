@@ -112,3 +112,63 @@ pub fn watch(window: Win, message: u32, towns: Receiver<String>) {
         }
     });
 }
+
+/// Towns to choose from without typing: the big ones of the part of the world Windows' clock is set to.
+pub fn towns() -> Vec<&'static str> {
+    use windows::Win32::System::Time::*;
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    unsafe { GetDynamicTimeZoneInformation(&mut zone) };
+    let end = zone.TimeZoneKeyName.iter().position(|c| *c == 0).unwrap_or(zone.TimeZoneKeyName.len());
+    let key = String::from_utf16_lossy(&zone.TimeZoneKeyName[..end]);
+    const ZONES: &[(&str, &[&str])] = &[
+        ("Arab Standard Time", &["Riyadh", "Jeddah", "Mecca", "Medina", "Dammam", "Hail", "Abha", "Tabuk", "Kuwait City", "Doha", "Manama"]),
+        ("Arabian Standard Time", &["Dubai", "Abu Dhabi", "Sharjah", "Muscat", "Al Ain", "Salalah"]),
+        ("Arabic Standard Time", &["Baghdad", "Basra", "Mosul", "Erbil"]),
+        ("Egypt Standard Time", &["Cairo", "Alexandria", "Giza", "Luxor", "Aswan"]),
+        ("Jordan Standard Time", &["Amman", "Irbid", "Zarqa", "Aqaba"]),
+        ("Syria Standard Time", &["Damascus", "Aleppo", "Homs", "Latakia"]),
+        ("Middle East Standard Time", &["Beirut", "Tripoli", "Sidon"]),
+        ("West Bank Standard Time", &["Jerusalem", "Gaza", "Ramallah", "Nablus", "Hebron"]),
+        ("Turkey Standard Time", &["Istanbul", "Ankara", "Izmir", "Bursa", "Antalya"]),
+        ("Morocco Standard Time", &["Casablanca", "Rabat", "Marrakesh", "Fes", "Tangier"]),
+        ("W. Central Africa Standard Time", &["Lagos", "Algiers", "Tunis", "Kinshasa", "Luanda"]),
+        ("Libya Standard Time", &["Tripoli", "Benghazi", "Misrata"]),
+        ("Sudan Standard Time", &["Khartoum", "Omdurman", "Port Sudan"]),
+        ("E. Africa Standard Time", &["Nairobi", "Addis Ababa", "Dar es Salaam", "Mogadishu", "Kampala"]),
+        ("South Africa Standard Time", &["Johannesburg", "Cape Town", "Durban", "Pretoria"]),
+        ("Iran Standard Time", &["Tehran", "Mashhad", "Isfahan", "Shiraz", "Tabriz"]),
+        ("Pakistan Standard Time", &["Karachi", "Lahore", "Islamabad", "Faisalabad", "Peshawar"]),
+        ("India Standard Time", &["Mumbai", "Delhi", "Bengaluru", "Hyderabad", "Chennai", "Kolkata"]),
+        ("Bangladesh Standard Time", &["Dhaka", "Chittagong", "Khulna"]),
+        ("SE Asia Standard Time", &["Bangkok", "Jakarta", "Hanoi", "Ho Chi Minh City"]),
+        ("Singapore Standard Time", &["Singapore", "Kuala Lumpur", "Johor Bahru", "Penang"]),
+        ("China Standard Time", &["Beijing", "Shanghai", "Guangzhou", "Shenzhen", "Hong Kong", "Chengdu"]),
+        ("Tokyo Standard Time", &["Tokyo", "Osaka", "Yokohama", "Nagoya", "Sapporo", "Fukuoka"]),
+        ("Korea Standard Time", &["Seoul", "Busan", "Incheon", "Daegu"]),
+        ("AUS Eastern Standard Time", &["Sydney", "Melbourne", "Canberra", "Newcastle"]),
+        ("E. Australia Standard Time", &["Brisbane", "Gold Coast", "Cairns"]),
+        ("W. Australia Standard Time", &["Perth"]),
+        ("New Zealand Standard Time", &["Auckland", "Wellington", "Christchurch"]),
+        ("Russian Standard Time", &["Moscow", "Saint Petersburg", "Kazan", "Nizhny Novgorod"]),
+        ("GTB Standard Time", &["Athens", "Bucharest", "Thessaloniki"]),
+        ("FLE Standard Time", &["Kyiv", "Helsinki", "Sofia", "Riga", "Vilnius", "Tallinn"]),
+        ("E. Europe Standard Time", &["Chisinau"]),
+        ("W. Europe Standard Time", &["Berlin", "Amsterdam", "Rome", "Vienna", "Zurich", "Stockholm", "Munich", "Hamburg", "Milan"]),
+        ("Central Europe Standard Time", &["Prague", "Budapest", "Belgrade", "Bratislava", "Ljubljana"]),
+        ("Central European Standard Time", &["Warsaw", "Zagreb", "Sarajevo", "Skopje", "Krakow"]),
+        ("Romance Standard Time", &["Paris", "Madrid", "Brussels", "Copenhagen", "Barcelona", "Lyon", "Marseille"]),
+        ("GMT Standard Time", &["London", "Manchester", "Birmingham", "Dublin", "Edinburgh", "Glasgow", "Lisbon"]),
+        ("Greenwich Standard Time", &["Accra", "Dakar", "Abidjan", "Reykjavik"]),
+        ("Eastern Standard Time", &["New York", "Toronto", "Washington", "Boston", "Miami", "Atlanta", "Philadelphia", "Montreal"]),
+        ("Central Standard Time", &["Chicago", "Houston", "Dallas", "Austin", "Minneapolis", "Winnipeg"]),
+        ("Mountain Standard Time", &["Denver", "Calgary", "Edmonton", "Salt Lake City"]),
+        ("US Mountain Standard Time", &["Phoenix", "Tucson"]),
+        ("Pacific Standard Time", &["Los Angeles", "San Francisco", "Seattle", "Vancouver", "San Diego", "Las Vegas", "Portland"]),
+        ("Central Standard Time (Mexico)", &["Mexico City", "Guadalajara", "Monterrey"]),
+        ("E. South America Standard Time", &["Sao Paulo", "Rio de Janeiro", "Brasilia"]),
+        ("Argentina Standard Time", &["Buenos Aires", "Cordoba", "Rosario"]),
+        ("SA Pacific Standard Time", &["Bogota", "Lima", "Quito", "Medellin"]),
+        ("Pacific SA Standard Time", &["Santiago"]),
+    ];
+    ZONES.iter().find(|z| z.0 == key).map(|z| z.1.to_vec()).unwrap_or_default()
+}

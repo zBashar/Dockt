@@ -63,6 +63,8 @@ const EARLIER: usize = 511;
 const LATER: usize = 512;
 const CLEAR: usize = 513;
 const CITY: usize = 514;
+/// The towns to choose from in the card of the weather: this and the next ones.
+const TOWN: usize = 520;
 
 const WIDTH: f32 = 360.;
 const PAD: f32 = crate::rules::PAD;
@@ -77,6 +79,8 @@ const NOTE: f32 = 62.;
 const GONE: u64 = (crate::rules::LEAVE * 1.35) as u64;
 
 struct Panel {
+    /// The towns are shown to choose from in the card of the weather.
+    choosing: bool,
     hwnd: HWND,
     canvas: Canvas,
     look: Look,
@@ -542,8 +546,25 @@ impl Panel {
                 self.open = 0;
             }
             CITY => {
-                crate::edit::open();
-                return;
+                // With towns to choose from, the choice opens right in the card; else the settings do.
+                if crate::weather::towns().is_empty() {
+                    crate::edit::open();
+                    return;
+                }
+                self.choosing = !self.choosing;
+            }
+            TOWN..=539 => {
+                if let Some(town) = crate::weather::towns().get(id - TOWN) {
+                    let mut settings = Settings::load();
+                    settings.town = town.to_string();
+                    settings.save();
+                    unsafe {
+                        if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                            _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(0), LPARAM(0));
+                        }
+                    }
+                }
+                self.choosing = false;
             }
             _ => self.open = id - CARD,
         }
@@ -666,9 +687,23 @@ impl Panel {
             }
             _ => {
                 let weather = crate::bar::glance().map(|g| g.weather).unwrap_or_default();
-                if weather.town.is_empty() {
+                let towns = crate::weather::towns();
+                let chosen = crate::settings::Settings::load().town;
+                if (chosen.is_empty() || self.choosing) && !towns.is_empty() {
+                    // The town is chosen right here, by a press: the big ones of where the PC's clock is set.
+                    self.canvas.text("Choose your city", rect(l, y, r, y + 24.), Font::Strong, look.text);
+                    y += 32.;
+                    let each = (r - l - 2. * 8.) / 3.;
+                    for (i, town) in towns.iter().take(12).enumerate() {
+                        let x = l + (i % 3) as f32 * (each + 8.);
+                        let top = y + (i / 3) as f32 * 40.;
+                        self.button(rect(x, top, x + each, top + 32.), TOWN + i, 0, town, look);
+                    }
+                } else if weather.town.is_empty() && chosen.is_empty() {
                     self.canvas.text("No city yet. It is chosen under Widgets.", rect(l, y, r, y + 30.), Font::Body, second);
                     self.button(rect(l, y + 40., l + 150., y + 72.), CITY, 0, "Dockt Settings", look);
+                } else if weather.town.is_empty() {
+                    self.canvas.text("Reading the weather...", rect(l, y, r, y + 30.), Font::Body, second);
                 } else {
                     let (says, sign) = crate::weather::sky(weather.code);
                     self.canvas.icon(sign, rect(l, y, l + 44., y + 44.), 28., look.text);
@@ -875,7 +910,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
+        let panel = Panel { choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }
