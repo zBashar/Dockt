@@ -47,6 +47,8 @@ struct Stack {
     born: u64,
     gone: u64,
     rest: (i32, i32),
+    /// Until when the button to empty the Recycle Bin asks whether one is sure.
+    sure: u64,
 }
 
 thread_local! {
@@ -57,9 +59,63 @@ fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> Option<R> {
     THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
 }
 
+pub const BIN: &str = "shell:RecycleBinFolder";
+
+/// What lies in the Recycle Bin, newest first: when it was thrown away, where it was, and the file that holds it now.
+/// Windows keeps two files for each thing: "$I..." says where it was and when, "$R..." is the thing itself.
+fn thrown() -> Vec<(u64, String, String)> {
+    let mut all = Vec::new();
+    for drive in b'A'..=b'Z' {
+        let bin = format!("{}:\\$Recycle.Bin", drive as char);
+        // Only this person's own folder in it can be read; the others answer with nothing.
+        for folder in std::fs::read_dir(&bin).into_iter().flatten().flatten() {
+            for file in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+                let name = file.file_name().to_string_lossy().into_owned();
+                let Some(rest) = name.strip_prefix("$I") else { continue };
+                let Ok(bytes) = std::fs::read(file.path()) else { continue };
+                if bytes.len() < 28 {
+                    continue;
+                }
+                let when = u64::from_le_bytes(bytes[16..24].try_into().unwrap_or_default());
+                let letters = if bytes[0] == 2 { &bytes[28..] } else { &bytes[24..] };
+                let was: Vec<u16> = letters.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+                let held = folder.path().join(format!("$R{rest}"));
+                if held.exists() {
+                    all.push((when, String::from_utf16_lossy(&was), held.to_string_lossy().into_owned()));
+                }
+            }
+        }
+    }
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all
+}
+
+/// Puts a thing from the Recycle Bin back where it was. Never over something that is there now.
+fn put_back(held: &str) -> bool {
+    let Some((_, was, _)) = thrown().into_iter().find(|t| t.2 == held) else { return false };
+    if was.is_empty() || std::path::Path::new(&was).exists() {
+        return false;
+    }
+    if let Some(parent) = std::path::Path::new(&was).parent() {
+        _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::rename(held, &was).is_err() {
+        return false;
+    }
+    let leaf = held.rsplit('\\').next().unwrap_or_default();
+    _ = std::fs::remove_file(format!("{}$I{}", &held[..held.len() - leaf.len()], &leaf[2..]));
+    true
+}
+
 /// The newest things in a folder, with their pictures. Takes a moment, so away from the window.
 fn newest(folder: &str) -> Vec<(String, String, Picture)> {
     let _com = Com::start();
+    if folder == BIN {
+        return thrown().into_iter().take(COLUMNS * 3).map(|(_, was, held)| {
+            let picture = crate::tasks::small(&held, 96);
+            (was.rsplit('\\').next().unwrap_or(&was).to_string(), held, picture)
+        }).collect();
+    }
     let mut all: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().into_owned(), f.path().to_string_lossy().into_owned()))).filter(|f| !f.1.starts_with('.') && f.1.to_lowercase() != "desktop.ini").collect();
     all.sort_by(|a, b| b.0.cmp(&a.0));
     all.into_iter().take(COLUMNS * 3).map(|(_, name, path)| {
@@ -83,7 +139,7 @@ impl Stack {
 
     fn size(&self) -> (f32, f32) {
         let rows = self.things.len().div_ceil(COLUMNS).max(1);
-        (2. * PAD + COLUMNS as f32 * CELL, HEAD + rows as f32 * CELL + PAD)
+        (2. * PAD + COLUMNS as f32 * CELL, HEAD + rows as f32 * CELL + PAD + if self.folder == BIN && !self.things.is_empty() { 12. } else { 0. })
     }
 
     fn place(&mut self, from: Option<(i32, i32)>) {
@@ -173,11 +229,21 @@ impl Stack {
         let whole = rect(0., 0., w, h);
         self.canvas.surface(whole, round, &look);
         self.canvas.text(&self.name, rect(PAD + 4., 0., w - 130., HEAD), Font::Strong, look.text);
-        let all = rect(w - PAD - 112., 9., w - PAD, HEAD - 9.);
+        let all = rect(w - PAD - 96., 9., w - PAD, HEAD - 9.);
         self.canvas.fill(all, if self.hot == Some(usize::MAX) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
-        self.canvas.text_in("Open the folder", all, Font::Small, look.text, Align::Center, false);
+        self.canvas.text_in("Show all", all, Font::Small, look.text, Align::Center, false);
+        let bin = self.folder == BIN;
+        if bin && !self.things.is_empty() {
+            // Emptying asks first: the button turns into the question.
+            let empty = rect(all.l - 8. - 96., 9., all.l - 8., HEAD - 9.);
+            let sure = ticks() < self.sure;
+            self.canvas.fill(empty, if sure { look.danger } else if self.hot == Some(usize::MAX - 1) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
+            self.canvas.text_in(if sure { "Sure?" } else { "Empty" }, empty, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
+        }
         if self.things.is_empty() {
-            self.canvas.text_in("Nothing in it yet", rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "Nothing in it yet" }, rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
+        } else if bin {
+            self.canvas.text_in("A press puts a thing back where it was", rect(0., h - PAD - 8., w, h - 4.), Font::Small, look.faint, Align::Center, false);
         }
         for i in 0..self.things.len() {
             // Each card comes a little after the one before it, from a little lower: like a fan that opens.
@@ -202,8 +268,11 @@ impl Stack {
         let scale = self.canvas.scale();
         let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
         let (w, _) = self.size();
-        if rect(w - PAD - 112., 9., w - PAD, HEAD - 9.).has(p) {
+        if rect(w - PAD - 96., 9., w - PAD, HEAD - 9.).has(p) {
             return Some(usize::MAX);
+        }
+        if self.folder == BIN && !self.things.is_empty() && rect(w - PAD - 200., 9., w - PAD - 104., HEAD - 9.).has(p) {
+            return Some(usize::MAX - 1);
         }
         (0..self.things.len()).find(|&i| self.cell(i).has(p))
     }
@@ -241,6 +310,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_TIMER if w.0 == 9 => {
+                _ = KillTimer(Some(hwnd), 9);
+                with(|s| s.redraw());
+            }
             WM_TIMER => {
                 if with(|s| s.step()) == Some(false) {
                     crate::beat::off(hwnd, 1);
@@ -267,8 +340,29 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
+                    let bin = s.folder == BIN;
                     match s.at(l) {
                         Some(usize::MAX) => _ = open(&s.folder, ""),
+                        Some(i) if i == usize::MAX - 1 => {
+                            if ticks() < s.sure {
+                                _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7);
+                            } else {
+                                // The question stays for four seconds, then the button is itself again.
+                                s.sure = ticks() + 4000;
+                                SetTimer(Some(hwnd), 9, 4100, None);
+                                return s.redraw();
+                            }
+                        }
+                        Some(i) if bin => {
+                            if put_back(&s.things[i].1) {
+                                s.things.remove(i);
+                                if i < s.bitmaps.len() {
+                                    s.bitmaps.remove(i);
+                                }
+                                s.place(None);
+                            }
+                            return s.redraw();
+                        }
                         Some(i) => _ = open(&s.things[i].1, ""),
                         None => return,
                     }
@@ -294,7 +388,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), bitmaps: Vec::new(), turn: 0, hot: None, born: 0, gone: 0, rest: (0, 0) };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), bitmaps: Vec::new(), turn: 0, hot: None, born: 0, gone: 0, rest: (0, 0), sure: 0 };
         THE.with(|s| *s.borrow_mut() = Some(stack));
     }
 }

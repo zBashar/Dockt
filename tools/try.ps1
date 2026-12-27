@@ -494,6 +494,25 @@ if (-not $env:DOCKT_COVERED) {
   $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
   Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
   Shot "dock-stack"; Tap 0x1B; Start-Sleep 1
+  # ---- the Recycle Bin opens the same way, and a press puts a thing back where it was
+  Add-Type -AssemblyName Microsoft.VisualBasic
+  $gone = Join-Path $down "thrown-away.txt"; Set-Content $gone "for the test"
+  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($gone, 'OnlyErrorDialogs', 'SendToRecycleBin')
+  $f = (DockState | Where-Object { $_ -match "^item \d+ \d+ Bin" }) -split " "
+  Click $f[1] $f[2] 2200
+  Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+  $t = @($st | Where-Object { $_ -match "^thing \d+ \d+ thrown-away.txt" })
+  Check (($st -contains "visible 1") -and $t.Count -eq 1 -and -not (Test-Path $gone)) "a press on the Recycle Bin shows what was thrown away"
+  Shot "dock-bin"
+  if ($t.Count -eq 1) {
+    $r = New-Object RECT; [W]::GetWindowRect($stack, [ref]$r) | Out-Null
+    $c = $t[0] -split " "
+    Click ($r.l + [int]$c[1]) ($r.t + [int]$c[2]) 1500
+  }
+  Check (Test-Path $gone) "a press on a thing in it puts it back where it was"
+  Tap 0x1B; Start-Sleep 1
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   # ---- a sign is pulled to another place: it stays there, and a program that was not kept is kept from now on
   $items = @(DockState | Where-Object { $_ -match "^item \d+ \d+ Task" })
