@@ -2049,6 +2049,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_READ => {
+                crate::desk::read();
                 with(|b| {
                     b.settings = Settings::load();
                     b.weather = Weather::default();
@@ -2324,6 +2325,7 @@ pub fn run() {
         crate::stack::start();
         crate::menu::start();
         crate::live::start();
+        crate::desk::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);

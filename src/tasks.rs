@@ -324,6 +324,7 @@ pub fn used(window: HWND) {
 
 unsafe extern "system" fn came(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
     used(window);
+    crate::desk::fore(matches!(class_of(window).as_str(), "Progman" | "WorkerW"));
     // The desktop came to the front: Windows was told to show the desktop (Windows+D), which lays it over everything.
     // The bar and the dock belong to the desktop and come back above it: at once, and again when Windows has
     // finished putting the windows away. Only then; nothing raises them all the time.

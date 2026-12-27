@@ -883,6 +883,39 @@ function Frames($name, $count = 9) {
   "FRAMES $name at " + ($at -join ",")
   "SHOT frames-$name " + [Convert]::ToBase64String($m.ToArray())
 }
+# ---- widgets on the desktop itself: they come from their file, lie under the windows, and are carried to a new place
+[W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\desk.txt", "clock`t60`t120`t1`r`ncalendar`t60`t300`t1`r`nweather`t380`t120`t1`r`nsong`t380`t300`t0`r`npc`t380`t440`t1`r`ntodo`t700`t120`t2`r`n")
+Settings "look=Mac`r`ndock=1`r`ntown=Riyadh`r`nmore=weather`r`n"; Start-Bar; Start-Sleep 3
+function DeskState {
+  Remove-Item "$env:DOCKT_FOLDER\desk-state.txt" -ErrorAction SilentlyContinue
+  [W]::PostMessageW([W]::FindWindowW("DocktDesk", [NullString]::Value), 0x806E, 0, 0) | Out-Null
+  Wait { Test-Path "$env:DOCKT_FOLDER\desk-state.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+  Get-Content "$env:DOCKT_FOLDER\desk-state.txt" -ErrorAction SilentlyContinue
+}
+$desk = DeskState
+Check (@($desk | Where-Object { $_ -match "^widget " }).Count -eq 6) "six widgets stand on the desktop: $(@($desk).Count)"
+if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+  (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
+  Snap "desk-widgets"
+  $c = ($desk | Where-Object { $_ -match "^widget clock " }) -split " "
+  if ($c) {
+    $cx = ([int]$c[2] + [int]$c[4]) / 2; $cy = ([int]$c[3] + [int]$c[5]) / 2
+    [W]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 200
+    foreach ($n in 1..20) { [W]::mouse_event(1, 4, 9, 0, 0); Start-Sleep -Milliseconds 25 }
+    Start-Sleep -Milliseconds 200; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
+    $d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "
+    "desk: clock from $($c[2]),$($c[3]) to $($d[2]),$($d[3])"
+    Check (([int]$d[3] - [int]$c[3]) -gt 100 -and (([int]$d[3] - 0) % 12) -le 12) "a widget of the desktop is carried to a new place and stays there"
+    Check ((Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1) "and its place is kept"
+    Snap "desk-carried"
+  }
+  # A window opened over them lies above them.
+  $pad = Start-Process notepad.exe -PassThru; Start-Sleep 3
+  Snap "desk-under-window"
+  Stop-Process $pad -ErrorAction SilentlyContinue
+}
+Remove-Item "$env:DOCKT_FOLDER\desk.txt" -ErrorAction SilentlyContinue
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   # A widget of the bar is carried past its neighbour: the two change places, and the new order is kept.
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2

@@ -78,6 +78,8 @@ enum Hit {
     Small(usize),
     Donate,
     Bring,
+    /// A widget on the desktop itself, there or not.
+    Desk(usize),
 }
 
 struct Edit {
@@ -281,6 +283,11 @@ impl Edit {
             Hit::Town => {
                 let at = WORLD.iter().position(|w| w.0 == s.world).map_or(0, |at| (at + 1) % WORLD.len());
                 s.world = WORLD[at].0.into();
+            }
+            Hit::Desk(i) => {
+                crate::desk::toggle(crate::desk::KINDS[i].0);
+                self.redraw();
+                return;
             }
             Hit::Add(i) => {
                 let name = MORE[i].0;
@@ -897,6 +904,25 @@ impl Edit {
         }
         if more.len() > ROWS {
             self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
+        }
+
+        // ---- the widgets of the desktop itself: a press puts one there or takes it away
+        self.canvas.text("On the desktop  ·  drag them where you like, right-click for size", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
+        let on_desk = crate::desk::shown();
+        let wide = (RIGHT - LEFT - 5. * 8.) / 6.;
+        for (i, kind) in crate::desk::KINDS.iter().enumerate() {
+            let l = LEFT + i as f32 * (wide + 8.);
+            let tile = rect(l, below + 40., l + wide, below + 40. + 64.);
+            let (on, hot) = (on_desk.contains(&kind.0), self.hot == Some(Hit::Desk(i)));
+            let round = if self.square { 0. } else { rules::ROW + 2. };
+            self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
+            if on {
+                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent, 0.8), round, 1.);
+            }
+            let sign = [0xE823u16, 0xE787, 0xE706, 0xE8D6, 0xE7F4, 0xE73A][i];
+            self.canvas.icon(sign, rect(tile.l, tile.t + 6., tile.r, tile.t + 36.), 18., look.text);
+            self.canvas.text_in(kind.1, rect(tile.l + 4., tile.t + 36., tile.r - 4., tile.b - 4.), Font::Small, look.text, Align::Center, false);
+            self.zones.push((tile, Hit::Desk(i)));
         }
 
         // ---- every widget as a tile: a press puts it on the bar or takes it off

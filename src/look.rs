@@ -1269,6 +1269,36 @@ impl Canvas {
         }
     }
 
+    /// Words at any size, for the few places that show something large: the time on the desktop, a temperature.
+    pub fn large(&self, text: &str, r: Rect, size: f32, strong: bool, color: Color, align: Align) {
+        let mut formats = self.icons.borrow_mut();
+        let format = formats.entry(-((size * 4.) as i32) * 2 - strong as i32 - 1).or_insert_with(|| unsafe {
+            let family = installed(&self.write, &["Segoe UI Variable Display"]);
+            let weight = if strong { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
+            let f = self.write.CreateTextFormat(&h(&family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
+            _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            f
+        });
+        let r = self.flip(r);
+        let align = match align {
+            Align::Left if self.rtl.get() => Align::Right,
+            Align::Right if self.rtl.get() => Align::Left,
+            other => other,
+        };
+        let t = self.t();
+        let b = self.brush(&t, color);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            _ = format.SetTextAlignment(match align {
+                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            });
+            t.DrawText(&wide, &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
+
     pub fn image(&self, bitmap: &ID2D1Bitmap, r: Rect, opacity: f32) {
         let r = self.flip(r);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity * self.arriving.get().0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }

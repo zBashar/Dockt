@@ -3,6 +3,7 @@
 
 pub mod bar;
 pub mod beat;
+pub mod desk;
 pub mod dock;
 pub mod drops;
 pub mod base;
