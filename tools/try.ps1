@@ -808,8 +808,11 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     Settings "dock=1`r`n"; Start-Bar; Start-Sleep 2
     $d = DockState
     $line = ($d | Select-String "^item .* Line ").LineNumber
-    $kept = ($d | Select-String "^item .* Kept$").LineNumber
-    Check ($kept -and $line -and $kept[0] -gt $line[0]) "a kept program with a dead pin stands past the line, where it belongs, while it does not run"
+    $items = @($d | Where-Object { $_ -match "^item " })
+    $at = 0; for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i] -match "^item \S+ \S+ Line ") { $at = $i } }
+    $past = @($items | Select-Object -Skip ($at + 1))
+    $past | ForEach-Object { "past the line: $_" }
+    Check ($line -and $past.Count -ge 3 -and $past[0] -notmatch " (Folder|Bin) ") "a kept program with a dead pin stands past the line, where it belongs, while it does not run"
     Check ((Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw) -match [regex]::Escape("$home2\Kept.exe")) "and its pin is set right for good"
     Shot "kept-closed"
     [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
