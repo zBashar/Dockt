@@ -176,7 +176,18 @@ impl Panel {
                 2 => self.todo.len().clamp(1, 8) as f32 * LINE + 24.,
                 3 => 22. + self.weeks() as f32 * 30. + 26.,
                 4 => crate::notes::recent().len().clamp(1, 6) as f32 * 44.,
-                _ => if crate::bar::glance().is_some_and(|g| !g.weather.town.is_empty()) { 150. } else { 76. },
+                _ => {
+                    // While a city is being chosen the card is as tall as its rows of cities.
+                    let towns = crate::weather::towns().len().min(12);
+                    let choosing = (crate::settings::Settings::load().town.is_empty() || self.choosing) && towns > 0;
+                    if choosing {
+                        32. + towns.div_ceil(3) as f32 * 40.
+                    } else if crate::bar::glance().is_some_and(|g| !g.weather.town.is_empty()) {
+                        150.
+                    } else {
+                        76.
+                    }
+                }
             }));
             return parts;
         }
