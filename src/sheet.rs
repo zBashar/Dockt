@@ -941,7 +941,7 @@ impl Sheet {
             let each = (tr - tl - (here - 1.) * gap) / here;
             let b = rect(tl + (place % 3) as f32 * (each + gap), y + row as f32 * (44. + gap), tl + (place % 3) as f32 * (each + gap) + each, y + row as f32 * (44. + gap) + 44.);
             // Night light is a switch: lit while it is on.
-            let lit = n == 2 && crate::system::night_light() == Some(true);
+            let lit = false;
             self.plate(b, Some(Hit::Page(n)), crate::rules::ROW, lit);
             // On a lit button the words take the colour that reads on its fill.
             let ink = if lit { look.on_accent } else { look.text };
@@ -1256,11 +1256,9 @@ impl Sheet {
                 }
             }
             Hit::Page(2) => {
-                // Night light is one press. Where Windows does not let it be switched from here, its own page opens.
-                if !crate::system::toggle_night_light() {
-                    self.hide();
-                    open(PAGES[2].2, "");
-                }
+                                // Windows gives no dependable way to switch it from outside: its own page opens, where one press does.
+                self.hide();
+                open(PAGES[2].2, "");
             }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.

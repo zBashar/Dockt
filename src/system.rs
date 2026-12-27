@@ -265,6 +265,7 @@ fn night_data() -> Option<Vec<u8>> {
 }
 
 /// Whether the night light of Windows is on. None: it cannot be told on this PC, in a way that is known.
+#[allow(dead_code)]
 pub fn night_light() -> Option<bool> {
     let data = night_data()?;
     match (data.len(), data.get(18)) {
@@ -275,7 +276,8 @@ pub fn night_light() -> Option<bool> {
 }
 
 /// Switches the night light of Windows. Windows has no public way for it: its own note of the state is rewritten the
-/// way its switch does. Only when that note looks exactly as expected; else nothing is touched and false comes back.
+/// way its switch does. NOT USED: on a real PC the note changed and the screen did not. Only when that note looks exactly as expected; else nothing is touched and false comes back.
+#[allow(dead_code)]
 pub fn toggle_night_light() -> bool {
     use windows::Win32::System::Registry::*;
     let (Some(on), Some(data)) = (night_light(), night_data()) else { return false };
