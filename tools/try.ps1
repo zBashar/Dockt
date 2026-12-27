@@ -57,7 +57,7 @@ function State {
 function Settings($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`n" + $text) }
 function Start-Bar { Start-Process $Exe; Wait { (Bar) -ne 0 } | Out-Null; Start-Sleep 3 }
 
-$env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
+$env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null; $env:DOCKT_FULL_TEST = "1"
 "Windows " + [Environment]::OSVersion.Version
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 Check ((Tray) -ne 0) "this machine has a taskbar to begin with"
@@ -510,6 +510,7 @@ function DockState {
 $note = Start-Process notepad.exe -PassThru; Start-Sleep 4
 $d = DockState; $d
 Check (($d | Where-Object { $_ -eq "visible 1" }).Count -eq 1) "the dock is there"
+Get-Content "$env:DOCKT_FOLDER\full.txt" -ErrorAction SilentlyContinue | Sort-Object -Unique | Select-Object -First 40
 Check (($d | Where-Object { $_ -match "^item \d+ \d+ Task" }).Count -ge 1 -and ($d | Where-Object { $_ -match "^item \d+ \d+ Bin" }).Count -eq 1) "with the programs and the Recycle Bin on it"
 Check ((State | Where-Object { $_ -match "^zone \d+ \d+ Task" }).Count -eq 0) "and the bar shows no program twice"
 $r = New-Object W+RECT; [W]::GetWindowRect((Bar), [ref]$r) | Out-Null; $area = [W]::WorkArea()
@@ -954,6 +955,7 @@ foreach ($round in 1..4) {
   if ([W]::IsWindowVisible((Bar))) { $back++ }
 }
 Check ($gone -eq 4) "something filling the whole screen hides the bar: $gone of 4"
+Get-Content "$env:DOCKT_FOLDER\full.txt" -ErrorAction SilentlyContinue | Sort-Object -Unique | Select-Object -First 40
 Check ($back -eq 4) "and its end brings the bar back: $back of 4"
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   # A widget of the bar is carried past its neighbour: the two change places, and the new order is kept.

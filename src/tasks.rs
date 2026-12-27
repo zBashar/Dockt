@@ -693,7 +693,15 @@ pub fn filled(own: HWND) -> bool {
             let (mut from, mut to) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
             _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut from);
             _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut to);
-            from.x <= whole.left && from.y <= whole.top && to.x >= whole.right && to.y >= whole.bottom
+            let fills = from.x <= whole.left && from.y <= whole.top && to.x >= whole.right && to.y >= whole.bottom;
+            // For whoever looks into it: what was judged, without any name of a window.
+            if std::env::var("DOCKT_FULL_TEST").is_ok() {
+                use std::io::Write;
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::base::join(&crate::settings::folder(), "full.txt")) {
+                    _ = writeln!(file, "{class} {} {} {} {} of {} {} {} {} fills {}", from.x, from.y, to.x, to.y, whole.left, whole.top, whole.right, whole.bottom, fills as u8);
+                }
+            }
+            fills
         };
         let front = GetForegroundWindow();
         if fills(front) {
