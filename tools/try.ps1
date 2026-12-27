@@ -686,11 +686,15 @@ if (-not $env:DOCKT_COVERED) {
   if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
   Key 0x12; Tap 0x09; Start-Sleep 1; Shot "island-alt-tab"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
 }
-Settings "before=Mac`r`nlook=Sand`r`nmore=date,ping`r`n"; Start-Bar
-Check ((State | Where-Object { $_ -eq "look Graphite" }).Count -eq 1) "and a look chosen afterwards stays"
+Settings "before=Mac`r`nlook=Midnight`r`nmore=date,ping`r`n"; Start-Bar
+Check ((State | Where-Object { $_ -eq "look Midnight" }).Count -eq 1) "and a look chosen afterwards stays"
 # ---- frosted glass, over the picture that was just put on the desktop
-foreach ($look in "Frosted", "Clear smoke", "Milk glass", "Ocean glass", "Neon glass") { Settings "look=$look`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-$look" }
-Check ((State | Where-Object { $_ -eq "look Clear smoke" }).Count -eq 1) "the frosted glass looks are there"
+Settings "look=Frosted`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-Frosted"
+Check ((State | Where-Object { $_ -eq "look Frosted" }).Count -eq 1) "the frosted glass look is there"
+# An older choice that is no longer offered moves to the nearest look that is.
+Settings "look=Neon glass`r`ndock=1`r`n"; Start-Bar; Start-Sleep 1
+$moved = (State | Where-Object { $_ -match "^look " })
+Check ($moved -and $moved -ne "look Neon glass") "a look that is no longer offered moves to the nearest one: $moved"
 # ---- liquid glass over a colourful desktop picture, for the eye: bar, dock and a panel
 Add-Type -Name Desk -Namespace D -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
 $was = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
