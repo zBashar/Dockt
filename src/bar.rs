@@ -1257,7 +1257,7 @@ impl Bar {
                 // A press on the pill opens the large panel under it; the same press again closes it.
                 if self.panel_open {
                     self.panel_hide();
-                } else if self.song.is_some() {
+                } else {
                     self.panel_show();
                 }
                 self.rang = 0;

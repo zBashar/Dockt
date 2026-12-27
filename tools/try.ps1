@@ -269,10 +269,12 @@ if (-not $env:DOCKT_COVERED) {
   # ---- the pill opens when the mouse rests on it
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
   [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
-  Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "resting on the pill opens it"
+  Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "resting on the pill does not open it"
+  Click $z[1] $z[2] 1500
+  Check ((State | Where-Object { $_ -eq "panel 1" }).Count -eq 1) "a press on the pill opens it"
   Shot "dashboard"
-  [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 2
-  Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "moving away folds it up"
+  Click 300 300 1500
+  Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a press elsewhere folds it up"
   # What the islands open: the bar's own panels for the PC and for the day.
   foreach ($zone in "Status", "Clock") {
     $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" }) -split " "
