@@ -753,19 +753,20 @@ impl Edit {
         self.canvas.fill(card, alpha(look.base, 0.25), round);
         if s.dock {
             let size = s.dock_size as f32;
+            let gap = s.dock_gap as f32;
             let count = if s.dock_sign == "none" { 5. } else { 6. };
-            let w = count * (size + 6.) + 14.;
+            let w = count * (size + gap) + 14.;
             let shelf = rect((card.l + card.r - w) / 2., card.b - 14. - size - 12., (card.l + card.r + w) / 2., card.b - 14.);
             self.canvas.surface(shelf, if look.radius == 0. { 0. } else { (size + 12.) * 0.3 }, &look);
             let mut x = shelf.l + 7.;
             if s.dock_sign != "none" {
                 self.first_sign(rect(x + 3., shelf.t + 6., x + 3. + size, shelf.t + 6. + size), &s.dock_sign);
-                x += size + 6.;
+                x += size + gap;
             }
             for k in 0..5 {
                 let spot = rect(x + 3., shelf.t + 6., x + 3. + size, shelf.t + 6. + size);
                 self.canvas.fill(spot.inset(size * 0.08, size * 0.08), alpha(look.text, 0.16 + 0.08 * (k % 3) as f32), if self.square { 0. } else { size * 0.22 });
-                x += size + 6.;
+                x += size + gap;
             }
         } else {
             self.canvas.text_in("The dock is off. Apps show on the bar", card, Font::Small, look.dim, Align::Center, false);
