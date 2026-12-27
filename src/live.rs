@@ -73,17 +73,24 @@ pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
             let reach = h.max(w * 0.42) * 0.62;
             c.glow(dot(cx, cy), reach * 0.9, rgb(0x2A1E5C, 0.4));
             c.glow(dot(cx, cy), reach * 0.34, rgb(0xFFE2B0, 0.55));
-            let count = ((w * h) / 1500.).clamp(300., 2600.) as u32;
+            let count = ((w * h) / 420.).clamp(900., 7000.) as u32;
             for i in 0..count {
-                let far = chance(i).powf(0.7);
+                let far = 0.04 + 0.96 * chance(i * 7 + 1).powf(1.25);
                 let arm = (i % 2) as f32 * std::f32::consts::PI;
-                let spread = (chance(i + 500) - 0.5) * (0.9 - 0.5 * far);
-                let angle = arm + far * 5.2 + spread + t * 0.012 * (1.4 - far);
+                // Thick near the middle of an arm, thin between two arms.
+                let off = chance(i * 13 + 500) - 0.5;
+                let spread = off * off.abs() * 4.4;
+                let angle = arm + far * 4.4 + spread + t * 0.012 * (1.4 - far);
+                // The haze of an arm: now and then a soft cloud where its stars are.
+                if i % 24 == 0 && off.abs() < 0.25 {
+                    let cloud = if i % 48 == 0 { 0x5B6CFF } else { 0xB45BD6 };
+                    c.glow(dot(cx + angle.cos() * far * reach * 1.25, cy + angle.sin() * far * reach * 0.5), reach * 0.09, rgb(cloud, 0.05));
+                }
                 let (x, y) = (cx + angle.cos() * far * reach * 1.25, cy + angle.sin() * far * reach * 0.5);
                 let warm = chance(i + 900);
                 let colour = if far < 0.25 { 0xFFE9C9 } else if warm < 0.25 { 0xFF9EC4 } else if warm < 0.6 { 0x9EC5FF } else { 0xFFFFFF };
-                let shine = (0.3 + 0.7 * (0.5 + 0.5 * (t * (0.3 + warm) + i as f32).sin())) * (1. - far * 0.55);
-                c.circle(dot(x, y), (h / 900.).max(0.6) * (0.5 + 1.3 * chance(i + 77)), rgb(colour, shine));
+                let shine = (0.35 + 0.65 * (0.5 + 0.5 * (t * (0.3 + warm) + i as f32).sin())) * (1. - far * 0.5);
+                c.circle(dot(x, y), (h / 900.).max(0.6) * (0.4 + 1.2 * chance(i + 77).powi(2)), rgb(colour, shine));
             }
             // Stars of the field, nearer than the spiral and still.
             for i in 0..(count / 6) {
