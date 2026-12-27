@@ -1190,7 +1190,7 @@ impl Sheet {
                 let name = self.facts.nets.iter().find(|n| n.connected).map(|n| n.name.clone());
                 tiles.push(("Wi-Fi", 0xE701, Some(on), name.unwrap_or_else(|| said(if on { "On" } else { "Off" })), Hit::Wifi, 4));
             }
-            None => tiles.push(("Network", 0xE839, None, said(if online { "Connected by cable" } else { "Not connected" }), Hit::Page(4), 4)),
+            None => tiles.push(("Network", 0xE839, None, said(if online { "Cable" } else { "Not connected" }), Hit::Page(4), 4)),
         }
         if let Some(on) = self.facts.bluetooth {
             tiles.push(("Bluetooth", 0xE702, Some(on), said(if on { "On" } else { "Off" }), Hit::Bluetooth, 3));

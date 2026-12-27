@@ -42,6 +42,8 @@ pub const WM_SET_TIMER: u32 = WM_APP + 9;
 pub const WM_PANEL: u32 = WM_APP + 10;
 /// The settings file was changed from outside the bar: read it again.
 pub const WM_READ: u32 = WM_APP + 11;
+/// The time a paused song keeps its pill may be over: look again.
+const WM_RESTED: u32 = WM_APP + 97;
 const WM_WEATHER: u32 = WM_APP + 12;
 const WM_RATE: u32 = WM_APP + 13;
 const WM_NOTE: u32 = WM_APP + 14;
@@ -162,6 +164,8 @@ struct Bar {
     woke: u64,
     /// The song in the pill: since when it is whole, how small it is now (0 whole, 1 small), and when that was drawn.
     whole_since: u64,
+    /// When the song was paused; 0 while it plays or there is none.
+    paused_at: u64,
     small: f32,
     small_at: u64,
     /// The colour of the cover, and the one the pill wears now on its way there.
@@ -193,6 +197,21 @@ pub struct Glance {
 /// None while the bar is busy with a message of its own.
 pub fn glance() -> Option<Glance> {
     with(|b| Glance { now: b.now, weather: b.weather.clone(), town: b.settings.town.clone(), song: b.song.clone(), timer: b.timer.map(|end| end.saturating_sub(ticks()).div_ceil(1000)), seconds: b.settings.seconds })
+}
+
+impl Bar {
+    /// The song has its pill: while it plays, and for a while after it was paused, and always under the mouse or
+    /// with its panel open.
+    fn song_shown(&self) -> bool {
+        if self.song.is_none() {
+            return false;
+        }
+        let rest = self.settings.pill_rest;
+        if self.paused_at == 0 || rest < 0 || self.panel_open || matches!(self.hot, Some(Act::Pill | Act::Play)) {
+            return true;
+        }
+        ticks() - self.paused_at < rest as u64 * 1000
+    }
 }
 
 /// The cover of the song that plays, when there is one.
@@ -986,7 +1005,7 @@ impl Bar {
         }
         // A song alone goes small after a while: its cover and the moving bars. It is whole again under the mouse, with
         // its panel open, and for each new song.
-        let alone = self.song.is_some() && !(self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        let alone = self.song_shown() && !(self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
         if (matches!(self.hot, Some(Act::Pill | Act::Play)) || self.panel_open) && self.whole_since < ticks() {
             self.whole_since = ticks();
         }
@@ -1012,7 +1031,7 @@ impl Bar {
         let place = rect(pill_right - pill_wide, top, pill_right, bottom);
         // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
         // when that starts, and draws back into it when it is over.
-        let busy = (self.song.is_some() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        let busy = (self.song_shown() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
         if busy != self.busy {
             self.busy = busy;
             self.woke = ticks();
@@ -1783,13 +1802,35 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_RESTED => {
+                with(|b| b.redraw());
+            }
             WM_SONG => {
                 let song = take::<Option<Song>>(l);
                 with(|b| {
                     if b.song.as_ref().map(|s| &s.title) != song.as_ref().as_ref().map(|s| &s.title) {
                         b.whole_since = ticks() + 2700;
                     }
+                    let had = b.song.is_some();
                     b.song = *song;
+                    // A paused song keeps its pill for a while, then the pill draws back; it returns when something
+                    // plays again. The song stays in the quick panel and the dashboard meanwhile.
+                    match b.song.as_ref().map(|s| s.playing) {
+                        // A song that was paused before Dockt came does not bring the pill at all.
+                        Some(false) if b.paused_at == 0 && !had => b.paused_at = ticks().saturating_sub(100_000_000).max(1),
+                        Some(false) if b.paused_at == 0 => {
+                            b.paused_at = ticks();
+                            let (window, rest) = (hwnd.0 as isize, b.settings.pill_rest);
+                            if rest > 0 {
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(std::time::Duration::from_millis(rest as u64 * 1000 + 300));
+                                    _ = PostMessageW(Some(HWND(window as *mut _)), WM_RESTED, WPARAM(0), LPARAM(0));
+                                });
+                            }
+                        }
+                        Some(false) => {}
+                        _ => b.paused_at = 0,
+                    }
                     b.find_source();
                     if b.song.as_ref().is_some_and(|s| s.playing) {
                         SetTimer(Some(hwnd), 3, 70, None);
@@ -2112,6 +2153,7 @@ pub fn run() {
             busy: false,
             woke: 0,
             whole_since: 0,
+            paused_at: 0,
             small: 0.,
             small_at: 0,
             tint: None,
