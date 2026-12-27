@@ -887,7 +887,7 @@ impl Edit {
             x = self.chip(x, y + 28., words, Hit::Grow(i), on, false);
         }
         let half = LEFT + (RIGHT - LEFT) / 2. + 4.;
-        self.canvas.text("Spacing", rect(half, y + 4., RIGHT, y + 24.), Font::Small, look.dim);
+        self.canvas.text("Spacing", rect(half, y + 4., RIGHT, y + 24.), Font::Small, if self.led == Some("Spacing") { look.accent } else { look.dim });
         let mut x = half;
         for (i, (gap, words)) in GAPS.iter().enumerate() {
             x = self.chip(x, y + 28., words, Hit::Gap(i), s.dock_gap == *gap, false);

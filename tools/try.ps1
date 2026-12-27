@@ -711,7 +711,7 @@ $moved = (State | Where-Object { $_ -match "^look " })
 Check ($moved -and $moved -ne "look Neon glass") "a look that is no longer offered moves to the nearest one: $moved"
 # ---- memory: the panels are opened and closed many times, and the program must not keep growing.
 if (-not $env:DOCKT_COVERED) {
-  function Mem { $p = Get-Process Dockt -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -Last 1; if ($p) { $p.Refresh(); [int]($p.PrivateMemorySize64 / 1MB) } else { 0 } }
+  function Mem { $p = Get-Process Dockt -ErrorAction SilentlyContinue | Sort-Object PrivateMemorySize64 | Select-Object -Last 1; if ($p) { $p.Refresh(); [int]($p.PrivateMemorySize64 / 1MB) } else { 0 } }
   # Once round first, so that what is made once (fonts, pictures of icons) is not counted as growth.
   foreach ($round in 1..3) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Tap 0x5B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 400; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 300 }
   $before = Mem
