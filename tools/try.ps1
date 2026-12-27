@@ -651,10 +651,11 @@ $pen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(230, 255, 255, 255)), 3
 for ($i = 0; $i -lt 40; $i++) { $gr.DrawLine($pen, $i * $sz.Width / 20, 0, $i * $sz.Width / 20 - $sz.Height, $sz.Height) }
 $file = "$env:TEMP\dockt-colours.png"; $pic.Save($file, [Drawing.Imaging.ImageFormat]::Png)
 [D.Desk]::SystemParametersInfoW(20, 0, $file, 3) | Out-Null; Start-Sleep 2
-Settings "look=Liquid`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 4
-Shot "liquid-bar"
-Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
-Shot "liquid-panel"; Tap 0x1B; Start-Sleep 1
+foreach ($look in "Liquid", "Mac") {
+  Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 4
+  Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
+  Shot "glass7-$look"; Tap 0x1B; Start-Sleep 1
+}
 if ($was) { [D.Desk]::SystemParametersInfoW(20, 0, $was, 3) | Out-Null } else { [D.Desk]::SystemParametersInfoW(20, 0, "", 3) | Out-Null }
 # ---- an installed copy: the setup's task puts a newer program in place, and the bar starts anew by itself
 $env:DOCKT_INSTALLED = "1"
