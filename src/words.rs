@@ -180,7 +180,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Frosted", "مصنفر"),
     ("Pure white", "أبيض خالص"),
     ("Pure black", "أسود خالص"),
-    ("Terminal", "طرفية"),
     ("Aero", "إيرو"),
     ("Mac", "ماك"),
     ("Kashkool", "كشكول"),
