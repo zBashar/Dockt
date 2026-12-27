@@ -277,11 +277,14 @@ if (-not $env:DOCKT_COVERED) {
   Shot "dashboard"
   # Each card opens in place of the others, and a way back leads to them again.
   $dash = [W]::FindWindowW("DocktPanel", [NullString]::Value)
+  # The card of the weather offers the towns of where the clock is set.
+  $zoneWas = (tzutil /g); tzutil /s "Arab Standard Time"
   foreach ($card in 1..5) {
     [W]::PostMessageW($dash, 0x802A, 500 + $card, 0) | Out-Null; Start-Sleep -Milliseconds 900
     Shot "card-$card"
     [W]::PostMessageW($dash, 0x802A, 510, 0) | Out-Null; Start-Sleep -Milliseconds 500
   }
+  tzutil /s $zoneWas
   Check ([W]::IsWindowVisible($dash)) "the cards of the dashboard open in place and lead back"
   Click 300 300 1500
   Check ((State | Where-Object { $_ -eq "panel 0" }).Count -eq 1) "a press elsewhere folds it up"
