@@ -809,6 +809,10 @@ impl Bar {
         let full = tasks::filled(self.hwnd) || (self.told_full && unsafe { !tasks::desktop_over_window(GetForegroundWindow()) });
         crate::second::full();
         if full == self.full_screen {
+            // Whatever showed the bar meanwhile, it stays away as long as the screen is filled.
+            if full && !self.leaving && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+                unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+            }
             return;
         }
         self.full_screen = full;

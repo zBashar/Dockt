@@ -686,9 +686,14 @@ pub fn filled(own: HWND) -> bool {
             if cloaked != 0 {
                 return false;
             }
+            // Its inside, without title and frame, must cover the screen: a large window with a title bar in
+            // sight is an ordinary window, however big.
             let mut r = RECT::default();
-            _ = GetWindowRect(window, &mut r);
-            r.left <= whole.left && r.top <= whole.top && r.right >= whole.right && r.bottom >= whole.bottom
+            _ = GetClientRect(window, &mut r);
+            let (mut from, mut to) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
+            _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut from);
+            _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut to);
+            from.x <= whole.left && from.y <= whole.top && to.x >= whole.right && to.y >= whole.bottom
         };
         let front = GetForegroundWindow();
         if fills(front) {
