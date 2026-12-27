@@ -40,7 +40,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 const ARRIVED: u64 = 600;
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 20] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions"];
+const SWITCHES: [&str; 21] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -194,6 +194,7 @@ impl Edit {
             17 => s.left.iter().any(|l| l == "clock"),
             18 => s.left.iter().any(|l| l == "status"),
             19 => s.tests,
+            20 => s.player_sign,
             _ => starts_with_windows(),
         }
     }
@@ -315,6 +316,7 @@ impl Edit {
                 15 => s.title = !s.title,
                 16 => s.bar_flip = !s.bar_flip,
                 19 => s.tests = !s.tests,
+                20 => s.player_sign = !s.player_sign,
                 17 | 18 => {
                     let what = if i == 17 { "clock" } else { "status" };
                     if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
@@ -829,7 +831,7 @@ impl Edit {
             x = self.chip(x, card.b + 36., words, Hit::Small(i), s.pill_small == *seconds, false);
         }
         self.label("Content", card.b + 80.);
-        self.switches(&[(14, 0xE790), (6, 0xE8C1), (12, 0xE916)], card.b + 104.);
+        self.switches(&[(14, 0xE790), (20, 0xE8D6), (6, 0xE8C1), (12, 0xE916)], card.b + 104.);
         let each = (RIGHT - LEFT - 8.) / 2.;
         let r = rect(LEFT + each + 8., card.b + 104. + 56., RIGHT, card.b + 104. + 104.);
         self.switch(r, 0xE8D6, crate::settings::FIXED[0].1, !s.hides("song"), Hit::Fixed(0));

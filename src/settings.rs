@@ -205,6 +205,8 @@ pub struct Settings {
     pub pill_small: u32,
     /// The song in the bar takes the colour of its cover.
     pub pill_colour: bool,
+    /// The small sign of the program that plays, on the cover.
+    pub player_sign: bool,
     /// The town whose weather is shown. Empty: none. Set by typing "weather" and a town in the search.
     pub town: String,
     /// One of `WORLD`, a second clock. Empty: none.
@@ -271,7 +273,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
     }
 }
 
@@ -335,6 +337,7 @@ impl Settings {
                 "hide" => s.hide = value.split(',').map(|v| v.trim().to_string()).filter(|v| FIXED.iter().any(|f| f.0 == v)).collect(),
                 "pill_small" => s.pill_small = value.trim().parse().unwrap_or(5).min(600),
                 "pill_colour" => s.pill_colour = on,
+                "player_sign" => s.player_sign = on,
                 "dock_sign" if ["windows", "search", "dockt", "none"].contains(&value.trim()) => s.dock_sign = value.trim().into(),
                 "language" => s.language = value.trim().into(),
                 // How these three were kept before there was one list.
@@ -421,9 +424,9 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ntone={}\r\n",
+            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ntone={}\r\nplayer_sign={}\r\n",
             self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
-        , self.tone);
+        , self.tone, b(self.player_sign));
         _ = std::fs::write(file(), text);
     }
 

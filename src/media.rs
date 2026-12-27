@@ -154,17 +154,40 @@ macro_rules! wait {
     }};
 }
 
+/// Why the last cover could not be read, for the report; empty when it was.
+static WHY: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 fn cover(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Picture> {
-    let stream = wait!(of.Thumbnail().ok()?.OpenReadAsync(), 1500)?;
-    let size = stream.Size().ok()? as u32;
-    if size == 0 || size > 16 << 20 {
-        return None;
+    let found = cover_of(of);
+    if let Ok(mut why) = WHY.lock() {
+        *why = match &found {
+            Ok(_) => String::new(),
+            Err(e) => e.to_string(),
+        };
     }
-    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
-    wait!(reader.LoadAsync(size), 1500)?;
-    let mut bytes = vec![0u8; size as usize];
-    reader.ReadBytes(&mut bytes).ok()?;
-    decode(&bytes, 192)
+    found.ok()
+}
+
+fn cover_of(of: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<Picture, &'static str> {
+    let stream = wait!(of.Thumbnail().map_err(|_| "the player gives none")?.OpenReadAsync(), 3000).ok_or("it could not be opened in time")?;
+    let size = stream.Size().map_err(|_| "its size is not told")? as u32;
+    if size > 16 << 20 {
+        return Err("it is too large");
+    }
+    // Some players do not tell the size before the reading began: then as much as comes is read.
+    let most = if size == 0 { 4 << 20 } else { size };
+    let from: windows::Storage::Streams::IInputStream = stream.GetInputStreamAt(0).or_else(|_| windows::core::Interface::cast(&stream)).map_err(|_| "it cannot be read from the start")?;
+    let reader = DataReader::CreateDataReader(&from).map_err(|_| "no reader for it")?;
+    if size == 0 {
+        _ = reader.SetInputStreamOptions(windows::Storage::Streams::InputStreamOptions::Partial);
+    }
+    let got = wait!(reader.LoadAsync(most), 3000).ok_or("it was not read in time")?;
+    if got == 0 {
+        return Err("it is empty");
+    }
+    let mut bytes = vec![0u8; got as usize];
+    reader.ReadBytes(&mut bytes).map_err(|_| "its bytes could not be taken")?;
+    decode(&bytes, 192).ok_or("it is not a picture Windows can read")
 }
 
 /// Runs for as long as the program does. Answers with `song` and an `Option<Song>` whenever something changed, and
@@ -245,6 +268,11 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                     _ => "its song: none\r\n".into(),
                 };
                 said += &format!("shown {}\r\n", now.is_some() as u8);
+                if let Ok(why) = WHY.lock()
+                    && !why.is_empty()
+                {
+                    said += &format!("cover not shown: {why}\r\n");
+                }
                 if said != told {
                     _ = std::fs::write(join(&crate::settings::folder(), "media.txt"), &said);
                     told = said;

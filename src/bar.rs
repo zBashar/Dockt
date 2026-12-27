@@ -1153,7 +1153,7 @@ impl Bar {
             }
             // The sign of the program that plays, small, on the corner of the cover.
             let source = self.sign_of_source();
-            if let Some(sign) = self.icon(&source) {
+            if let Some(sign) = self.icon(&source).filter(|_| self.shows_player()) {
                 self.canvas.image(&sign, rect(tile.r - 9., tile.b - 9., tile.r + 5., tile.b + 5.), 1.);
             }
             let x = tile.r + 12.;
@@ -1390,6 +1390,13 @@ impl Bar {
     /// Which program the song comes from, for its sign: Spotify, a browser, whatever plays. In a browser the name of
     /// the site is read off the title of its window, at this moment only; nothing of it is kept.
     /// The picture that stands for where the song plays: the site's when it is known and has come, else the program's.
+    /// Whether the small sign of the player stands on the cover: only when asked for, and never a browser's.
+    fn shows_player(&self) -> bool {
+        let from = self.source.to_lowercase();
+        let browser = ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc.exe", "zen.exe", "edge"].iter().any(|b| from.contains(b));
+        self.settings.player_sign && !browser
+    }
+
     fn sign_of_source(&self) -> String {
         if self.pictures.get(&self.site_sign).is_some_and(|p| !p.pixels.is_empty()) { self.site_sign.clone() } else { self.source.clone() }
     }
@@ -1436,7 +1443,7 @@ impl Bar {
         let pill = [r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32];
         let cover = (!self.panel_cover).then(|| self.cover.clone());
         self.panel_cover = true;
-        let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty()).cloned();
+        let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty() && self.shows_player()).cloned();
         crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top, source, site: self.site.clone() });
         self.panel_open = true;
         self.peek_hide();
