@@ -297,6 +297,10 @@ pub fn start() -> Win {
 }
 
 pub fn show(peek: Win, about: About) {
+    // While the windows are being switched nothing else pops up.
+    if crate::switch::is_open() {
+        return;
+    }
     peek.send(WM_SHOW, 0, about);
 }
 

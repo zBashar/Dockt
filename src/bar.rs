@@ -746,7 +746,7 @@ impl Bar {
                 _ => None,
             };
             if let Some(i) = on {
-                if self.peeked == Some(i) {
+                if self.peeked == Some(i) || crate::switch::is_open() {
                     return;
                 }
                 if self.peek_rested == 0 {

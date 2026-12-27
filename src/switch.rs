@@ -51,6 +51,11 @@ static WIN_ON: AtomicBool = AtomicBool::new(false);
 static WIN: AtomicBool = AtomicBool::new(false);
 static WIN_USED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the cards of Alt+Tab are up.
+pub fn is_open() -> bool {
+    OPEN.load(Ordering::Relaxed)
+}
+
 pub fn set_win(on: bool) {
     WIN_ON.store(on, Ordering::Relaxed);
 }
