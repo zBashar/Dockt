@@ -127,6 +127,61 @@ fn sound() -> Option<IAudioEndpointVolume> {
     }
 }
 
+/// The devices sound can go out of (or, with `capture`, come in by): for each what Windows calls it by, its name,
+/// and whether it is the one in use.
+pub fn sound_devices(capture: bool) -> Vec<(String, String, bool)> {
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+    const NAME: windows::Win32::Foundation::PROPERTYKEY = windows::Win32::Foundation::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+    let flow = if capture { eCapture } else { eRender };
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
+        let now = devices.GetDefaultAudioEndpoint(flow, eMultimedia).ok().and_then(|d| d.GetId().ok()).map(crate::base::owned).unwrap_or_default();
+        let Ok(all) = devices.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else { return out };
+        for n in 0..all.GetCount().unwrap_or(0) {
+            let Ok(device) = all.Item(n) else { continue };
+            let id = device.GetId().map(crate::base::owned).unwrap_or_default();
+            let mut name = String::new();
+            if let Ok(store) = device.OpenPropertyStore(STGM_READ)
+                && let Ok(mut value) = store.GetValue(&NAME)
+            {
+                name = PropVariantToStringAlloc(&value).map_or(String::new(), crate::base::owned);
+                _ = PropVariantClear(&mut value);
+            }
+            if !id.is_empty() {
+                out.push((id.clone(), if name.is_empty() { "Device".into() } else { name }, id == now));
+            }
+        }
+    }
+    out
+}
+
+/// Makes a device the one Windows uses, for sound and for calls. Windows has no public way for this: it is done the
+/// way its own sound panel does it, and gives false when that way is not there.
+pub fn use_sound_device(id: &str) -> bool {
+    use windows::core::{GUID, IUnknown, Interface, HRESULT, PCWSTR};
+    const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const IPOLICY: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    unsafe {
+        let Ok(unknown) = CoCreateInstance::<_, IUnknown>(&POLICY, None, CLSCTX_ALL) else { return false };
+        let mut policy: *mut core::ffi::c_void = std::ptr::null_mut();
+        if unknown.query(&IPOLICY, &mut policy).is_err() || policy.is_null() {
+            return false;
+        }
+        // Its table of calls: the thirteenth after the three every such thing has sets the device in use.
+        let table = *(policy as *const *const usize);
+        let set: unsafe extern "system" fn(*mut core::ffi::c_void, PCWSTR, i32) -> HRESULT = std::mem::transmute(*table.add(13));
+        let release: unsafe extern "system" fn(*mut core::ffi::c_void) -> u32 = std::mem::transmute(*table.add(2));
+        let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+        let mut ok = true;
+        for role in 0..3 {
+            ok &= set(policy, PCWSTR(wide.as_ptr()), role).is_ok();
+        }
+        release(policy);
+        ok
+    }
+}
+
 /// Sets how loud the sound is, 0 to 1. A sound that was off comes on again.
 pub fn set_volume(part: f32) {
     if let Some(s) = sound() {

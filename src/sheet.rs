@@ -68,6 +68,10 @@ struct Facts {
 enum Hit {
     Mute,
     Slider,
+    /// Opens the list of sound devices; one that sound goes out of; one it comes in by.
+    Devices,
+    Out(usize),
+    In(usize),
     Wifi,
     Bluetooth,
     Net(usize),
@@ -110,6 +114,8 @@ struct Sheet {
     hot: Option<Hit>,
     /// The slider is held, and where its track is.
     held: bool,
+    /// The sound devices, when their list is open: those sound goes out of, and those it comes in by.
+    sounds: Option<(Vec<(String, String, bool)>, Vec<(String, String, bool)>)>,
     track: (f32, f32),
     /// Which month is shown, counted from this one.
     month: i32,
@@ -316,7 +322,8 @@ impl Sheet {
             let song = crate::bar::glance().is_some_and(|g| g.song.is_some());
             let nets = if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. };
             let rows = self.pages().len().div_ceil(3) as f32;
-            2. * PAD + 64. + 14. + 36. + 14. + if song { 58. + 14. } else { 0. } + 24. + nets + 8. + rows * 44. + (rows - 1.) * gap
+            let sounds = self.sounds.as_ref().map_or(0., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32. + 10.);
+                        2. * PAD + 64. + 14. + 36. + 14. + if song { 58. + 14. } else { 0. } + 24. + nets + 8. + rows * 44. + (rows - 1.) * gap + sounds
         } else {
             2. * PAD + TODAY + gap + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
@@ -340,6 +347,7 @@ impl Sheet {
         self.square = theme.style == Style::Kashkool;
         _ = self.canvas.set_fonts(&theme);
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
+        self.sounds = None;
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
@@ -771,7 +779,7 @@ impl Sheet {
         self.plate(spot, Some(Hit::Mute), crate::rules::ROW, false);
         self.canvas.icon(if muted || volume == Some(0) { 0xE74F } else { 0xE767 }, spot, 16., if volume.is_some() { look.text } else { look.faint });
         self.zones.push((spot, Hit::Mute));
-        let track = rect(spot.r + 14., y + 15., r - 44., y + 21.);
+        let track = rect(spot.r + 14., y + 15., r - 80., y + 21.);
         self.track = (track.l, track.r);
         let part = volume.unwrap_or(0) as f32 / 100.;
         self.canvas.fill(track, look.line, 3.);
@@ -779,10 +787,39 @@ impl Sheet {
         let knob = if self.held || self.hot == Some(Hit::Slider) { 9. } else { 7. };
         self.canvas.circle(dot(track.l + track.w() * part, y + 18.), knob, if muted { look.dim } else { look.accent });
         if let Some(volume) = volume {
-            self.canvas.text_in(&volume.to_string(), rect(r - 40., y, r, y + 36.), Font::Strong, look.text, Align::Right, false);
+            self.canvas.text_in(&volume.to_string(), rect(r - 76., y, r - 40., y + 36.), Font::Strong, look.text, Align::Right, false);
         }
         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Slider));
+        // The arrow at the end opens the devices: where the sound goes out, and where it comes in.
+        let arrow = rect(r - 34., y + 1., r, y + 35.);
+        self.plate(arrow, Some(Hit::Devices), crate::rules::ROW, self.sounds.is_some());
+        self.canvas.icon(if self.sounds.is_some() { 0xE70E } else { 0xE70D }, arrow, 11., if self.sounds.is_some() { look.on_accent } else { look.text });
+        self.zones.push((arrow, Hit::Devices));
         y += 36. + 14.;
+        if let Some((outs, ins)) = self.sounds.clone() {
+            y -= 6.;
+            for (capture, heading, none, list) in [(false, "Output", "No output devices", outs), (true, "Input", "No input devices", ins)] {
+                self.canvas.text(heading, rect(l + 2., y, r, y + 22.), Font::Small, label);
+                y += 22.;
+                if list.is_empty() {
+                    self.canvas.text(none, rect(l + 12., y, r, y + 32.), Font::Body, second);
+                    y += 32.;
+                }
+                for (i, (_, name, used)) in list.iter().enumerate() {
+                    let row = rect(l, y, r, y + 32.);
+                    let hit = if capture { Hit::In(i) } else { Hit::Out(i) };
+                    self.plate(row.inset(0., 1.), Some(hit), crate::rules::ROW, false);
+                    self.canvas.icon(if capture { 0xE720 } else { 0xE7F5 }, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if *used { look.accent } else { second });
+                    self.canvas.text(name, rect(row.l + 36., row.t, row.r - 34., row.b), if *used { Font::Strong } else { Font::Body }, look.text);
+                    if *used {
+                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                    }
+                    self.zones.push((row, hit));
+                    y += 32.;
+                }
+            }
+            y += 16.;
+        }
 
         // ---- what plays
         self.group(2);
@@ -982,6 +1019,26 @@ impl Sheet {
                 crate::bar::look_again();
             }
             Hit::Slider => {}
+            Hit::Devices => {
+                self.sounds = match self.sounds {
+                    Some(_) => None,
+                    None => Some((crate::system::sound_devices(false), crate::system::sound_devices(true))),
+                };
+                self.fit();
+            }
+            Hit::Out(i) | Hit::In(i) => {
+                let capture = matches!(hit, Hit::In(_));
+                let id = self.sounds.as_ref().and_then(|s| if capture { s.1.get(i) } else { s.0.get(i) }).map(|d| d.0.clone());
+                if let Some(id) = id {
+                    if crate::system::use_sound_device(&id) {
+                        self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
+                        crate::bar::look_again();
+                    } else {
+                        // Windows did not let it be set from here: its own page does it.
+                        open("ms-settings:sound", "");
+                    }
+                }
+            }
             Hit::Wifi | Hit::Bluetooth => {
                 let (kind, now) = if hit == Hit::Wifi { (RadioKind::WiFi, &mut self.facts.wifi) } else { (RadioKind::Bluetooth, &mut self.facts.bluetooth) };
                 if let Some(on) = now {
@@ -1220,7 +1277,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { hwnd, canvas, look: Look::read(&theme), square: false, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

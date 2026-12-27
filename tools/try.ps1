@@ -284,7 +284,20 @@ if (-not $env:DOCKT_COVERED) {
       Click $z[1] $z[2] 2500
       $sheet = [W]::FindWindowW("DocktSheet", [NullString]::Value)
       Check ([W]::IsWindowVisible($sheet)) "a press on $zone opens the bar's own panel"
-      Shot "opens-$zone"; Tap 0x1B; Start-Sleep 1
+      Shot "opens-$zone"
+      if ($zone -eq "Status") {
+        # The arrow by the volume opens the sound devices in the same panel.
+        Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue
+        [W]::PostMessageW($sheet, 0x8052, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\sheet.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+        $d = (Get-Content "$env:DOCKT_FOLDER\sheet.txt" | Where-Object { $_ -match "^zone Devices " }) -split " "
+        $pr = New-Object W+RECT; [W]::GetWindowRect($sheet, [ref]$pr) | Out-Null
+        if ($d) {
+          Click ($pr.l + [int]$d[2]) ($pr.t + [int]$d[3]) 1500
+          Check ([W]::IsWindowVisible($sheet)) "the arrow by the volume opens the sound devices in the panel"
+          Shot "sound-devices"
+        } else { Check $false "the quick panel has an arrow for the sound devices" }
+      }
+      Tap 0x1B; Start-Sleep 1
       Check (-not [W]::IsWindowVisible($sheet)) "and Esc sends it back"
     }
   }
