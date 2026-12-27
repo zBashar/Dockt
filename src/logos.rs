@@ -27,6 +27,13 @@ fn pack() -> &'static Vec<(String, String)> {
 /// The name of the logo a program wears, by the path of its file. None: it keeps its own icon.
 pub fn of(path: &str) -> Option<&'static str> {
     let low = path.to_lowercase();
+    // Dockt's own drawings: the bin, the folder of the downloads, any other folder.
+    if low == "shell:recyclebinfolder" {
+        return Some("dockt-bin");
+    }
+    if !low.ends_with(".exe") && !low.ends_with(".lnk") && std::path::Path::new(path).is_dir() {
+        return Some(if low.trim_end_matches('\\').ends_with("\\downloads") { "dockt-downloads" } else { "dockt-folder" });
+    }
     // A program from the Store is known by its package, whatever its file is called.
     if let Some(at) = low.find("\\windowsapps\\") {
         let package = low[at + 13..].split('\\').next().unwrap_or("");
