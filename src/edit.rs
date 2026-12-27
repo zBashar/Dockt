@@ -14,6 +14,7 @@ use windows::core::*;
 
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
+const WM_BROUGHT: u32 = WM_APP + 62;
 /// Writes what the window shows into `edit.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 61;
 
@@ -69,9 +70,12 @@ enum Hit {
     Size(usize),
     Small(usize),
     Donate,
+    Bring,
 }
 
 struct Edit {
+    /// How many pins came over from Windows: none asked yet, asking (the largest number), or the count.
+    brought: Option<usize>,
     hwnd: HWND,
     canvas: Canvas,
     look: Look,
@@ -218,6 +222,19 @@ impl Edit {
             Hit::Sign(i) => s.dock_sign = SIGNS[i].0.into(),
             Hit::Size(i) => s.dock_size = SIZES[i].0,
             Hit::Small(i) => s.pill_small = SMALL[i].0,
+            Hit::Bring => {
+                // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
+                self.brought = Some(usize::MAX);
+                let window = Win::of(self.hwnd);
+                std::thread::spawn(move || {
+                    let _com = Com::start();
+                    crate::tasks::bring();
+                    let came = crate::bring::bring();
+                    window.tell(WM_BROUGHT, came);
+                });
+                self.redraw();
+                return;
+            }
             Hit::Donate => {
                 crate::base::open("https://github.com/sponsors/zBashar", "");
                 return;
@@ -418,7 +435,21 @@ impl Edit {
                 self.label("What Dockt takes over from Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (13, 0)], HEAD + 24.);
                 self.label("Care", y + 8.);
-                self.switches(&[(11, 0), (7, 0)], y + 32.);
+                let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
+                self.label("From Windows", y + 8.);
+                let r = rect(LEFT, y + 32., RIGHT, y + 32. + 56.);
+                let hot = self.hot == Some(Hit::Bring);
+                self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
+                self.canvas.icon(0xE718, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
+                self.canvas.text("Bring my Windows pins", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                let said = match self.brought {
+                    None => "What is pinned to the taskbar and the Start menu of Windows comes to the dock and the menu".to_string(),
+                    Some(usize::MAX) => "Asking Windows...".to_string(),
+                    Some(0) => "They are all here already".to_string(),
+                    Some(n) => crate::words::with("{} came over", &[&n.to_string()]),
+                };
+                self.canvas.text(&said, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.zones.push((r, Hit::Bring));
             }
             6 => {
                 self.label("The words of Dockt", HEAD);
@@ -886,6 +917,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_BROUGHT => {
+                with(|e| {
+                    e.brought = Some(w.0);
+                    e.redraw();
+                });
+            }
             WM_MOUSEWHEEL => {
                 with(|e| {
                     let up = (w.0 >> 16) as i16 > 0;
@@ -916,7 +953,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0 };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

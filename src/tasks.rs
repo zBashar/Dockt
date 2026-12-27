@@ -136,6 +136,17 @@ fn pins() -> Vec<Task> {
     }
 }
 
+/// Adds what is pinned to the taskbar of Windows to the kept ones, after them, and none twice.
+pub fn bring() {
+    let mut all = pins();
+    for pin in pins_of_windows() {
+        if !all.iter().any(|t| t.key == pin.key) {
+            all.push(pin);
+        }
+    }
+    keep(&all);
+}
+
 fn keep(pins: &[Task]) {
     let text: String = pins.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
     _ = std::fs::write(pins_file(), text);

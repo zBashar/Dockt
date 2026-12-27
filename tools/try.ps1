@@ -494,6 +494,9 @@ if (-not $env:DOCKT_COVERED) {
   $st = Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
   Check (($st -contains "visible 1") -and @($st | Where-Object { $_ -match "^thing " }).Count -ge 3) "a press on Downloads opens it as a stack: $(@($st | Where-Object { $_ -match '^thing ' }).Count) things"
   Shot "dock-stack"; Tap 0x1B; Start-Sleep 1
+  # ---- the first run asks Windows for what is pinned to its Start menu
+  $b = Wait { Test-Path "$env:DOCKT_FOLDER\brought.txt" } 60
+  Check $b "the Start menu's pins were brought over on the first run: $(Get-Content "$env:DOCKT_FOLDER\brought.txt" -ErrorAction SilentlyContinue) came, the menu keeps $(@(Get-Content "$env:DOCKT_FOLDER\menu.txt" -ErrorAction SilentlyContinue).Count)"
   # ---- the Recycle Bin opens the same way, and a press puts a thing back where it was
   Add-Type -AssemblyName Microsoft.VisualBasic
   $gone = Join-Path $down "thrown-away.txt"; Set-Content $gone "for the test"
