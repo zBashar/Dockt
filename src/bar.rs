@@ -1319,7 +1319,7 @@ impl Bar {
                 awake.on = self.awake;
                 lines.push(awake);
                 lines.push(line(217, 0xE9D9, "Task Manager"));
-                lines.push(line(216, 0xE895, "Check for updates"));
+                lines.push(crate::menu::stay(216, 0xE895, "Check for updates"));
                 lines.push(rule());
                 lines.push(line(299, 0xE7E8, &crate::words::with("Quit {}", &[crate::NAME])));
             }
@@ -1362,6 +1362,7 @@ impl Bar {
             215 => self.settings.tests = !self.settings.tests,
             216 => {
                 self.update = "Checking for updates...".into();
+                crate::menu::change(216, 0xE895, "Checking for updates...", true);
                 update::look(Win::of(self.hwnd), WM_UPDATE, self.settings.tests, true);
             }
             217 => _ = open("taskmgr.exe", ""),
@@ -1814,7 +1815,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         update::What::Refused => "The update file was damaged".into(),
                         update::What::Blocked => "Couldn't install the update".into(),
                     };
-                    answer.what == update::What::Ready
+                    // The open menu shows it in its own line: a tick when nothing is newer, the ring while the new one comes.
+                    let ready = answer.what == update::What::Ready;
+                    let words = if ready { "Updating...".to_string() } else if answer.what == update::What::Latest { "Up to date".to_string() } else { b.update.clone() };
+                    crate::menu::change(216, if answer.what == update::What::Latest { 0xE73E } else { 0xE895 }, &words, ready);
+                    ready
                 });
                 // The new version takes over at once: a bar is back in a moment, and nothing is lost by it.
                 if ready == Some(true) {

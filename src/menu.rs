@@ -27,14 +27,18 @@ pub struct Line {
     pub sign: u16,
     pub words: String,
     pub on: bool,
+    /// The menu stays open when this line is chosen: what it does is shown in the line itself.
+    pub stay: bool,
+    /// Something is being done: the sign turns.
+    pub spin: bool,
 }
 
 pub fn line(id: usize, sign: u16, words: &str) -> Line {
-    Line { id, sign, words: crate::words::said(words).into_owned(), on: false }
+    Line { id, sign, words: crate::words::said(words).into_owned(), on: false, stay: false, spin: false }
 }
 
 pub fn rule() -> Line {
-    Line { id: 0, sign: 0, words: String::new(), on: false }
+    Line { id: 0, sign: 0, words: String::new(), on: false, stay: false, spin: false }
 }
 
 struct Menu {
@@ -129,7 +133,7 @@ impl Menu {
             return false;
         }
         self.redraw();
-        self.gone > 0 || ticks() - self.born < 420
+        self.gone > 0 || ticks() - self.born < 420 || self.lines.iter().any(|l| l.spin)
     }
 
     fn paint(&mut self) {
@@ -156,7 +160,18 @@ impl Menu {
             if self.hot == Some(n) {
                 self.canvas.fill(row.inset(0., 1.), look.hover, if self.square { 0. } else { crate::rules::ROW });
             }
-            self.canvas.icon(l.sign, rect(row.l + 6., row.t, row.l + 34., row.b), 14., alpha(look.dim, come));
+            if l.spin {
+                // Eight points in a ring, the brightest going round: something is being done.
+                let (cx, cy) = (row.l + 20., (row.t + row.b) / 2.);
+                let turn = (ticks() % 900) as f32 / 900. * 8.;
+                for k in 0..8 {
+                    let angle = k as f32 * std::f32::consts::TAU / 8.;
+                    let behind = (turn - k as f32).rem_euclid(8.) / 8.;
+                    self.canvas.circle(dot(cx + angle.cos() * 6., cy + angle.sin() * 6.), 1.4, alpha(look.text, (1. - behind) * 0.9 * come + 0.08));
+                }
+            } else {
+                self.canvas.icon(l.sign, rect(row.l + 6., row.t, row.l + 34., row.b), 14., alpha(look.dim, come));
+            }
             self.canvas.text(&l.words, rect(row.l + 40., row.t, row.r - 30., row.b), Font::Body, alpha(look.text, come));
             if l.on {
                 self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., alpha(look.accent, come));
@@ -171,10 +186,17 @@ impl Menu {
     }
 
     fn choose(&mut self, n: usize) {
-        if let Some(l) = self.lines.get(n) {
+        let mut stay = false;
+        if let Some(l) = self.lines.get_mut(n) {
             unsafe { _ = PostMessageW(Some(self.owner), self.answer, WPARAM(l.id), LPARAM(0)) };
+            if l.stay {
+                (stay, l.spin) = (true, true);
+                crate::beat::on(self.hwnd, 1);
+            }
         }
-        self.hide();
+        if !stay {
+            self.hide();
+        }
     }
 
     fn state(&self) {
@@ -277,6 +299,24 @@ pub fn start() {
         let menu = Menu { hwnd, canvas, look: Look::read(&theme), square: false, lines: Vec::new(), owner: HWND::default(), answer: 0, hot: None, born: 0, gone: 0, wide: 200., up: false };
         THE.with(|s| *s.borrow_mut() = Some(menu));
     }
+}
+
+/// A line that stays when it is chosen and shows in itself what happens.
+pub fn stay(id: usize, sign: u16, words: &str) -> Line {
+    Line { stay: true, ..line(id, sign, words) }
+}
+
+/// Changes a line of the open menu: its sign, its words, and whether it still turns.
+pub fn change(id: usize, sign: u16, words: &str, spin: bool) {
+    with(|m| {
+        if let Some(l) = m.lines.iter_mut().find(|l| l.id == id) {
+            (l.sign, l.words, l.spin) = (sign, crate::words::said(words).into_owned(), spin);
+            if spin {
+                crate::beat::on(m.hwnd, 1);
+            }
+            m.redraw();
+        }
+    });
 }
 
 /// Shows the menu at the mouse. The chosen line's number comes to `owner` as `answer`.
