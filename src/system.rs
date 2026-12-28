@@ -828,6 +828,77 @@ pub fn keyboard_name(language: u16) -> String {
     String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]).to_uppercase()
 }
 
+/// The languages of the keyboard in the order Windows has them: which it is, its short name and its whole name.
+pub fn languages() -> Vec<(isize, String, String)> {
+    if crate::base::demo() {
+        return vec![(1, "EN".into(), "English".into()), (2, "ع".into(), "العربية".into())];
+    }
+    use windows::Win32::Globalization::*;
+    let mut all = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) }.clamp(0, 32) as usize;
+    let all: Vec<isize> = all[..n].iter().map(|k| k.0 as isize).collect();
+    let said = |language: u16, what: u32| {
+        let mut name = [0u16; 80];
+        let n = unsafe { GetLocaleInfoW(language as u32, what, Some(&mut name)) };
+        String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize])
+    };
+    let same = |a: isize| all.iter().filter(|b| **b & 0x3FF == a & 0x3FF).count() > 1;
+    all.iter()
+        .map(|&k| {
+            let language = k as usize as u16;
+            // Two kinds of one language are told apart by their country.
+            let mut name = said(language, if same(k) { LOCALE_SNATIVEDISPLAYNAME } else { LOCALE_SNATIVELANGUAGENAME });
+            if let Some(first) = name.chars().next() {
+                name = first.to_uppercase().collect::<String>() + &name[first.len_utf8()..];
+            }
+            (k, keyboard_name(language), name)
+        })
+        .collect()
+}
+
+/// The keyboard of the window in front, as `languages` names it.
+pub fn keyboard_of_front() -> isize {
+    if crate::base::demo() { 1 } else { writing().1.0 as isize }
+}
+
+/// The window in front writes with this one from now on.
+pub fn use_keyboard(which: isize) {
+    if crate::base::demo() {
+        return;
+    }
+    unsafe { _ = PostMessageW(Some(writing().0), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(which)) }
+}
+
+/// What a key for the sound does: 0 louder, 1 quieter, 2 off or on again, in steps of two like Windows. Says how loud it
+/// is then and whether it is off. None: nothing here makes sound.
+pub fn press_sound(what: usize) -> Option<(u32, bool)> {
+    if crate::base::demo() {
+        static NOW: std::sync::Mutex<(u32, bool)> = std::sync::Mutex::new((62, false));
+        let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
+        *now = match what {
+            0 => ((now.0 + 2).min(100), false),
+            1 => (now.0.saturating_sub(2), now.1),
+            _ => (now.0, !now.1),
+        };
+        return Some(*now);
+    }
+    let s = sound()?;
+    unsafe {
+        let now = (s.GetMasterVolumeLevelScalar().ok()? * 100.).round();
+        let off = s.GetMute().is_ok_and(|m| m.as_bool());
+        let (to, off) = match what {
+            0 => ((now + 2.).min(100.), false),
+            1 => ((now - 2.).max(0.), off),
+            _ => (now, !off),
+        };
+        if to != now {
+            _ = s.SetMasterVolumeLevelScalar(to / 100., std::ptr::null());
+        }
+        _ = s.SetMute(off, std::ptr::null());
+        Some((to as u32, off))
+    }
+}
+
 /// The next language, in the window in front. A window that does not listen gets the keys of Windows for it.
 pub fn next_keyboard() {
     let mut all = [HKL::default(); 32];

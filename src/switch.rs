@@ -82,20 +82,103 @@ fn tell(message: u32, w: usize) {
 
 /// The window in front when the Windows key went down: if another is in front when it goes up, a shortcut opened it.
 static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// That window was one of this program's own. If it goes away while the key is held, the press still belongs here:
+/// Windows must not answer it with its own Start.
+static FRONT_OURS: AtomicBool = AtomicBool::new(false);
 
 /// Whether no other window came to the front since then. This program's own search does not count: pressed twice quickly,
 /// the key goes down for the second time just before the search of the first time is there.
 fn same_front() -> bool {
     unsafe {
         let now = GetForegroundWindow();
-        let mut owner = 0;
-        GetWindowThreadProcessId(now, Some(&mut owner));
-        FRONT.load(Ordering::Relaxed) == now.0 as isize || owner == windows::Win32::System::Threading::GetCurrentProcessId()
+        FRONT.load(Ordering::Relaxed) == now.0 as isize || is_ours(now)
     }
+}
+
+fn is_ours(window: HWND) -> bool {
+    let mut owner = 0;
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut owner));
+        owner == windows::Win32::System::Threading::GetCurrentProcessId()
+    }
+}
+
+/// The keys whose notes Windows would show itself: this program does what they say and shows its own. True: the key was
+/// taken.
+fn pops(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    use crate::pop;
+    static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let key = VIRTUAL_KEY(k.vkCode as u16);
+    let sound = match key {
+        VK_VOLUME_UP => Some(pop::LOUDER),
+        VK_VOLUME_DOWN => Some(pop::QUIETER),
+        VK_VOLUME_MUTE => Some(pop::MUTE),
+        _ => None,
+    };
+    if let Some(what) = sound {
+        // Held down, louder and quieter go on, but the sound does not go on and off.
+        let again = down && HELD.swap(k.vkCode, Ordering::Relaxed) == k.vkCode;
+        if !down {
+            HELD.store(0, Ordering::Relaxed);
+        } else if !(again && what == pop::MUTE) {
+            pop::press(what);
+        }
+        return true;
+    }
+    if pop::chooses() {
+        let what = match key {
+            VK_LEFT => Some(if crate::words::arabic() { pop::ON } else { pop::BACK }),
+            VK_RIGHT => Some(if crate::words::arabic() { pop::BACK } else { pop::ON }),
+            VK_UP => Some(pop::BACK),
+            VK_DOWN => Some(pop::ON),
+            VK_RETURN => Some(pop::TAKE),
+            VK_ESCAPE => Some(pop::AWAY),
+            _ => None,
+        };
+        if let Some(what) = what {
+            if down {
+                pop::press(what);
+            }
+            return true;
+        }
+    }
+    if !matches!(key, VK_SPACE | VK_P) {
+        return false;
+    }
+    if !down {
+        _ = HELD.compare_exchange(k.vkCode, 0, Ordering::Relaxed, Ordering::Relaxed);
+        return false;
+    }
+    let is = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0 as i32) < 0 };
+    if !(is(VK_LWIN) || is(VK_RWIN)) || is(VK_CONTROL) || is(VK_MENU) || (key == VK_P && is(VK_SHIFT)) {
+        return false;
+    }
+    // With one language alone there is nothing to go to.
+    if key == VK_SPACE && !crate::base::demo() && crate::system::keyboards() < 2 {
+        return false;
+    }
+    WIN_USED.store(true, Ordering::Relaxed);
+    if HELD.swap(k.vkCode, Ordering::Relaxed) != k.vkCode {
+        nothing();
+        pop::press(if key == VK_P { pop::PROJECT } else { pop::LANGUAGE });
+    }
+    true
+}
+
+/// A key that means nothing goes in between, so that Windows does not open its Start when the Windows key is let go.
+fn nothing() {
+    let one = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
+    unsafe { SendInput(&[one(false), one(true)], size_of::<INPUT>() as i32) };
 }
 
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if code == HC_ACTION as i32 && crate::pop::own() {
+            let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo != OURS && pops(k, matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)) {
+                return LRESULT(1);
+            }
+        }
         if code == HC_ACTION as i32 && WIN_ON.load(Ordering::Relaxed) {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if matches!(k.vkCode, 0x5B | 0x5C | 0xE8) {
@@ -118,16 +201,20 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             // This program listens first from here on, so that the next key is heard here even when
                             // another program takes it away from all who listen after it.
                             first();
-                            FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
+                            let front = GetForegroundWindow();
+                            FRONT.store(front.0 as isize, Ordering::Relaxed);
+                            FRONT_OURS.store(is_ours(front), Ordering::Relaxed);
                         }
-                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && same_front() {
+                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && (same_front() || FRONT_OURS.load(Ordering::Relaxed)) {
                         // Windows opens its Start when the key goes up with nothing in between. So a key that means
                         // nothing goes in between, and then the Windows key is let go by us.
                         let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
                         SendInput(&[one(0xE8, false), one(0xE8, true), one(k.vkCode as u16, true)], size_of::<INPUT>() as i32);
                         // The search opens a moment later, once it is sure that no other key went with it.
                         note("alone".into());
-                        tell(WM_ALONE, 0);
+                        if same_front() {
+                            tell(WM_ALONE, 0);
+                        }
                         return LRESULT(1);
                     }
                 } else if down && WIN.load(Ordering::Relaxed) && GetAsyncKeyState(VK_LWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_RWIN.0 as i32) >= 0 {

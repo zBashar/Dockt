@@ -2531,6 +2531,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::switch::set_win(b.settings.win_key);
                     crate::switch::set_on(b.settings.alt_tab);
                     crate::tile::set(b.settings.tiling, b.settings.layout);
+                    crate::pop::set(b.settings.pops);
                     b.read_look();
                     b.taskbar();
                     b.place();
@@ -2830,6 +2831,8 @@ pub fn run() {
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);
         crate::tile::set(bar.settings.tiling, bar.settings.layout);
+        crate::pop::start();
+        crate::pop::set(bar.settings.pops);
         THE.with(|b| *b.borrow_mut() = Some(bar));
 
         let window = Win::of(hwnd);

@@ -27,6 +27,7 @@ pub mod notes;
 pub mod packs;
 pub mod panel;
 pub mod peek;
+pub mod pop;
 pub mod procs;
 pub mod rate;
 pub mod rules;
