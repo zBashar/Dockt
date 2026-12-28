@@ -296,7 +296,7 @@ impl Toast {
 
     fn sign(&mut self, name: &str) -> Option<ID2D1Bitmap> {
         if !self.signs.contains_key(name) {
-            let made = self.pictures.get(name).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&if name.contains("AppsFolder") { crate::tasks::adapted(p, self.look.dark) } else { p.clone() }));
+            let made = self.pictures.get(name).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&if name.contains("AppsFolder") || name.to_lowercase().ends_with(".exe") { crate::tasks::adapted(p, self.look.dark) } else { p.clone() }));
             made.as_ref()?;
             self.signs.insert(name.into(), made);
         }

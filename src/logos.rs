@@ -85,3 +85,21 @@ pub fn draw(name: &str, key: &str, size: i32) -> Option<Picture> {
     }
     Some(Picture { key: key.into(), width: size, height: size, pixels })
 }
+
+#[cfg(test)]
+mod tests {
+    /// No drawing has a part that is lost on a dark or a light ground once it is made ready for it.
+    #[test]
+    fn every_drawing_can_be_seen() {
+        for (name, _) in super::pack() {
+            for size in [20, 32, 48, 96] {
+                for dark in [true, false] {
+                    let mut p = super::draw(name, "", size).unwrap_or_else(|| panic!("{name} is not drawn"));
+                    let side = size as usize;
+                    crate::seen::show(&mut p.pixels, side, side, dark);
+                    assert!(!crate::seen::hidden(&p.pixels, side, side, dark), "{name} at {size}, dark: {dark}");
+                }
+            }
+        }
+    }
+}

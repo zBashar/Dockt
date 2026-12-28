@@ -687,29 +687,10 @@ pub fn set_plain(path: &str, plain: bool) {
     _ = std::fs::write(&file, all.join("\r\n"));
 }
 
-/// Makes a sign of one dark colour light on a dark ground, and one of one light colour dark on a light ground, so
-/// that it can be seen. Colourful signs and signs on a tile of their own stay as they are. Shades are kept.
+/// Makes every part of a sign that would be lost on a dark or a light ground light or dark: see `seen.rs`.
 pub fn adapt(p: &mut Picture, dark: bool) {
-    let (mut seen, mut colour, mut light) = (0u64, 0u64, 0u64);
-    for c in p.pixels.chunks_exact(4).filter(|c| c[3] > 40) {
-        let a = c[3] as u64;
-        let (b, g, r) = (c[0] as u64 * 255 / a, c[1] as u64 * 255 / a, c[2] as u64 * 255 / a);
-        seen += 1;
-        colour += r.max(g).max(b) - r.min(g).min(b);
-        light += (r * 3 + g * 6 + b) / 10;
-    }
-    let all = (p.width.max(1) as u64) * (p.height.max(1) as u64);
-    if seen == 0 || seen * 100 > all * 55 || colour / seen > 28 {
-        return;
-    }
-    let mean = light / seen;
-    if (dark && mean < 80) || (!dark && mean > 190) {
-        for c in p.pixels.chunks_exact_mut(4) {
-            for i in 0..3 {
-                c[i] = c[3] - c[i].min(c[3]);
-            }
-        }
-    }
+    let (w, h) = (p.width.max(0) as usize, p.height.max(0) as usize);
+    crate::seen::show(&mut p.pixels, w, h, dark);
 }
 
 /// The picture as it should be shown on a dark or a light ground: see `adapt`.

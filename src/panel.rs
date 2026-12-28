@@ -339,6 +339,7 @@ impl Panel {
         self.today();
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
+        self.badge = None;
         self.square = theme.style == Style::Kashkool;
         _ = self.canvas.set_fonts(&theme);
         unsafe {
@@ -518,7 +519,7 @@ impl Panel {
         self.canvas.text(&by, rect(x, card.t + p + 16., keys - 8., card.t + p + 34.), Font::Small, look.dim);
         // The sign of the program that plays, and in a browser the site.
         if self.badge.is_none() && let Some(source) = &self.about.source {
-            self.badge = self.canvas.bitmap(source);
+            self.badge = self.canvas.bitmap(&crate::tasks::adapted(source, self.look.dark));
         }
         let mut end = card.r - p;
         if let Some(badge) = &self.badge {
