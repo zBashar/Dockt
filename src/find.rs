@@ -1595,7 +1595,7 @@ impl Find {
                     let (sky, sign) = crate::weather::sky(glance.weather.code);
                     self.canvas.icon(sign, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.text);
                     self.canvas.text(&format!("{:.0}°", glance.weather.degrees), rect(inner.l + 36., upper.t, inner.r, upper.b), Font::Title, look.text);
-                    self.canvas.text(&format!("{}  {}", crate::words::said(sky), glance.town), lower, Font::Small, look.dim);
+                    self.canvas.text(&format!("{}  {}", crate::words::said(sky), crate::words::said(&glance.town)), lower, Font::Small, look.dim);
                 }
                 "playing" => match (&glance.song, glance.timer) {
                     (_, Some(left)) => {

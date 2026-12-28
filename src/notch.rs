@@ -1649,7 +1649,8 @@ impl Notch {
         let lead = (now.wDayOfWeek as i64 + first - today).rem_euclid(7);
         for i in 0..7 {
             let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + i);
-            let name = crate::panel::week_letter(yy, mm, dd);
+            // In Arabic the names are too long for a column: one letter each, as calendars there have it.
+            let name = if crate::words::arabic() { ["ح", "ن", "ث", "ر", "خ", "ج", "س"][i as usize].to_string() } else { crate::panel::week_letter(yy, mm, dd) };
             self.canvas.text_in(&name, rect(r.l + i as f32 * each, head, r.l + (i + 1) as f32 * each, head + 18.), Font::Small, look.dim, Align::Center, false);
         }
         // A point under the days for which something is written down.
@@ -1719,7 +1720,7 @@ impl Notch {
             self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
             self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
             let day = w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1));
-            self.canvas.text(&format!("{}{day}", w.town), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
+            self.canvas.text(&format!("{}{day}", crate::words::said(&w.town)), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
         }
     }
 

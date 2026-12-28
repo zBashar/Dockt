@@ -127,7 +127,7 @@ pub fn read(town: &str) -> Option<Weather> {
 pub fn sky(code: u32) -> (&'static str, u16) {
     // Only signs that every Windows 11 has in its icon font.
     match code {
-        0 => ("Clear", 0xE706),
+        0 => ("Clear sky", 0xE706),
         1 | 2 => ("Partly cloudy", 0xE753),
         3 => ("Cloudy", 0xE753),
         45 | 48 => ("Fog", 0xE753),
