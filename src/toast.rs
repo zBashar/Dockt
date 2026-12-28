@@ -546,7 +546,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
                 redraw();
             }
-            WM_STATE => {
+            // Only for the tests: what is said in a notification is written nowhere else.
+            WM_STATE if std::env::var("DOCKT_FOLDER").is_ok() => {
                 if let Some(told) = with(|t| t.told()) {
                     _ = std::fs::write(join(&crate::settings::folder(), "toast.txt"), told);
                 }

@@ -68,7 +68,7 @@ Running
 Away
 foreach ($round in 1..4) {
   "round $round"
-  With 0x45; Start-Sleep 5
+  With 0x45; foreach ($n in 1..5) { Start-Sleep 3; if ($n -gt 1 -or $round -gt 1) { if (@(Others) -contains "Kept") { break } } } # its first window takes a slow machine a while
   $f = Finder; $o = @(Others)
   "after Windows+E: search $f, windows of: $($o -join ' ')"
   Check (-not $f) "Windows+E does not open Dockt's search"

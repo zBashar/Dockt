@@ -15,6 +15,9 @@ const OUT: i32 = -20000;
 /// When this program last showed a notification itself, and until when Windows shows its own.
 static SHOWN: AtomicU64 = AtomicU64::new(0);
 static LEFT: AtomicU64 = AtomicU64::new(0);
+/// How often in a row one of Windows came and nothing of ours did. After two, this program no longer trusts what it reads
+/// and leaves them all alone until it has shown one again.
+static MISSED: AtomicU64 = AtomicU64::new(0);
 /// The notification of Windows that was moved away: which, where it was, and since when.
 static MOVED: Mutex<Option<(isize, RECT, u64)>> = Mutex::new(None);
 /// The bar for the sound, while it is taken away.
@@ -23,6 +26,7 @@ static BAR: Mutex<Option<isize>> = Mutex::new(None);
 /// This program shows the notification that comes now.
 pub fn shown() {
     SHOWN.store(ticks(), Ordering::Relaxed);
+    MISSED.store(0, Ordering::Relaxed);
 }
 
 /// Windows shows the one that comes now: it can do with it what this program cannot.
@@ -85,7 +89,7 @@ unsafe fn banner(window: HWND) {
             return;
         }
         let now = ticks();
-        if now < LEFT.load(Ordering::Relaxed) {
+        if now < LEFT.load(Ordering::Relaxed) || MISSED.load(Ordering::Relaxed) >= 2 || !crate::notes::reads() {
             return;
         }
         if let Ok(mut moved) = MOVED.lock() {
@@ -149,6 +153,7 @@ pub fn start() {
                 if let Some((_, _, since)) = waits.filter(|w| ticks() - w.2 > 900) {
                     if SHOWN.load(Ordering::Relaxed) + 2500 < since {
                         LEFT.store(ticks() + 6000, Ordering::Relaxed);
+                        MISSED.fetch_add(1, Ordering::Relaxed);
                         back();
                     } else if let Ok(mut moved) = MOVED.lock() {
                         *moved = None;

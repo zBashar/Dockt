@@ -2059,7 +2059,7 @@ impl Bar {
         for (i, (_, name, value, which)) in self.widgets().iter().enumerate() {
             out += &format!("widget {i} {which} {name} {value}\r\n");
         }
-        out += &format!("weather {:?}\r\nrate {:?}\r\nnote {:?}\r\n", self.weather, self.rate, self.note.as_ref().map(|n| &n.0));
+        out += &format!("weather {:?}\r\nrate {:?}\r\nnote {}\r\n", self.weather, self.rate, self.note.is_some());
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
         out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
         out += &crate::tile::told();
@@ -2552,6 +2552,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Shown as a card of its own, by this program or by Windows, it need not stand in the pill too.
                 if !note.from.is_empty() && crate::pop::own() {
                     crate::toast::show(*note);
+                    return LRESULT(0);
+                }
+                if !note.from.is_empty() && crate::notes::undisturbed() {
                     return LRESULT(0);
                 }
                 with(|b| {

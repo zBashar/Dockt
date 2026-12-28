@@ -9,7 +9,7 @@ use windows::Win32::UI::Notifications::*;
 use windows::core::*;
 
 pub static ON: AtomicBool = AtomicBool::new(true);
-static ALLOWED: AtomicBool = AtomicBool::new(true);
+static ALLOWED: AtomicBool = AtomicBool::new(false);
 static RECENT: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
 
 /// The notifications that wait in Windows right now, the newest first.
@@ -27,6 +27,11 @@ pub fn recent() -> Vec<Note> {
         ];
     }
     RECENT.lock().map(|r| r.clone()).unwrap_or_default()
+}
+
+/// Whether what arrives can be read and shown here right now. If not, Windows shows it as ever.
+pub fn reads() -> bool {
+    ON.load(Ordering::Relaxed) && ALLOWED.load(Ordering::Relaxed)
 }
 
 /// False: Windows does not hand notifications to this program.
@@ -472,6 +477,7 @@ pub fn watch(window: Win, message: u32) {
         let mut list: Option<List> = None;
         let mut turn = -1;
         let mut newest: Option<u32> = None;
+        let mut failed = 0;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             if !ON.load(Ordering::Relaxed) {
@@ -481,8 +487,8 @@ pub fn watch(window: Win, message: u32) {
             }
             if list.is_none() {
                 list = List::open(&file());
-                ALLOWED.store(list.is_some(), Ordering::Relaxed);
                 if list.is_none() {
+                    ALLOWED.store(false, Ordering::Relaxed);
                     std::thread::sleep(std::time::Duration::from_secs(10));
                     continue;
                 }
@@ -492,7 +498,19 @@ pub fn watch(window: Win, message: u32) {
             if now == turn {
                 continue;
             }
-            let Some(mut waiting) = l.waiting() else { continue };
+            let Some(mut waiting) = l.waiting() else {
+                // Locked for longer than a moment, or built differently since an update: Windows shows its own again
+                // until this can be read.
+                failed += 1;
+                if failed > 5 {
+                    ALLOWED.store(false, Ordering::Relaxed);
+                    (list, turn, newest, failed) = (None, -1, None, 0);
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                }
+                continue;
+            };
+            failed = 0;
+            ALLOWED.store(true, Ordering::Relaxed);
             turn = now;
             with_gone(|gone| waiting.retain(|n| !gone.contains(&n.id)));
             for note in &mut waiting {
