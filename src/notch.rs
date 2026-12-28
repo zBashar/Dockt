@@ -1347,7 +1347,11 @@ impl Notch {
                 let out = 3. * n as f32;
                 self.canvas.fill(rect(ground.l - out, ground.t - out + 6., ground.r + out, ground.b + out + 6.), rgb(0, 0.045), round + out);
             }
-            self.canvas.fill(ground, Color { a: 0.94, ..crate::look::ground(&look) }, round);
+            // Smoke without a colour of its own where the board takes its colour from what is behind it.
+            let own = crate::look::ground(&look);
+            let grey = (own.r + own.g + own.b) / 3.;
+            let own = if look.glass && !look.contrast { Color { r: grey, g: grey, b: grey, a: 0.86 } } else { Color { a: 0.96, ..own } };
+            self.canvas.fill(ground, own, round);
             self.canvas.stroke(ground.inset(0.5, 0.5), look.line, (round - 0.5f32).max(0.), 1.);
             let zones = self.zones.len();
             self.whole(part, r, 1.);
