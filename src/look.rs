@@ -437,6 +437,8 @@ impl Look {
         match self.shape {
             Shape::Liquid | Shape::Linux | Shape::Kashkool => alpha(self.text, 0.),
             Shape::Clear => alpha(self.text, 0.08),
+            // On Aero's tinted glass a row is a lighter pane of the same glass.
+            Shape::Aero if self.kit.page.a > 0. => rgb(0xFFFFFF, if self.dark { 0.09 } else { 0.5 }),
             _ => alpha(self.text, self.text.a * 0.06),
         }
     }
@@ -1892,7 +1894,16 @@ impl Canvas {
                 self.pop();
                 if tall > 0. {
                     let page = r.inset(7., 7.);
-                    self.filled_box(page, fade(tint(look.kit.page), tall), (radius - 4.).max(2.));
+                    let round = (radius - 4.).max(2.);
+                    // The page is glass too: the page's colour with the tint of the frame in it, dense enough that small
+                    // words keep 4.5 to 1 over black and over white, and the shine once more over its upper part.
+                    let own = mix(tint(look.kit.page), rgb(look.kit.sheet, 1.), if look.dark { 0.35 } else { 0.7 });
+                    self.filled_box(page, fade(Color { a: if look.glass { if look.dark { 0.84 } else { 0.82 } } else { 1. }, ..own }, tall), round);
+                    let shine = page.h().min(96.) * 0.62;
+                    self.push(rect(page.l, page.t, page.r, page.t + shine));
+                    let white = if look.dark { 0.1 } else { 0.62 };
+                    self.shaded(page, shine, rgb(0xFFFFFF, white * tall), rgb(0xFFFFFF, white * 0.3 * tall), round);
+                    self.pop();
                     self.outlined(page, fade(look.panel_line, tall * 0.7), (radius - 4.).max(2.), 1.);
                 }
                 self.outlined(r, look.panel_line, radius, 1.);
