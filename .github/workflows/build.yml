@@ -76,6 +76,29 @@ jobs:
           DOCKT_QUIET: 1 # no looking for updates
           DOCKT_COVERED: ${{ matrix.on == 'windows-11-arm' && '1' || '' }} # a welcome screen lies over that desktop, so nothing can be clicked
         run: ./tools/try.ps1 build\Dockt.exe
+  # The Windows key next to the real Kept and Typt, installed from their public pages (reads only).
+  keys:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        kept: [v1.0.3, test]
+        order: [dockt-first, dockt-last]
+    name: keys, Kept ${{ matrix.kept }}, ${{ matrix.order }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        env:
+          DOCKT_QUIET: 1
+        run: |
+          curl.exe -sSL -o Kept-Setup.exe https://github.com/zBashar/Kept/releases/download/${{ matrix.kept }}/Kept-Setup.exe
+          curl.exe -sSL -o Typt-Setup.exe https://github.com/zBashar/Typt/releases/latest/download/Typt-Setup.exe
+          ./tools/keys.ps1 -Exe build\Dockt.exe -Order ${{ matrix.order }}
+
   publish:
     needs: [build, test, setup-test]
     if: needs.build.outputs.publish == 'true'
