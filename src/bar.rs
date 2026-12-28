@@ -2708,6 +2708,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_READ => {
                 crate::desk::read();
                 crate::second::read();
+                if w.0 == 1 {
+                    // A style is only tried on or taken off again: nothing else is read anew.
+                    with(|b| {
+                        b.settings = Settings::load();
+                        b.read_look();
+                        b.redraw();
+                    });
+                    crate::notch::changed(true);
+                    crate::dock::read();
+                    return LRESULT(0);
+                }
                 with(|b| {
                     b.settings = Settings::load();
                     b.weather = Weather::default();

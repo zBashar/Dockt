@@ -352,8 +352,11 @@ impl Edit {
             self.look = Look::read(&theme);
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
-            crate::notch::changed(true);
-            crate::dock::read();
+            unsafe {
+                if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                    _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(1), LPARAM(0));
+                }
+            }
         }
         self.redraw();
     }
