@@ -47,6 +47,8 @@ function Check($ok, $what) { if ($ok) { "ok   $what" } else { "FAIL $what" } }
 function Made($n) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$n, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 80 }
 $middle = [int]($screen.Width / 2)
 # ---- the film
+function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name): $($_.MainWindowTitle)" }; Tidy
 $env:DOCKT_FILM = "1"; [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Island" "dark=1`r`n"; $n = Notch; Made 0
 "window $n"; $done = 0; $spent = 0; $none = [IntPtr]::Zero
 $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 = { [L]::SetCursorPos($middle + 60, 30) }; 175 = { [L]::SetCursorPos($middle + 8, 18) }
@@ -75,6 +77,13 @@ $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
 [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; $s = State
 Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mouse on it opens it: $($s[0])"
 Check ($s -contains "through 0") "open, it hears the mouse"; Say "open"
+# The pages behind the arrows open within it, and going back leads back.
+function Press($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { "FAIL no $hit"; return }; $n = $z -split " "; [L]::SetCursorPos([int](([int]$n[1] + [int]$n[3]) / 2), [int](([int]$n[2] + [int]$n[4]) / 2)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
+$i = 0; foreach ($page in "wifi", "bluetooth", "quiet", "awake", "timer", "tiling", "sound", "display") {
+  Press "Arrow($i)"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Check ([L]::IsWindowVisible($h)) "the page of $page opens"; Say "page-$page"
+  Key 0x1B; Start-Sleep -Milliseconds 700; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from $page"; $i++
+}
+Check ((State) -match "^wants 1") "the notch stays open all the while"
 [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1600; $s = State
 Check (($s -match "^wants 0") -and ($s -contains "through 1")) "away from it, it shuts: $($s[0])"
 # Start: the Windows key, and typing in the same moment.

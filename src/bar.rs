@@ -179,6 +179,8 @@ struct Bar {
     held: bool,
     /// The PC is kept from sleeping. Never saved, so a new start lets it sleep again.
     awake: bool,
+    /// When it may sleep again, in `ticks`; 0 it is not told to.
+    awake_until: u64,
     /// What the menu was opened on.
     menu_for: Option<Act>,
     /// How many things there are to do, and how many files lie on the shelf.
@@ -317,6 +319,20 @@ pub fn awake(on: bool) {
         b.keep_awake(on);
         b.redraw();
     });
+}
+
+/// The same for so many minutes.
+pub fn awake_for(minutes: u64) {
+    with(|b| {
+        b.keep_awake(true);
+        b.awake_until = ticks() + minutes * 60_000;
+        b.redraw();
+    });
+}
+
+/// Until when the PC is kept awake: `None` it is not, 0 until somebody ends it.
+pub fn awake_till() -> Option<u64> {
+    with(|b| b.awake.then_some(b.awake_until)).flatten()
 }
 
 /// A timer of so many minutes, or none.
@@ -2020,7 +2036,7 @@ impl Bar {
     /// Keeps the PC and its screen from sleeping, or lets them again.
     fn keep_awake(&mut self, on: bool) {
         use windows::Win32::System::Power::*;
-        self.awake = on;
+        (self.awake, self.awake_until) = (on, 0);
         unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }) };
     }
 
@@ -2309,7 +2325,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             if b.panel_open {
                                 b.panel_show();
                             }
-                            _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
+                            crate::system::ring(b.settings.ring);
+                        }
+                        if b.awake_until > 0 && ticks() >= b.awake_until {
+                            b.keep_awake(false);
                         }
                         b.redraw();
                     } else if playing {
@@ -2922,6 +2941,7 @@ pub fn run() {
             pairs,
             held: false,
             awake: false,
+            awake_until: 0,
             menu_for: None,
             lists: (0, 0),
             peek: crate::peek::start(),

@@ -963,6 +963,13 @@ impl Canvas {
         }
     }
 
+    /// The veil ends here and not with the picture.
+    pub fn unveil(&self) {
+        if self.veiled.replace(false) {
+            unsafe { self.t().PopLayer() }
+        }
+    }
+
     /// False: it could not be shown and has to be painted again.
     /// The glass answers a press at once: it lights up under the finger, and that spreads and fades when it is let go.
     /// `at` is the place in the window as Windows gives it.

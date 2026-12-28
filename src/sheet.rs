@@ -130,6 +130,10 @@ enum Hit {
     /// Window tiling on or off, and one of its layouts.
     Tiling,
     Layout(usize),
+    /// On the pages of quiet, awake and the timer: one of the lengths, how it rings, a minute more or less.
+    For(usize),
+    Ring(u32),
+    Usual(bool),
     Media(usize),
     Month(i32),
     Clear,
@@ -150,7 +154,23 @@ const PAGES: [(&str, u16, &str); 6] = [
     ("Power", 0xE7E8, "ms-settings:powersleep"),
 ];
 
+/// A small page that lies within the open notch: over which part of it, out of which control it came (both on the
+/// window), how far it has come, and how far what is on it is pushed up.
+#[derive(Clone, Copy)]
+struct Host {
+    way: crate::pour::Way,
+    from: Rect,
+    at: RECT,
+    push: f32,
+}
+
+/// The lengths offered for quiet and for staying awake, in minutes; 0 is until somebody ends it.
+const LENGTHS: [u64; 4] = [30, 60, 180, 0];
+const TIMERS: [u32; 8] = [1, 3, 5, 10, 15, 25, 45, 60];
+const RINGS: [&str; 4] = ["Bell", "Soft", "Clear", "No sound"];
+
 struct Sheet {
+    host: Option<Host>,
     hwnd: HWND,
     canvas: Canvas,
     look: Look,
@@ -524,6 +544,23 @@ impl Sheet {
 
     /// One step of coming out of the bar or going back into it. False: nothing moves any more.
     fn rise(&mut self) -> bool {
+        if let Some(h) = &mut self.host {
+            let aim = if self.gone > 0 { 0. } else { 1. };
+            if crate::rules::still() {
+                h.way.at = aim;
+            }
+            let moves = h.way.step(ticks(), aim, if self.gone > 0 { (0.34, 1.) } else { (0.42, 0.9) });
+            crate::notch::paged(h.way.at);
+            if self.gone > 0 && !moves {
+                (self.gone, self.host) = (0, None);
+                crate::away::hand(self.hwnd);
+                unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+                return false;
+            }
+            let moving = self.canvas.moving.replace(false);
+            self.redraw();
+            return moving || moves || (ticks().saturating_sub(self.fresh) as f32) < 500.;
+        }
         if self.ghost > 0 {
             let mut at = RECT::default();
             let done = (ticks() - self.ghost) as f32 >= FADES;
@@ -610,6 +647,8 @@ impl Sheet {
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
                 6 => 100.,
+                7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
+                9 => 58. + 22. + 2. * 42. + 26. + 38.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
             return 2. * PAD + 40. + body + 10. + 36.;
@@ -745,6 +784,44 @@ impl Sheet {
         if self.top { RECT { bottom: area.top + most, ..area } } else { RECT { top: area.bottom - most, ..area } }
     }
 
+    /// One of the small pages opens within the notch: `at` is the part of the screen it may have, `from` the control.
+    fn inside(&mut self, page: usize, from: RECT, at: RECT) {
+        let settings = Settings::load();
+        let theme = settings.theme();
+        (self.look, self.square, self.mac) = (Look::read(&theme), theme.style == Style::Kashkool, false);
+        _ = self.canvas.set_fonts(&theme);
+        self.icons.clear();
+        self.canvas.unsnap();
+        (self.kind, self.month, self.hot, self.held, self.sounds, self.old, self.ghost, self.sliding, self.gone) = (0, 0, None, false, None, None, 0, false, 0);
+        self.from_notch(page, from, at);
+        self.press(Hit::Page(page));
+        gather(Win::of(self.hwnd));
+        let window = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            power_back(window);
+            bright_back(window, None)
+        });
+        self.fresh = ticks() + 60;
+        unsafe {
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOACTIVATE);
+            self.canvas.resize();
+            self.rise();
+            self.paint();
+            _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            crate::beat::on(self.hwnd, 1);
+            SetTimer(Some(self.hwnd), 2, 1000, None);
+            _ = SetForegroundWindow(self.hwnd);
+            _ = SetFocus(Some(self.hwnd));
+        }
+    }
+
+    fn from_notch(&mut self, _page: usize, from: RECT, at: RECT) {
+        let s = self.canvas.scale();
+        let own = |v: i32, by: i32| (v - by) as f32 / s;
+        let from = rect(own(from.left, at.left), own(from.top, at.top), own(from.right, at.left), own(from.bottom, at.top));
+        self.host = Some(Host { way: Default::default(), from, at, push: 0. });
+    }
+
     /// The panel is open and another pill is pressed: it stays, goes to that pill, takes the size the new things need on
     /// the way, and what was on it gives way to them. Also when it was already on its way somewhere, or going away.
     fn go_on(&mut self, kind: usize) {
@@ -785,6 +862,9 @@ impl Sheet {
 
     /// Under the end of the bar where the clock is, or above it when the bar is at the bottom.
     fn place(&mut self) {
+        if self.host.is_some() {
+            return;
+        }
         unsafe {
             let scale = self.canvas.scale();
             let mut area = RECT::default();
@@ -866,6 +946,10 @@ impl Sheet {
 
     fn paint(&mut self) {
         TALL.store(self.tall.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = self.host {
+            return self.paint_inside(h);
+        }
+        self.canvas.nudge(0., 0.);
         self.canvas.grow_from(self.risen(), self.top);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
@@ -923,6 +1007,54 @@ impl Sheet {
         self.canvas.part(1., 0.);
         self.canvas.whole_again(begun);
         self.canvas.pop();
+        self.canvas.end();
+    }
+
+    /// The page within the notch: the control it came out of grows to the whole of it, and what is on the page comes
+    /// once there is room. It has no glass of its own, since it lies on the glass of the notch.
+    fn paint_inside(&mut self, h: Host) {
+        self.canvas.grow_from(1., true);
+        self.canvas.nudge(0., 0.);
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if self.canvas.lost.replace(false) {
+            self.icons.clear();
+            self.cover = None;
+        }
+        let s = self.canvas.scale();
+        let (w, tall) = ((h.at.right - h.at.left) as f32 / s, (h.at.bottom - h.at.top) as f32 / s);
+        let mix = |a: f32, b: f32| a + (b - a) * h.way.at;
+        let shape = rect(mix(h.from.l, 0.), mix(h.from.t, 0.), mix(h.from.r, w), mix(h.from.b, tall));
+        let round = if self.square { 0. } else { mix(18., 22.).min(shape.h() / 2.) };
+        let look = self.look;
+        self.canvas.mirror(false, w);
+        self.canvas.fill(shape, look.plate(), round);
+        if self.square {
+            self.canvas.stroke(shape, look.line, 0., 1.);
+        }
+        let begun = self.canvas.within(shape, round);
+        self.canvas.veil(crate::pour::soft(h.way.at, 0.25, 0.75));
+        self.canvas.mirror(crate::words::arabic(), w);
+        let need = self.needed().max(tall);
+        let push = h.push.clamp(0., need - tall);
+        self.canvas.nudge(0., -push);
+        self.canvas.part(1., 0.);
+        self.zones.clear();
+        self.small_page(rect(0., 0., w, need));
+        self.canvas.nudge(0., 0.);
+        self.canvas.part(1., 0.);
+        // Longer than there is room for: a thin mark says how far one is.
+        if need > tall + 1. {
+            let (long, from) = ((tall - 24.) * tall / need, (tall - 24.) * push / need);
+            self.canvas.fill(rect(w - 6., 12. + from, w - 3., 12. + from + long), alpha(look.text, 0.22), 1.5);
+        }
+        if let Some(h) = &mut self.host {
+            h.push = push;
+        }
+        // The veil lies within the shape, so it goes first.
+        self.canvas.unveil();
+        self.canvas.whole_again(begun);
         self.canvas.end();
     }
 
@@ -1675,6 +1807,9 @@ impl Sheet {
             3 => ("Bluetooth", "Bluetooth settings"),
             4 => ("Network", "Network settings"),
             6 => ("Window layouts", "Tiling settings"),
+            7 => ("Quiet", "Notification settings"),
+            8 => ("Keep awake", "Power settings"),
+            9 => ("Timer", "Clock"),
             _ => ("Power", "Power settings"),
         };
         self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
@@ -1877,6 +2012,73 @@ impl Sheet {
                     self.canvas.icon(0xE710, rect(add.l + 4., add.t, add.l + 32., add.b), 12., second);
                     self.canvas.text("Add a device", rect(add.l + 36., add.t, add.r - 8., add.b), Font::Body, look.text);
                     self.zones.push((add, Hit::Pair));
+                }
+            }
+            7 | 8 => {
+                // For how long: a press sets it, and what is on says until when.
+                let till = if self.sub == 7 { Some(crate::toast::quiet_for()).filter(|_| crate::toast::is_quiet()).map(|t| if t == u64::MAX { 0 } else { t }) } else { crate::bar::awake_till() };
+                for n in 0..LENGTHS.len() + 1 {
+                    let row = rect(l, y, r, y + 36.);
+                    let off = n == LENGTHS.len();
+                    let used = match till {
+                        None => off,
+                        Some(0) => !off && LENGTHS[n] == 0,
+                        Some(at) => !off && LENGTHS[n] > 0 && LENGTHS[..n].iter().all(|m| ticks() + m * 60_000 < at) && ticks() + LENGTHS[n] * 60_000 >= at,
+                    };
+                    self.plate(row, Some(Hit::For(n)), crate::rules::ROW, false);
+                    let says = if off { crate::words::said("Off").to_string() } else {
+                        match LENGTHS[n] {
+                            0 => crate::words::said("Until I turn it off").to_string(),
+                            m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]),
+                            60 => crate::words::said("1 hour").to_string(),
+                            m => crate::words::with("{} hours", &[&(m / 60).to_string()]),
+                        }
+                    };
+                    self.canvas.text(&says, rect(row.l + 12., row.t, row.r - 100., row.b), if used { Font::Strong } else { Font::Body }, look.text);
+                    if used {
+                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                        if let Some(at) = till.filter(|t| *t > 0) {
+                            let left = at.saturating_sub(ticks()).div_ceil(60_000);
+                            self.canvas.text_in(&crate::words::with("{} min", &[&left.to_string()]), rect(row.r - 110., row.t, row.r - 36., row.b), Font::Small, second, Align::Right, false);
+                        }
+                    }
+                    self.zones.push((row, Hit::For(n)));
+                    y += 40.;
+                }
+            }
+            9 => {
+                // How long one press on the timer gives, large, with a step to each side; the usual lengths; the sound.
+                let settings = crate::settings::Settings::load();
+                let mid = (l + r) / 2.;
+                self.canvas.figures(&format!("{}:00", settings.minutes), dot(mid, y + 22.), 40., look.text);
+                for (back, x) in [(true, l), (false, r - 40.)] {
+                    let spot = rect(x, y + 2., x + 40., y + 42.);
+                    self.plate(spot, Some(Hit::Usual(back)), 20., false);
+                    self.canvas.icon(if back { 0xE738 } else { 0xE710 }, spot, 13., look.text);
+                    self.zones.push((spot, Hit::Usual(back)));
+                }
+                y += 58.;
+                self.canvas.text("Minutes", rect(l + 2., y, r, y + 20.), Font::Small, label);
+                y += 22.;
+                let each = (r - l - 3. * 8.) / 4.;
+                for (n, m) in TIMERS.into_iter().enumerate() {
+                    let (x, top) = (l + (n % 4) as f32 * (each + 8.), y + (n / 4) as f32 * 42.);
+                    let spot = rect(x, top, x + each, top + 34.);
+                    let used = m == settings.minutes;
+                    self.plate(spot, Some(Hit::For(n)), 17., used);
+                    self.canvas.text_in(&m.to_string(), spot, if used { Font::Strong } else { Font::Body }, if used { look.on_accent } else { look.text }, Align::Center, false);
+                    self.zones.push((spot, Hit::For(n)));
+                }
+                y += 2. * 42. + 4.;
+                self.canvas.text("Sound", rect(l + 2., y, r, y + 20.), Font::Small, label);
+                y += 22.;
+                for (n, name) in RINGS.into_iter().enumerate() {
+                    let x = l + n as f32 * (each + 8.);
+                    let spot = rect(x, y, x + each, y + 34.);
+                    let used = settings.ring == n as u32;
+                    self.plate(spot, Some(Hit::Ring(n as u32)), 17., used);
+                    self.canvas.text_in(name, spot, Font::Small, if used { look.on_accent } else { look.text }, Align::Center, false);
+                    self.zones.push((spot, Hit::Ring(n as u32)));
                 }
             }
             4 => {
@@ -2133,6 +2335,8 @@ impl Sheet {
     fn at(&self, l: LPARAM) -> (f32, Option<Hit>) {
         let scale = self.canvas.scale();
         let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        // On a page within the notch that is longer than its room, everything lies further up.
+        let p = dot(p.x, p.y + self.host.map_or(0., |h| h.push));
         (p.x, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1))
     }
 
@@ -2209,7 +2413,7 @@ impl Sheet {
             }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
-                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6 => 6, _ => 5 };
+                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=9 => n, _ => 5 };
                 match self.sub {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
@@ -2236,6 +2440,38 @@ impl Sheet {
                 }
                 self.fit();
             }
+            Hit::For(n) => {
+                match self.sub {
+                    9 => {
+                        let mut settings = crate::settings::Settings::load();
+                        settings.minutes = TIMERS[n.min(TIMERS.len() - 1)];
+                        settings.save();
+                        crate::notch::changed(true);
+                    }
+                    sub => match (sub, LENGTHS.get(n)) {
+                        (7, None) => crate::toast::quiet(false),
+                        (7, Some(0)) => crate::toast::quiet(true),
+                        (7, Some(m)) => crate::toast::quiet_until(ticks() + m * 60_000),
+                        (_, None) => crate::bar::awake(false),
+                        (_, Some(0)) => crate::bar::awake(true),
+                        (_, Some(m)) => crate::bar::awake_for(*m),
+                    },
+                }
+            }
+            Hit::Usual(back) => {
+                let mut settings = crate::settings::Settings::load();
+                let step = if settings.minutes > 30 || settings.minutes == 30 && !back { 5 } else { 1 };
+                settings.minutes = if back { settings.minutes.saturating_sub(step).max(1) } else { (settings.minutes + step).min(600) };
+                settings.save();
+                crate::notch::changed(true);
+            }
+            Hit::Ring(kind) => {
+                let mut settings = crate::settings::Settings::load();
+                settings.ring = kind;
+                settings.save();
+                crate::system::ring(kind);
+            }
+            Hit::Back if self.host.is_some() && self.asking.is_none() => self.hide(),
             Hit::Back => {
                 (self.sub, self.sounds, self.asking, self.joining) = (0, None, None, None);
                 self.secret.clear();
@@ -2246,7 +2482,7 @@ impl Sheet {
                 crate::edit::open_at("Windows");
             }
             Hit::Go => {
-                let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
+                let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 7 => "ms-settings:notifications", 9 => "ms-clock:", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
                 self.hide();
                 open(page, "");
             }
@@ -2408,6 +2644,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
+                // It may still lie within the notch.
+                with(|s| {
+                    if s.host.take().is_some() {
+                        s.gone = 0;
+                        _ = ShowWindow(hwnd, SW_HIDE);
+                    }
+                });
                 UNDER.store(l.0 as i32, std::sync::atomic::Ordering::Relaxed);
                 with(|s| {
                     if s.ghost > 0 {
@@ -2688,7 +2931,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|s| {
                     let up = (w.0 >> 16) as i16 > 0;
-                    if s.kind == 1 {
+                    let need = s.needed();
+                    let scale = s.canvas.scale();
+                    if let Some(h) = s.host.as_mut().filter(|h| need > (h.at.bottom - h.at.top) as f32 / scale + 1.) {
+                        h.push = (h.push + if up { -48. } else { 48. }).clamp(0., need - (h.at.bottom - h.at.top) as f32 / scale);
+                    } else if s.kind == 1 {
                         s.month += if up { -1 } else { 1 };
                     } else if s.kind >= 2 {
                     } else if let Some(now) = s.bright.filter(|_| s.sub == 2 || s.hot == Some(Hit::Glow)) {
@@ -2719,7 +2966,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;
@@ -2734,6 +2981,20 @@ static UNDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0
 /// The panel's window while it is there and in its own place.
 pub fn shown() -> Option<HWND> {
     unsafe { FindWindowW(CLASS, None).ok().filter(|w| IsWindowVisible(*w).as_bool()) }
+}
+
+/// Opens a small page within the notch: `at` is the part of the screen it may have, `from` the control it comes out of.
+pub fn inside(page: usize, from: RECT, at: RECT) {
+    with(|s| s.inside(page, from, at));
+}
+
+/// The notch closes: its page goes with it, at once.
+pub fn leave() {
+    with(|s| {
+        if s.host.is_some() {
+            s.hide();
+        }
+    });
 }
 
 pub fn toggle_at(kind: usize, x: isize) {

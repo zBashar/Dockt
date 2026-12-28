@@ -146,7 +146,10 @@ struct Notch {
     /// The film or game over the whole screen: the notch steps aside.
     hidden: Way,
     hides: bool,
-    cover: (u64, Option<ID2D1Bitmap>),
+    /// Which cover it is, and it as pictures of three sizes: a large one squeezed small would flicker as it grows.
+    cover: (u64, Vec<ID2D1Bitmap>),
+    /// The droplet of the song and the one on the right have come off, and hang on again only on their way back.
+    parted: [bool; 2],
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
     was: Option<Hit>,
@@ -166,6 +169,8 @@ struct Notch {
     looked: u64,
     /// Start has the shape now: only what is still leaving the board is drawn here.
     lent: bool,
+    /// How far a page has come that lies over the group of the settings.
+    paged: f32,
     /// Start has just given it back: it opens again only once the mouse has been away.
     spent: bool,
     /// The mouse goes through the window right now.
@@ -178,6 +183,29 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut Notch) -> R) -> Option<R> {
     THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+/// A picture no larger than this, each of its points the mean of those it stands for.
+fn smaller(p: &Picture, side: i32) -> Picture {
+    let by = (p.width.min(p.height) / side.max(1)).max(1);
+    if by < 2 {
+        return p.clone();
+    }
+    let (w, h) = (p.width / by, p.height / by);
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            for dy in 0..by {
+                let from = (((y * by + dy) * p.width + x * by) * 4) as usize;
+                for c in p.pixels[from..from + by as usize * 4].chunks_exact(4) {
+                    sum.iter_mut().zip(c).for_each(|(s, c)| *s += *c as u32);
+                }
+            }
+            pixels.extend(sum.map(|s| (s / (by * by) as u32) as u8));
+        }
+    }
+    Picture { key: p.key.clone(), width: w, height: h, pixels }
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -309,7 +337,7 @@ impl Notch {
         moves |= self.full.step(now, to(there), if there { (0.62, 1.) } else { (0.2, 1.) });
         moves |= self.swell.step(now, to(self.over && !self.wants), pour::SWELL);
         // The droplets are part of the one shape while the board is open.
-        let shut = !self.wants && !self.lent && self.open.at < 0.3;
+        let shut = !self.wants && !self.lent && self.open.at < 0.1;
         let song = shut && self.last.is_some() && (self.given.shown || self.tunes || now.saturating_sub(self.gone) < 1500);
         moves |= self.song.step(now, to(song), if song { pour::PULL } else { (0.34, 0.95) });
         let side = shut && !self.beside().is_empty();
@@ -322,7 +350,7 @@ impl Notch {
         if self.last.is_some() && !self.given.shown && self.song.at < 0.005 && !song {
             self.last = self.given.song.clone();
             if self.last.is_none() {
-                self.cover = (0, None);
+                self.cover = (0, Vec::new());
             }
         }
         if self.hides && self.hidden.rests(1.) {
@@ -488,6 +516,9 @@ impl Notch {
 
     fn shut(&mut self) {
         (self.wants, self.pinned, self.held, self.away) = (false, false, None, 0);
+        if self.paged > 0. {
+            crate::sheet::leave();
+        }
         self.heat(None);
         self.let_through(true);
         self.wake();
@@ -561,6 +592,16 @@ impl Notch {
         self.redraw();
     }
 
+    /// A page of the sheet opens over the group of the settings, out of the control that was pressed.
+    fn page(&mut self, page: usize, hit: Hit) {
+        let Some(from) = self.zones.iter().find(|z| z.1 == hit).map(|z| self.canvas_flip(z.0)) else { return };
+        let b = self.board();
+        let at = self.canvas_flip(rect(b.l + 14., b.t + 14., b.l + self.plan.pad * 2. + self.plan.left - 14., b.b - 14.));
+        let (from, at) = (self.on_screen(from), self.on_screen(at));
+        crate::sheet::inside(page, from, at);
+        self.heat(None);
+    }
+
     /// A panel of the bar takes over: it comes out of the notch as the board goes back into it.
     fn lead(&mut self, kind: usize) {
         let mut at = RECT::default();
@@ -582,20 +623,23 @@ impl Notch {
                         *on = !*on;
                         crate::sheet::air_turn(i == 0, *on);
                     }
-                    None => self.lead(0),
+                    None => self.page(4, hit),
                 }
             }
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
             Hit::Tile(3) => crate::bar::awake(!self.given.awake),
-            Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(10) }),
+            Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(self.settings.minutes as u64) }),
             Hit::Tile(_) => crate::sheet::tiling(|s| s.tiling = !s.tiling),
-            Hit::Arrow(_) | Hit::Foot(3) => self.lead(if matches!(hit, Hit::Foot(_)) { 2 } else { 0 }),
+            // Network, Bluetooth, quiet, awake, timer, tiling, sound, display: as the sheet counts its pages.
+            Hit::Arrow(i) => self.page([4, 3, 7, 8, 9, 6, 0, 1][i.min(7)], if i < 6 { Hit::Tile(i) } else if i == 6 { Hit::Sound } else { Hit::Light }),
+            Hit::Foot(3) => self.lead(2),
             Hit::Mute => {
                 crate::system::toggle_mute();
                 crate::bar::look_again();
             }
             Hit::Sound | Hit::Light => {}
-            Hit::Foot(0) | Hit::Foot(2) => {
+            Hit::Foot(2) => self.page(5, hit),
+            Hit::Foot(0) => {
                 self.shut();
                 crate::find::toggle();
             }
@@ -649,14 +693,14 @@ impl Notch {
             return;
         }
         if self.canvas.lost.replace(false) {
-            self.cover = (0, None);
+            self.cover = (0, Vec::new());
             self.icons.values_mut().for_each(|i| i.1 = None);
         }
         if self.cover.0 != self.given.cover
             && self.given.cover != 0
             && let Some(cover) = crate::bar::cover()
         {
-            self.cover = (self.given.cover, self.canvas.bitmap(&cover));
+            self.cover = (self.given.cover, [48, 128, i32::MAX].iter().filter_map(|side| self.canvas.bitmap(&smaller(&cover, *side))).collect());
         }
         self.canvas.veil(1. - self.hidden.at);
         self.canvas.mirror(false, self.plan.wide + 2. * ROOM);
@@ -667,22 +711,31 @@ impl Notch {
         let side = self.drop(shape, true);
         let all = rect(-100., -100., 4000., 4000.);
         // ---- the ground: one shape, and the droplets that hang from it or have come off.
-        let neck = |out: f32| pour::NECK * (1. - pour::soft(out, 0.78, 1.));
         if self.lent {
             self.leaving(song, side);
             self.canvas.end();
             return;
         }
         let mut drawn = false;
-        for (r, out) in [(song.map(|s| s.0), self.song.at), (side, self.side.at)] {
+        for (n, (r, out)) in [(song.map(|s| s.0), self.song.at), (side, self.side.at)].into_iter().enumerate() {
+            if out > 1.08 {
+                self.parted[n] = true;
+            } else if out < 0.6 {
+                self.parted[n] = false;
+            }
             let Some(r) = r else { continue };
-            let k = if self.tune.at > 0.02 && out >= 1. { 0. } else { neck(out) };
+            // While they still lie in one another they are one shape, neck or not.
+            let k = pour::neck(out, self.parted[n]).max(if out < 0.75 { 0.6 } else { 0. });
             let own = if self.square { 0. } else { mix(r.h() / 2., 24., self.tune.at.clamp(0., 1.)).min(r.h() / 2.) };
-            if k > 0.5 && self.open.at < 0.35 && !drawn {
+            if k > 0.5 && self.open.at < 0.02 && self.tune.at < 0.02 && !drawn {
                 self.canvas.joined(blob(shape, round), blob(r, own), k, false, all, &look);
                 drawn = true;
-            } else if r.r < shape.l || r.l > shape.r {
+            } else if r.l < shape.l || r.r > shape.r {
+                // The growing notch runs over it: only what lies beside it yet is drawn.
+                let edge = round * 0.25;
+                self.canvas.push(if r.l < shape.l { rect(-100., -100., (shape.l + edge).max(r.l), 4000.) } else { rect((shape.r - edge).min(r.r), -100., 8000., 4000.) });
                 self.canvas.surface(r, own, &look);
+                self.canvas.pop();
             }
         }
         if !drawn {
@@ -743,10 +796,16 @@ impl Notch {
         let from = song.map_or_else(|| { let r = self.shape().0; rect(r.l + 4., TOP + 4., r.l + 28., TOP + 28.) }, |(r, _)| rect(r.l + 4., TOP + (SMALL - 24.) / 2., r.l + 28., TOP + (SMALL + 24.) / 2.));
         let (out, tune, open) = (pour::soft(self.song.at, 0.35, 0.95), self.tune.at.clamp(0., 1.), self.open.at.clamp(0., 1.));
         let tuned = song.map_or(from, |(r, _)| rect(r.l + 14., TOP + 14., r.l + 78., TOP + 78.));
-        let spot = between(between(from, tuned, tune), self.canvas_flip(self.cover_place()), open);
+        let spot = between(between(from, tuned, tune), self.canvas_flip(self.cover_place()), pour::soft(open, 0.1, 1.));
+        // On its way it never leaves the shape: it waits in the droplet until the notch has reached it.
+        let (shape, _) = self.shape();
+        let edge = mix(4., self.plan.pad, open);
+        let to = if open > 0.02 { spot.l.min(shape.r - edge - spot.w()).max((shape.l + edge).min(from.l)) } else { spot.l };
+        let spot = rect(to, spot.t, to + spot.w(), spot.b);
         let round = if self.square { 0. } else { mix(mix(8., 14., tune), 14., open) };
         let much = out.max(tune).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
-        match (&self.cover.1, much > 0.01) {
+        let large = spot.w() * self.canvas.scale();
+        match (self.cover.1.iter().find(|b| unsafe { b.GetSize().width } >= large).or(self.cover.1.last()), much > 0.01) {
             (Some(bitmap), true) => self.canvas.picture(bitmap, spot, round, much),
             (None, true) => {
                 self.canvas.fill(spot, alpha(look.accent, much), round);
@@ -767,13 +826,13 @@ impl Notch {
             }
             if tune > 0.05 {
                 let begun = self.canvas.within(r, 24.);
-                let whole = rect(r.r - 330., TOP, r.r, TOP + 116.);
-                self.canvas.part(pour::soft(tune, 0.35, 0.9), 6.);
-                let (l, right) = (whole.l + 94., whole.r - 18.);
+                // It goes along with the cover, so that neither ever lies on the other.
+                self.canvas.part(pour::soft(tune, 0.45, 0.95), 6.);
+                let (l, right) = (spot.r + 16., r.r - 18.);
                 self.canvas.text(&playing.title, rect(l, TOP + 14., right, TOP + 34.), Font::Strong, look.text);
                 self.canvas.text(&playing.artist, rect(l, TOP + 33., right, TOP + 51.), Font::Small, look.dim);
                 self.keys(rect(l - 6., TOP + 52., l + 114., TOP + 84.), playing.playing);
-                self.run(rect(whole.l + 16., TOP + 92., whole.r - 18., TOP + 106.));
+                self.run(rect(r.l + 16., TOP + 92., r.r - 18., TOP + 106.));
                 self.canvas.part(1., 0.);
                 self.canvas.whole_again(begun);
             }
@@ -862,9 +921,11 @@ impl Notch {
         let m = self.middle() - MIDDLE / 2.;
         self.canvas.part(come(0), 10.);
         self.days(rect(m, top, m + MIDDLE, foot), come(1), come(3));
-        self.canvas.part(come(2), 10.);
+        // A page lies over this group: it goes while the page comes.
+        let clear = 1. - pour::soft(self.paged, 0., 0.45);
+        self.canvas.part(come(2) * clear, 10.);
         self.music(rect(l, top, l + plan.left, top + 68.));
-        self.canvas.part(come(3), 10.);
+        self.canvas.part(come(3) * clear, 10.);
         self.switches(rect(l, top + 94., l + plan.left, foot));
         let pc = b.r - plan.pad - PC;
         if plan.sky {
@@ -915,7 +976,7 @@ impl Notch {
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
             (if quiet { 0xE7ED } else { 0xEA8F }, "Quiet", on(quiet), quiet),
             (0xE708, "Awake", on(self.given.awake), self.given.awake),
-            (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &["10"]), |_| self.beside()), self.given.timer.is_some()),
+            (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &[&self.settings.minutes.to_string()]), |_| self.beside()), self.given.timer.is_some()),
             (0xF0E2, "Tiling", layout, self.settings.tiling),
         ];
         let (gap, tall) = (10., 56.);
@@ -958,10 +1019,19 @@ impl Notch {
             let begun = self.canvas.within(t, round);
             let x = t.l + 36. + (t.w() - 36.) * part;
             self.canvas.fill(rect(t.l, t.t, x, t.b), look.text, if self.square { 0. } else { 18. });
+            if !slim {
+                // The way to its page, at the far end; what is full lies under it, so it turns to the other colour.
+                let over = part > 0.93;
+                let light = self.lit(Hit::Arrow(6 + i));
+                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 30., t.t, t.r - 6., t.b), 10., alpha(if over { self.ink() } else { look.text }, 0.5 + 0.5 * light));
+            }
             self.canvas.whole_again(begun);
             self.canvas.icon(sign, rect(t.l + 7., t.t, t.l + 31., t.b), 15., self.ink());
             if i == 0 {
                 self.zones.push((rect(t.l, t.t, t.l + 34., t.b), Hit::Mute));
+            }
+            if !slim {
+                self.zones.push((rect(t.r - 30., t.t, t.r, t.b), Hit::Arrow(6 + i)));
             }
         }
         // ---- the foot: search, settings, power, the programs in the background, and the battery
@@ -1474,7 +1544,8 @@ pub fn start() {
             aside: String::new(),
             hidden: Way::default(),
             hides: false,
-            cover: (0, None),
+            cover: (0, Vec::new()),
+            parted: [false; 2],
             zones: Vec::new(),
             hot: None,
             was: None,
@@ -1491,12 +1562,21 @@ pub fn start() {
             icons: HashMap::new(),
             looked: 0,
             lent: false,
+            paged: 0.,
             spent: false,
             through: true,
         };
         notch.place();
         THE.with(|n| *n.borrow_mut() = Some(notch));
     }
+}
+
+/// A page within the notch has come this far.
+pub fn paged(much: f32) {
+    with(|n| {
+        n.paged = if much < 0.003 { 0. } else { much };
+        n.redraw();
+    });
 }
 
 /// Something the bar knows changed. `all`: the settings or the look did.

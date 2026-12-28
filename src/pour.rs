@@ -11,6 +11,13 @@ pub const SWELL: (f32, f32) = (0.34, 0.8);
 /// How far apart two shapes may be and still be joined is half of this.
 pub const NECK: f32 = 26.;
 
+/// How strong the neck is of a droplet that is `out` this far. On its way out it holds on until it is a little further
+/// than where it will rest, then breaks; coming back it is caught when it is near.
+pub fn neck(out: f32, back: bool) -> f32 {
+    let (from, to) = if back { (0.8, 0.98) } else { (0.92, 1.08) };
+    NECK * soft(out, 0.08, 0.45) * (1. - soft(out, from, to))
+}
+
 /// Something on its way between 0 and 1.
 #[derive(Clone, Copy, Default)]
 pub struct Way {
@@ -127,7 +134,8 @@ pub fn outline(a: &Blob, b: &Blob, neck: f32, down: bool) -> Outline {
             for side in [-1., 1.] {
                 let mut line = Vec::new();
                 for &(x, h) in run.iter() {
-                    if a.far(x, mid + h).min(b.far(x, mid + h)) > 0.05 {
+                    // Where it is as thick as the shapes themselves, their own edge runs on.
+                    if h < most - 0.4 && a.far(x, mid + h).min(b.far(x, mid + h)) > 0.05 {
                         line.push(place(x, mid + side * h));
                     } else if line.len() > 1 {
                         out.necks.push(std::mem::take(&mut line));

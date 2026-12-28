@@ -599,6 +599,18 @@ pub fn mic(set: Option<f32>, flip: bool) -> Option<(u32, bool)> {
 }
 
 /// Plays the short sound of Windows, to hear where the sound goes out and how loud it is.
+/// How a timer that has run out sounds: 0 a bell, 1 soft, 2 clear, 3 nothing. The sounds are the ones set in Windows.
+pub fn ring(kind: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let sound = match kind {
+        0 => MB_ICONASTERISK,
+        1 => MB_OK,
+        2 => MB_ICONEXCLAMATION,
+        _ => return,
+    };
+    unsafe { _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(sound) };
+}
+
 pub fn test_sound() {
     unsafe { _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
 }

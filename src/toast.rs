@@ -97,17 +97,24 @@ fn meet(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
-/// A notification came. False: this program does not show it, Windows does.
-static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Until when it is quiet, in `ticks`; 0 it is not, the largest number until somebody ends it.
+static QUIET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Quiet: what arrives makes no show. It waits in the list, where nothing is lost.
 pub fn quiet(on: bool) {
-    QUIET.store(on, std::sync::atomic::Ordering::Relaxed);
+    QUIET.store(if on { u64::MAX } else { 0 }, std::sync::atomic::Ordering::Relaxed);
 }
-pub fn is_quiet() -> bool {
+pub fn quiet_until(at: u64) {
+    QUIET.store(at, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn quiet_for() -> u64 {
     QUIET.load(std::sync::atomic::Ordering::Relaxed)
 }
+pub fn is_quiet() -> bool {
+    ticks() < quiet_for()
+}
 
+/// A notification came. False: this program does not show it, Windows does.
 pub fn show(note: Note) -> bool {
     if is_quiet() {
         return true;
