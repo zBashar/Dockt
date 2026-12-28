@@ -39,7 +39,9 @@ const FOOT: f32 = 34.;
 const GAP: f32 = 10.;
 
 /// The kinds, and the words they are looked for with.
-pub const KINDS: [(&str, &str); 14] = [
+pub const KINDS: [(&str, &str); 15] = [
+    // Drawn here, one for each style in light and in dark; there is nothing after them.
+    ("Of the styles", "drawn"),
     ("Nature", "cm:incategory:\"Featured pictures on Wikimedia Commons\" forest fog"),
     ("Mountains", "cm:incategory:\"Featured pictures on Wikimedia Commons\" mountain lake"),
     ("Space", "cm:incategory:\"Featured pictures on Wikimedia Commons\" nebula"),
@@ -146,8 +148,36 @@ fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
     found.into_iter().map(|f| f.1).collect()
 }
 
+/// The wallpaper of a style.
+fn of_style(n: usize, dark: bool) -> Wall {
+    let (style, title) = crate::scenes::SCENES[n];
+    let title = format!("{}, {} ({})", crate::words::said(title), crate::words::said(if dark { "Dark" } else { "Light" }).to_lowercase(), crate::words::said(style));
+    let full = format!("drawn:style {n} {}", if dark { "dark" } else { "light" });
+    Wall { title, author: "Dockt".into(), licence: "Free to use".into(), small: full.clone(), full, wide: 7680, tall: 4320, from: "Drawn by Dockt".into(), ..Default::default() }
+}
+
+/// Puts the wallpaper of a style on the desktop, only ever after a press on it. Says when it is there.
+pub fn put_of_style(style: &str, dark: bool, done: impl FnOnce(bool) + Send + 'static) {
+    let n = crate::scenes::SCENES.iter().position(|s| s.0 == style).unwrap_or(0);
+    let mut settings = Settings::load();
+    if !settings.live.is_empty() {
+        // One that moves would lie over it.
+        settings.live.clear();
+        settings.save();
+        crate::live::read();
+    }
+    std::thread::spawn(move || done(work(&of_style(n, dark), Job::Set, 0).0.starts_with("It is")));
+}
+
 /// The pictures chosen by hand for a kind: one line each in `picks.txt`, with its maker, licence and pages.
 fn picked(kind: &str) -> Vec<Wall> {
+    if kind == "Of the styles" {
+        // The two of the style that is on come first.
+        let on = crate::scenes::SCENES.iter().position(|s| s.0 == Settings::load().style().name).unwrap_or(0);
+        let mut order: Vec<usize> = (0..crate::scenes::SCENES.len()).collect();
+        order.sort_by_key(|n| *n != on);
+        return order.into_iter().flat_map(|n| [true, false].map(|dark| of_style(n, dark))).collect();
+    }
     if kind == "Mac style" {
         // These are not fetched: Dockt draws them itself, as large as the screen.
         return crate::drawn::SCENES.iter().map(|(name, title)| Wall { title: crate::words::said(title).into_owned(), author: "Dockt".into(), licence: "Free to use".into(), licence_page: String::new(), page: String::new(), full: format!("drawn:{name}"), small: format!("drawn:{name}"), wide: 7680, tall: 4320, from: "Drawn by Dockt".into() }).collect();
@@ -532,6 +562,7 @@ impl Walls {
         if !chosen.is_empty() && page == 1 {
             (self.pending, self.came) = (1, false);
             self.found(turn, chosen);
+            self.ended = self.asked == "drawn";
             return;
         }
         let page = if chosen.is_empty() { page } else { page - 1 };
@@ -792,7 +823,7 @@ impl Walls {
         self.group(3);
         let foot = rect(20., self.tall - FOOT, WIDE - 20., self.tall - 6.);
         if self.note.is_empty() {
-            self.canvas.text("Free pictures, by their makers' licences, from Wikimedia Commons", foot, Font::Small, look.faint);
+            self.canvas.text(if self.asked == "drawn" { "Drawn by Dockt for this very screen, sharp at any size" } else { "Free pictures, by their makers' licences, from Wikimedia Commons" }, foot, Font::Small, look.faint);
         } else {
             self.canvas.text(&self.note, foot, Font::Small, look.text);
             let w = self.canvas.measure("Open the folder", Font::Small) + 20.;

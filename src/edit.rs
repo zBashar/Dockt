@@ -20,6 +20,7 @@ mod cursors_page;
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
 const WM_BROUGHT: u32 = WM_APP + 62;
+const WM_PAPERED: u32 = WM_APP + 63;
 /// Writes what the window shows into `edit.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 61;
 
@@ -92,6 +93,9 @@ enum Hit {
     Plain,
     /// The other programs of the kit take this style too.
     Universal,
+    /// The wallpaper and the cursors of the style, offered: they come only when pressed.
+    Paper,
+    Pointers,
     /// 0 as Windows, 1 light, 2 dark.
     Shade(usize),
     /// 0 as Windows, 1 English, 2 Arabic.
@@ -191,6 +195,8 @@ struct Edit {
     focus: usize,
     other: [String; 2],
     other_line: [crate::field::Field; 2],
+    /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
+    paper: usize,
     /// The pictures of the page of cursors.
     shown: cursors_page::Shown,
 }
@@ -338,6 +344,7 @@ impl Edit {
             }
             Hit::Look(i) => {
                 s.look = i;
+                self.paper = 0;
                 // The numbers of the desktops at the left belong to that kind of bar.
                 if STYLES[i].shape == crate::kit::Shape::Linux && !s.has("desktops") {
                     s.turn("desktops", true);
@@ -348,6 +355,16 @@ impl Edit {
             Hit::Wheel | Hit::Light | Hit::Point => return,
             Hit::Plain => *self.hue() = None,
             Hit::Set(_) | Hit::Wide(_) | Hit::Own(_) | Hit::Bare(_) | Hit::OwnOn => self.cursor_press(hit),
+            Hit::Paper => {
+                if self.paper == 1 {
+                    return;
+                }
+                self.paper = 1;
+                let window = Win::of(self.hwnd);
+                crate::walls::put_of_style(self.settings.style().name, self.look.dark, move |ok| window.tell(WM_PAPERED, if ok { 2 } else { 0 }));
+                return self.redraw();
+            }
+            Hit::Pointers => (s.cursor, s.cursors) = (String::new(), true),
             Hit::Universal => {
                 s.universal();
                 self.shared = ticks();
@@ -873,6 +890,10 @@ impl Edit {
         for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
         }
+        // What goes with the style is offered here, and never put on without a press.
+        x = self.chip(x + 16., TALL - 44., ["Its wallpaper", "Drawing it...", "It is on the desktop"][self.paper.min(2)], Hit::Paper, self.paper == 2, false);
+        let on = self.settings.cursors && self.settings.cursor.is_empty();
+        self.chip(x, TALL - 44., "Its cursors", Hit::Pointers, on, false);
         // One press gives the whole kit this style: Kept, Typt and Snipt take it within a moment.
         let done = self.shared > 0 && ticks().saturating_sub(self.shared) < 2500;
         let words = if done { "Applied to all apps" } else { "Make it universal" };
@@ -1591,6 +1612,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     _ = ShowWindow(hwnd, SW_HIDE);
                 }
             }
+            WM_PAPERED => {
+                with(|e| {
+                    e.paper = w.0;
+                    e.redraw();
+                });
+            }
             WM_BROUGHT => {
                 with(|e| {
                     e.brought = Some(w.0);
@@ -1629,7 +1656,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), shown: Default::default(), brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, shown: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

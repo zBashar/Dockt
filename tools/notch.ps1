@@ -25,7 +25,7 @@ $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_
 $q = New-Object Drawing.Imaging.EncoderParameters 1; $q.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 95L
 $W = 1280; $H = 700; $X = [int](($screen.Width - $W) / 2)
 $b = New-Object Drawing.Bitmap $W, $H; $g = [Drawing.Graphics]::FromImage($b)
-function Say($name) { $g.CopyFromScreen($X, 0, 0, 0, $b.Size); $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q); "LOOK $name " + [Convert]::ToBase64String($m.ToArray()) }
+function Say($name, $top = 0) { $g.CopyFromScreen($X, $top, 0, 0, $b.Size); $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q); "LOOK $name " + [Convert]::ToBase64String($m.ToArray()) }
 $env:DOCKT_FOLDER = "$PWD\own-notch"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"
 New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE, "$PWD\film" | Out-Null
 # A desktop of our own: soft colours, light at one side and dark at the other.
@@ -133,16 +133,19 @@ foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "K
   if ($dark) { Key 0x5B; foreach ($c in 0x53, 0x45) { Key $c }; Start-Sleep -Milliseconds 1200; Say "$name-start"; Key 0x1B; Start-Sleep -Milliseconds 700 }
   Stop-Dockt } }
 # The page of the styles, with the wheel.
-Start-Dockt "Windows" "dark=1`r`n"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1500; Say "styles"
+Start-Dockt "Windows" "dark=1`r`n"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1500; Say "styles" 170
 function Page($n) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$n, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1200 }
-Page 2; Say "settings-bar"; Page 8; Say "settings-about"
+Page 2; Say "settings-bar" 170; Page 8; Say "settings-about" 170
 # The library of cursors: looked at, one put on with a press, the own one back.
 $was = (Get-ItemProperty "HKCU:\Control Panel\Cursors").Arrow; $edit = [L]::FindWindowW("DocktEdit", [NullString]::Value)
 function Place($hit) { $f = "$env:DOCKT_FOLDER\edit.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW($edit, 0x803D, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 400; $z = (Get-Content $f -ErrorAction SilentlyContinue) -match "$([regex]::Escape($hit))$" | Select-Object -First 1; if ($z) { $n = $z -split " "; [int]$n[1]; [int]$n[2] } else { "FAIL no $hit" | Out-Host } }
 function Click($hit) { $a = Place $hit; if ($a) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 } }
-Page 9; Start-Sleep 1; Say "cursors-page"; $a = Place "Set(2)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); foreach ($n in 1..5) { Start-Sleep -Milliseconds 700; Say "cursors-mood-$n" }
+# The style's own wallpaper: only after a press.
+$paper = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Page 1; Check ((Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper -eq $paper) "the wallpaper is only offered"
+Click "Paper"; Start-Sleep 4; $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Check ($now -match "Sails") "a press puts the style's wallpaper on: $now"; Say "paper-on" 170; Say "paper-desktop"
+Page 9; Start-Sleep 1; Say "cursors-page" 170; $a = Place "Set(2)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); foreach ($n in 1..5) { Start-Sleep -Milliseconds 700; Say "cursors-mood-$n" 170 }
 Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt")) "looking changes no cursor"
-Click "Set(0)"; Start-Sleep 2; Check ((Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and ((Get-Content "$env:DOCKT_FOLDER\settings.txt") -contains "cursor=mac-black")) "a press puts a set on"; Say "cursors-on"
-Click "Wide(3)"; Start-Sleep 2; Say "cursors-large"; Click "Switch(25)"; Start-Sleep 1; Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and (Get-ItemProperty "HKCU:\Control Panel\Cursors").Arrow -eq $was) "one press gives the own cursor back"
-foreach ($n in 1..3) { [L]::mouse_event(0x800, 0, 0, -120 * 4, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 900; Say "cursors-down-$n" }
+Click "Set(0)"; Start-Sleep 2; Check ((Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and ((Get-Content "$env:DOCKT_FOLDER\settings.txt") -contains "cursor=mac-black")) "a press puts a set on"; Say "cursors-on" 170
+Click "Wide(3)"; Start-Sleep 2; Say "cursors-large" 170; Click "Switch(25)"; Start-Sleep 1; Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and (Get-ItemProperty "HKCU:\Control Panel\Cursors").Arrow -eq $was) "one press gives the own cursor back"
+foreach ($n in 1..3) { [L]::mouse_event(0x800, 0, 0, -120 * 4, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 900; Say "cursors-down-$n" 170 }
 Stop-Dockt

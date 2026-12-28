@@ -92,6 +92,11 @@ fn mix(a: Colour, b: Colour, t: f32) -> Colour {
 
 /// The picture of that name, exactly this many points wide and tall.
 pub fn draw(name: &str, wide: usize, tall: usize) -> Picture {
+    // The wallpapers of the styles: "style 3 dark".
+    if let Some((which, shade)) = name.strip_prefix("style ").and_then(|n| n.split_once(' ')) {
+        let (wide, tall) = (wide.max(2), tall.max(2));
+        return Picture { width: wide as i32, height: tall as i32, pixels: crate::scenes::draw(which.parse().unwrap_or(0), shade == "dark", wide, tall), ..Default::default() };
+    }
     let s = scene(name);
     let (wide, tall) = (wide.max(2), tall.max(2));
     let shape = wide as f32 / tall as f32;
