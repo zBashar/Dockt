@@ -45,6 +45,7 @@ function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Z
 function State { $f = "$env:DOCKT_FOLDER\notch.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW((Notch), 0x8069, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 60; if (Test-Path $f) { break } }; Get-Content $f -ErrorAction SilentlyContinue }
 function Check($ok, $what) { if ($ok) { "ok   $what" } else { "FAIL $what" } }
 function Made($n) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$n, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 80 }
+function Tell($what, $with) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$what, [IntPtr]$with) | Out-Null; Start-Sleep -Milliseconds 60 }
 $middle = [int]($screen.Width / 2)
 function Slide($x, $y, $steps) { $p = [Windows.Forms.Cursor]::Position; foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($p.X + ($x - $p.X) * $n / $steps), [int]($p.Y + ($y - $p.Y) * $n / $steps)) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 16 } }
 function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -Last 1; if ($z) { $n = $z -split " "; [int](([int]$n[1] + [int]$n[3]) / 2); [int](([int]$n[2] + [int]$n[4]) / 2) } }
@@ -66,11 +67,13 @@ $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 
   1430 = { [L]::SetCursorPos($middle, 18) }; 1520 = { Hold "Whole(4)" "Whole(7)" 1524 54 }; 1600 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
   1660 = { Hold "Whole(4)" "Whole(5)" 1664 50 }; 1740 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
   1800 = { $a = Zone "Arrow(4)"; [L]::SetCursorPos($a[0], $a[1]) }; 1816 = { [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
-  1910 = { Key 0x1B }; 1980 = { [L]::SetCursorPos($middle, 1000) } }
+  1910 = { Key 0x1B }; 1980 = { [L]::SetCursorPos($middle, 1000) }
+  # The brightness and a notification, both out of the notch: alone, then one after the other.
+  2080 = { Tell 10 40 }; 2110 = { Tell 10 55 }; 2130 = { Tell 10 70 }; 2330 = { Tell 11 0 }; 2430 = { Tell 12 0 } }
 $script:way = $null
 function Hold($from, $to, $first, $long) { $a = Zone $from; $z = Zone $to; if ($a -and $z) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; $script:way = @($a[0], $a[1], $z[0], ($z[1] - 40), $first, $long); [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) } }
 $start = Start-Window
-foreach ($f in 0..2060) {
+foreach ($f in 0..2960) {
   if ($plan[$f]) { & $plan[$f] | Out-Null }
   if ($way -and $f -gt $way[4] -and $f -le $way[4] + $way[5]) { $k = (1 - [Math]::Cos([Math]::PI * ($f - $way[4]) / $way[5])) / 2; [L]::SetCursorPos([int]($way[0] + ($way[2] - $way[0]) * $k), [int]($way[1] + ($way[3] - $way[1]) * $k)) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero) }
   $w = 16 + [int](($f % 3) -gt 0); $t = [Diagnostics.Stopwatch]::StartNew()
@@ -116,6 +119,10 @@ Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt") -contains "board=$is") "th
 Press "Usual"; $is = Is; Check ($is -eq "music+switches|calendar+notes|weather+moon+screen/chip+memory+graphics+lines") "as it was at first: $is"; Press "Done"; Check ((State) -contains "arranges 0") "done"
 [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1600; $s = State
 Check (($s -match "^wants 0") -and ($s -contains "through 1")) "away from it, it shuts: $($s[0])"
+# Out of the notch: the brightness, then a notification, and both at once.
+Tell 10 40; Start-Sleep -Milliseconds 90; Say "pop-1"; Start-Sleep -Milliseconds 60; Say "pop-2"; Start-Sleep -Milliseconds 900; Say "pop"; $r = [L]::FindWindowW("DocktPop", [NullString]::Value); Check ([L]::IsWindowVisible($r)) "the brightness comes out of the notch"
+Tell 11 0; Start-Sleep -Milliseconds 700; Say "pop-note"; Start-Sleep -Milliseconds 2600; Check (-not [L]::IsWindowVisible($r)) "and goes again"; Say "note"
+[L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; Say "note-board"; [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1600
 # Start: the Windows key, and typing in the same moment.
 $before = [L]::GetForegroundWindow()
 foreach ($n in 1..3) {

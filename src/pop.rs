@@ -4,6 +4,7 @@
 //! the size each of them needs without going away in between.
 use crate::base::*;
 use crate::look::*;
+use crate::pour::{self, Way};
 use crate::settings::Settings;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
@@ -35,6 +36,14 @@ pub const TAKE: usize = 7;
 pub const AWAY: usize = 8;
 /// The sound was changed elsewhere: only shown.
 pub const SAME: usize = 9;
+
+/// The board of the notch opens, where this hangs: it makes room.
+pub const GONE: usize = 10;
+/// How far down it hangs under the notch now, in its own measure: notifications go below it.
+static HANGS: AtomicI32 = AtomicI32::new(0);
+pub fn hangs() -> f32 {
+    HANGS.load(Ordering::Relaxed) as f32
+}
 
 /// Dockt shows these itself; else the keys go to Windows as ever.
 static OWN: AtomicBool = AtomicBool::new(false);
@@ -87,6 +96,8 @@ pub fn bright(part: u32) {
     unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as _)), WM_BRIGHT, WPARAM(part as usize), LPARAM(0)) }
 }
 
+/// How far below the notch it comes to rest.
+pub const UNDER: f32 = 12.;
 const PAD: f32 = crate::rules::PAD;
 const LINE: f32 = 48.;
 const SONG: f32 = 60.;
@@ -139,6 +150,9 @@ struct Pop {
     stepped: u64,
     fresh: u64,
     place: RECT,
+    /// It pours out of the notch: the small notch as this window counts, and how far out it is.
+    spout: Option<Rect>,
+    way: Way,
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
     over: bool,
@@ -227,7 +241,10 @@ impl Pop {
                 if self.kind != Kind::Sound || !self.there() {
                     self.level = self.aim;
                 }
-                self.come(Kind::Sound, STAYS);
+                // On the open board the sound has its own place.
+                if !crate::notch::opened() {
+                    self.come(Kind::Sound, STAYS);
+                }
             }
             LANGUAGE => {
                 let all = crate::system::languages();
@@ -264,6 +281,7 @@ impl Pop {
                 self.leave();
             }
             AWAY => self.leave(),
+            GONE if self.spout.is_some() => self.leave(),
             _ => {}
         }
     }
@@ -285,6 +303,7 @@ impl Pop {
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.cover = None;
+            (self.spout, self.way) = (crate::notch::spout().map(|_| Rect::default()), Way::default());
         }
         if kind != self.kind || !there {
             self.fresh = now;
@@ -337,6 +356,23 @@ impl Pop {
             _ = GetMonitorInfoW(screen, &mut about);
             let scale = self.canvas.scale();
             let (w, h) = ((self.size.0.max(self.to.0) * scale).ceil() as i32, (self.size.1.max(self.to.1) * scale).ceil() as i32);
+            if self.spout.is_some()
+                && let Some(n) = crate::notch::home()
+            {
+                // Its top edge is the foot of the notch: what lies above belongs to the notch.
+                let (nw, nh) = ((n.right - n.left) as f32 / scale, (n.bottom - n.top) as f32 / scale);
+                let w = w.max(n.right - n.left);
+                let (x, y) = ((n.left + n.right - w) / 2, n.bottom - 1);
+                let edge = 1. / scale;
+                let mid = w as f32 / scale / 2.;
+                self.spout = Some(rect(mid - nw / 2., edge - nh, mid + nw / 2., edge));
+                HANGS.store((self.to.1 + UNDER) as i32, Ordering::Relaxed);
+                self.place = RECT { left: x, top: y, right: x + w, bottom: y + h + (UNDER * scale) as i32 };
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, self.place.right - x, self.place.bottom - y, SWP_NOACTIVATE);
+                self.canvas.resize();
+                crate::toast::room();
+                return;
+            }
             let gap = (crate::rules::GAP * 2. * scale) as i32;
             let area = about.rcWork;
             let (x, y) = ((area.left + area.right - w) / 2, area.bottom - gap - h);
@@ -351,7 +387,18 @@ impl Pop {
         let now = ticks();
         let passed = ((now - self.stepped) as f32).min(60.);
         self.stepped = now;
-        let risen = self.risen();
+        let mut risen = self.risen();
+        if self.spout.is_some() {
+            let on = self.gone == 0;
+            if crate::rules::still() {
+                self.way = Way::rest(on as u8 as f32);
+            }
+            let moves = self.way.step(now, on as u8 as f32, if on { pour::OPEN } else { pour::SHUT });
+            risen = if on { if moves { 0.5 } else { 1. } } else if self.way.at > 0.02 { 0.5 } else { 0. };
+            if !on && HANGS.swap(0, Ordering::Relaxed) > 0 {
+                crate::toast::room();
+            }
+        }
         if self.gone > 0 && risen <= 0. {
             self.gone = 0;
             unsafe {
@@ -374,11 +421,14 @@ impl Pop {
     }
 
     fn part(&self, place: usize) {
+        if self.spout.is_some() && (self.gone > 0 || self.way.at < 0.98) {
+            return self.canvas.part(pour::there(self.way.at, place), 5.);
+        }
         self.canvas.part(if self.gone > 0 { 1. } else { crate::rules::content(ticks() - self.fresh, place) }, 5.);
     }
 
     fn paint(&mut self) {
-        let risen = self.risen();
+        let risen = if self.spout.is_some() { 1. } else { self.risen() };
         self.canvas.grow_from(risen, false);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
@@ -392,9 +442,19 @@ impl Pop {
         self.canvas.mirror(crate::words::arabic(), w);
         let look = self.look;
         let whole = rect((w - self.size.0) / 2., h - self.size.1, (w + self.size.0) / 2., h);
+        let whole = if self.spout.is_some() { rect(whole.l, UNDER, whole.r, UNDER + self.size.1) } else { whole };
         let round = if self.square { 0. } else { crate::rules::PANEL.min(whole.h() / 2.) };
         self.canvas.veil(crate::rules::shown(risen));
-        self.canvas.surface(whole, round, &look);
+        let begun = match self.spout {
+            Some(from) => {
+                let at = self.canvas.poured(from, whole, round, self.way.at, &look);
+                self.canvas.within(at, round.min(at.h() / 2.))
+            }
+            None => {
+                self.canvas.surface(whole, round, &look);
+                false
+            }
+        };
         self.canvas.push(whole);
         self.zones.clear();
         match self.kind {
@@ -404,6 +464,7 @@ impl Pop {
         }
         self.canvas.part(1., 0.);
         self.canvas.pop();
+        self.canvas.whole_again(begun);
         self.canvas.end();
     }
 
@@ -672,7 +733,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 320, 60, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
+        let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), spout: None, way: Way::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
         THE.with(|s| *s.borrow_mut() = Some(pop));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         std::thread::spawn(|| {

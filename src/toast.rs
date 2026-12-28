@@ -3,6 +3,7 @@
 //! themselves and wait in the list; the mouse on them keeps them.
 use crate::base::*;
 use crate::look::*;
+use crate::pour::{self, Way};
 use crate::notes::{By, Note};
 use crate::rules;
 use crate::settings::Settings;
@@ -22,6 +23,8 @@ const WM_SIGN: u32 = WM_APP + 64;
 const WM_STATE: u32 = WM_APP + 66;
 /// A panel has opened where the cards were.
 const WM_ASIDE: u32 = WM_APP + 67;
+/// Something else hangs under the notch now, or no longer does.
+const WM_ROOM: u32 = WM_APP + 68;
 
 const WIDE: f32 = 372.;
 const PAD: f32 = rules::PAD;
@@ -48,6 +51,8 @@ struct Card {
     y: f32,
     born: u64,
     gone: u64,
+    /// How far it is out of the notch.
+    way: Way,
     until: u64,
     copied: bool,
     typed: String,
@@ -62,6 +67,8 @@ struct Toast {
     signs: HashMap<String, Option<ID2D1Bitmap>>,
     pictures: HashMap<String, Picture>,
     place: RECT,
+    /// They hang under the notch and pour out of it: the small notch as this window counts.
+    spout: Option<Rect>,
     /// Where a panel has just opened over the cards: they come again beside it.
     avoid: Option<RECT>,
     zones: Vec<(Rect, u32, Hit)>,
@@ -91,6 +98,15 @@ pub fn aside(panel: RECT) {
             _ = PostMessageW(Some(t.hwnd), WM_ASIDE, WPARAM(0), LPARAM(0));
         }
     });
+}
+
+/// What hangs under the notch has changed its size: the cards go below it.
+pub fn room() {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_ROOM, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 fn meet(a: &RECT, b: &RECT) -> bool {
@@ -175,7 +191,7 @@ impl Toast {
         }
         // The same one again, or a newer word of it: it takes the place of the old one.
         let was = self.cards.iter().position(|c| c.note.id == note.id || (!note.tag.is_empty() && c.note.tag == note.tag && c.note.from == note.from && c.note.group == note.group));
-        let mut one = Card { tall: self.measure(&note), y: 0., born: now, gone: 0, until: now + Self::stays(&note), copied: false, typed: String::new(), note };
+        let mut one = Card { tall: self.measure(&note), y: 0., born: now, gone: 0, way: Way::default(), until: now + Self::stays(&note), copied: false, typed: String::new(), note };
         let sign = Self::sign_name(&one.note);
         if !self.pictures.contains_key(&sign) {
             self.pictures.insert(sign.clone(), Picture::default());
@@ -193,13 +209,19 @@ impl Toast {
         }
         match was {
             Some(i) => {
-                (one.y, one.born, one.typed) = (self.cards[i].y, self.cards[i].born, std::mem::take(&mut self.cards[i].typed));
+                (one.y, one.born, one.way, one.typed) = (self.cards[i].y, self.cards[i].born, self.cards[i].way, std::mem::take(&mut self.cards[i].typed));
                 if self.writes == Some(self.cards[i].note.id) {
                     self.writes = Some(one.note.id);
                 }
                 self.cards[i] = one;
             }
-            None => self.cards.insert(0, one),
+            None => {
+                if self.cards.is_empty() {
+                    self.spout = crate::notch::spout().map(|_| Rect::default());
+                }
+                one.y = self.first();
+                self.cards.insert(0, one)
+            }
         }
         let mut there = 0;
         for card in self.cards.iter_mut().filter(|c| c.gone == 0) {
@@ -220,8 +242,22 @@ impl Toast {
         (seconds.clamp(5, 300) as u64 * 1000 + 1500 + if asks { 2000 } else { 0 }).max(if !note.code.is_empty() { 20_000 } else if note.long { 25_000 } else { 0 })
     }
 
+    /// Where the first card lies: under the notch a little below it, or below what else hangs there.
+    fn first(&self) -> f32 {
+        if self.spout.is_none() {
+            return 0.;
+        }
+        let hangs = crate::pop::hangs();
+        if hangs > 0. { hangs + GAP } else { crate::pop::UNDER }
+    }
+
+    /// Whether this card has nothing between itself and the notch, so that it comes out of it and flows back into it.
+    fn clear(&self, i: usize) -> bool {
+        self.spout.is_some() && crate::pop::hangs() == 0. && self.cards[..i].iter().all(|c| c.gone > 0)
+    }
+
     fn aims(&self) -> Vec<f32> {
-        let mut y = 0.;
+        let mut y = self.first();
         self.cards
             .iter()
             .map(|c| {
@@ -246,8 +282,19 @@ impl Toast {
             let (w, h, gap) = ((WIDE * scale).ceil() as i32, (tall * scale).ceil() as i32, (GAP * scale) as i32);
             let area = about.rcWork;
             let there = IsWindowVisible(self.hwnd).as_bool();
+            if !there && self.avoid.is_some() {
+                self.spout = None;
+            }
+            let under = self.spout.and_then(|_| crate::notch::home());
+            if let Some(n) = under {
+                let (nw, nh, edge) = ((n.right - n.left) as f32 / scale, (n.bottom - n.top) as f32 / scale, 1. / scale);
+                self.spout = Some(rect((WIDE - nw) / 2., edge - nh, (WIDE + nw) / 2., edge));
+            }
             let at = |x: i32| RECT { left: x, top: area.top + gap, right: x + w, bottom: area.top + gap + h };
-            let r = if there && self.place.right - self.place.left == w {
+            let r = if let Some(n) = under {
+                let x = (n.left + n.right - w) / 2;
+                RECT { left: x, top: n.bottom - 1, right: x + w, bottom: n.bottom - 1 + h }
+            } else if there && self.place.right - self.place.left == w {
                 // Where they came they stay, also when the panel beside them has closed.
                 at(self.place.left)
             } else {
@@ -289,8 +336,22 @@ impl Toast {
         let passed = ((now - self.stepped) as f32).min(60.);
         self.stepped = now;
         let had = self.cards.len();
-        self.cards.retain(|c| c.gone == 0 || rules::left(now - c.gone) > 0.);
+        let (hung, hangs) = (self.spout.is_some(), crate::pop::hangs() > 0.);
+        self.cards.retain(|c| c.gone == 0 || if hung && c.way.at < 0.999 && !hangs { c.way.at > 0.02 } else { rules::left(now - c.gone) > 0. });
         let mut moves = self.cards.len() != had;
+        if hung {
+            for i in 0..self.cards.len() {
+                let on = self.cards[i].gone == 0;
+                // One that leaves from below the others only fades.
+                if on || self.clear(i) {
+                    let card = &mut self.cards[i];
+                    if rules::still() {
+                        card.way = Way::rest(on as u8 as f32);
+                    }
+                    moves |= card.way.step(now, on as u8 as f32, if on { pour::OPEN } else { pour::SHUT });
+                }
+            }
+        }
         for (aim, card) in self.aims().into_iter().zip(self.cards.iter_mut()) {
             // One that leaves stays where it is while the others close up.
             if card.gone == 0 && card.y != aim {
@@ -338,18 +399,32 @@ impl Toast {
             let (born, gone, y, tall) = (self.cards[i].born, self.cards[i].gone, self.cards[i].y, self.cards[i].tall);
             let now = ticks();
             let there = if gone > 0 { rules::left(now - gone) } else { rules::ease((now - born) as f32 / rules::SETTLE) };
+            // The one next to the notch pours out of it and flows back into it.
+            let way = self.cards[i].way.at;
+            if let Some(from) = self.spout.filter(|_| self.clear(i) && way < 0.9995) {
+                let round = if self.square { 0. } else { rules::PANEL };
+                let look = self.look;
+                let body = self.canvas.poured(from, rect(0., y, WIDE, y + tall), round, way, &look);
+                let within = self.canvas.within(body, round.min(body.h() / 2.));
+                let begun = self.canvas.faint(pour::soft(way, 0.42, 0.8));
+                self.card(i, rect(0., y, WIDE, y + tall), false);
+                self.canvas.whole_again(begun);
+                self.canvas.whole_again(within);
+                continue;
+            }
+            let there = if self.spout.is_some() && gone == 0 { 1. } else { there };
             if there <= 0. {
                 continue;
             }
             let begun = self.canvas.faint(rules::shown(there));
-            let x = (1. - there) * FROM;
-            self.card(i, rect(x, y, WIDE + x, y + tall));
+            let x = if self.spout.is_some() { 0. } else { (1. - there) * FROM };
+            self.card(i, rect(x, y, WIDE + x, y + tall), true);
             self.canvas.whole_again(begun);
         }
         self.canvas.end();
     }
 
-    fn card(&mut self, i: usize, r: Rect) {
+    fn card(&mut self, i: usize, r: Rect, ground: bool) {
         let look = self.look;
         let note = self.cards[i].note.clone();
         let id = note.id;
@@ -359,7 +434,9 @@ impl Toast {
         let on = self.hot.is_some_and(|h| h.0 == id);
         let (away, code_on) = (hot(Hit::Away), hot(Hit::Code));
         let acts_on: Vec<bool> = (0..note.acts.len()).map(|n| hot(Hit::Act(n))).collect();
-        self.canvas.surface(r, round, &look);
+        if ground {
+            self.canvas.surface(r, round, &look);
+        }
         self.zones.push((r, id, Hit::Card));
         let (l, e) = (r.l + PAD, r.r - PAD);
         // ---- who speaks, and when
@@ -605,6 +682,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
                 redraw();
             }
+            WM_ROOM => {
+                if with(|t| t.spout.is_some() && !t.cards.is_empty()) == Some(true) {
+                    with(|t| t.put());
+                    crate::beat::on(hwnd, 1);
+                }
+            }
             WM_ASIDE => {
                 with(|t| {
                     if t.cards.is_empty() || IsWindowVisible(hwnd).as_bool() {
@@ -718,7 +801,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, WIDE as i32, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), avoid: None, zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
+        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), spout: None, avoid: None, zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(toast));
     }
 }

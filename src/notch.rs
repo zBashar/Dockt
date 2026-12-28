@@ -557,6 +557,7 @@ impl Notch {
         self.let_through(false);
         unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
         crate::toast::aside(self.on_screen(self.board()));
+        crate::pop::press(crate::pop::GONE);
         self.ask();
         self.wake();
     }
@@ -2140,6 +2141,16 @@ pub fn over() {
 /// Where the small notch is on the screen: Start goes back to there.
 pub fn home() -> Option<RECT> {
     with(|n| n.on_screen(rect(n.middle() - n.small().1 / 2., TOP, n.middle() + n.small().1 / 2., TOP + SMALL)))
+}
+
+/// Where the small notch is, when something can pour out of it: it is there, small, and not lent to Start.
+pub fn spout() -> Option<RECT> {
+    with(|n| n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.05).filter(|can| *can).and_then(|_| home())
+}
+
+/// The board is open, with the sound and the brightness on it.
+pub fn opened() -> bool {
+    with(|n| n.settings.notched() && !n.hides && n.wants) == Some(true)
 }
 
 /// The shape comes back from Start, small.

@@ -2586,6 +2586,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             // Made-up songs for the tests: 0 none, 1 plays, 2 paused, 3 another one.
+            // 10: the brightness is told; 11 and 12: a notification comes.
+            WM_MADE if crate::base::demo() && w.0 >= 10 => match w.0 {
+                10 => crate::pop::bright(l.0 as u32),
+                n => {
+                    let (app, title, body) = if n == 11 { ("Messages", "Sara Al-Qahtani", "The new menu cards are ready. Can you have a look before four?") } else { ("Photos", "12 pictures saved", "They are in the album Riyadh") };
+                    crate::toast::show(crate::notes::Note { id: n as u32, app: app.into(), title: title.into(), body: body.into(), ..Default::default() });
+                }
+            },
             WM_MADE if crate::base::demo() => {
                 let title = if w.0 == 3 { "Another Night" } else { "Desert Night Drive" };
                 Win::of(hwnd).send(WM_SONG, 0, (w.0 > 0).then(|| Song { title: title.into(), artist: "Layla Haddad".into(), playing: w.0 != 2, source: "Brave".into() }));
