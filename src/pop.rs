@@ -95,7 +95,8 @@ const SCREEN: f32 = 92.;
 /// How long it stays after the last press, and longer while there is something to choose.
 const STAYS: u64 = 2200;
 const WAITS: u64 = 9000;
-const SCREENS: [(&str, u16); 4] = [("PC screen only", 0xE7F4), ("Duplicate", 0xE8C8), ("Extend", 0xE7FB), ("Second screen only", 0xE8A7)];
+const SCREENS: [&str; 4] = ["PC screen only", "Duplicate", "Extend", "Second screen only"];
+const WAY: f32 = 128.;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -203,7 +204,7 @@ impl Pop {
             Kind::Sound => (320., LINE + if self.song().is_some() { SONG + crate::rules::GAP } else { 0. } + 8.),
             Kind::Bright => (320., LINE + 8.),
             Kind::Language => (self.languages.iter().map(|l| self.wide(l)).sum::<f32>() + 16. + 4. * (self.languages.len().max(1) - 1) as f32, CHIP + 16.),
-            Kind::Project => (4. * 116. + 3. * 4. + 16., SCREEN + 16.),
+            Kind::Project => (4. * WAY + 3. * 4. + 16., SCREEN + 16.),
         }
     }
 
@@ -493,16 +494,26 @@ impl Pop {
     fn project(&mut self, whole: Rect, round: f32) {
         let look = self.look;
         let round = if self.square { 0. } else { crate::rules::inner(round, 8.) };
-        let place = |n: f32| rect(whole.l + 8. + n * 120., whole.t + 8., whole.l + 124. + n * 120., whole.b - 8.);
+        let place = |n: f32| rect(whole.l + 8. + n * (WAY + 4.), whole.t + 8., whole.l + 8. + WAY + n * (WAY + 4.), whole.b - 8.);
         self.part(0);
         self.canvas.fill(place(self.light), look.selected, round);
-        for (n, (name, sign)) in SCREENS.into_iter().enumerate() {
+        for (n, name) in SCREENS.into_iter().enumerate() {
             let (r, can) = (place(n as f32), n == 0 || self.second);
             if can && self.hot == Some(Hit::Pick(n)) && n != self.chosen {
                 self.canvas.fill(r, look.hover, round);
             }
             let ink = if n == self.chosen { look.text } else if can { look.dim } else { look.faint };
-            self.canvas.icon(sign, rect(r.l, r.t + 12., r.r, r.t + 48.), 24., if n == self.chosen { look.accent } else { ink });
+            // Two screens side by side: a lit one is filled; showing the same, they lie over each other.
+            let (tone, middle, bend) = (if n == self.chosen { look.accent } else { ink }, (r.l + r.r) / 2., if self.square { 0. } else { 3. });
+            let apart = if n == 1 { 7. } else { 14. };
+            for (side, lit) in [(-1., n != 3), (1., n != 0)] {
+                let down = if n == 1 { side * 3. } else { 0. };
+                let screen = rect(middle + side * apart - 12., r.t + 21. + down, middle + side * apart + 12., r.t + 38. + down);
+                if lit {
+                    self.canvas.fill(screen, alpha(tone, tone.a * 0.32), bend);
+                }
+                self.canvas.stroke(screen, if lit { tone } else { alpha(tone, tone.a * 0.55) }, bend, 1.5);
+            }
             self.canvas.text_in(name, rect(r.l + 6., r.t + 52., r.r - 6., r.b - 8.), Font::Small, ink, Align::Center, true);
             if can {
                 self.zones.push((r, Hit::Pick(n)));

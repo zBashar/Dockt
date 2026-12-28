@@ -133,7 +133,11 @@ jobs:
   probe:
     needs: build
     if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v7

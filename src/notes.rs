@@ -446,19 +446,22 @@ fn silent(from: &str) -> bool {
 /// Do Not Disturb is on, or something fills the screen that wants no company: a game, a film, a presentation.
 pub fn undisturbed() -> bool {
     use windows::Win32::UI::Shell::*;
+    let (now, state) = calm();
+    matches!(now, Some(1 | 2)) || matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+/// Windows' own word for Do Not Disturb (0 off, 1 only what matters, 2 only alarms), and what it says fills the screen.
+fn calm() -> (Option<u32>, windows::Win32::UI::Shell::QUERY_USER_NOTIFICATION_STATE) {
+    use windows::Win32::System::LibraryLoader::*;
     unsafe {
-        // Windows' own word for it: 0 off, 1 only what matters, 2 only alarms.
         type Ask = unsafe extern "system" fn(*const u64, usize, usize, *mut u32, *mut u32, *mut u32) -> i32;
-        if let Ok(library) = windows::Win32::System::LibraryLoader::GetModuleHandleW(w!("ntdll.dll"))
-            && let Some(ask) = windows::Win32::System::LibraryLoader::GetProcAddress(library, s!("NtQueryWnfStateData"))
-        {
+        let ask = GetModuleHandleW(w!("ntdll.dll")).ok().and_then(|library| GetProcAddress(library, s!("NtQueryWnfStateData")));
+        let now = ask.and_then(|ask| {
             let ask: Ask = std::mem::transmute(ask);
             let (name, mut turn, mut now, mut size) = (0x0D83_063E_A3BF_1C75u64, 0u32, 0u32, 4u32);
-            if ask(&name, 0, 0, &mut turn, &mut now, &mut size) >= 0 && size == 4 && matches!(now, 1 | 2) {
-                return true;
-            }
-        }
-        SHQueryUserNotificationState().is_ok_and(|s| matches!(s, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE | QUNS_QUIET_TIME))
+            (ask(&name, 0, 0, &mut turn, &mut now, &mut size) >= 0 && size == 4).then_some(now)
+        });
+        (now, windows::Win32::UI::Shell::SHQueryUserNotificationState().unwrap_or_default())
     }
 }
 
@@ -546,7 +549,7 @@ pub fn try_out() {
             }
         }
     }
-    out += &format!("undisturbed {}\r\n", undisturbed());
+    out += &format!("undisturbed {} {:?}\r\n", undisturbed(), calm());
     _ = std::fs::write(join(&crate::settings::folder(), "notes.txt"), out);
 }
 

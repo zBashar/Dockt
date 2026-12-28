@@ -18,6 +18,9 @@ public static class L {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
+  // Do Not Disturb, as Windows keeps it for the session: on for a fresh server, off on most PCs.
+  [DllImport("ntdll.dll")] static extern int NtUpdateWnfStateData(ref ulong n, ref uint d, int l, IntPtr t, IntPtr s, uint m, uint c);
+  public static int Disturb(uint how) { ulong n = 0x0D83063EA3BF1C75; return NtUpdateWnfStateData(ref n, ref how, 4, IntPtr.Zero, IntPtr.Zero, 0, 0); }
   public static int[] Seen(IntPtr h) { R r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r, r.b }; }
   [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint b, IntPtr c, uint d);
   // Windows shown while they are pulled, as on everybody's PC; a server draws only an outline.
@@ -168,6 +171,10 @@ function Press-At($p) { if (-not $p) { return }; [L]::SetCursorPos($p[0], $p[1])
 $talk = '<toast launch="open=1"><visual><binding template="ToastGeneric"><text>Sara</text><text>Are we still on for four? I can bring the first prints of the new cups.</text><image placement="appLogoOverride" hint-crop="circle" src="FACE"/></binding></visual><actions><input id="answer" type="text" placeHolderContent="Reply"/><action content="Send" arguments="send" hint-inputId="answer"/><action content="Like" arguments="like"/><action content="Mute" arguments="mute"/></actions></toast>'.Replace("FACE", $face)
 $code = '<toast launch="open=2"><visual><binding template="ToastGeneric"><text>Your bank</text><text>Your login code is 482913. Do not share it with anybody.</text></binding></visual></toast>'
 $plain = '<toast launch="open=3"><visual><binding template="ToastGeneric"><text>Backup finished</text><text>All your files are safe.</text></binding></visual></toast>'
+# With Do Not Disturb on nothing shows; off again, it does.
+"do not disturb on: $([L]::Disturb(1))"; [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`nnotes=1`r`n"); Start-Dockt
+Send $plain; Start-Sleep 1; Check ((Cards) -match "^cards 0") "Do Not Disturb keeps the cards away"; Stop-Dockt
+"do not disturb off: $([L]::Disturb(0))"
 foreach ($look in $looks) {
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nnotes=1`r`n"); Remove-Item $heard, "$env:DOCKT_FOLDER\notes-gone.txt" -ErrorAction SilentlyContinue
   [L]::SetCursorPos(300, 500) | Out-Null; Start-Dockt; Start-Sleep 1

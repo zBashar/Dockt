@@ -21,6 +21,9 @@ public static class P {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+  // Do Not Disturb, as Windows keeps it for the session: on for a fresh server, off on most PCs.
+  [DllImport("ntdll.dll")] static extern int NtUpdateWnfStateData(ref ulong n, ref uint d, int l, IntPtr t, IntPtr s, uint m, uint c);
+  public static int Disturb(uint how) { ulong n = 0x0D83063EA3BF1C75; return NtUpdateWnfStateData(ref n, ref how, 4, IntPtr.Zero, IntPtr.Zero, 0, 0); }
   public static ConcurrentQueue<string> Log = new ConcurrentQueue<string>(); public static Stopwatch W = Stopwatch.StartNew(); static E keep;
   // 0 only looks; 1 moves the banner of a notification off the screen; 2 hides the volume note; 
   public static int Do = 0; public static IntPtr Toast, Osd;
@@ -95,6 +98,9 @@ $e = Wait-Event -SourceIdentifier went -Timeout 12; "TITLE answered: $($e.Source
 '@
 function Send($title) { $c = $send -replace "TITLE", $title; Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))) }
 "$([Environment]::OSVersion.Version)"; Get-Process explorer, ShellExperienceHost, ShellHost, StartMenuExperienceHost -ErrorAction SilentlyContinue | Select-Object Name, Id | Out-String
+# A fresh Windows 11 asks its first questions over everything: answered, so that the desktop is there. (A machine of GitHub's that is thrown away.)
+$h = @(Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker -ErrorAction SilentlyContinue); "first questions: $($h.Name -join ' ')"
+if ($h) { foreach ($n in 1..5) { Tap 0x0D; Start-Sleep 3 }; Picture "first-questions"; Get-Process WWAHost, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 5 }
 [P]::Start(); Start-Sleep 1; Told "start" | Out-Null
 Tap 0xAF; Start-Sleep -Milliseconds 700; Picture "volume"; Start-Sleep 3; Told "volume up"
 Tap 0xAD; Start-Sleep 3; Tap 0xAD; Start-Sleep 3; Told "mute"
@@ -103,7 +109,7 @@ With 0x50; Start-Sleep 1; Picture "project"; Tap 0x1B; Start-Sleep 1; Told "Wind
 With 0x20; Start-Sleep 1; Picture "language"; Start-Sleep 1; Told "Windows+Space"
 foreach ($k in @(0x4E, "N"), @(0x41, "A"), @(0x4B, "K"), @(0x58, "X"), @(0x57, "W"), @(0x48, "H"), @(0xBE, "dot"), @(0x5A, "Z"), @(0x47, "G"), @(0x43, "C")) { With $k[0]; Start-Sleep 2; Picture "win-$($k[1])"; Tap 0x1B; Start-Sleep 1; Told "Windows+$($k[1])" }
 Tap 0x14; Start-Sleep 1; Tap 0x14; Start-Sleep 1; Told "caps lock"
-Send "First"; Start-Sleep 5; Picture "toast"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner" }; Start-Sleep 8; Told "a notification"
+"do not disturb off: $([P]::Disturb(0))"; Send "First"; Start-Sleep 5; Picture "toast"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner" }; Start-Sleep 8; Told "a notification"
 [P]::Do = 1
 Send "Second"; Start-Sleep 5; Picture "toast-moved"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner, moved away"; Press-Banner ([P]::Toast) }; Start-Sleep 8; Get-Content "$env:TEMP\went.txt" -ErrorAction SilentlyContinue; Told "a notification, its banner moved away"
 Send "Third"; Start-Sleep 1; Send "Fourth"; Start-Sleep 12; Told "two at once, moved away"
