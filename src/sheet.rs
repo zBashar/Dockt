@@ -31,6 +31,8 @@ const WM_ICON: u32 = WM_APP + 84;
 const WM_MENU: u32 = WM_APP + 85;
 /// How bright the screen is came back from the screen: the number, or 1000 for none.
 const WM_BRIGHT: u32 = WM_APP + 86;
+/// The power mode Windows is in has been read, beside the drawing: asking for it can take a quarter of a second.
+const WM_POWER: u32 = WM_APP + 97;
 /// The quick panel of the Mac look: the room around the pieces, between them, and how tall a pill and a level are.
 const MAC_EDGE: f32 = 10.;
 const MAC_GAP: f32 = 10.;
@@ -569,9 +571,12 @@ impl Sheet {
         self.sub = 0;
         if kind == 0 {
             // What the tiles and the sliders show: the power mode at once, the brightness when the screen answers.
-            self.power = crate::system::power_mode();
+            // The tile shows the mode it last knew until Windows has answered.
             let window = self.hwnd.0 as isize;
-            std::thread::spawn(move || bright_back(window, None));
+            std::thread::spawn(move || {
+                power_back(window);
+                bright_back(window, None)
+            });
         }
         self.steps[7] = asked.elapsed().as_millis();
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
@@ -1978,7 +1983,8 @@ impl Sheet {
                         std::thread::spawn(move || bright_back(window, None));
                     }
                     5 => {
-                        self.power = crate::system::power_mode();
+                        let window = self.hwnd.0 as isize;
+                        std::thread::spawn(move || power_back(window));
                         self.idle = [crate::system::rest(0, None), crate::system::rest(1, None)];
                     }
                     3 => {
@@ -2227,6 +2233,19 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.redraw();
                 });
             }
+            WM_POWER => {
+                with(|s| {
+                    let now = (w.0 < 9).then_some(w.0);
+                    if s.power != now {
+                        let other_room = s.power.is_some() != now.is_some();
+                        s.power = now;
+                        if other_room && s.visible() {
+                            s.fit();
+                        }
+                        s.redraw();
+                    }
+                });
+            }
             WM_BRIGHT => {
                 with(|s| {
                     if s.bright_held {
@@ -2424,6 +2443,9 @@ pub fn start() {
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
+        // Known before the first opening, so that the panel has its full shape at once.
+        let window = hwnd.0 as isize;
+        std::thread::spawn(move || power_back(window));
     }
 }
 
@@ -2450,6 +2472,11 @@ pub fn toggle(kind: usize) {
 }
 
 /// Asks the screen how bright it is, or sets it, away from the drawing, and tells the panel what came of it.
+fn power_back(window: isize) {
+    let now = crate::system::power_mode().unwrap_or(9);
+    unsafe { _ = PostMessageW(Some(HWND(window as *mut _)), WM_POWER, WPARAM(now), LPARAM(0)) };
+}
+
 fn bright_back(window: isize, set: Option<u32>) {
     let now = crate::system::brightness(set).map_or(1000, |b| b as usize);
     unsafe { _ = PostMessageW(Some(HWND(window as *mut _)), WM_BRIGHT, WPARAM(now), LPARAM(0)) };
