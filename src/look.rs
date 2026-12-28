@@ -1164,6 +1164,40 @@ impl Canvas {
         }
     }
 
+    /// How light it is behind a part of this window: by the picture that was taken of it, else by the desktop's.
+    fn light_behind(&self, r: Rect) -> f32 {
+        if self.behind.borrow().is_some() {
+            return self.behind_light.get();
+        }
+        let (r, scale, mut at) = (self.flip(r), self.scale(), RECT::default());
+        let (w, h) = unsafe {
+            _ = GetWindowRect(self.window, &mut at);
+            (GetSystemMetrics(SM_CXSCREEN).max(1) as f32, GetSystemMetrics(SM_CYSCREEN).max(1) as f32)
+        };
+        let part = |v: f32, from: i32, whole: f32| ((from as f32 + v * scale) / whole).clamp(0., 1.);
+        crate::glass::light(part(r.l, at.left, w), part(r.t, at.top, h), part(r.r, at.left, w), part(r.b, at.top, h))
+    }
+
+    /// How much of a pane's colour lies over what is behind it: at least `much`, and more where the quiet words would
+    /// not read (light glass over a dark picture, dark glass over a white page). The picture is never one even tone,
+    /// so it is asked for a little more than the rule for the web.
+    fn pane(&self, r: Rect, pane: Color, much: f32, look: &Look) -> f32 {
+        let behind = self.light_behind(r);
+        let level = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        let grey = |v: f32| { let v = (v.clamp(0., 1.) * 255.) as u32; v << 16 | v << 8 | v };
+        let (pane, dim) = (level(pane), look.dim);
+        let mut much = much;
+        while much < 0.94 {
+            let under = pane * much + behind * (1. - much);
+            let words = level(dim) * dim.a + under * (1. - dim.a);
+            if crate::kit::contrast(grey(words), grey(under)) >= if look.dark { 6. } else { 5.2 } {
+                break;
+            }
+            much += 0.03;
+        }
+        much.min(0.94)
+    }
+
     /// The ground of a card, a bar or a shelf, in the way of the look: plain, frosted, or glass like a drop of water.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
         if look.square {
@@ -1202,7 +1236,7 @@ impl Canvas {
                     (_, true) => 0.24,
                     _ => 0.22,
                 };
-                self.fill(r, alpha(look.base, tint), radius);
+                self.fill(r, alpha(look.base, self.pane(r, look.base, tint, look)), radius);
                 self.lit(r, radius, look.dark);
             }
             2 | 3 => {
@@ -1213,7 +1247,7 @@ impl Canvas {
                     (_, true) => 0.74,
                     _ => 0.7,
                 };
-                self.fill(r, alpha(look.card, tint), radius);
+                self.fill(r, alpha(look.card, self.pane(r, look.card, tint, look)), radius);
                 if look.back == 3 {
                     self.lens(r, radius, false);
                     self.lit(r, radius, look.dark);

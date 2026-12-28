@@ -810,3 +810,10 @@ fn first() {
 pub fn presses(on: bool) {
     unsafe { _ = PostThreadMessageW(LISTENER.load(Ordering::Relaxed), if on { MOUSE_ON } else { MOUSE_OFF }, WPARAM(0), LPARAM(0)) }
 }
+
+/// Presses keys together, as Dockt itself, so that its own hook lets them through.
+pub fn keys(all: &[u16]) {
+    let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
+    let every: Vec<INPUT> = all.iter().map(|k| one(*k, false)).chain(all.iter().rev().map(|k| one(*k, true))).collect();
+    unsafe { SendInput(&every, size_of::<INPUT>() as i32) };
+}

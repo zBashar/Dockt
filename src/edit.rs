@@ -43,7 +43,8 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 44] = [
+const FIND: [(&str, usize); 45] = [
+    ("Make it universal", 0),
     ("Looks", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Bar on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2),
@@ -72,6 +73,8 @@ enum Hit {
     Group(usize),
     /// Back to the look this copy had before it was moved to the starting look.
     Before,
+    /// The other programs of the kit take this style too.
+    Universal,
     /// 0 as Windows, 1 light, 2 dark.
     Shade(usize),
     /// 0 as Windows, 1 English, 2 Arabic.
@@ -151,6 +154,8 @@ struct Edit {
     grouped: bool,
     /// The diagnostics were just copied.
     told: bool,
+    /// When the style was made universal here.
+    shared: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
     focus: usize,
     other: [String; 2],
@@ -285,6 +290,11 @@ impl Edit {
                     self.group = GROUPS.iter().rposition(|g| g.1 <= i).unwrap_or(0);
                 }
                 s.before.clear();
+            }
+            Hit::Universal => {
+                s.universal();
+                self.shared = ticks();
+                unsafe { SetTimer(Some(self.hwnd), 6, 2600, None) };
             }
             Hit::Section(i) => {
                 (self.page, self.turned) = (i, ticks());
@@ -830,11 +840,20 @@ impl Edit {
             self.zones.push((rect(x - 2., TALL - 42., x + 22., TALL - 18.), Hit::Tone(n)));
             x += 24.;
         }
+        // One press gives the whole kit this style: Kept, Typt and Snipt take it within a moment.
+        let done = self.shared > 0 && ticks().saturating_sub(self.shared) < 2500;
+        let words = if done { "Applied to all apps" } else { "Make it universal" };
+        let w = self.canvas.measure(words, Font::Small) + 24.;
+        let r = rect(RIGHT - w, TALL - 44., RIGHT, TALL - 16.);
+        self.canvas.fill(r, if self.hot == Some(Hit::Universal) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
+        self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
+        self.zones.push((r, Hit::Universal));
+        let right = r.l - 8.;
         if !self.settings.before.is_empty() {
             // One press brings back the look this copy had before it was moved to the starting look.
             let words = "Restore previous look";
             let w = self.canvas.measure(words, Font::Small) + 24.;
-            let r = rect(RIGHT - w, TALL - 44., RIGHT, TALL - 16.);
+            let r = rect(right - w, TALL - 44., right, TALL - 16.);
             self.canvas.fill(r, if self.hot == Some(Hit::Before) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
             self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
             self.zones.push((r, Hit::Before));
@@ -1184,7 +1203,7 @@ impl Edit {
             }
             let sign = match *name {
                 "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
-                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, _ => 0xE83F,
+                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, _ => 0xE83F,
             };
             self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 32., tile.b), 14., if on { look.text } else { look.dim });
             // A name of two words that is too long for one line takes two.
@@ -1289,6 +1308,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if still != Some(true) {
                     crate::beat::off(hwnd, 5);
                 }
+            }
+            WM_TIMER if w.0 == 6 => {
+                _ = KillTimer(Some(hwnd), 6);
+                with(|e| e.redraw());
             }
             WM_STATE => _ = with(|e| e.state()),
             WM_NCHITTEST => {
@@ -1438,7 +1461,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

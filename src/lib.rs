@@ -1,6 +1,7 @@
 //! Dockt, a bar for Windows in place of the taskbar. The README says what each file does.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+pub mod kit;
 pub mod bar;
 pub mod beat;
 pub mod desk;

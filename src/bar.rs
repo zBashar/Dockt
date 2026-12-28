@@ -99,6 +99,9 @@ struct Bar {
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, Option<ID2D1Bitmap>>,
     front: isize,
+    /// The language the keyboard writes, as last shown, and when the shared style was last written.
+    keyboard: u16,
+    kit_written: u64,
     now: Now,
     /// The last readings of the processor and of the answer time, oldest first, for the small graphs.
     cpu_past: Vec<f32>,
@@ -107,13 +110,15 @@ struct Bar {
     cover: Picture,
     cover_bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, Act)>,
-    /// A widget that is held down: which one, where the press began, and how far into the widget that was.
+    /// A piece of the bar that is held down: which one, where the press began, and how far into the piece that was.
     grab: Option<(&'static str, f32, f32)>,
     /// It has been pulled away from there, and follows the mouse, now at this place.
     carrying: bool,
     carry_at: f32,
-    /// The held widget is drawn last, above the others: its place and number wait here.
-    carried: std::cell::Cell<Option<(Rect, usize)>>,
+    /// Every piece that stands on the bar with its place, as last drawn, and whether that is the left side.
+    spots: Vec<(Rect, &'static str, bool)>,
+    /// The order was changed by hand: at the next drawing every piece glides from where it stood.
+    reflow: bool,
     /// Widgets on their way to a new place: how far off each still stands, and when that was last stepped.
     slide: HashMap<&'static str, f32>,
     slide_at: u64,
@@ -725,6 +730,7 @@ impl Bar {
                     all.push((0, "Day · Year".into(), format!("{}% · {}%", minutes * 100 / 1440, (day - 1) * 100 / days), "year"));
                 }
                 "address" if now.address != [0; 4] => all.push((0, "Address".into(), now.address.map(|n| n.to_string()).join("."), "address")),
+                "keyboard" => all.push((0xE765, String::new(), crate::system::keyboard_name(crate::system::keyboard()), "keyboard")),
                 "ping" => all.push((0, "Ping".into(), now.ping.map_or("No response".into(), |p| format!("{p} ms")), "ping")),
                 "sun" if !self.weather.sunset.is_empty() => {
                     let clock = local_clock();
@@ -775,55 +781,133 @@ impl Bar {
         12. + lead + self.canvas.measure(value, Font::Small).ceil() + 20. + if name == "Ping" && self.ping_past.len() > 1 { 34. } else { 0. }
     }
 
-    /// A widget in its place, or on its way there; the one in the hand follows the mouse and is drawn after the rest.
-    fn widget_placed(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str, which: &'static str) {
-        if self.carrying && self.grab.is_some_and(|g| g.0 == which) {
-            let l = self.carry_at - self.grab.map_or(0., |g| g.2);
-            self.carried.set(Some((rect(l, r.t, l + r.w(), r.b), index)));
-            return;
+    /// The name of the piece a press lies on, when it can be carried to another place.
+    fn piece_of(&self, act: Act) -> Option<&'static str> {
+        match act {
+            Act::Clock => Some("clock"),
+            Act::Status | Act::Tray => Some("status"),
+            Act::Meters => Some("meters"),
+            Act::Widget(i) => self.widgets().get(i).map(|w| w.3),
+            _ => None,
         }
-        let by = self.slide.get(which).copied().unwrap_or(0.);
-        self.widget(rect(r.l + by, r.t, r.r + by, r.b), index, sign, name, value);
     }
 
-    /// While a widget is carried: it takes the place of the neighbour whose middle it has passed, and that one glides
-    /// into the room it left. Carried over the middle of the bar, it changes sides. True when something moved.
+    /// Every piece the bar could show, in the order it stands from the edge of its side inwards: as pulled there by
+    /// hand, and what was never pulled after that.
+    fn pieces(&self, widgets: &[(u16, String, String, &'static str)]) -> Vec<&'static str> {
+        let mut all = vec!["clock", "status", "meters"];
+        all.extend(widgets.iter().map(|w| w.3));
+        let place = |name: &str| self.settings.order.iter().position(|o| o == name).unwrap_or(usize::MAX);
+        all.sort_by_key(|name| place(name));
+        all
+    }
+
+    /// While a piece is carried: of the places on the side it is held over it takes the nearest, and the others
+    /// glide aside. True when something moved.
     fn carry(&mut self, x: f32) -> bool {
         let Some((which, _, into)) = self.grab else { return false };
         self.carry_at = x;
+        let Some(own) = self.spots.iter().find(|s| s.1 == which).map(|s| s.0) else { return false };
+        let mut client = RECT::default();
+        unsafe { _ = GetClientRect(self.hwnd, &mut client) }
+        let wide = client.right as f32 / self.canvas.scale();
+        let left = x - into + own.w() / 2. < wide / 2.;
+        // How far the piece's outer side is from the edge of the screen, and where it would stand in each place.
+        let far = if left { x - into - EDGE } else { wide - EDGE - (x - into + own.w()) };
         let widgets = self.widgets();
-        let spots: Vec<(Rect, &'static str)> = self.zones.iter().filter_map(|(r, a)| match a {
-            Act::Widget(i) => widgets.get(*i).map(|w| (*r, w.3)),
-            _ => None,
-        }).collect();
-        let Some(own) = spots.iter().find(|s| s.1 == which).map(|s| s.0) else { return false };
-        let middle = x - into + own.w() / 2.;
-        let nearest = spots.iter().filter(|s| s.1 != which).filter(|s| {
-            let mid = (s.0.l + s.0.r) / 2.;
-            (s.0.r <= own.l + 1. && middle < mid) || (s.0.l >= own.r - 1. && middle > mid)
-        }).min_by(|a, b| (a.0.l - own.l).abs().total_cmp(&(b.0.l - own.l).abs()));
-        if let Some((other_at, other)) = nearest.copied() {
-            let more = &mut self.settings.more;
-            if let (Some(a), Some(b)) = (more.iter().position(|m| m == which), more.iter().position(|m| m == other)) {
-                more.swap(a, b);
-                let room = own.w() + GAP;
-                *self.slide.entry(other).or_insert(0.) += if other_at.l < own.l { -room } else { room };
-                self.slide_at = ticks();
-                return true;
+        let mut names = self.pieces(&widgets);
+        names.retain(|n| *n != which);
+        let (mut at, mut best, mut before) = (0., f32::MAX, None);
+        // `before`: the piece it stands right after, None for the first place.
+        let mut last = None;
+        for name in std::iter::once(None).chain(names.iter().map(Some)) {
+            if let Some(name) = name {
+                let Some(spot) = self.spots.iter().find(|s| s.1 == *name && s.2 == left) else { continue };
+                at += spot.0.w() + GAP;
+                last = Some(*name);
+            }
+            if (far - at).abs() < best {
+                (best, before) = ((far - at).abs(), last);
             }
         }
-        // Over the middle of the screen it belongs to the other side.
-        let wide = self.zones.iter().map(|z| z.0.r).fold(0., f32::max);
-        let on_left = self.settings.left.iter().any(|l| l == which);
-        if wide > 0. && (middle < wide / 2. - 60.) != on_left && (middle - wide / 2.).abs() > 60. {
-            if on_left {
-                self.settings.left.retain(|l| l != which);
-            } else {
+        // Right after that piece; in the first place it goes before everything on this side.
+        let place = match before {
+            Some(name) => names.iter().position(|n| *n == name).map_or(0, |i| i + 1),
+            None => names.iter().position(|n| self.spots.iter().any(|s| s.1 == *n && s.2 == left)).unwrap_or(0),
+        };
+        names.insert(place, which);
+        let was_left = self.settings.left.iter().any(|l| l == which);
+        // What is not on the bar right now (a list with nothing in it) keeps its place behind the rest.
+        let mut order: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        for old in &self.settings.order {
+            if !order.contains(old) {
+                order.push(old.clone());
+            }
+        }
+        if order == self.settings.order && was_left == left {
+            return false;
+        }
+        let same = |a: &[String], b: &[&str]| a.iter().filter(|n| b.contains(&n.as_str())).map(|n| n.as_str()).eq(b.iter().copied());
+        let moved = was_left != left || !same(&self.settings.order, &names);
+        self.settings.order = order;
+        if was_left != left {
+            self.settings.left.retain(|l| l != which);
+            if left {
                 self.settings.left.push(which.to_string());
             }
-            return true;
         }
-        false
+        self.reflow |= moved;
+        moved
+    }
+
+    /// How wide a piece is. None: it has nothing to show, or no room.
+    fn piece_wide(&self, name: &'static str, widgets: &[(u16, String, String, &'static str)], wide: f32) -> Option<f32> {
+        match name {
+            "clock" => self.clock_wide(),
+            "status" => self.status_wide(),
+            // On a narrow screen the meters make room for the programs and the pill.
+            "meters" => (self.settings.meters && wide >= 1200.).then_some(2. * 104. + 12.),
+            _ => widgets.iter().find(|w| w.3 == name).map(|(sign, name, value, _)| self.widget_width(*sign, name, value)),
+        }
+    }
+
+    fn piece_draw(&self, name: &'static str, widgets: &[(u16, String, String, &'static str)], r: Rect) {
+        match name {
+            "clock" => self.clock_island(r),
+            "status" => self.status_island(r),
+            "meters" => self.meters_island(r),
+            _ => {
+                if let Some((i, (sign, name, value, _))) = widgets.iter().enumerate().find(|(_, w)| w.3 == name) {
+                    self.widget(r, i, *sign, name, value);
+                }
+            }
+        }
+    }
+
+    /// Where a press on a piece leads.
+    fn piece_zones(&self, name: &'static str, widgets: &[(u16, String, String, &'static str)], r: Rect, zones: &mut Vec<(Rect, Act)>) {
+        match name {
+            "clock" => zones.push((r, Act::Clock)),
+            "status" => {
+                if !self.settings.hides("arrow") {
+                    zones.push((rect(r.l + 3., r.t + 3., r.l + 27., r.b - 3.), Act::Tray));
+                }
+                if !self.status_parts().is_empty() {
+                    zones.push((r, Act::Status));
+                }
+            }
+            "meters" => zones.push((r, Act::Meters)),
+            _ => zones.extend(widgets.iter().position(|w| w.3 == name).map(|i| (r, Act::Widget(i)))),
+        }
+    }
+
+    /// A piece in its place, or on its way there. The one in the hand is drawn after everything else.
+    fn piece_placed(&self, name: &'static str, widgets: &[(u16, String, String, &'static str)], r: Rect) {
+        if self.carrying && self.grab.is_some_and(|g| g.0 == name) {
+            return;
+        }
+        let by = self.slide.get(name).copied().unwrap_or(0.);
+        self.piece_draw(name, widgets, rect(r.l + by, r.t, r.r + by, r.b));
     }
 
     fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
@@ -873,18 +957,20 @@ impl Bar {
         }
     }
 
+    /// The piece itself lights up under the mouse, in its own shape: a breath of light on it and a brighter rim.
     fn under(&self, r: Rect, act: Act) {
-        let grown = self.grown(act);
-        if grown > 0. {
-            // The island itself lights up, in its own shape: never a box inside it.
-            let round = match self.settings.theme().style {
-                Style::Kashkool => 0.,
-                Style::Mac => r.h() / 2.,
-                Style::Aero => 5.,
-                Style::Windows => 7.,
-            };
-            let c = self.look.hover;
-            self.canvas.fill(r, alpha(c, c.a * grown), round);
+        self.light(r, self.round_of(r), self.grown(act));
+    }
+
+    fn light(&self, r: Rect, round: f32, much: f32) {
+        if much > 0. {
+            let dark = self.look.dark;
+            if self.look.square {
+                self.canvas.fill(r.inset(1.5, 1.5), alpha(self.look.accent, 0.22 * much), 0.);
+                return;
+            }
+            self.canvas.fill(r, if dark { rgb(0xFFFFFF, 0.13 * much) } else { rgb(0, 0.075 * much) }, round);
+            self.canvas.stroke(r.inset(0.5, 0.5), if dark { rgb(0xFFFFFF, 0.3 * much) } else { rgb(0, 0.16 * much) }, (round - 0.5).max(0.), 1.);
         }
     }
 
@@ -986,33 +1072,34 @@ impl Bar {
         self.peek_rested = 0;
     }
 
-    /// The island of the clock and the date, ending at `at` or, from the left, beginning there.
-    fn clock_island(&mut self, at: f32, from_left: bool, top: f32, bottom: f32, zones: &mut Vec<(Rect, Act)>) -> Option<Rect> {
-        let look = self.look;
+    /// The widths of the time and of the date, each 0 when it is taken off.
+    fn clock_parts(&self) -> (String, String, f32, f32) {
         let (time, date) = clock(self.settings.seconds);
-        let (time_w, date_w) = (self.canvas.measure(&time, Font::Strong), self.canvas.measure(&date, Font::Small));
-        let (no_time, no_date) = (self.settings.hides("clock"), self.settings.hides("date"));
-        let (time_w, date_w) = (if no_time { 0. } else { time_w }, if no_date { 0. } else { date_w });
-        if !(no_time && no_date) {
-            let w = time_w + date_w + if no_time || no_date { 24. } else { 34. };
-            let r = if from_left { rect(at, top, at + w, bottom) } else { rect(at - w, top, at, bottom) };
-            self.island(r);
-            self.under(r, Act::Clock);
-            if !no_time {
-                self.canvas.text(&time, rect(r.l + 12., r.t, r.r, r.b), Font::Strong, look.text);
-            }
-            if !no_date {
-                self.canvas.text(&date, rect(r.l + if no_time { 12. } else { 22. + time_w }, r.t, r.r, r.b), Font::Small, look.dim);
-            }
-            zones.push((r, Act::Clock));
-            return Some(r);
-        }
-        None
+        let time_w = if self.settings.hides("clock") { 0. } else { self.canvas.measure(&time, Font::Strong) };
+        let date_w = if self.settings.hides("date") { 0. } else { self.canvas.measure(&date, Font::Small) };
+        (time, date, time_w, date_w)
     }
 
-    /// The island of network, sound and battery, with the arrow to the programs in the background.
-    fn status_island(&mut self, at: f32, from_left: bool, top: f32, bottom: f32, zones: &mut Vec<(Rect, Act)>) -> Option<Rect> {
-        let look = self.look;
+    fn clock_wide(&self) -> Option<f32> {
+        let (_, _, time_w, date_w) = self.clock_parts();
+        (time_w + date_w > 0.).then_some(time_w + date_w + if time_w == 0. || date_w == 0. { 24. } else { 34. })
+    }
+
+    /// The island of the clock and the date.
+    fn clock_island(&self, r: Rect) {
+        let (time, date, time_w, date_w) = self.clock_parts();
+        self.island(r);
+        self.under(r, Act::Clock);
+        if time_w > 0. {
+            self.canvas.text(&time, rect(r.l + 12., r.t, r.r, r.b), Font::Strong, self.look.text);
+        }
+        if date_w > 0. {
+            self.canvas.text(&date, rect(r.l + if time_w == 0. { 12. } else { 22. + time_w }, r.t, r.r, r.b), Font::Small, self.look.dim);
+        }
+    }
+
+    /// What the island of network, sound and battery shows: signs, each with a word or none.
+    fn status_parts(&self) -> Vec<(u16, String)> {
         let now = self.now;
         // How this PC is on its network: by cable, by Wi-Fi, some other way, or not at all.
         let mut parts: Vec<(u16, String)> = Vec::new();
@@ -1025,37 +1112,62 @@ impl Bar {
         if let Some(b) = now.battery.filter(|_| !self.settings.hides("battery")) {
             parts.push((if now.charging { 0xE85A } else { 0xE850 } + (b / 10).min(9) as u16, format!("{b}%")));
         }
-        let width: f32 = parts.iter().map(|(_, t)| 24. + if t.is_empty() { 0. } else { self.canvas.measure(t, Font::Small) + 8. }).sum::<f32>() + 16.;
+        parts
+    }
+
+    fn status_wide(&self) -> Option<f32> {
+        let parts = self.status_parts();
+        let arrow = if self.settings.hides("arrow") { 0. } else { 24. };
+        if parts.is_empty() {
+            return (arrow > 0.).then_some(arrow + 6.);
+        }
+        Some(arrow + 16. + parts.iter().map(|(_, t)| 24. + if t.is_empty() { 0. } else { self.canvas.measure(t, Font::Small) + 8. }).sum::<f32>())
+    }
+
+    /// The island of network, sound and battery, with the arrow to the programs in the background.
+    fn status_island(&self, r: Rect) {
+        let look = self.look;
         // An arrow towards where the panel comes: the programs that run in the background.
         let arrow = if self.settings.hides("arrow") { 0. } else { 24. };
-        let width = if parts.is_empty() { 6. } else { width };
-        if !parts.is_empty() || arrow > 0. {
-            let w = width + arrow;
-            let r = if from_left { rect(at, top, at + w, bottom) } else { rect(at - w, top, at, bottom) };
-            self.island(r);
-            if arrow > 0. {
-                let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
-                self.under(spot, Act::Tray);
-                self.canvas.icon(if self.settings.top { 0xE70D } else { 0xE70E }, spot, 10., look.dim);
-                zones.push((spot, Act::Tray));
-            }
-            self.under(rect(r.l + 3. + arrow, r.t + 3., r.r - 3., r.b - 3.), Act::Status);
-            let mut x = r.l + 8. + arrow;
-            for (sign, words) in &parts {
-                self.canvas.icon(*sign, rect(x, r.t, x + 24., r.b), 15., look.text);
-                x += 24.;
-                if !words.is_empty() {
-                    let w = self.canvas.measure(words, Font::Small);
-                    self.canvas.text(words, rect(x, r.t, x + w + 2., r.b), Font::Small, look.text);
-                    x += w + 8.;
-                }
-            }
-            if !parts.is_empty() {
-                zones.push((r, Act::Status));
-            }
-            return Some(r);
+        self.island(r);
+        self.light(r, self.round_of(r), self.grown(Act::Status).max(self.grown(Act::Tray)));
+        if arrow > 0. {
+            let spot = rect(r.l + 3., r.t + 3., r.l + 3. + arrow, r.b - 3.);
+            let on = self.grown(Act::Tray);
+            self.canvas.icon(if self.settings.top { 0xE70D } else { 0xE70E }, spot, 10. + 2. * on, alpha(look.text, look.dim.a + (1. - look.dim.a) * on));
         }
-        None
+        let mut x = r.l + 8. + arrow;
+        for (sign, words) in &self.status_parts() {
+            self.canvas.icon(*sign, rect(x, r.t, x + 24., r.b), 15., look.text);
+            x += 24.;
+            if !words.is_empty() {
+                let w = self.canvas.measure(words, Font::Small);
+                self.canvas.text(words, rect(x, r.t, x + w + 2., r.b), Font::Small, look.text);
+                x += w + 8.;
+            }
+        }
+    }
+
+    /// The island of the processor and the memory.
+    fn meters_island(&self, r: Rect) {
+        let look = self.look;
+        self.island(r);
+        self.under(r, Act::Meters);
+        for (i, (name, part)) in [("CPU", self.now.processor), ("RAM", self.now.memory)].iter().enumerate() {
+            let x = r.l + 12. + i as f32 * 104.;
+            self.canvas.text(name, rect(x, r.t, x + 30., r.b), Font::Small, look.dim);
+            self.canvas.text_in(&format!("{part}%"), rect(x + 28., r.t, x + 62., r.b), Font::Small, look.text, Align::Right, false);
+            if i == 0 && self.cpu_past.len() > 1 {
+                // The processor's last readings as a small line.
+                self.graph(rect(x + 68., (r.t + r.b) / 2. - 6., x + 96., (r.t + r.b) / 2. + 6.), &self.cpu_past, 100., if *part > 90 { look.danger } else { look.accent });
+                continue;
+            }
+            let meter = rect(x + 68., (r.t + r.b) / 2. - 2., x + 96., (r.t + r.b) / 2. + 2.);
+            let round = if look.radius == 0. { 0. } else { 2. };
+            self.canvas.fill(meter, look.line, round);
+            let full = rect(meter.l, meter.t, meter.l + meter.w() * *part as f32 / 100., meter.b);
+            self.canvas.fill(full, if *part > 90 { look.danger } else { look.accent }, round);
+        }
     }
 
     fn paint(&mut self) {
@@ -1090,15 +1202,27 @@ impl Bar {
 
         // ---- the right side, from the edge inwards
         let mut right = wide - EDGE;
-        let now = self.now;
-        // Each of the two islands sits on the right, or on the left when the settings say so.
+        // Each piece stands on the side and in the order it was pulled to. The card comes in after the clock and the
+        // status, wherever they stand on this side.
+        let widgets = self.widgets();
+        let names = self.pieces(&widgets);
         let on_left = |s: &Settings, what: &str| s.left.iter().any(|l| l == what);
-        let (clock_left, status_left) = (on_left(&self.settings, "clock"), on_left(&self.settings, "status"));
-        if !clock_left && let Some(r) = self.clock_island(right, false, top, bottom, &mut zones) {
-            right = r.l - GAP;
-        }
-        if !status_left && let Some(r) = self.status_island(right, false, top, bottom, &mut zones) {
-            right = r.l - GAP;
+        let mut spots: Vec<(Rect, &'static str, bool)> = Vec::new();
+        let mut later: Vec<&'static str> = Vec::new();
+        let first = names.iter().rposition(|n| matches!(*n, "clock" | "status") && !on_left(&self.settings, n)).map_or(0, |i| i + 1);
+        let mut one = |bar: &Bar, name: &'static str, right: &mut f32| {
+            let Some(w) = bar.piece_wide(name, &widgets, wide) else { return };
+            // On the right while it leaves the pill its place in the middle, else on the left.
+            let fixed = matches!(name, "clock" | "status" | "meters");
+            if on_left(&bar.settings, name) || (!fixed && *right - w < wide / 2. + 160. + GAP) {
+                later.push(name);
+                return;
+            }
+            spots.push((rect(*right - w, top, *right, bottom), name, false));
+            *right -= w + GAP;
+        };
+        for name in &names[..first] {
+            one(self, name, &mut right);
         }
 
         // ---- the small card by the clock: a notification, a login code or a timer. The pill is for a song alone,
@@ -1234,44 +1358,8 @@ impl Bar {
             right = r.l - GAP * (self.card_wide / full.max(1.)).min(1.);
         }
 
-        // On a narrow screen the meters make room for the programs and the pill.
-        if self.settings.meters && wide >= 1200. {
-            let texts = [("CPU", now.processor), ("RAM", now.memory)];
-            let r = rect(right - 2. * 104. - 12., top, right, bottom);
-            self.island(r);
-            self.under(r, Act::Meters);
-            for (i, (name, part)) in texts.iter().enumerate() {
-                let x = r.l + 12. + i as f32 * 104.;
-                self.canvas.text(name, rect(x, r.t, x + 30., r.b), Font::Small, look.dim);
-                self.canvas.text_in(&format!("{part}%"), rect(x + 28., r.t, x + 62., r.b), Font::Small, look.text, Align::Right, false);
-                if i == 0 && self.cpu_past.len() > 1 {
-                    // The processor's last readings as a small line.
-                    self.graph(rect(x + 68., (r.t + r.b) / 2. - 6., x + 96., (r.t + r.b) / 2. + 6.), &self.cpu_past, 100., if *part > 90 { look.danger } else { look.accent });
-                    continue;
-                }
-                let meter = rect(x + 68., (r.t + r.b) / 2. - 2., x + 96., (r.t + r.b) / 2. + 2.);
-                let round = if look.radius == 0. { 0. } else { 2. };
-                self.canvas.fill(meter, look.line, round);
-                let full = rect(meter.l, meter.t, meter.l + meter.w() * *part as f32 / 100., meter.b);
-                self.canvas.fill(full, if *part > 90 { look.danger } else { look.accent }, round);
-            }
-            zones.push((r, Act::Meters));
-            right = r.l - GAP;
-        }
-
-        // ---- the small widgets: to the right while they leave the pill its place in the middle, the rest on the left
-        let widgets = self.widgets();
-        let mut later = Vec::new();
-        for (i, (sign, name, value, which)) in widgets.iter().enumerate() {
-            let w = self.widget_width(*sign, name, value);
-            if !self.settings.left.iter().any(|l| l == which) && right - w >= wide / 2. + 160. + GAP {
-                let r = rect(right - w, top, right, bottom);
-                self.widget_placed(r, i, *sign, name, value, which);
-                zones.push((r, Act::Widget(i)));
-                right = r.l - GAP;
-            } else {
-                later.push(i);
-            }
+        for name in &names[first..] {
+            one(self, name, &mut right);
         }
 
         // ---- the pill, in the middle of the screen
@@ -1376,29 +1464,39 @@ impl Bar {
         }
 
         let mut left = r.r + GAP;
-        if clock_left && let Some(r) = self.clock_island(left, true, top, bottom, &mut zones) {
-            left = r.r + GAP;
-        }
-        if status_left && let Some(r) = self.status_island(left, true, top, bottom, &mut zones) {
-            left = r.r + GAP;
-        }
-        for i in later {
-            let (sign, name, value, which) = &widgets[i];
-            let w = self.widget_width(*sign, name, value);
+        for name in later {
+            let Some(w) = self.piece_wide(name, &widgets, wide) else { continue };
             if left + w + GAP > if out > 0. { place.l } else { right } {
                 break;
             }
-            let r = rect(left, top, left + w, bottom);
-            self.widget_placed(r, i, *sign, name, value, which);
-            zones.push((r, Act::Widget(i)));
-            left = r.r + GAP;
+            spots.push((rect(left, top, left + w, bottom), name, true));
+            left += w + GAP;
         }
-        // The widget in the hand comes last, above the others, a little lit.
-        if let Some((r, i)) = self.carried.take() {
-            let (sign, name, value, _) = &widgets[i];
-            self.widget(r, i, *sign, name, value);
-            self.canvas.fill(r, alpha(self.look.text, 0.08), if self.look.back == 0 && self.look.radius == 0. { 0. } else { r.h() / 2. });
+        // After a change by hand every piece starts from where it stood and glides to its new place.
+        if std::mem::take(&mut self.reflow) {
+            for (r, name, _) in &spots {
+                if let Some(was) = self.spots.iter().find(|s| s.1 == *name)
+                    && (was.0.l - r.l).abs() > 0.5
+                {
+                    *self.slide.entry(name).or_insert(0.) += was.0.l - r.l;
+                    self.slide_at = ticks();
+                }
+            }
         }
+        for (r, name, _) in &spots {
+            self.piece_placed(name, &widgets, *r);
+            self.piece_zones(name, &widgets, *r, &mut zones);
+        }
+        // The piece in the hand comes last, above the others, a little lit.
+        if let Some((which, _, into)) = self.grab.filter(|_| self.carrying)
+            && let Some((r, ..)) = spots.iter().find(|s| s.1 == which)
+        {
+            let l = self.carry_at - into;
+            let r = rect(l, r.t, l + r.w(), r.b);
+            self.piece_draw(which, &widgets, r);
+            self.light(r, self.round_of(r), 1.);
+        }
+        self.spots = spots;
 
         // ---- the window in front, by its name, beside the programs
         let title = tasks::title_of(HWND(self.front as *mut _));
@@ -1626,6 +1724,7 @@ impl Bar {
                 Some("screen") => crate::sheet::toggle_at(4, self.spot(act)),
                 Some("moon" | "sun") => crate::sheet::toggle_at(5, self.spot(act)),
                 Some("awake") => self.keep_awake(false),
+                Some("keyboard") => crate::system::next_keyboard(),
                 _ => {}
             },
             Act::Tray => crate::sheet::toggle_at(2, self.spot(act)),
@@ -2007,6 +2106,27 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     b.panel_watch();
                     b.peek_watch();
+                    // Another window in front, or Windows+Space: the keyboard writes another language now.
+                    if b.settings.has("keyboard") {
+                        let now = crate::system::keyboard();
+                        if now != b.keyboard {
+                            b.keyboard = now;
+                            b.redraw();
+                        }
+                    }
+                    // Another program made its style universal: Dockt takes it too.
+                    if b.beat % 4 == 0 {
+                        let written = crate::kit::written();
+                        if written != b.kit_written {
+                            b.kit_written = written;
+                            if b.settings.take() {
+                                _ = PostMessageW(Some(hwnd), WM_READ, WPARAM(0), LPARAM(0));
+                            } else if written == 0 {
+                                b.settings.tell();
+                                b.kit_written = crate::kit::written();
+                            }
+                        }
+                    }
                     let playing = b.song.as_ref().is_some_and(|s| s.playing);
                     if b.beat % 4 == 0 {
                         taskbar::keep_hidden();
@@ -2080,9 +2200,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 with(|b| {
-                    if let Some(Act::Widget(i)) = b.at(l)
-                        && let Some(which) = b.widgets().get(i).map(|w| w.3)
-                        && let Some(r) = b.zones.iter().find(|z| z.1 == Act::Widget(i)).map(|z| z.0)
+                    if let Some(act) = b.at(l)
+                        && let Some(which) = b.piece_of(act)
+                        && let Some(r) = b.spots.iter().find(|s| s.1 == which).map(|s| s.0)
                     {
                         let x = b.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / b.canvas.scale());
                         b.grab = Some((which, x, x - r.l));
@@ -2123,8 +2243,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     b.carrying = false;
                     // It glides from the hand into its place, and the new order is kept.
-                    let widgets = b.widgets();
-                    if let Some(r) = b.zones.iter().find(|z| matches!(z.1, Act::Widget(i) if widgets.get(i).is_some_and(|w| w.3 == which))).map(|z| z.0) {
+                    if let Some(r) = b.spots.iter().find(|s| s.1 == which).map(|s| s.0) {
                         b.slide.insert(which, b.carry_at - into - r.l);
                         b.slide_at = ticks();
                     }
@@ -2547,6 +2666,8 @@ pub fn run() {
             pictures: HashMap::new(),
             icons: HashMap::new(),
             front: 0,
+            keyboard: 0,
+            kit_written: u64::MAX,
             now: Now::default(),
             cpu_past: Vec::new(),
             ping_past: Vec::new(),
@@ -2557,7 +2678,8 @@ pub fn run() {
             grab: None,
             carrying: false,
             carry_at: 0.,
-            carried: std::cell::Cell::new(None),
+            spots: Vec::new(),
+            reflow: false,
             slide: HashMap::new(),
             slide_at: 0,
             hot: None,

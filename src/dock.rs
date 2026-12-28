@@ -53,6 +53,111 @@ struct Item {
     hop: u64,
 }
 
+impl Dock {
+    /// What an item is called in the order kept in `order.txt`.
+    fn token(&self, item: &Item) -> String {
+        match item.what {
+            What::Sign => "sign".into(),
+            What::Line => "line".into(),
+            What::Downloads => "downloads".into(),
+            What::Bin => "bin".into(),
+            What::Folder(_) => format!("folder:{}", item.icon.to_lowercase()),
+            What::Task(t) => self.tasks.get(t).map_or(String::new(), |t| t.key.clone()),
+        }
+    }
+
+    /// Puts the things on the shelf in the order they were pulled to by hand. What has no place of its own yet stays
+    /// where it stands at first: a program before the line, a folder with the folders.
+    fn arrange(&self, items: Vec<Item>) -> Vec<Item> {
+        if self.order.is_empty() {
+            return items;
+        }
+        let line = items.iter().position(|i| i.what == What::Line).unwrap_or(0);
+        let mut placed: Vec<(String, Item)> = Vec::new();
+        let mut rest: Vec<(bool, String, Item)> = Vec::new();
+        for (n, item) in items.into_iter().enumerate() {
+            let token = self.token(&item);
+            if self.order.contains(&token) { placed.push((token, item)) } else { rest.push((n < line, token, item)) }
+        }
+        placed.sort_by_key(|p| self.order.iter().position(|o| *o == p.0));
+        for (before, token, item) in rest {
+            let line = placed.iter().position(|p| p.0 == "line").unwrap_or(placed.len());
+            let at = match item.what {
+                What::Sign => 0,
+                What::Task(_) if before => line,
+                What::Task(_) => (line + 1).min(placed.len()),
+                What::Folder(_) => placed.iter().rposition(|p| p.0 == "downloads" || p.0.starts_with("folder:")).map_or(placed.len(), |i| i + 1),
+                _ => placed.len(),
+            };
+            placed.insert(at, (token, item));
+        }
+        placed.into_iter().map(|p| p.1).collect()
+    }
+
+    /// The sign in the hand takes the place nearest to where the mouse holds it, anywhere on the shelf, also past the
+    /// line and at the far end; the others glide aside.
+    fn carry(&mut self, x: f32) {
+        let Some((held, from)) = self.held.clone() else { return };
+        let Some(n) = self.items.iter().position(|i| self.token(i) == held) else { return };
+        let wide = (self.at.right - self.at.left) as f32 / self.canvas.scale();
+        let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let own = x - self.items[n].size / 2. - (wide - total) / 2.;
+        // Where it would begin in each place, with the others closed up.
+        let (mut at, mut best, mut to, mut now, mut place) = (0., f32::MAX, n, f32::MAX, 0);
+        for i in 0..=self.items.len() {
+            if i == n {
+                continue;
+            }
+            let first = place == 0 && self.items.first().is_some_and(|i| i.what == What::Sign);
+            if !first {
+                let far = (own - at).abs();
+                if place == n {
+                    now = far;
+                }
+                if far < best {
+                    (best, to) = (far, place);
+                }
+            }
+            if let Some(item) = self.items.get(i) {
+                at += self.width(item, item.size) + self.gap();
+            }
+            place += 1;
+        }
+        // Clearly nearer, so that signs growing and shrinking under the mouse never send it to and fro.
+        if to == n || best + 4. > now {
+            return;
+        }
+        self.glide(|d| {
+            let item = d.items.remove(n);
+            d.items.insert(to, item);
+            d.order = d.items.iter().map(|i| d.token(i)).collect();
+            d.moved = true;
+            d.held = Some((held, from));
+        });
+        self.open.1 = usize::MAX;
+    }
+
+    /// Let go: the new order is kept, and a program that was not pinned is pinned by it.
+    fn settle(&mut self) {
+        if !std::mem::take(&mut self.moved) {
+            return;
+        }
+        if let Some((held, _)) = &self.held
+            && let Some(t) = self.tasks.iter_mut().find(|t| t.key == *held)
+            && t.pin.is_empty()
+        {
+            tasks::place(t, usize::MAX);
+            t.pin = t.path.clone();
+        }
+        _ = std::fs::write(order_file(), self.order.iter().map(|o| format!("{o}\r\n")).collect::<String>());
+        tasks::arrange(&self.order);
+    }
+}
+
+fn order_file() -> String {
+    join(&crate::settings::folder(), "order.txt")
+}
+
 struct Dock {
     hwnd: HWND,
     /// The program whose windows are shown as small pictures above it, and since when the mouse rests on a program.
@@ -69,9 +174,13 @@ struct Dock {
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
     zones: Vec<(Rect, usize)>,
-    /// The program whose sign is held down, where that began, and whether it has been pulled away from there.
-    held: Option<(usize, f32)>,
+    /// The sign that is held down (by its `token`), where that began, and whether it has been pulled away from there.
+    held: Option<(String, f32)>,
     pulled: bool,
+    /// The order of everything on the shelf as it was pulled by hand, by `token`. Empty: never changed. And whether
+    /// the sign in the hand has changed it.
+    order: Vec<String>,
+    moved: bool,
     /// How far each sign still stands from its place, by what it shows: after a change of order the signs glide
     /// to their new places and do not jump.
     shift: HashMap<String, f32>,
@@ -296,6 +405,7 @@ impl Dock {
             items.push(Item { what: What::Folder(n), name: leaf(&folder).to_string(), icon: folder, size: base, hop: 0 });
         }
         items.push(Item { what: What::Bin, name: "Recycle Bin".into(), icon: "shell:RecycleBinFolder".into(), size: base, hop: 0 });
+        let mut items = self.arrange(items);
         for i in &mut items {
             match old.get(&format!("{:?}{}", std::mem::discriminant(&i.what), i.icon)) {
                 Some(&(size, hop)) if size > 0. => (i.size, i.hop) = (size, hop),
@@ -503,7 +613,7 @@ impl Dock {
             // A program that is starting hops, each hop a little lower than the one before would be on a hard floor.
             let up = if hop > 0 { ((ticks() - hop) as f32 / 620. * std::f32::consts::PI).sin().abs() * base * 0.42 } else { 0. };
             // On its way to a new place it stands a little off; held and pulled, it follows the mouse, lifted.
-            let lifted = self.pulled && matches!((what, self.held), (What::Task(t), Some((h, _))) if t == h);
+            let lifted = self.pulled && self.held.as_ref().is_some_and(|h| h.0 == self.token(&self.items[n]));
             let dx = match self.mouse {
                 Some(m) if lifted => m - size / 2. - x,
                 _ => self.shift.get(&icon).copied().unwrap_or(0.),
@@ -810,9 +920,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|d| {
                     if let (x, Some(n)) = d.at(l)
-                        && let Some(What::Task(t)) = d.items.get(n).map(|i| i.what)
+                        && !matches!(d.items[n].what, What::Sign | What::Line)
                     {
-                        (d.held, d.pulled) = (Some((t, x)), false);
+                        (d.held, d.pulled, d.moved) = (Some((d.token(&d.items[n]), x)), false, false);
                         SetCapture(hwnd);
                     }
                 });
@@ -820,32 +930,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEMOVE => {
                 with(|d| {
                     let (x, hot) = d.at(l);
-                    // A sign that is held and pulled sideways takes the place the mouse is over. Among the kept
-                    // programs that is where it stays from now on, and a program that was not kept is kept by it.
-                    if let Some((t, from)) = d.held
+                    // A sign that is held and pulled sideways follows the mouse and takes the place nearest to it.
+                    if let Some(from) = d.held.as_ref().map(|h| h.1)
                         && (d.pulled || (x - from).abs() > 8.)
                     {
                         d.pulled = true;
-                        let over = hot.and_then(|n| match d.items.get(n).map(|i| i.what) {
-                            Some(What::Task(u)) => Some(u),
-                            _ => None,
-                        });
-                        let count = d.tasks.iter().filter(|t| !t.pin.is_empty()).count();
-                        if let Some(u) = over
-                            && u != t
-                            && t < d.tasks.len()
-                            && (u < count || !d.tasks[t].pin.is_empty())
-                        {
-                            d.glide(|d| {
-                                let mut task = d.tasks.remove(t);
-                                let to = tasks::place(&task, u);
-                                task.pin = task.path.clone();
-                                let to = to.min(d.tasks.len());
-                                d.tasks.insert(to, task);
-                                d.held = Some((to, from));
-                                d.fill();
-                            });
-                        }
+                        d.carry(x);
                     }
                     if d.mouse.is_none() {
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -869,18 +959,19 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|d| {
                     let pulled = d.pulled;
                     // Let go, the sign settles softly into its place from where the mouse left it.
-                    if pulled && let (Some((t, _)), Some(m)) = (d.held, d.mouse) {
+                    if pulled && let (Some((held, _)), Some(m)) = (d.held.clone(), d.mouse) {
                         let scale = d.canvas.scale();
                         let wide = (d.at.right - d.at.left) as f32 / scale;
                         let places = d.places();
                         let total = places.last().map_or(0., |l| l.1) + d.items.last().map_or(0., |i| d.width(i, i.size));
-                        if let Some(n) = d.items.iter().position(|i| i.what == What::Task(t)) {
+                        if let Some(n) = d.items.iter().position(|i| d.token(i) == held) {
                             let at = (wide - total) / 2. + places[n].1;
                             d.shift.insert(d.items[n].icon.clone(), m - d.items[n].size / 2. - at);
                         }
                         d.animate();
                     }
                     if message == WM_LBUTTONUP {
+                        d.settle();
                         (d.held, d.pulled) = (None, false);
                         _ = ReleaseCapture();
                     }
@@ -957,7 +1048,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped });

@@ -138,13 +138,16 @@ fn pins_file() -> String {
 fn pins() -> Vec<Task> {
     match std::fs::read_to_string(pins_file()) {
         Ok(text) => {
-            let found: Vec<Task> = text
+            let mut found: Vec<Task> = text
             .lines()
             .filter_map(|line| {
                 let f: Vec<&str> = line.split('\t').collect();
                 // A pin made while the program ran from its old file after an update is set right here.
                 (f.len() == 3).then(|| {
                     let mut path = proper(f[2].to_string());
+                    if let Some(files) = file_explorer(&path) {
+                        return Task { key: files.to_lowercase(), name: f[1].into(), pin: files.clone(), path: files, windows: Vec::new() };
+                    }
                     // A pin whose file is gone for good is found again by the name of the program, where it is
                     // installed: so one of our own tools stays itself whether it runs or not.
                     if path.to_lowercase().ends_with(".exe") && !std::path::Path::new(&path).exists() {
@@ -158,6 +161,8 @@ fn pins() -> Vec<Task> {
                 })
             })
             .collect();
+            let mut seen: Vec<String> = Vec::new();
+            found.retain(|t: &Task| !seen.contains(&t.key) && { seen.push(t.key.clone()); true });
             // What was set right stays right: the list is written anew, once.
             let now: String = found.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
             if now != text && !found.is_empty() {
@@ -210,6 +215,19 @@ pub fn place(task: &Task, at: usize) -> usize {
     at
 }
 
+/// Windows' own pin of File Explorer names no file. It is the same program as the windows it opens, so that it does
+/// not stand on the dock twice.
+fn file_explorer(pin: &str) -> Option<String> {
+    leaf(pin).eq_ignore_ascii_case("File Explorer.lnk").then(|| join(&std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()), "explorer.exe"))
+}
+
+/// Puts the kept programs in this order (by their keys); those not named stay behind the rest.
+pub fn arrange(order: &[String]) {
+    let mut all = pins();
+    all.sort_by_key(|t| order.iter().position(|o| *o == t.key).unwrap_or(usize::MAX));
+    keep(&all);
+}
+
 fn pins_of_windows() -> Vec<Task> {
     let folder = join(&known_folder(&FOLDERID_RoamingAppData), "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
     let mut found = Vec::new();
@@ -219,6 +237,10 @@ fn pins_of_windows() -> Vec<Task> {
     for f in files {
         let pin = f.path().to_string_lossy().into_owned();
         let name = leaf(&pin).trim_end_matches(".lnk").trim_end_matches(".LNK").to_string();
+        if let Some(files) = file_explorer(&pin) {
+            found.push(Task { key: files.to_lowercase(), name, pin: files.clone(), path: files, windows: Vec::new() });
+            continue;
+        }
         let mut target = String::new();
         unsafe {
             if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)

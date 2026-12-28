@@ -1,5 +1,5 @@
 //! What the small meters show: processor, memory, battery, sound and whether the PC is online.
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Networking::NetworkListManager::*;
@@ -7,6 +7,8 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
+use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, WM_INPUTLANGCHANGEREQUEST};
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Now {
@@ -773,4 +775,74 @@ pub fn rest(which: usize, set: Option<u32>) -> Option<u32> {
         _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(plan as *mut _)));
         found
     }
+}
+
+// ---- the language the keyboard writes
+
+/// How many languages the keyboard can write.
+pub fn keyboards() -> usize {
+    let mut all = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) }.clamp(0, 32) as usize;
+    let mut all: Vec<u16> = all[..n].iter().map(|k| k.0 as usize as u16).collect();
+    all.sort();
+    all.dedup();
+    all.len()
+}
+
+/// The part of the window in front that is written into, and the keyboard it has now.
+fn writing() -> (HWND, HKL) {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut thread = GetWindowThreadProcessId(front, None);
+        let mut about = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        // The field itself can belong to another program than its frame, as in programs from the Store.
+        let into = if GetGUIThreadInfo(thread, &mut about).is_ok() && !about.hwndFocus.is_invalid() { about.hwndFocus } else { front };
+        if into != front {
+            thread = GetWindowThreadProcessId(into, None);
+        }
+        (into, GetKeyboardLayout(thread))
+    }
+}
+
+/// The language the keyboard writes in the window in front. While nothing is in front: the last one.
+pub fn keyboard() -> u16 {
+    static LAST: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let now = writing().1.0 as usize as u16;
+    if now != 0 {
+        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+        return now;
+    }
+    match LAST.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => unsafe { GetKeyboardLayout(0).0 as usize as u16 },
+        last => last,
+    }
+}
+
+/// Its short name, as people know it from the keys: EN, FR, and for Arabic its own letter.
+pub fn keyboard_name(language: u16) -> String {
+    if language & 0x3FF == 1 {
+        return "ع".into();
+    }
+    let mut name = [0u16; 9];
+    let n = unsafe { windows::Win32::Globalization::GetLocaleInfoW(language as u32, windows::Win32::Globalization::LOCALE_SISO639LANGNAME, Some(&mut name)) };
+    String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]).to_uppercase()
+}
+
+/// The next language, in the window in front. A window that does not listen gets the keys of Windows for it.
+pub fn next_keyboard() {
+    let mut all = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut all)) }.clamp(0, 32) as usize;
+    if n < 2 {
+        return;
+    }
+    let (into, now) = writing();
+    let next = all[(all[..n].iter().position(|k| *k == now).map_or(0, |i| i + 1)) % n];
+    unsafe { _ = PostMessageW(Some(into), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(next.0 as isize)) };
+    let now = now.0 as usize;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if writing().1.0 as usize == now {
+            crate::switch::keys(&[0x5B, 0x20]);
+        }
+    });
 }

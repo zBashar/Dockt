@@ -106,8 +106,9 @@ pub fn light(l: f32, t: f32, r: f32, b: f32) -> f32 {
     let (x0, x1) = (((l * w as f32) as usize).min(w - 1), ((r * w as f32).ceil() as usize).clamp(1, w));
     let (y0, y1) = (((t * h as f32) as usize).min(h - 1), ((b * h as f32).ceil() as usize).clamp(1, h));
     let (mut sum, mut n) = (0u64, 0u64);
-    for y in y0..y1.max(y0 + 1) {
-        for x in x0..x1.max(x0 + 1) {
+    // The picture is blurred, so a few points of it say the same as all of them.
+    for y in (y0..y1.max(y0 + 1)).step_by(((y1.max(y0 + 1) - y0) / 16).max(1)) {
+        for x in (x0..x1.max(x0 + 1)).step_by(((x1.max(x0 + 1) - x0) / 24).max(1)) {
             let c = &p.pixels[(y * w + x) * 4..];
             sum += (c[0] as u64 * 114 + c[1] as u64 * 587 + c[2] as u64 * 299) / 1000;
             n += 1;

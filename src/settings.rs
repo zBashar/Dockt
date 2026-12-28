@@ -237,6 +237,13 @@ pub struct Settings {
     pub tiles: Vec<String>,
     /// The ones of them that are kept on the side of the programs.
     pub left: Vec<String>,
+    /// The pieces of the bar from the edge inwards, as they were pulled by hand: "clock", "status", "meters" and the
+    /// names in `MORE`. What is not named stands after the rest.
+    pub order: Vec<String>,
+    /// The stamp of the last style that was made universal and taken here; see `kit.rs`.
+    pub kit_seen: u64,
+    /// The keyboard's language was offered on the bar once already.
+    pub tongue: bool,
     /// Two kinds of money, as "usd sar": what one of the first is worth in the second. Empty: none.
     pub rate: String,
 }
@@ -255,7 +262,7 @@ fn merged(name: &str) -> &str {
     }
 }
 
-pub const MORE: [(&str, &str); 17] = [
+pub const MORE: [(&str, &str); 18] = [
     ("weather", "Weather"),
     ("rate", "Currency"),
     ("world", "World clock"),
@@ -273,6 +280,7 @@ pub const MORE: [(&str, &str); 17] = [
     ("moon", "Moon"),
     ("screen", "Screen time"),
     ("battery", "Battery"),
+    ("keyboard", "Keyboard language"),
 ];
 
 /// Towns for the second clock, with the names Windows has for their time.
@@ -293,7 +301,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), rate: String::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, rate: String::new() }
     }
 }
 
@@ -310,7 +318,10 @@ impl Settings {
     pub fn load() -> Settings {
         let mut s = Settings::default();
         let mut old: Vec<String> = Vec::new();
-        let Ok(bytes) = std::fs::read(file()) else { return s };
+        let Ok(bytes) = std::fs::read(file()) else {
+            s.offer();
+            return s;
+        };
         // A file from before there was the starting look names the look in the old way: none meant the first.
         let (mut moved, mut named) = (false, false);
         let mut fused: Option<(usize, Option<bool>)> = None;
@@ -386,6 +397,9 @@ impl Settings {
                     }
                 }
                 "left" => s.left = value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect(),
+                "order" => s.order = value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect(),
+                "kit_seen" => s.kit_seen = value.trim().parse().unwrap_or(0),
+                "tongue" => s.tongue = on,
                 "rate" => s.rate = value.trim().to_lowercase(),
                 _ => {}
             }
@@ -411,7 +425,79 @@ impl Settings {
             }
             s.save();
         }
+        if s.offer() {
+            s.save();
+        }
         s
+    }
+
+    /// Who writes in more than one language finds the keyboard's language on the bar, once; taken off, it stays off.
+    fn offer(&mut self) -> bool {
+        if self.tongue {
+            return false;
+        }
+        self.tongue = true;
+        if crate::system::keyboards() > 1 && !self.has("keyboard") {
+            self.more.insert(0, "keyboard".into());
+        }
+        true
+    }
+
+    /// Whether the style is shared with the other programs. Tests keep to themselves unless they say where.
+    fn shares() -> bool {
+        std::env::var_os("DOCKT_FOLDER").is_none() || std::env::var_os("KASHKOOL_STYLE").is_some()
+    }
+
+    /// The style in the words that all the programs know.
+    fn own(&self) -> crate::kit::Own {
+        let (at, tone) = crate::kit::find(LOOKS[self.look.min(LOOKS.len() - 1)].0).unwrap_or((0, 0));
+        crate::kit::Own { look: crate::kit::STYLES[at].name.into(), tone: if self.tone > 0 { self.tone } else { tone }, dark: self.dark, follow: true, seen: self.kit_seen }
+    }
+
+    /// Dockt is the standard: the style chosen here is told to the others. One that was made universal elsewhere and
+    /// is not taken yet is never written over.
+    pub fn tell(&self) {
+        if !Settings::shares() {
+            return;
+        }
+        let mut own = self.own();
+        match crate::kit::Shared::read() {
+            Some(s) if s.stamp != self.kit_seen || (s.look == own.look && s.tone == own.tone && s.dark == own.dark) => {}
+            _ => {
+                let (look, tone, dark) = (own.look.clone(), own.tone, own.dark);
+                own.chose(&look, tone, dark, true);
+            }
+        }
+    }
+
+    /// Takes a style that was made universal in another program. True: it is another one now, and saved.
+    pub fn take(&mut self) -> bool {
+        if !Settings::shares() {
+            return false;
+        }
+        let Some(shared) = crate::kit::Shared::read().filter(|s| s.stamp != self.kit_seen) else { return false };
+        let (old, mut own) = (self.own(), self.own());
+        own.take();
+        self.kit_seen = shared.stamp;
+        if (&own.look, own.tone, own.dark) != (&old.look, old.tone, old.dark) {
+            if let Some(at) = LOOKS.iter().position(|l| l.0 == own.look) {
+                self.look = at;
+            }
+            (self.tone, self.dark) = (own.tone, own.dark);
+        }
+        self.save();
+        true
+    }
+
+    /// "Make it universal": all the programs take the style that is chosen here.
+    pub fn universal(&mut self) {
+        if !Settings::shares() {
+            return;
+        }
+        let mut own = self.own();
+        own.universal("Dockt", if own.look == "Wallpaper" { wallpaper() } else { None });
+        self.kit_seen = own.seen;
+        self.save();
     }
 
     /// Puts a widget on the bar or takes it off.
@@ -451,10 +537,11 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ntone={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\n",
+            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ntone={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\n",
             self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
-        , self.tone, b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm);
+        , self.tone, b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue));
         _ = std::fs::write(file(), text);
+        self.tell();
     }
 
     pub fn has(&self, more: &str) -> bool {
