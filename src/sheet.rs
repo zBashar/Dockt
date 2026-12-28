@@ -83,6 +83,8 @@ struct Facts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Mute,
+    /// Dark mode on or off.
+    Darken,
     /// How warm the night light is: 1 to 3.
     Warmth(u32),
     /// The wide colours (HDR) on or off.
@@ -171,7 +173,7 @@ struct Host {
 /// The lengths offered for quiet and for staying awake, in minutes; 0 is until somebody ends it.
 const LENGTHS: [u64; 4] = [30, 60, 180, 0];
 const TIMERS: [u32; 8] = [1, 3, 5, 10, 15, 25, 45, 60];
-const RINGS: [&str; 4] = ["Bell", "Soft", "Clear", "No sound"];
+const RINGS: [&str; 4] = ["Bell", "Soft", "Chime", "No sound"];
 
 struct Sheet {
     host: Option<Host>,
@@ -1968,6 +1970,18 @@ impl Sheet {
                         y += 38.;
                     }
                 }
+                // Dark or light, for Windows and for this program together.
+                {
+                    let on = look.dark;
+                    let row = rect(l, y, r, y + 36.);
+                    self.plate(row.inset(0., 1.), Some(Hit::Darken), crate::rules::ROW, false);
+                    self.canvas.text("Dark mode", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
+                    let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
+                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
+                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.zones.push((row, Hit::Darken));
+                    y += 40.;
+                }
                 // Size and rate of the screen: a step to each side; a new way must be kept, or it goes back.
                 if let Some(now) = self.mode {
                     for (which, name, says) in [(0u8, "Resolution", format!("{} \u{00D7} {}", now.0, now.1)), (1, "Refresh rate", crate::words::with("{} Hz", &[&now.2.to_string()]))] {
@@ -2082,8 +2096,8 @@ impl Sheet {
                     self.canvas.icon(sign, spot, 11., look.text);
                     self.zones.push((spot, Hit::Month(by)));
                 }
-                let other = w!("ar-SA");
-                self.canvas.text(&format!("{} {} \u{200E}{}", of(other, w!("d")), of(other, w!("MMMM")), of(other, w!("yyyy"))), rect(l + 2., y - 6., r, y + 16.), Font::Small, second);
+                let when = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: day as u16, ..Default::default() };
+                self.canvas.text(&crate::bar::hijri_of(Some(&when)), rect(l + 2., y - 6., r, y + 16.), Font::Small, second);
                 y += 24.;
                 for (line, words) in crate::lists::on_day(&day_name(self.date)) {
                     let row = rect(l, y, r, y + 36.);
@@ -2314,9 +2328,7 @@ impl Sheet {
         self.canvas.text(&written(year, month, today, names, w!("dddd d MMMM yyyy")), rect(card.l + p, card.t + p + 36., card.r - p, card.t + p + 58.), Font::Body, look.text);
         // The other calendar: day, month, year. The mark before the year keeps the two numbers from standing
         // together on one side of the month's name, whichever way the line is read.
-        let other = w!("ar-SA");
-        // Today's goes the one way the bar writes it, with Latin month names in English; another day's as Windows writes it.
-        let hijri = if self.month == 0 { crate::bar::hijri() } else { format!("{} {} \u{200E}{}", written(year, month, today, other, w!("d")), written(year, month, today, other, w!("MMMM")), written(year, month, today, other, w!("yyyy"))) };
+        let hijri = crate::bar::hijri_of(Some(&SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: today as u16, ..Default::default() }));
         self.canvas.text(&hijri, rect(card.l + p, card.t + p + 58., card.r - p, card.b - p + 2.), Font::Small, second);
         y += TODAY + gap;
 
@@ -2657,6 +2669,18 @@ impl Sheet {
                 // Off and on again, so that the new warmth is laid over what the screen had before.
                 crate::system::set_warm(false);
                 crate::system::set_warm(true);
+            }
+            Hit::Darken => {
+                let dark = !self.look.dark;
+                crate::system::darken(dark);
+                let mut settings = crate::settings::Settings::load();
+                if settings.dark.is_some() {
+                    settings.dark = Some(dark);
+                    settings.save();
+                }
+                let theme = settings.theme();
+                self.look = Look::read(&theme);
+                crate::bar::reread();
             }
             Hit::Warm => {
                 // What the tile shows afterwards is asked of the screens, not taken from the press.

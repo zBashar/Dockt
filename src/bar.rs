@@ -647,12 +647,31 @@ fn screen_read() -> (String, u32) {
     (today, minutes)
 }
 
+/// The settings have been written elsewhere: they are read again in a moment.
+pub fn reread() {
+    unsafe {
+        if let Ok(bar) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(bar), WM_READ, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// Today as the Hijri calendar writes it, in Arabic.
 pub fn hijri() -> String {
+    hijri_of(None)
+}
+
+/// The same for any day.
+pub fn hijri_of(day: Option<&SYSTEMTIME>) -> String {
+    let date_in = |shape: PCWSTR| {
+        let mut date = [0u16; 96];
+        unsafe { GetDateFormatEx(w!("ar-SA"), ENUM_DATE_FORMATS_FLAGS(0), day.map(|d| d as *const _), shape, Some(&mut date), None) };
+        text(&date)
+    };
     if !crate::words::arabic() {
         // In English the months carry their usual Latin names.
         const MONTHS: [&str; 12] = ["Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal", "Dhu al-Qadah", "Dhu al-Hijjah"];
-        let plain: String = date_in(w!("ar-SA"), w!("d M yyyy")).chars().map(|c| if ('\u{660}'..='\u{669}').contains(&c) { char::from(b'0' + (c as u32 - 0x660) as u8) } else { c }).collect();
+        let plain: String = date_in(w!("d M yyyy")).chars().map(|c| if ('\u{660}'..='\u{669}').contains(&c) { char::from(b'0' + (c as u32 - 0x660) as u8) } else { c }).collect();
         // Windows may set marks of direction between the figures: only the figures are read.
         let parts: Vec<u32> = plain.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect();
         if let [day, month @ 1..=12, year] = parts[..] {
@@ -660,7 +679,7 @@ pub fn hijri() -> String {
         }
     }
     // The mark before the year keeps the two numbers from standing together on one side of the month's name.
-    format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy")))
+    format!("{} {} \u{200E}{}", date_in(w!("d")), date_in(w!("MMMM")), date_in(w!("yyyy")))
 }
 
 /// Whether today lies in Ramadan by Saudi Arabia's own calendar.
@@ -2591,7 +2610,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 10 => crate::pop::bright(l.0 as u32),
                 n => {
                     let (app, title, body) = if n == 11 { ("Messages", "Sara Al-Qahtani", "The new menu cards are ready. Can you have a look before four?") } else { ("Photos", "12 pictures saved", "They are in the album Riyadh") };
-                    crate::toast::show(crate::notes::Note { id: n as u32, app: app.into(), title: title.into(), body: body.into(), ..Default::default() });
+                    crate::toast::show(crate::notes::Note { id: n as u32, app: app.into(), title: title.into(), body: body.into(), when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64), ..Default::default() });
                 }
             },
             WM_MADE if crate::base::demo() => {

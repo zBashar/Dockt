@@ -973,3 +973,18 @@ pub fn go_desktop(now: usize, to: usize) {
         crate::switch::keys(&[0x5B, 0x11, if to > now { 0x27 } else { 0x25 }]);
     }
 }
+
+/// Windows itself goes dark or light: its programs and its own surfaces, as its settings do it.
+pub fn darken(on: bool) {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE};
+    let light = (!on) as u32;
+    for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+        unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), &windows::core::HSTRING::from(name), REG_DWORD.0, Some(&light as *const _ as *const _), 4) };
+    }
+    // Told from a thread of its own: a program that is slow to answer holds nothing up here.
+    std::thread::spawn(|| unsafe {
+        let what = windows::core::w!("ImmersiveColorSet");
+        _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(what.0 as isize), SMTO_ABORTIFHUNG, 200, None);
+    });
+}
