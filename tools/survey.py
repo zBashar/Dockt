@@ -6,13 +6,14 @@ from PIL import Image, ImageDraw
 AGENT = {"User-Agent": "wallpaper-survey/1.0 (automated test run)"}
 FREE = ("cc by", "cc-by", "cc0", "public domain", "pd")
 
-def get(url, tries=4):
+def get(url, tries=5):
     for n in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=40) as r:
                 return r.read()
         except Exception as e:
-            time.sleep(3 + 4 * n)
+            print("WAIT", n, str(e)[:80], flush=True)
+            time.sleep(15 + 15 * n)
     return None
 
 def plain(text):
@@ -39,7 +40,7 @@ for q, ask in enumerate(l.strip() for l in open(sys.argv[1], encoding="utf-8") i
     for n, k in enumerate(kept):
         print("CAND\t" + "\t".join(str(x) for x in (q, n) + k[:8]), flush=True)
         data = get(k[8])
-        time.sleep(0.3)
+        time.sleep(0.6)
         if not data: continue
         try:
             t = Image.open(io.BytesIO(data)).convert("RGB")
@@ -51,4 +52,4 @@ for q, ask in enumerate(l.strip() for l in open(sys.argv[1], encoding="utf-8") i
         ImageDraw.Draw(sheet).text((x + 3, y + 2), str(n), fill=(255, 255, 0))
     out = io.BytesIO(); sheet.save(out, "JPEG", quality=62)
     print(f"SHEET {q} " + base64.b64encode(out.getvalue()).decode(), flush=True)
-    time.sleep(1)
+    time.sleep(4)
