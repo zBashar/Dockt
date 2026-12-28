@@ -386,6 +386,57 @@ pub fn moon_round() -> f64 {
 static MOON: &[u8] = include_bytes!("moon.gray");
 
 /// The moon as it stands in the sky of the north of the world: the real face, lit from the right while it grows and
+
+/// The sun or a meteor for the list of what the sky brings, drawn here: a disc that darkens towards its rim with a
+/// glow round it, or a bright head with a tail that thins and fades. `kind` 0 the sun, 1 a meteor.
+pub fn sky_picture(side: usize, kind: u32) -> Picture {
+    let mut pixels = vec![0u8; side * side * 4];
+    let half = side as f32 / 2.;
+    let mut put = |x: usize, y: usize, colour: [f32; 3], alpha: f32| {
+        let (at, alpha) = ((y * side + x) * 4, alpha.clamp(0., 1.));
+        pixels[at] = (colour[2] * alpha) as u8;
+        pixels[at + 1] = (colour[1] * alpha) as u8;
+        pixels[at + 2] = (colour[0] * alpha) as u8;
+        pixels[at + 3] = (alpha * 255.) as u8;
+    };
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    for y in 0..side {
+        for x in 0..side {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            if kind == 0 {
+                let disc = half * 0.66;
+                let d = ((px - half).powi(2) + (py - half).powi(2)).sqrt() / disc;
+                if d <= 1. {
+                    // Brightest in the middle, deeper orange towards the rim, with a soft last pixel.
+                    let towards = (1. - d * d).max(0.).sqrt();
+                    let colour = mix([255., 138., 30.], [255., 247., 214.], towards.powf(0.55));
+                    put(x, y, colour, ((1. - d) * disc).min(1.).max(0.6));
+                } else {
+                    put(x, y, [255., 176., 64.], 0.55 * (-(d - 1.) * 6.5).exp());
+                }
+            } else {
+                // The head low on the left, the tail rising to the right.
+                let (hx, hy, tx, ty) = (side as f32 * 0.24, side as f32 * 0.76, side as f32 * 0.94, side as f32 * 0.1);
+                let (ax, ay) = (tx - hx, ty - hy);
+                let long = (ax * ax + ay * ay).sqrt();
+                let along = ((px - hx) * ax + (py - hy) * ay) / (long * long);
+                let off = ((px - hx) * ay - (py - hy) * ax).abs() / long;
+                let head = (-(((px - hx).powi(2) + (py - hy).powi(2)) / (side as f32 * 0.085).powi(2))).exp();
+                let tail = if (0. ..=1.).contains(&along) {
+                    // It grows out of the head, so that no edge shows where it begins.
+                    let wide = side as f32 * 0.06 * (1. - along) + 0.45;
+                    (-(off / wide).powi(2)).exp() * (1. - along).powf(1.3) * (along / 0.12).min(1.)
+                } else {
+                    0.
+                };
+                let much = (head * 1.2 + tail).min(1.);
+                put(x, y, mix([120., 200., 255.], [255., 252., 240.], (head * 1.5 + tail * tail).min(1.)), much);
+            }
+        }
+    }
+    Picture { key: format!("sky {kind} {side}"), width: side as i32, height: side as i32, pixels }
+}
+
 /// from the left while it wanes, the edge of the shadow soft, craters standing out along it, the dark side faint.
 pub fn moon_picture(side: usize, round: f64) -> Picture {
     let angle = round * std::f64::consts::TAU;
@@ -418,7 +469,9 @@ pub fn moon_picture(side: usize, round: f64) -> Picture {
                     // Dust scatters light back the way it came: a full moon is as bright at its rim as in its middle.
                     let lit = if towards > 0. { (2. * towards / (towards + z + 0.02)).min(1.) } else { 0. };
                     let lit = lit * lit * (3. - 2. * lit);
-                    light += (ground.powf(0.9) * 1.22).min(1.) * (0.10 + 0.90 * lit);
+                    // A faint edge all round, as the dark moon shows against the sky, so that a new moon is seen at all.
+                    let edge = 0.2 * (1. - (z / 0.35).min(1.));
+                    light += (ground.powf(0.9) * 1.22).min(1.) * (0.10 + 0.90 * lit) + edge;
                     cover += 1.;
                 }
             }

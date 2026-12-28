@@ -910,7 +910,9 @@ impl Sheet {
             let turn = if low.contains("last quarter") { Some(0.75) } else if low.contains("first quarter") { Some(0.25) } else if low.contains("full moon") { Some(0.5) } else if low.contains("new moon") { Some(0.) } else { None };
             match turn {
                 Some(turn) => self.canvas.moon(dot(row.l + 20., (row.t + row.b) / 2.), 9., turn),
-                None => self.canvas.icon(sign, rect(row.l + 6., row.t, row.l + 34., row.b), 13., second),
+                // A meteor for the nights of meteors, the sun for what the sun does (the turns of the year, an eclipse).
+                None if sign == 0xE734 => self.canvas.sky(dot(row.l + 20., (row.t + row.b) / 2.), 10., 1),
+                None => self.canvas.sky(dot(row.l + 20., (row.t + row.b) / 2.), 10., 0),
             }
             let when = match days {
                 0 => crate::words::said("Tonight").to_string(),

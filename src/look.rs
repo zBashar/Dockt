@@ -1460,6 +1460,22 @@ impl Canvas {
         self.image(&bitmap, rect(at.x - radius, at.y - radius, at.x + radius, at.y + radius), 1.);
     }
 
+    /// The sun (`kind` 0) or a meteor (1), drawn like the moon and kept the same way.
+    pub fn sky(&self, at: Dot, radius: f32, kind: u32) {
+        let side = ((radius * 2. * self.scale()).ceil() as u32).clamp(8, 512);
+        let key = (side, 10_000 + kind);
+        let known = self.moons.borrow().get(&key).cloned();
+        let bitmap = match known {
+            Some(b) => b,
+            None => {
+                let Some(b) = self.bitmap(&crate::bar::sky_picture(side as usize, kind)) else { return };
+                self.moons.borrow_mut().insert(key, b.clone());
+                b
+            }
+        };
+        self.image(&bitmap, rect(at.x - radius, at.y - radius, at.x + radius, at.y + radius), 1.);
+    }
+
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap> {
         let target = self.target.borrow();
         let t = target.as_ref()?;
