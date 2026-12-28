@@ -77,12 +77,21 @@ function Tree($h, $what) {
     foreach ($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) { "     $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)' id '$($e.Current.AutomationId)' $(($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ' ')" }
   } catch { "     $_" }
 }
+# Writes into the reply field of the banner and presses its first button, without the mouse.
+function Press-Banner($h) {
+  try { $root = [Windows.Automation.AutomationElement]::FromHandle($h); $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    $edit = @($all | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit })[0]; $button = @($all | Where-Object { $_.Current.Name -eq "Send" })[0]
+    if ($edit) { $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue("yes, four") }; Start-Sleep -Milliseconds 300
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "pressed Send"
+  } catch { "press: $_" }
+}
 $send = @'
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml('<toast launch="open=1"><visual><binding template="ToastGeneric"><text>TITLE</text><text>Are we still on for four?</text></binding></visual><actions><input id="answer" type="text" placeHolderContent="Reply"/><action content="Send" arguments="send" hint-inputId="answer"/><action content="Later" arguments="https://example.com/later" activationType="protocol"/></actions></toast>')
 $t = [Windows.UI.Notifications.ToastNotification]::new($x)
 $n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'); "setting $($n.Setting)"; $n.Show($t)
-$null = Register-ObjectEvent -InputObject $t -EventName Activated -ErrorAction SilentlyContinue; Start-Sleep 9
+$null = Register-ObjectEvent -InputObject $t -EventName Activated -SourceIdentifier went -ErrorAction SilentlyContinue
+$e = Wait-Event -SourceIdentifier went -Timeout 12; "TITLE answered: $($e.SourceArgs[1].Arguments) $(($e.SourceArgs[1].UserInput | Out-String).Trim())" | Add-Content "$env:TEMP\went.txt"
 '@
 function Send($title) { $c = $send -replace "TITLE", $title; Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))) }
 "$([Environment]::OSVersion.Version)"; Get-Process explorer, ShellExperienceHost, ShellHost, StartMenuExperienceHost -ErrorAction SilentlyContinue | Select-Object Name, Id | Out-String
@@ -96,7 +105,7 @@ foreach ($k in @(0x4E, "N"), @(0x41, "A"), @(0x4B, "K"), @(0x58, "X"), @(0x57, "
 Tap 0x14; Start-Sleep 1; Tap 0x14; Start-Sleep 1; Told "caps lock"
 Send "First"; Start-Sleep 5; Picture "toast"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner" }; Start-Sleep 8; Told "a notification"
 [P]::Do = 1
-Send "Second"; Start-Sleep 5; Picture "toast-moved"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner, moved away" }; Start-Sleep 8; Told "a notification, its banner moved away"
+Send "Second"; Start-Sleep 5; Picture "toast-moved"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner, moved away"; Press-Banner ([P]::Toast) }; Start-Sleep 8; Get-Content "$env:TEMP\went.txt" -ErrorAction SilentlyContinue; Told "a notification, its banner moved away"
 Send "Third"; Start-Sleep 1; Send "Fourth"; Start-Sleep 12; Told "two at once, moved away"
 [P]::Do = 0
 $db = "$env:LOCALAPPDATA\Microsoft\Windows\Notifications\wpndatabase.db"; Get-ChildItem (Split-Path $db) | Select-Object Name, Length | Out-String

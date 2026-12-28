@@ -133,7 +133,7 @@ jobs:
   probe:
     needs: build
     if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
-    runs-on: windows-latest
+    runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v7
