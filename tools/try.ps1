@@ -1042,6 +1042,8 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   } else { Check $false "the date and the moon stand on the bar to be carried" }
 }
 if ($fails -le 3 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+  # The test machine sometimes shows a note of its own about its paging file: it does not belong in the pictures.
+  Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   $shell = New-Object -ComObject Shell.Application; $shell.MinimizeAll(); Start-Sleep 2
   foreach ($ground in "busy", "dark", "white") {
     $form = $null
@@ -1075,7 +1077,11 @@ if ($fails -le 3 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       # Opened by a press on its pill, so that it is seen growing out of it.
       $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Status" } | Select-Object -First 1) -split " "
       if ($z) { Click $z[1] $z[2] 0 } else { Key 0x5B; Tap 0x41; Key 0x5B $true }
-      Frames "quick-opens" 12 90 512 0 512 440; Start-Sleep 2; EscNow; Frames "quick-closes" 12 70 512 0 512 440; Start-Sleep 2
+      Frames "quick-opens" 12 90 512 0 512 440; Start-Sleep 2
+      $qs = [W]::FindWindowW("DocktSheet", [NullString]::Value)
+      Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue; [W]::PostMessageW($qs, 0x8052, 0, 0) | Out-Null; Start-Sleep 1
+      "quick panel: from the asking to its first picture, real milliseconds: " + ((Get-Content "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^took" }) -join "")
+      EscNow; Frames "quick-closes" 12 70 512 0 512 440; Start-Sleep 2
       # The song's panel, out of its pill and back into it.
       $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
       if ($z) {
