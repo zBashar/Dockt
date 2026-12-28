@@ -43,7 +43,8 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 45] = [
+const FIND: [(&str, usize); 46] = [
+    ("Window tiling", 5),
     ("Make it universal", 0),
     ("Looks", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Bar on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
@@ -55,7 +56,7 @@ const FIND: [(&str, usize); 45] = [
 ];
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 23] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens"];
+const SWITCHES: [&str; 24] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -254,6 +255,7 @@ impl Edit {
             20 => s.player_sign,
             21 => s.motion,
             22 => s.second,
+            23 => s.tiling,
             _ => starts_with_windows(),
         }
     }
@@ -425,6 +427,7 @@ impl Edit {
                 20 => s.player_sign = !s.player_sign,
                 21 => s.motion = !s.motion,
                 22 => s.second = !s.second,
+                23 => s.tiling = !s.tiling,
                 17 | 18 => {
                     let what = if i == 17 { "clock" } else { "status" };
                     if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
@@ -672,7 +675,7 @@ impl Edit {
             4 => self.widgets_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
-                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
+                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (23, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
                 let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);

@@ -1536,7 +1536,7 @@ impl Bar {
         if let Some((which, _, into)) = self.grab.filter(|_| self.carrying)
             && let Some((r, ..)) = spots.iter().find(|s| s.1 == which)
         {
-            let l = self.carry_at - into;
+            let l = (self.carry_at - into).clamp(EDGE, (wide - EDGE - r.w()).max(EDGE));
             let r = rect(l, r.t, l + r.w(), r.b);
             self.piece_draw(which, &widgets, r);
             self.light(r, self.round_of(r), 1.);
@@ -2060,6 +2060,7 @@ impl Bar {
         out += &format!("weather {:?}\r\nrate {:?}\r\nnote {:?}\r\n", self.weather, self.rate, self.note.as_ref().map(|n| &n.0));
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
         out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
+        out += &crate::tile::told();
         _ = std::fs::write(join(&folder(), "state.txt"), out);
     }
 }
@@ -2527,6 +2528,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::words::choose(&b.settings.language);
                     crate::switch::set_win(b.settings.win_key);
                     crate::switch::set_on(b.settings.alt_tab);
+                    crate::tile::set(b.settings.tiling, b.settings.layout);
                     b.read_look();
                     b.taskbar();
                     b.place();
@@ -2823,6 +2825,7 @@ pub fn run() {
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::start(bar.settings.alt_tab);
+        crate::tile::set(bar.settings.tiling, bar.settings.layout);
         THE.with(|b| *b.borrow_mut() = Some(bar));
 
         let window = Win::of(hwnd);

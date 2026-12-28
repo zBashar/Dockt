@@ -127,6 +127,9 @@ enum Hit {
     Bluetooth,
     Net(usize),
     Page(usize),
+    /// Window tiling on or off, and one of its layouts.
+    Tiling,
+    Layout(usize),
     Media(usize),
     Month(i32),
     Clear,
@@ -528,6 +531,7 @@ impl Sheet {
                 2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
+                6 => 100.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
             return 2. * PAD + 40. + body + 10. + 36.;
@@ -1278,6 +1282,9 @@ impl Sheet {
         if let Some(mode) = self.power {
             tiles.push(("Power", 0xE7E8, None, said(["Best power efficiency", "Balanced", "Best performance"][mode.min(2)]), Hit::Page(5), 5));
         }
+        let settings = crate::settings::Settings::load();
+        let says = said(if settings.tiling { crate::tile::LAYOUTS[settings.layout] } else { "Off" });
+        tiles.push(("Tiling", 0xF0E2, Some(settings.tiling), says, Hit::Tiling, 6));
         tiles
     }
 
@@ -1468,12 +1475,39 @@ impl Sheet {
             2 => ("Display", "Display settings"),
             3 => ("Bluetooth", "Bluetooth settings"),
             4 => ("Network", "Network settings"),
+            6 => ("Window layouts", "Tiling settings"),
             _ => ("Power", "Power settings"),
         };
         self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
         y += 40.;
         self.group(1);
         match self.sub {
+            6 => {
+                let settings = crate::settings::Settings::load();
+                // The switch stands in the line of the name.
+                let spot = rect(r - 42., back.t + 5., r - 2., back.b - 5.);
+                let round = if self.square { 0. } else { spot.h() / 2. };
+                self.canvas.fill(spot, if settings.tiling { look.accent } else { alpha(look.text, 0.2) }, round);
+                let knob = dot(if settings.tiling { spot.r - 11. } else { spot.l + 11. }, (spot.t + spot.b) / 2.);
+                let ink = if settings.tiling { look.on_accent } else { look.text };
+                if self.square { self.canvas.fill(rect(knob.x - 7., knob.y - 7., knob.x + 7., knob.y + 7.), ink, 0.) } else { self.canvas.circle(knob, 7., ink) }
+                self.zones.push((rect(spot.l - 8., back.t, spot.r + 2., back.b), Hit::Tiling));
+                // Each layout as a small picture of itself, drawn from the same places the windows get.
+                let gap = crate::rules::GAP;
+                let wide = (r - l - gap * (crate::tile::LAYOUTS.len() - 1) as f32) / crate::tile::LAYOUTS.len() as f32;
+                for (n, name) in crate::tile::LAYOUTS.into_iter().enumerate() {
+                    let card = rect(l + n as f32 * (wide + gap), y, l + n as f32 * (wide + gap) + wide, y + 92.);
+                    let on = settings.tiling && settings.layout == n;
+                    self.plate(card, Some(Hit::Layout(n)), crate::rules::CARD, false);
+                    let mut small = Vec::new();
+                    crate::tile::places(&crate::tile::build(n, 5), [card.l + 9., card.t + 9., card.r - 9., card.b - 27.], 1.25, n, &Default::default(), &mut small);
+                    for (_, p) in small {
+                        self.canvas.fill(rect(p[0], p[1], p[2], p[3]), if on { look.accent } else { alpha(look.text, 0.28) }, if self.square { 0. } else { 2.5 });
+                    }
+                    self.canvas.text_in(name, rect(card.l + 2., card.b - 24., card.r - 2., card.b - 4.), Font::Small, if on { look.text } else { second }, Align::Center, false);
+                    self.zones.push((card, Hit::Layout(n)));
+                }
+            }
             1 => {
                 let (outs, ins) = self.sounds.clone().unwrap_or_default();
                 // How loud, with a sound to try it; and under the inputs, how much the microphone takes in.
@@ -1979,7 +2013,7 @@ impl Sheet {
             }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
-                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, _ => 5 };
+                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6 => 6, _ => 5 };
                 match self.sub {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
@@ -2010,6 +2044,10 @@ impl Sheet {
                 (self.sub, self.sounds, self.asking, self.joining) = (0, None, None, None);
                 self.secret.clear();
                 self.fit();
+            }
+            Hit::Go if self.sub == 6 => {
+                self.hide();
+                crate::edit::open_at("Windows");
             }
             Hit::Go => {
                 let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
@@ -2085,6 +2123,14 @@ impl Sheet {
                 let on = crate::system::warm() == Some(true);
                 crate::system::set_warm(!on);
             }
+            Hit::Tiling => {
+                tiling(|s| s.tiling = !s.tiling);
+                // Pressed on its tile the panel makes way for what the windows do; on its own page it stays.
+                if self.sub == 0 {
+                    self.hide();
+                }
+            }
+            Hit::Layout(n) => tiling(|s| (s.tiling, s.layout) = (true, n)),
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
             Hit::Month(by) => self.month += by,
             Hit::Clear => {
@@ -2482,6 +2528,18 @@ pub fn toggle(kind: usize) {
 }
 
 /// Asks the screen how bright it is, or sets it, away from the drawing, and tells the panel what came of it.
+/// Changes the tiling in the settings and tells the bar, which sends the windows on their way.
+fn tiling(change: impl FnOnce(&mut crate::settings::Settings)) {
+    let mut settings = crate::settings::Settings::load();
+    change(&mut settings);
+    settings.save();
+    unsafe {
+        if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+            _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 fn power_back(window: isize) {
     let now = crate::system::power_mode().unwrap_or(9);
     unsafe { _ = PostMessageW(Some(HWND(window as *mut _)), WM_POWER, WPARAM(now), LPARAM(0)) };

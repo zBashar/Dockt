@@ -38,6 +38,7 @@ pub mod switch;
 pub mod system;
 pub mod taskbar;
 pub mod tasks;
+pub mod tile;
 pub mod update;
 pub mod usage;
 pub mod walls;

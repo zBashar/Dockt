@@ -382,6 +382,13 @@ pub fn watch_front() {
     }
 }
 
+/// Every open window that a taskbar shows, from the front to the back.
+pub fn windows() -> Vec<isize> {
+    let mut windows: Vec<HWND> = Vec::new();
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut windows as *mut _ as isize)) }
+    windows.into_iter().map(|w| w.0 as isize).collect()
+}
+
 /// Every open window, the one used last first: its number, its title, the name of its program, and what gives its icon.
 pub fn open_windows() -> Vec<(isize, String, String, String)> {
     let mut windows: Vec<HWND> = Vec::new();

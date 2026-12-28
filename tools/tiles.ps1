@@ -1,0 +1,172 @@
+# Window tiling with real windows and a real mouse: on by the tile of the quick panel, a new window, a window pulled over
+# another, a gap pulled, the other layouts, one put away and brought back, and off again: everything is where it was.
+param([string]$Exe = ".\Dockt.exe")
+$ErrorActionPreference = "Continue"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class L {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string k, uint f);
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
+  public static int[] Seen(IntPtr h) { R r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r, r.b }; }
+  // Follows one window for a while: when it first moved, when it last did, in how many steps, the longest pause between two of them.
+  public static string Follow(IntPtr h, int time) {
+    var w = System.Diagnostics.Stopwatch.StartNew(); R old; GetWindowRect(h, out old); double first = 0, last = 0, pause = 0; int steps = 0;
+    while (w.ElapsedMilliseconds < time) { R r; GetWindowRect(h, out r); if (r.l != old.l || r.t != old.t || r.r != old.r || r.b != old.b) { double at = w.Elapsed.TotalMilliseconds; if (steps == 0) first = at; else if (at - last > pause) pause = at - last; last = at; steps++; old = r; } System.Threading.Thread.Sleep(1); }
+    return string.Format("from {0:0} to {1:0} ms, {2} steps, longest pause {3:0} ms", first, last, steps, pause);
+  }
+  // DEVMODEW as plain bytes: its size stands at 68, what is set at 72, width and height at 172 and 176.
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, byte[] m);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, uint f);
+  static byte[] Mode() { var m = new byte[220]; m[68] = 220; return m; }
+  public static int[][] Sizes() {
+    var all = new System.Collections.Generic.List<int[]>();
+    for (int n = 0; ; n++) { var m = Mode(); if (!EnumDisplaySettingsW(null, n, m)) break; int w = BitConverter.ToInt32(m, 172), h = BitConverter.ToInt32(m, 176); if (!all.Exists(s => s[0] == w && s[1] == h)) all.Add(new int[] { w, h }); }
+    return all.ToArray();
+  }
+  public static int Size(int w, int h) { var m = Mode(); BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsW(m, 0); }
+}
+"@
+function Key($k, $up = $false) { [L]::keybd_event($k, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+function Tap($k) { Key $k; Key $k $true }
+function Bar { [L]::FindWindowW("Dockt", [NullString]::Value) }
+# The largest screen size this machine lets itself be set to, up to 2560x1440.
+$sizes = @([L]::Sizes() | Sort-Object { $_[0] * $_[1] } -Descending)
+"sizes: $(($sizes | ForEach-Object { "$($_[0])x$($_[1])" }) -join ' ')"
+foreach ($size in $sizes) { if ($size[0] -le 2560 -and [L]::Size($size[0], $size[1]) -eq 0) { break } }
+Start-Sleep 3
+$screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+"screen $($screen.Width)x$($screen.Height)"
+function Grab {
+  $b = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $b
+}
+$jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+function Say($name, $b) {
+  $q = New-Object Drawing.Imaging.EncoderParameters 1
+  $q.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 82L
+  $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q)
+  "LOOK $name " + [Convert]::ToBase64String($m.ToArray())
+}
+
+$fails = 0
+function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
+$env:DOCKT_FOLDER = "$PWD\own-tiles"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"
+New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
+function Ask($class, $message, $file) {
+  $file = "$env:DOCKT_FOLDER\$file"; Remove-Item $file -ErrorAction SilentlyContinue
+  [L]::PostMessageW([L]::FindWindowW($class, [NullString]::Value), $message, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+  foreach ($n in 1..20) { if (Test-Path $file) { break }; Start-Sleep -Milliseconds 200 }
+  Start-Sleep -Milliseconds 150; Get-Content $file -ErrorAction SilentlyContinue
+}
+function State { Ask "Dockt" 0x8006 "state.txt" }
+function DockState { Ask "DocktDock" 0x8047 "dock.txt" }
+function Start-Dockt { Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Bar) -ne [IntPtr]::Zero) { break } }; Start-Sleep 3 }
+function Stop-Dockt {
+  [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+  foreach ($n in 1..20) { Start-Sleep -Milliseconds 300; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }
+  Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500
+}
+function Pull($x, $y, $to, $at = $null) {
+  [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+  foreach ($n in 1..20) { [L]::SetCursorPos([int]($x + ($to - $x) * $n / 20), $y) | Out-Null; Start-Sleep -Milliseconds 30 }
+  Start-Sleep -Milliseconds 400; if ($at) { $script:held = Grab }
+  [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700
+}
+
+Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+# Ordinary windows with a title, each its own program.
+$form = 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type -Name D -Namespace D -MemberDefinition ''[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();''; [D.D]::SetProcessDPIAware() | Out-Null; [Windows.Forms.Application]::EnableVisualStyles(); $f = New-Object Windows.Forms.Form; $f.Text = "Window NAME"; $f.StartPosition = "Manual"; $f.Bounds = New-Object Drawing.Rectangle X, Y, 760, 520; $f.BackColor = [Drawing.Color]::COLOR; $f.TopMost = $false; [void]$f.ShowDialog()'
+function Window($name, $x, $y, $colour) {
+  $code = $form -replace "NAME", $name -replace "\bX\b", $x -replace "\bY\b", $y -replace "COLOR", $colour
+  Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
+}
+function Find($name) { [L]::FindWindowW([NullString]::Value, "Window $name") }
+function Wait-Window($name) { foreach ($n in 1..80) { if ((Find $name) -ne [IntPtr]::Zero) { return }; Start-Sleep -Milliseconds 250 } }
+function Rects { $all = [ordered]@{}; foreach ($n in $names) { $all[$n] = [L]::Seen((Find $n)) }; $all }
+function Text($r) { ($r.Keys | ForEach-Object { "$_ $($r[$_] -join ',')" }) -join "; " }
+function Clear-Apart($r) {
+  $bad = 0; $k = @($r.Keys)
+  for ($i = 0; $i -lt $k.Count; $i++) { for ($j = $i + 1; $j -lt $k.Count; $j++) { $a = $r[$k[$i]]; $b = $r[$k[$j]]; if ($a[0] -lt $b[2] -and $b[0] -lt $a[2] -and $a[1] -lt $b[3] -and $b[1] -lt $a[3]) { $bad++ } } }
+  $bad -eq 0
+}
+function Tiles { @(State | Where-Object { $_ -match "^(tiling|tile) " }) }
+function Picture($name) { $b = Grab; $s = New-Object Drawing.Bitmap $b, ([int]($screen.Width / 2)), ([int]($screen.Height / 2)); Say $name $s; $b.Dispose(); $s.Dispose() }
+function Set-Tiling($on, $layout) {
+  $f = "$env:DOCKT_FOLDER\settings.txt"; $s = @(Get-Content $f | Where-Object { $_ -notmatch "^(tiling|layout)=" }) + "tiling=$on", "layout=$layout"
+  [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+}
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`n")
+Start-Dockt
+$names = "One", "Two", "Three", "Four"
+Window "Four" 900 420 "DarkOliveGreen"; Wait-Window "Four"; Window "Three" 700 90 "SaddleBrown"; Wait-Window "Three"; Window "Two" 150 380 "SteelBlue"; Wait-Window "Two"; Window "One" 420 200 "DarkSlateGray"; Wait-Window "One"; Start-Sleep 2
+$before = Rects; "before: $(Text $before)"; Picture "tiles-before"
+# ---- on, by the tile in the quick panel
+Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2; Picture "tiles-panel"
+$sheet = [L]::FindWindowW("DocktSheet", [NullString]::Value)
+$z = @(Ask "DocktSheet" 0x8052 "sheet.txt" | Where-Object { $_ -match "^zone Tiling " })[0]
+Check ($null -ne $z) "the quick panel has its tile: $z"
+if ($z) {
+  $z = $z -split " "; $p = New-Object L+R; [L]::GetWindowRect($sheet, [ref]$p) | Out-Null
+  [L]::SetCursorPos($p.l + [int]$z[2], $p.t + [int]$z[3]) | Out-Null; Start-Sleep -Milliseconds 200; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+  "One goes: $([L]::Follow((Find "One"), 1400))"
+} else { Tap 0x1B; Set-Tiling 1 0; Start-Sleep 2 }
+$r = Rects; Tiles
+Check ((Clear-Apart $r) -and (Tiles) -contains "tiling 1") "the windows lie side by side: $(Text $r)"
+Picture "tiles-desk"
+# ---- a new window takes its place
+Window "Five" 300 300 "Indigo"; Wait-Window "Five"; Start-Sleep 2
+$names += "Five"; $r = Rects
+Check (Clear-Apart $r) "a new window gets a place of its own: $(Text $r)"
+Picture "tiles-five"
+# ---- pulled over another by its title, the two change places
+$a = $r["One"]; $b = $r["Two"]
+$x = [int](($a[0] + $a[2]) / 2); $y = $a[1] + 14; $tx = [int](($b[0] + $b[2]) / 2); $ty = [int](($b[1] + $b[3]) / 2)
+[L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+foreach ($n in 1..25) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / 25), [int]($y + ($ty - $y) * $n / 25)) | Out-Null; Start-Sleep -Milliseconds 20 }
+Picture "tiles-pulled"; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); "Two goes: $([L]::Follow((Find "Two"), 1300))"
+$r2 = Rects
+Check (([Math]::Abs($r2["One"][0] - $b[0]) -le 3) -and ([Math]::Abs($r2["Two"][0] - $a[0]) -le 3) -and ([Math]::Abs($r2["Two"][1] - $a[1]) -le 3) -and (Clear-Apart $r2)) "pulled over another the two change places: $(Text $r2)"
+# ---- the gap pulled: both sides go with it
+$left = $r2["Two"]; $x = $left[2] + 3; $y = [int](($left[1] + $left[3]) / 2)
+[L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+foreach ($n in 1..25) { [L]::SetCursorPos($x - 8 * $n, $y) | Out-Null; Start-Sleep -Milliseconds 20 }
+Start-Sleep -Milliseconds 300; $live = Rects; Picture "tiles-gap"
+[L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; $r3 = Rects
+Check (($left[2] - $live["Two"][2]) -gt 150 -and ($r2["One"][0] - $live["One"][0]) -gt 150) "while the gap is pulled both sides follow: $(Text $live)"
+Check ((Clear-Apart $r3) -and ($left[2] - $r3["Two"][2]) -gt 150 -and ($r2["Five"][2] - $r3["Five"][2]) -gt 150) "and it stays there: $(Text $r3)"
+# ---- the other layouts
+Set-Tiling 1 1; "One goes: $([L]::Follow((Find "One"), 1300))"; $r = Rects; Picture "tiles-rails"; Check ((Clear-Apart $r) -and (Tiles) -contains "tiling 2") "centre and rails: $(Text $r)"
+Set-Tiling 1 2; Start-Sleep -Milliseconds 350; Picture "tiles-on-the-way"; Start-Sleep 1; $r = Rects; Picture "tiles-rows"; Check ((Clear-Apart $r) -and (Tiles) -contains "tiling 3") "rows: $(Text $r)"
+# ---- put away and brought back
+[L]::ShowWindow((Find "Three"), 6) | Out-Null; Start-Sleep 2; $names = "One", "Two", "Four", "Five"; $r4 = Rects; Tiles
+Check ((Clear-Apart $r4) -and (Text $r4) -ne (Text $r)) "one put away: the others take its room: $(Text $r4)"
+[L]::ShowWindow((Find "Three"), 9) | Out-Null; Start-Sleep 2; $names = "One", "Two", "Three", "Four", "Five"; $r5 = Rects
+Check (Clear-Apart $r5) "brought back it has a place again: $(Text $r5)"
+# ---- the page with the layouts, then off
+Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
+[L]::PostMessageW($sheet, 0, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+$z = @(Ask "DocktSheet" 0x8052 "sheet.txt" | Where-Object { $_ -match "^zone Page\(6\) " })[0]
+if ($z) {
+  $z = $z -split " "; $p = New-Object L+R; [L]::GetWindowRect($sheet, [ref]$p) | Out-Null
+  [L]::SetCursorPos($p.l + [int]$z[2], $p.t + [int]$z[3]) | Out-Null; Start-Sleep -Milliseconds 200; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+  Picture "tiles-page"
+}
+Check ($null -ne $z) "the arrow opens the page of the layouts"
+Tap 0x1B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 500
+Set-Tiling 0 2; "One goes: $([L]::Follow((Find "One"), 1300))"; $names = "One", "Two", "Three", "Four"; $after = Rects; Picture "tiles-off"
+$off = @($names | Where-Object { $n = $_; @(0..3 | Where-Object { [Math]::Abs($before[$n][$_] - $after[$n][$_]) -gt 2 }).Count -gt 0 })
+Check ($off.Count -eq 0) "off: every window is back where it was: $(Text $after)"
+Stop-Dockt
+"$fails failed"
+exit $(if ($fails) { 1 } else { 0 })
