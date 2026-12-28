@@ -630,6 +630,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|p| {
                     let (x, hit) = p.at(l);
+                    let on = p.zones.iter().find(|z| Some(z.1) == hit && z.1 != Hit::Track).map(|z| z.0);
+                    p.canvas.touch(l, on, crate::rules::ROW);
                     if hit == Some(Hit::Track) {
                         p.held = true;
                         SetCapture(hwnd);
@@ -639,6 +641,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|p| {
+                    p.canvas.let_go();
                     if std::mem::take(&mut p.held) {
                         _ = ReleaseCapture();
                     } else if let (_, Some(hit)) = p.at(l) {

@@ -2298,6 +2298,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let x = b.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / b.canvas.scale());
                         b.grab = Some((which, x, x - r.l));
                         b.carrying = false;
+                        b.canvas.touch(l, Some(r), b.round_of(r));
                         SetCapture(hwnd);
                     }
                 });
@@ -2324,6 +2325,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP if with(|b| b.grab.is_some()) == Some(true) => {
                 _ = ReleaseCapture();
                 with(|b| {
+                    b.canvas.let_go();
                     let Some((which, _, into)) = b.grab.take() else { return };
                     if !b.carrying {
                         // Not pulled anywhere: a plain press.

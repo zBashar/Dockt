@@ -1233,6 +1233,7 @@ impl Sheet {
             let (x, top) = (tl + (place % 2) as f32 * (half + crate::rules::GAP), y + (place / 2) as f32 * (64. + crate::rules::GAP));
             let tile = rect(x, top, if odd && n == 0 { tr } else { x + half }, top + 64.);
             let on = state == Some(true);
+            self.canvas.sized((tile.l + tile.r) / 2., (tile.t + tile.b) / 2., self.canvas.gives(tile));
             // A quiet tile; what is on shows as a round sign filled with the accent, never as a flooded tile.
             self.plate(tile, Some(hit), crate::rules::CARD, false);
             let (ink, quiet) = (look.text, second);
@@ -1249,6 +1250,7 @@ impl Sheet {
             self.canvas.icon(0xE76C, arrow, 11., quiet);
             self.zones.push((arrow, Hit::Page(page)));
             self.zones.push((tile, hit));
+            self.canvas.sized(0., 0., 1.);
         }
         let rows = self.tiles().len().div_ceil(2) as f32;
         y += rows * 64. + (rows - 1.) * crate::rules::GAP + 14.;
@@ -2581,6 +2583,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let (x, hit) = s.at(l);
+                    let on = s.zones.iter().find(|z| Some(z.1) == hit && !matches!(z.1, Hit::Slider | Hit::Glow | Hit::Mic | Hit::Mix(_))).map(|z| z.0);
+                    s.canvas.touch(l, on, crate::rules::CARD);
                     if hit == Some(Hit::Slider) {
                         s.held = true;
                         SetCapture(hwnd);
@@ -2647,6 +2651,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
+                    s.canvas.let_go();
                     if s.held || s.bright_held || s.mic_held || s.mix_held.is_some() {
                         (s.held, s.bright_held, s.mic_held, s.mix_held) = (false, false, false, None);
                         _ = ReleaseCapture();

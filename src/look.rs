@@ -610,6 +610,8 @@ pub struct Canvas {
     knobs: RefCell<HashMap<(i32, i32), Knob>>,
     /// Something of the canvas itself still moves (the knob of a slider): the window goes on drawing.
     pub moving: Cell<bool>,
+    /// What is pressed on liquid glass: its place, how round, where the finger is, since when, and when it was let go.
+    pressed: Cell<Option<(Rect, f32, Dot, u64, u64)>>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -680,6 +682,7 @@ impl Canvas {
                 shapes: RefCell::default(),
                 knobs: RefCell::default(),
                 moving: Cell::new(false),
+                pressed: Cell::new(None),
             };
             canvas.set_fonts(theme)?;
             if plain || canvas.compose().is_err() {
@@ -951,7 +954,77 @@ impl Canvas {
     }
 
     /// False: it could not be shown and has to be painted again.
+    /// The glass answers a press at once: it lights up under the finger, and that spreads and fades when it is let go.
+    /// `at` is the place in the window as Windows gives it.
+    pub fn touch(&self, at: LPARAM, on: Option<Rect>, round: f32) {
+        if self.drops.get() && let Some(on) = on {
+            let scale = self.scale();
+            let at = dot((at.0 & 0xFFFF) as i16 as f32 / scale, (at.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+            self.pressed.set(Some((on, round, at, ticks(), 0)));
+            unsafe { _ = InvalidateRect(Some(self.window), None, false) };
+        }
+    }
+
+    pub fn let_go(&self) {
+        if let Some(mut p) = self.pressed.get().filter(|p| p.4 == 0) {
+            // A quick press is still seen.
+            p.4 = ticks().max(p.3 + 110);
+            self.pressed.set(Some(p));
+            unsafe { _ = InvalidateRect(Some(self.window), None, false) };
+        }
+    }
+
+    /// How much a thing is pressed right now, 0 to 1.
+    fn pressing(&self) -> f32 {
+        const AWAY: f32 = crate::lens::SETTLE.0 * 1000.;
+        let Some((_, _, _, down, up)) = self.pressed.get() else { return 0. };
+        let now = ticks();
+        let here = crate::rules::ease(now.saturating_sub(down) as f32 / (crate::lens::PRESS.1 * 1000.));
+        if up == 0 || now < up { here } else { 1. - crate::rules::ease((now - up) as f32 / AWAY) }
+    }
+
+    /// How big something is drawn that may be pressed: it gives way a little under the finger.
+    pub fn gives(&self, r: Rect) -> f32 {
+        if crate::rules::still() || self.pressed.get().is_none_or(|p| p.0 != r) { 1. } else { 1. - (1. - crate::lens::PRESS.0) * self.pressing() }
+    }
+
+    fn lights(&self) {
+        let Some((on, round, at, down, up)) = self.pressed.get() else { return };
+        let much = self.pressing();
+        if up > 0 && much <= 0. {
+            return self.pressed.set(None);
+        }
+        let r = self.flip(on);
+        let t = self.t();
+        let wide = 46. + 70. * if up == 0 { 0. } else { 1. - much };
+        unsafe {
+            let light = |a: f32| rgb(0xFFFFFF, crate::lens::PRESS_LIGHT * a * much);
+            let stops = [D2D1_GRADIENT_STOP { position: 0., color: light(1.4) }, D2D1_GRADIENT_STOP { position: 1., color: light(0.35) }];
+            if let Ok(stops) = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) {
+                let about = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: at, gradientOriginOffset: dot(0., 0.), radiusX: wide, radiusY: wide };
+                if let (Ok(brush), Some(shape)) = (t.CreateRadialGradientBrush(&about, None, &stops), self.shape(r, round)) {
+                    self.placed(&t, r, || {
+                        // The brush is laid out in the window, the shape about its own middle.
+                        brush.SetCenter(dot(at.x - (r.l + r.r) / 2., at.y - (r.t + r.b) / 2.));
+                        t.FillGeometry(&shape, &brush, None)
+                    });
+                }
+            }
+            // The window draws again soon, also one that has no beat of its own right now.
+            unsafe extern "system" fn again(window: HWND, _: u32, id: usize, _: u32) {
+                unsafe {
+                    _ = KillTimer(Some(window), id);
+                    _ = InvalidateRect(Some(window), None, false);
+                }
+            }
+            if up > 0 || ticks() - down < 120 {
+                SetTimer(Some(self.window), 0x70BE, 10, Some(again));
+            }
+        }
+    }
+
     pub fn end(&self) -> bool {
+        self.lights();
         self.arriving.set((1., 0.));
         if self.veiled.replace(false) {
             unsafe { self.t().PopLayer() }

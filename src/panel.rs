@@ -1011,7 +1011,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_LBUTTONDOWN => {
+                with(|p| {
+                    let on = p.at(l).and_then(|id| p.zones.iter().find(|z| z.1 == id)).map(|z| z.0);
+                    p.canvas.touch(l, on, crate::rules::CARD);
+                });
+            }
             WM_LBUTTONUP => {
+                with(|p| p.canvas.let_go());
                 if let Some(Some(mut id)) = with(|p| p.at(l)) {
                     if (CARD..CARD + 100).contains(&id) {
                         with(|p| p.own(id));

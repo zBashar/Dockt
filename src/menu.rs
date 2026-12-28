@@ -249,7 +249,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     m.redraw();
                 });
             }
+            WM_LBUTTONDOWN => {
+                with(|m| {
+                    let on = m.at(l).map(|n| rect(PAD, m.top(n), m.wide - PAD, m.top(n) + ROW).inset(0., 1.));
+                    m.canvas.touch(l, on, crate::rules::ROW);
+                });
+            }
             WM_LBUTTONUP => {
+                with(|m| m.canvas.let_go());
                 with(|m| {
                     if let Some(n) = m.at(l) {
                         m.choose(n);

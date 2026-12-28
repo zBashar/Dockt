@@ -658,6 +658,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 with(|t| {
+                    if let (_, Some((id, hit))) = t.at(l) {
+                        let on = t.zones.iter().rev().find(|z| z.1 == id && z.2 == hit).map(|z| z.0);
+                        t.canvas.touch(l, on.filter(|_| hit != Hit::Field), if hit == Hit::Card { rules::PANEL } else { rules::ROW });
+                    }
                     if let (x, Some((id, Hit::Field))) = t.at(l) {
                         t.write(id, Some(x));
                     }
@@ -666,6 +670,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP => {
                 with(|t| {
                     t.field.held = false;
+                    t.canvas.let_go();
                     if let (_, Some((id, hit))) = t.at(l) {
                         t.click(id, hit);
                     }
