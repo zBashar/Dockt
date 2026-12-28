@@ -66,6 +66,9 @@ function Tools {
 if ($Order -eq "dockt-first") { Dockt; Tools } else { Tools; Dockt }
 Running
 Away
+# Kept's very first window takes a fresh machine a while: that is Kept's own start, so it is waited for before anything is judged.
+With 0x45; $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 90 -and @(Others) -notcontains "Kept") { Start-Sleep 1 }; "Kept's first window after $([int]$w.Elapsed.TotalSeconds) s"
+Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3
 foreach ($round in 1..4) {
   "round $round"
   With 0x45; foreach ($n in 1..5) { Start-Sleep 3; if ($n -gt 1 -or $round -gt 1) { if (@(Others) -contains "Kept") { break } } } # its first window takes a slow machine a while

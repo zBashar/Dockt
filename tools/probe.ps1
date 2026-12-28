@@ -112,13 +112,10 @@ Tap 0x14; Start-Sleep 1; Tap 0x14; Start-Sleep 1; Told "caps lock"
 # Do Not Disturb is on in the first hour of a new Windows: switched off where a person does it, in the notification panel.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Quiet-Off {
+  # The panel opens with its Do Not Disturb button chosen: the space bar presses it.
   With 0x4E; Start-Sleep 3
-  $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq "Windows.UI.Core.CoreWindow" -and (Get-Process -Id $_.Current.ProcessId).Name -eq "ShellExperienceHost" }
-  $buttons = @($all | ForEach-Object { $_.FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button))) })
-  $b = @($buttons | Where-Object { $_.Current.Name -match "disturb" })[0]
-  if ($b) { $p = $null; if ($b.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $was = $p.Current.ToggleState; if ("$was" -eq "On") { $p.Toggle() }; Start-Sleep 1; "quiet: '$($b.Current.Name)' was $was, is $($p.Current.ToggleState)" } elseif ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); "quiet: pressed '$($b.Current.Name)'" } }
-  else { "quiet: no button among $(($buttons | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" }) -join ', ')" }
-  Start-Sleep 1; Tap 0x1B; Start-Sleep 1
+  $e = [Windows.Automation.AutomationElement]::FocusedElement; "quiet: chosen is '$($e.Current.Name)' [$($e.Current.AutomationId)] $($e.Current.ClassName)"
+  Tap 0x20; Start-Sleep 2; Picture "quiet"; Tap 0x1B; Start-Sleep 1
 }
 Quiet-Off; Send "First"; Start-Sleep 5; Picture "toast"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner" }; Start-Sleep 8; Told "a notification"
 [P]::Do = 1

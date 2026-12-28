@@ -35,6 +35,12 @@ public static class C {
   [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint b, ref KEYS k, uint d);
   // The pointer is there without a mouse too, once it can be moved with the keys.
   public static bool There() { var k = new KEYS(); k.size = 28; k.flags = 3; k.top = 100; k.time = 3000; return SystemParametersInfoW(0x37, 28, ref k, 0); }
+  public static bool Lively() { return SystemParametersInfoW(0x1043, 0, (IntPtr)1, 2); }
+  [DllImport("user32.dll")] static extern int FillRect(IntPtr dc, int[] r, IntPtr b);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateSolidBrush(uint c);
+  [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+  // Drawn on the screen itself, on white: a row of points.
+  public static string OnScreen(IntPtr c) { var dc = GetDC(IntPtr.Zero); FillRect(dc, new[] { 600, 300, 680, 380 }, CreateSolidBrush(0xFFFFFF)); DrawIconEx(dc, 610, 310, c, 0, 0, 0, IntPtr.Zero, 3); var o = ""; for (int x = 608; x < 626; x++) o += GetPixel(dc, x, 319).ToString("x6") + " "; return o; }
   public static bool Big(int size) { return SystemParametersInfoW(0x2029, 0, (IntPtr)size, 1); }
   public static string Shown() { var i = new INFO(); i.size = Marshal.SizeOf(typeof(INFO)); GetCursorInfo(ref i); foreach (int id in new[] { 32512, 32649, 32513, 32514, 32650 }) if (Load(id) == i.cursor) return id + " " + i.flags; return "other " + i.flags; }
 }
@@ -57,6 +63,9 @@ function Start-Dockt($look, $more = "") {
 function Stop-Dockt { [C]::PostMessageW([C]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; $script:p.WaitForExit(10000) | Out-Null }
 function Wait-Other($than) { foreach ($n in 1..60) { if ((Marks) -ne $than) { return $n * 250 }; Start-Sleep -Milliseconds 250 }; 0 }
 "pointer without a mouse: $([C]::There())"; [C]::SetCursorPos(500, 420) | Out-Null; [C]::mouse_event(1, 3, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+"animations on: $([C]::Lively())"
+"own bigger: $([C]::Big(64)) $([C]::Size(32512))"; [C]::Anew(); Start-Sleep 1; "read anew $([C]::Size(32512))"; [C]::Big(32) | Out-Null; [C]::Anew(); Start-Sleep 1; "back $([C]::Size(32512))"
+"own on the screen: $([C]::OnScreen([C]::Load(32512)))"
 foreach ($id in 32512, 32514) { "own ${id}: $([C]::Alpha([C]::Load($id)))" }
 $own = Marks; $reg = Registry; "own: $([C]::Size(32512)); shown $([C]::Shown())"; $reg
 $looks = "Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool", "GNOME", "Plasma", "Tiling"
@@ -64,7 +73,7 @@ $sheet = New-Object Drawing.Bitmap 1024, 960, ([Drawing.Imaging.PixelFormat]::Fo
 foreach ($look in $looks) {
   Start-Dockt $look; $took = Wait-Other $own; Start-Sleep -Milliseconds 600; $now = Marks
   Check ($now -ne $own -and -not $seen[$now]) "${look}: its own cursors are there (after $took ms), arrow $([C]::Size(32512)), hand $([C]::Size(32649))"; $seen[$now] = 1
-  if ($look -eq "Mac") { foreach ($id in 32512, 32514) { "ours ${id}: $([C]::Alpha([C]::Load($id)))" }; $f = (Get-ChildItem "$env:DOCKT_FOLDER\cursors" -Recurse -Filter Arrow.cur)[0].FullName; "from the file: $([C]::Alpha([C]::FromFile($f))) and $([C]::Alpha([C]::FromFile($f.Replace('Arrow.cur', 'Wait.ani'))))"
+  if ($look -eq "Mac") { foreach ($id in 32512, 32514) { "ours ${id}: $([C]::Alpha([C]::Load($id)))" }; $f = (Get-ChildItem "$env:DOCKT_FOLDER\cursors" -Recurse -Filter Arrow.cur)[0].FullName; "ours on the screen: $([C]::OnScreen([C]::Load(32512)))"; "from the file: $([C]::Alpha([C]::FromFile($f))) and $([C]::Alpha([C]::FromFile($f.Replace('Arrow.cur', 'Wait.ani'))))"
     foreach ($kind in "Format32bppArgb", "Format32bppRgb", "Format24bppRgb") { $t = New-Object Drawing.Bitmap 40, 40, ([Drawing.Imaging.PixelFormat]$kind); $u = [Drawing.Graphics]::FromImage($t); $u.Clear([Drawing.Color]::White); $dc = $u.GetHdc(); [C]::Draw($dc, 0, 0, 32512, 0) | Out-Null; $u.ReleaseHdc($dc); $u.Dispose(); "drawn on ${kind}: $((2..12 | ForEach-Object { $t.GetPixel($_, 9).Name }) -join ' ')" } }
   $same = @(0..13 | Where-Object { ($now -split " ")[$_] -eq ($own -split " ")[$_] }); Check ($same.Count -eq 0) "${look}: every one of them: $($same -join ' ')"
   Check ((Registry) -eq $reg) "${look}: what the person has chosen is untouched"
@@ -72,7 +81,7 @@ foreach ($look in $looks) {
   for ($n = 0; $n -lt 16; $n++) { $c = @(0xF4F4F4, 0x202024, 0x4A6A8A, 0xB8C4B0)[$n % 4]; $brush = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(0xFF, $c -shr 16, ($c -shr 8) -band 255, $c -band 255)); $g.FillRectangle($brush, $n * 64, $row * 64, 64, 64) }
   $dc = $g.GetHdc(); for ($n = 0; $n -lt 14; $n++) { [C]::Draw($dc, $n * 64 + 16, $row * 64 + 16, $ids[$n], 12) | Out-Null }; [C]::Draw($dc, 14 * 64 + 16, $row * 64 + 16, 32514, 26) | Out-Null
   # Pressed on the empty desktop, held, let go.
-  $rest = Mark 32512; [C]::SetCursorPos(500, 420 + $row) | Out-Null; Start-Sleep -Milliseconds 200; $shown = [C]::Shown()
+  $rest = Mark 32512; [C]::SetCursorPos(500, 420 + $row) | Out-Null; foreach ($k in 1..40) { [C]::mouse_event(1, $(if ($k % 2) { 1 } else { -1 }), 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 250; $shown = [C]::Shown(); if ($shown -match '^32512') { break } }
   [C]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; $pressed = Mark 32512; [C]::Draw($dc, 15 * 64 + 16, $row * 64 + 16, 32512, 0) | Out-Null
   [C]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 500; $after = Mark 32512; $g.ReleaseHdc($dc)
   Check ($pressed -ne $rest -and $after -eq $rest) "${look}: a press shows and leaves again (shown $shown): $rest $pressed $after"

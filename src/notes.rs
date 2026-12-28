@@ -421,6 +421,7 @@ impl Note {
                 }
                 By::Program => {}
             }
+            note_for_tests("asking");
             if let Some(id) = listener(&from)
                 && let Ok(ear) = CoCreateInstance::<_, INotificationActivationCallback>(&id, None, CLSCTX_LOCAL_SERVER)
             {

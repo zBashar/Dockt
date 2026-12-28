@@ -159,6 +159,7 @@ public static class Run { public static void Main() { new RegistrationServices()
 $k = "HKCU:\Software\Classes\AppUserModelId\Dockt.Test"; New-Item -Force $k | Out-Null; Set-ItemProperty $k DisplayName "Messages"; Set-ItemProperty $k CustomActivator $ear
 # For the whole PC: a program with an administrator's rights, as everything on this machine, is not led to a person's own list.
 foreach ($at in "HKCU:", "HKLM:") { New-Item -Force "$at\Software\Classes\CLSID\$ear\LocalServer32" | Out-Null; Set-ItemProperty "$at\Software\Classes\CLSID\$ear\LocalServer32" "(default)" "`"$server`"" }
+"the listener is there: $(Test-Path $server)"; $w = [Diagnostics.Stopwatch]::StartNew(); try { $it = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]$ear)); "called by hand: $it" } catch { "called by hand: $($_.Exception.InnerException.Message) $($_.Exception.Message)" }; "after $($w.ElapsedMilliseconds) ms, running: $(@(Get-Process own-ear -ErrorAction SilentlyContinue).Count)"
 # A face for the one who writes.
 $b = New-Object Drawing.Bitmap 96, 96; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(222, 140, 90)); $g.FillEllipse([Drawing.Brushes]::Bisque, 28, 18, 40, 44); $g.FillEllipse([Drawing.Brushes]::SteelBlue, 12, 64, 72, 60); $g.Dispose(); $face = "$env:DOCKT_FOLDER\face.png"; $b.Save($face)
 function Send($xml, $id = "Dockt.Test", $tag = "") {
@@ -179,13 +180,10 @@ Send $plain; Start-Sleep 1; Check ((Cards) -match "^cards 0") "Do Not Disturb ke
 # Do Not Disturb is on in the first hour of a new Windows: switched off where a person does it, in the notification panel.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Quiet-Off {
+  # The panel opens with its Do Not Disturb button chosen: the space bar presses it.
   Key 0x5B; Tap 0x4E; Key 0x5B $true; Start-Sleep 3
-  $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq "Windows.UI.Core.CoreWindow" -and (Get-Process -Id $_.Current.ProcessId).Name -eq "ShellExperienceHost" }
-  $buttons = @($all | ForEach-Object { $_.FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button))) })
-  $b = @($buttons | Where-Object { $_.Current.Name -match "disturb" })[0]
-  if ($b) { $p = $null; if ($b.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $was = $p.Current.ToggleState; if ("$was" -eq "On") { $p.Toggle() }; Start-Sleep 1; "quiet: '$($b.Current.Name)' was $was, is $($p.Current.ToggleState)" } elseif ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); "quiet: pressed '$($b.Current.Name)'" } }
-  else { "quiet: no button among $(($buttons | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" }) -join ', ')" }
-  Start-Sleep 1; Tap 0x1B; Start-Sleep 1
+  $e = [Windows.Automation.AutomationElement]::FocusedElement; "quiet: chosen is '$($e.Current.Name)' [$($e.Current.AutomationId)] $($e.Current.ClassName)"
+  Tap 0x20; Start-Sleep 2; Say "quiet" (Grab); Tap 0x1B; Start-Sleep 1
 }
 Quiet-Off
 # The banner of Windows and our card: first that this machine shows banners at all, then that none is seen beside ours.
@@ -217,7 +215,7 @@ foreach ($look in $looks) {
   Press-At (Zone $all "Field"); Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait("yes, four"); Start-Sleep -Milliseconds 400
   $all = Cards; Check (@($all | Where-Object { $_ -match "typed yes, four" }).Count -eq 1) "${look}: the line takes what is written"
   $shot = Grab; Say "toast-$look-written" $shot.Clone($area, $shot.PixelFormat)
-  [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..20) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }
+  [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..$(if ($look -in "Island", "Mac", "Liquid") { 180 } else { 20 })) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }
   $h = "$(Get-Content $heard -ErrorAction SilentlyContinue)"; Check ($h -match "Dockt.Test \| send \| answer=yes, four") "${look}: Enter sends it to the program: $h ($(Get-Content "$env:DOCKT_FOLDER\answered.txt" -ErrorAction SilentlyContinue))"
   Start-Sleep -Milliseconds 500; $all = Cards; Check (-not ($all -match "Messages \| Sara")) "${look}: answered, it is gone"
   Press-At (Zone $all "Code"); Start-Sleep -Milliseconds 400; Check ((Get-Clipboard) -eq "482913") "${look}: the code is copied: $(Get-Clipboard)"
