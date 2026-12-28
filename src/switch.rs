@@ -56,6 +56,17 @@ static OTHER_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::ne
 /// Says to this program's window that the Windows key was let go, as far as is known alone.
 const WM_ALONE: u32 = WM_APP + 61;
 static WAITS: AtomicBool = AtomicBool::new(false);
+/// For the tests (`DOCKT_KEYS_TEST`): what was heard of the Windows key and what was made of it, written to `keys.txt`.
+static TOLD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+fn note(line: String) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("DOCKT_KEYS_TEST").is_ok() && std::env::var("DOCKT_FOLDER").is_ok()) {
+        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        *told += &line;
+        *told += "\r\n";
+        _ = std::fs::write(crate::base::join(&std::env::var("DOCKT_FOLDER").unwrap_or_default(), "keys.txt"), told.as_bytes());
+    }
+}
 
 /// Whether the cards of Alt+Tab are up.
 pub fn is_open() -> bool {
@@ -81,6 +92,9 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && WIN_ON.load(Ordering::Relaxed) {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            if matches!(k.vkCode, 0x5B | 0x5C | 0xE8) {
+                note(format!("{} key {:X} msg {:X} ours {} win {} used {} front {:X} now {:X}", k.time, k.vkCode, w.0, k.dwExtraInfo == OURS, WIN.load(Ordering::Relaxed), WIN_USED.load(Ordering::Relaxed), FRONT.load(Ordering::Relaxed), GetForegroundWindow().0 as isize));
+            }
             // The key that means nothing, from whomever it comes (also from our other tools, which mark theirs as we
             // mark ours): another program took a key together with the Windows key, so it was not pressed alone.
             if k.vkCode == 0xE8 && WIN.load(Ordering::Relaxed) {
@@ -107,6 +121,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
                         SendInput(&[one(0xE8, false), one(0xE8, true), one(k.vkCode as u16, true)], size_of::<INPUT>() as i32);
                         // The search opens a moment later, once it is sure that no other key went with it.
+                        note("alone".into());
                         tell(WM_ALONE, 0);
                         return LRESULT(1);
                     }

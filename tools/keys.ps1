@@ -43,7 +43,7 @@ function Away {
   Start-Sleep 1
 }
 function Dockt {
-  $env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
+  $env:DOCKT_KEYS_TEST = "1"; $env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
   Start-Process $Exe; foreach ($n in 1..40) { Start-Sleep 1; if ([K]::FindWindowW("DocktFind", [NullString]::Value) -ne [IntPtr]::Zero) { break } }; Start-Sleep 5
   Check ([K]::FindWindowW("DocktFind", [NullString]::Value) -ne [IntPtr]::Zero) "Dockt runs"
 }
@@ -87,6 +87,7 @@ foreach ($round in 1..4) {
   Tap 0x5B; $seen = Seen
   "after the key again: $seen, in front $(Front)"
   if ($round -le 2) { Picture "again-$round" }
+  if ($round -eq 1) { Get-Content "$env:DOCKT_FOLDER\keys.txt" -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { "heard: $_" } }
   Check (-not (Finder)) "and pressed again closes it"
   Check ((Front) -notmatch "SearchHost|StartMenuExperienceHost|SearchApp") "and Windows' own Start or search did not come: in front $(Front)"
   if ((Front) -match "SearchHost|StartMenuExperienceHost|SearchApp") { Tap 0x1B; Start-Sleep 1 }
