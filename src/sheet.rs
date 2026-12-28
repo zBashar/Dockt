@@ -2222,6 +2222,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" {
                     with(|s| s.hide());
                 }
+                if w.0 & 0xFFFF != 0 {
+                    _ = SetFocus(Some(hwnd)); // coming to the front can arrive later than it was asked for
+                }
             }
             WM_TIMER if w.0 == 1 => {
                 if with(|s| s.rise()) == Some(false) {
