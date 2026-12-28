@@ -55,6 +55,7 @@ static WIN_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 static OTHER_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Says to this program's window that the Windows key was let go, as far as is known alone.
 const WM_ALONE: u32 = WM_APP + 61;
+static WAITS: AtomicBool = AtomicBool::new(false);
 
 /// Whether the cards of Alt+Tab are up.
 pub fn is_open() -> bool {
@@ -623,10 +624,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_ALONE if w.0 == 19 => crate::find::toggle(),
             WM_ALONE if w.0 >= 10 => crate::sheet::toggle(w.0 - 10),
             WM_ALONE => {
+                // A press before this one that still waits for its moment was alone too: it is not forgotten.
+                if WAITS.swap(true, Ordering::Relaxed) {
+                    crate::find::toggle();
+                }
                 _ = SetTimer(Some(hwnd), 61, 30, None);
             }
             WM_TIMER if w.0 == 61 => {
                 _ = KillTimer(Some(hwnd), 61);
+                WAITS.store(false, Ordering::Relaxed);
                 // Alone means: no key was told of since the Windows key went down, and no window came to the front.
                 let other = OTHER_AT.load(Ordering::Relaxed).wrapping_sub(WIN_AT.load(Ordering::Relaxed)) < 0x8000_0000 && OTHER_AT.load(Ordering::Relaxed) != 0;
                 if !WIN_USED.load(Ordering::Relaxed) && !other && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
