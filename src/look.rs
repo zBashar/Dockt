@@ -122,6 +122,10 @@ pub fn on_white(c: Color) -> Color {
     }
     c
 }
+/// The last part of the screen that was taken: where, how much smaller, how light it is in all and along its width.
+type Strip = ((i32, i32), f32, f32, Vec<f32>, Picture);
+static STRIP: std::sync::Mutex<Option<Strip>> = std::sync::Mutex::new(None);
+
 fn mix(a: Color, b: Color, much: f32) -> Color {
     let m = |x: f32, y: f32| x + (y - x) * much;
     Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
@@ -1091,7 +1095,11 @@ impl Canvas {
                         }
                         sum as f32 / n.max(1) as f32 / 255.
                     }).collect();
-                    *self.behind.borrow_mut() = self.bitmap(&Picture { key: String::new(), width: w, height: h, pixels });
+                    let picture = Picture { key: String::new(), width: w, height: h, pixels };
+                    *self.behind.borrow_mut() = self.bitmap(&picture);
+                    if let Ok(mut strip) = STRIP.lock() {
+                        *strip = Some(((at.left, at.top), by as f32, self.behind_light.get(), self.behind_along.borrow().clone(), picture));
+                    }
                 }
                 SelectObject(memory, old);
                 _ = DeleteObject(bitmap.into());
@@ -1099,6 +1107,19 @@ impl Canvas {
             _ = DeleteDC(memory);
             ReleaseDC(None, screen);
         }
+    }
+
+    /// Takes over what another of our windows took of the same part of the screen: that window still stands there, and a
+    /// new picture would show it. False: there is none.
+    pub fn snap_again(&self) -> bool {
+        let Ok(strip) = STRIP.lock() else { return false };
+        let Some((at, by, light, along, picture)) = strip.as_ref() else { return false };
+        self.behind_at.set(Some(*at));
+        self.behind_by.set(*by);
+        self.behind_light.set(*light);
+        *self.behind_along.borrow_mut() = along.clone();
+        *self.behind.borrow_mut() = self.bitmap(picture);
+        true
     }
 
     /// Forgets the picture taken by `snap`.

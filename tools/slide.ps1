@@ -21,6 +21,12 @@ public static class L {
   [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint b, IntPtr c, uint d);
   // Windows shown while they are pulled, as on everybody's PC; a server draws only an outline.
   public static void Whole() { SystemParametersInfoW(37, 1, IntPtr.Zero, 2); }
+  // Two windows that take each other's place: how often neither was there, the largest step of what is there, from where to where.
+  public static string Pair(IntPtr a, IntPtr b, int time) {
+    var w = System.Diagnostics.Stopwatch.StartNew(); int none = 0, most = 0; int? old = null, first = null;
+    while (w.ElapsedMilliseconds < time) { bool x = IsWindowVisible(a), y = IsWindowVisible(b); if (!x && !y) none++; else { R r; GetWindowRect(x ? a : b, out r); if (first == null) first = r.l; if (old != null) most = Math.Max(most, Math.Abs(r.l - old.Value)); old = r.l; } System.Threading.Thread.Sleep(1); }
+    return string.Format("{0} {1} {2} {3}", none, most, first, old);
+  }
   // Follows a window that slides: every place it had, whether it was ever away, the largest step and the longest pause.
   public static string Slide(IntPtr h, int time) {
     var w = System.Diagnostics.Stopwatch.StartNew(); R old; GetWindowRect(h, out old); int start = old.l, away = 0, most = 0, back = 0, steps = 0, way = 0; double last = 0, end = 0;
@@ -121,6 +127,14 @@ foreach ($look in $looks) {
   Press-At $meters; Start-Sleep -Milliseconds 90; Press-At $clock; Start-Sleep -Milliseconds 90; Press-At $status
   $s = [L]::Slide((Sheet), 900) -split " "; $k = Kind
   Check ([int]$s[2] -eq 0 -and $k -eq "kind 0") "${look}: turned round half way it goes on without closing: away $($s[2]) times, largest step $($s[3]), $k"
+  # The dashboard of the pill in the middle and back again: one of the two is always there, where the other was.
+  $pill = Spot "Pill"
+  if ($pill) {
+    Press-At $pill; $w = [L]::Pair((Sheet), [L]::FindWindowW("DocktPanel", [NullString]::Value), 900) -split " "
+    Check ([int]$w[0] -eq 0 -and [L]::IsWindowVisible([L]::FindWindowW("DocktPanel", [NullString]::Value)) -and -not [L]::IsWindowVisible((Sheet))) "${look}: to the panel of the pill without a gap: none there $($w[0]) times, largest step $($w[1]), from $($w[2]) to $($w[3])"
+    Press-At $status; $w = [L]::Pair((Sheet), [L]::FindWindowW("DocktPanel", [NullString]::Value), 900) -split " "
+    Check ([int]$w[0] -eq 0 -and [L]::IsWindowVisible((Sheet)) -and -not [L]::IsWindowVisible([L]::FindWindowW("DocktPanel", [NullString]::Value))) "${look}: and back without a gap: none there $($w[0]) times, largest step $($w[1]), from $($w[2]) to $($w[3])"
+  } else { "${look}: no pill in the middle" }
   Press-At $status; Start-Sleep -Milliseconds 700
   Check (-not [L]::IsWindowVisible((Sheet))) "${look}: a press on its own pill closes it"
   Stop-Dockt

@@ -2029,7 +2029,9 @@ impl Bar {
             if self.settings.mac() && (self.behind() - f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed))).abs() > 0.02 {
                 self.read_look();
             }
-            if self.panel_open && pressed && !on_pill && !on_panel && ticks() - self.rested > 500 {
+            // A press on a pill with a panel of its own is no press elsewhere: that panel takes the place of this one.
+            let takes = at.y >= bar.top && at.y < bar.bottom && matches!(self.hot, Some(Act::Meters | Act::Tray | Act::Status | Act::Clock | Act::Widget(_)));
+            if self.panel_open && pressed && !on_pill && !on_panel && !takes && ticks() - self.rested > 500 {
                 self.held = false;
                 self.panel_hide();
                 self.shut_at = ticks();

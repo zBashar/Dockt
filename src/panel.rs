@@ -23,6 +23,9 @@ const WM_HIDE: u32 = WM_APP + 41;
 /// As if one of this window's own things were pressed: for the checks, which cannot know where the cards lie.
 const WM_OWN: u32 = WM_APP + 42;
 
+/// Another panel has taken this one's place.
+const WM_HAND: u32 = WM_APP + 43;
+
 /// What the bar hands over.
 pub struct About {
     pub song: Option<Song>,
@@ -70,7 +73,8 @@ const CITY: usize = 514;
 /// The towns to choose from in the card of the weather: this and the next ones.
 const TOWN: usize = 520;
 
-const WIDTH: f32 = 360.;
+/// As wide as the other panels of the bar: they take each other's place.
+const WIDTH: f32 = 380.;
 const PAD: f32 = crate::rules::PAD;
 /// How tall the parts are: the greeting, the song, the two tiles, the week.
 const HEAD: f32 = 46.;
@@ -82,7 +86,20 @@ const NOTE: f32 = 62.;
 /// How long it takes to be gone: what is on it fades first, then it draws back into the pill.
 const GONE: u64 = (crate::rules::LEAVE * 1.35) as u64;
 
+/// How tall the surface is right now, for the panel that begins in its place.
+pub static TALL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Until when (in `ticks`) it waits for another panel to take its place, instead of folding up.
+static KEEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct Panel {
+    /// How far from its place it still is after it began where another panel stood, and how fast it comes.
+    off: (f32, f32),
+    speed: f32,
+    stepped: u64,
+    /// Since when what is on it arrives.
+    fresh: u64,
+    /// Since when another panel has its place: only what was on it is still there, and fades.
+    ghost: u64,
     /// The towns are shown to choose from in the card of the weather.
     choosing: bool,
     hwnd: HWND,
@@ -334,20 +351,80 @@ impl Panel {
             let gap = (crate::rules::GAP * scale) as i32;
             let y = if self.about.top { b + gap } else { t - gap - h };
             self.from = [(l - x) as f32 / scale, (t - y) as f32 / scale, (r - x) as f32 / scale, (b - y) as f32 / scale];
-            if !IsWindowVisible(self.hwnd).as_bool() || self.gone > 0 {
+            let mut after = None;
+            if !IsWindowVisible(self.hwnd).as_bool() || self.gone > 0 || self.ghost > 0 {
                 (self.open, self.turn) = (0, 0);
-                (self.born, self.gone) = (ticks(), 0);
+                (self.born, self.gone, self.fresh, self.ghost) = (ticks(), 0, ticks(), 0);
                 (self.tall, self.tall_at) = (self.height(), ticks());
+                (self.off, self.speed) = ((0., 0.), 0.);
+                // Another panel of the bar is open: this one begins in its place and glides to its own.
+                after = crate::sheet::shown().filter(|_| !crate::rules::still());
+                if let Some(other) = after {
+                    let mut at = RECT::default();
+                    _ = GetWindowRect(other, &mut at);
+                    self.off = ((at.left - x) as f32, if self.about.top { at.top - y } else { at.bottom - (y + h) } as f32);
+                    self.tall = f32::from_bits(crate::sheet::TALL.load(std::sync::atomic::Ordering::Relaxed));
+                    (self.born, self.fresh, self.stepped) = (0, ticks() + (crate::sheet::FADES * 0.5) as u64, ticks());
+                }
             }
+            let h = if self.off.0 != 0. { h.max((self.tall * scale) as i32) } else { h };
+            let y = if self.about.top { y } else { t - gap - h };
+            let (x, y) = (x + self.off.0.round() as i32, y + self.off.1.round() as i32);
             // Also when it only got another height: the surface follows it step by step.
             crate::beat::on(self.hwnd, 2);
             if !IsWindowVisible(self.hwnd).as_bool() {
                 _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-                self.canvas.ready(self.look.back == 7);
+                if self.look.back != 7 {
+                    self.canvas.unsnap();
+                } else if after.is_none() || !self.canvas.snap_again() {
+                    self.canvas.snap_of(self.along());
+                }
             }
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = InvalidateRect(Some(self.hwnd), None, false);
+            if let Some(other) = after {
+                self.paint();
+                _ = PostMessageW(Some(other), crate::sheet::WM_HAND, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    /// The part of the screen this panel and the others of the bar can be in.
+    fn along(&self) -> RECT {
+        let mut area = RECT::default();
+        unsafe { _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default()) };
+        let most = ((760. * self.canvas.scale()) as i32).min(area.bottom - area.top);
+        if self.about.top { RECT { bottom: area.top + most, ..area } } else { RECT { top: area.bottom - most, ..area } }
+    }
+
+    /// One step on the way from where another panel stood, or along with the one that took this place.
+    fn glide(&mut self) {
+        let now = ticks();
+        unsafe {
+            let mut at = RECT::default();
+            _ = GetWindowRect(self.hwnd, &mut at);
+            if self.ghost > 0 {
+                if let Some(other) = crate::sheet::shown() {
+                    let mut to = RECT::default();
+                    _ = GetWindowRect(other, &mut to);
+                    _ = SetWindowPos(self.hwnd, None, to.left, at.top, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+                }
+            } else if self.off != (0., 0.) {
+                let was = (self.off.0.round() as i32, self.off.1.round() as i32);
+                let passed = ((now - self.stepped) as f32).min(40.);
+                self.stepped = now;
+                (self.off.0, self.speed) = crate::rules::glide(self.off.0, self.speed, 0., passed);
+                self.off.1 = crate::rules::follow(self.off.1, 0., passed);
+                if self.off.0.abs() < 0.5 && self.speed.abs() < 0.02 && self.off.1.abs() < 0.5 {
+                    self.off = (0., 0.);
+                }
+                let by = (self.off.0.round() as i32 - was.0, self.off.1.round() as i32 - was.1);
+                _ = SetWindowPos(self.hwnd, None, at.left + by.0, at.top + by.1, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+                if self.off == (0., 0.) {
+                    self.show(); // the window gives back the room it no longer needs
+                }
+            }
         }
     }
 
@@ -362,13 +439,16 @@ impl Panel {
 
     /// How much of the part at this place from the top is there.
     fn there(&self, place: usize) -> f32 {
-        let came = crate::rules::content(ticks() - self.born, place);
+        let came = crate::rules::content(ticks().saturating_sub(self.fresh), place);
+        if self.ghost > 0 {
+            return came * (1. - (ticks() - self.ghost) as f32 / crate::sheet::FADES).max(0.);
+        }
         if self.gone > 0 { came * (1. - crate::rules::ease((ticks() - self.gone) as f32 / (crate::rules::LEAVE * 0.5))) } else { came }
     }
 
     /// False: everything is at rest and nothing has to be drawn for the next picture of the screen.
     fn moving(&self) -> bool {
-        self.gone > 0 || (ticks() - self.born) as f32 <= crate::rules::GROW + crate::rules::SETTLE + 7. * crate::rules::AFTER + crate::rules::CONTENT || (self.tall - self.height()).abs() > 0.3
+        self.gone > 0 || self.ghost > 0 || self.off != (0., 0.) || ticks().saturating_sub(self.fresh) as f32 <= crate::rules::GROW + crate::rules::SETTLE + 7. * crate::rules::AFTER + crate::rules::CONTENT || (self.tall - self.height()).abs() > 0.3
     }
 
     fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str, look: &Look) {
@@ -796,7 +876,10 @@ impl Panel {
         let between = |a: f32, b: f32| a + (b - a) * grown;
         let whole = rect(between(pill.l, full.l), between(pill.t, full.t), between(pill.r, full.r), between(pill.b, full.b));
         let round = if self.square { 0. } else { between(pill.h() / 2., crate::rules::PANEL) };
-        self.canvas.surface(whole, round, &look);
+        TALL.store(self.tall.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        if self.ghost == 0 {
+            self.canvas.surface(whole, round, &look);
+        }
         // What is on it comes when the room for it is there: one part after another from the top, each rising a
         // little into its place, and all of it settles softly.
         self.canvas.push(whole);
@@ -869,15 +952,29 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // It draws back into the pill, and is gone when it is there.
                 _ = KillTimer(Some(hwnd), 1);
                 with(|p| {
-                    if p.gone == 0 && IsWindowVisible(hwnd).as_bool() {
+                    if p.ghost == 0 && KEEP.load(std::sync::atomic::Ordering::Relaxed) < ticks() && p.gone == 0 && IsWindowVisible(hwnd).as_bool() {
                         p.gone = ticks();
+                        crate::beat::on(hwnd, 2);
+                    }
+                });
+            }
+            WM_HAND => {
+                with(|p| {
+                    if IsWindowVisible(hwnd).as_bool() {
+                        (p.ghost, p.gone, p.off) = (ticks(), 0, (0., 0.));
+                        _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
                         crate::beat::on(hwnd, 2);
                     }
                 });
             }
             WM_TIMER if w.0 == 2 => {
                 with(|p| {
-                    if p.gone > 0 && ticks() - p.gone >= GONE {
+                    p.glide();
+                    if p.ghost > 0 && (ticks() - p.ghost) as f32 >= crate::sheet::FADES {
+                        p.ghost = 0;
+                        crate::beat::off(hwnd, 2);
+                        _ = ShowWindow(hwnd, SW_HIDE);
+                    } else if p.gone > 0 && ticks() - p.gone >= GONE {
                         p.gone = 0;
                         crate::beat::off(hwnd, 2);
                         _ = ShowWindow(hwnd, SW_HIDE);
@@ -1001,7 +1098,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
+        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }
@@ -1013,6 +1110,23 @@ pub fn show(panel: Win, about: About) {
 
 pub fn hide(panel: Win) {
     panel.tell(WM_HIDE, 0);
+}
+
+/// The dashboard's window while it is there.
+pub fn shown() -> Option<HWND> {
+    unsafe { FindWindowW(CLASS, None).ok().filter(|w| IsWindowVisible(*w).as_bool()) }
+}
+
+/// Another panel is about to take its place: it waits for that a moment and does not fold up.
+pub fn keep() {
+    KEEP.store(ticks() + 300, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Another panel stands in its place now.
+pub fn hand() {
+    if let Some(window) = shown() {
+        unsafe { _ = PostMessageW(Some(window), WM_HAND, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 /// Another panel opens, or Esc was pressed: the dashboard folds up.

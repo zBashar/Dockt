@@ -231,6 +231,10 @@ struct Sheet {
     fresh: u64,
     /// What was on it before the slide and fades.
     old: Option<Old>,
+    /// How far above or below its place it still is, after it took the dashboard's.
+    off: f32,
+    /// Since when the dashboard has its place: only what was on it is still there, and fades.
+    ghost: u64,
 }
 
 struct Old {
@@ -244,7 +248,14 @@ struct Old {
 }
 
 /// How long what was on the panel takes to fade when it slides on.
-const FADES: f32 = 110.;
+pub const FADES: f32 = 110.;
+/// The dashboard under the pill of the song is a window of its own. When one of the two takes the other's place, the new
+/// one begins where the other stands and glides on, and the other lets what was on it fade on the way: to the eye it is
+/// one panel. This says to the other window that its place is taken.
+pub const WM_HAND: u32 = WM_APP + 61;
+/// How tall the surface is right now, for the dashboard that begins there.
+pub static TALL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static TAKES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 thread_local! {
     static THE: RefCell<Option<Sheet>> = const { RefCell::new(None) };
@@ -489,7 +500,7 @@ impl Sheet {
     }
 
     fn visible(&self) -> bool {
-        self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() }
+        self.gone == 0 && self.ghost == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() }
     }
 
     fn risen(&self) -> f32 {
@@ -498,6 +509,23 @@ impl Sheet {
 
     /// One step of coming out of the bar or going back into it. False: nothing moves any more.
     fn rise(&mut self) -> bool {
+        if self.ghost > 0 {
+            let mut at = RECT::default();
+            let done = (ticks() - self.ghost) as f32 >= FADES;
+            unsafe {
+                if let Some(other) = crate::panel::shown() {
+                    _ = GetWindowRect(other, &mut at);
+                    _ = SetWindowPos(self.hwnd, None, at.left, self.rest.1, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+                }
+                if done {
+                    self.ghost = 0;
+                    _ = ShowWindow(self.hwnd, SW_HIDE);
+                    return false;
+                }
+            }
+            self.redraw();
+            return true;
+        }
         let risen = self.risen();
         if self.gone > 0 && risen <= 0. {
             self.gone = 0;
@@ -509,9 +537,10 @@ impl Sheet {
             let passed = ((now - self.stepped) as f32).min(40.);
             self.stepped = now;
             (self.at_x, self.speed.0) = crate::rules::glide(self.at_x, self.speed.0, self.rest.0 as f32, passed);
+            self.off = crate::rules::follow(self.off, 0., passed);
             (self.tall, self.speed.1) = crate::rules::glide(self.tall, self.speed.1, self.aim, passed);
             if (self.at_x - self.rest.0 as f32).abs() < 0.5 && (self.tall - self.aim).abs() < 0.5 && self.speed.0.abs() < 0.02 && self.speed.1.abs() < 0.02 {
-                (self.sliding, self.tall) = (false, self.aim);
+                (self.sliding, self.tall, self.off) = (false, self.aim, 0.);
                 self.place();
             }
         } else if self.tall != self.aim {
@@ -525,7 +554,7 @@ impl Sheet {
             }
         }
         let far = ((1. - risen) * 22. * self.canvas.scale()) as i32;
-        unsafe { _ = SetWindowPos(self.hwnd, None, self.at_x.round() as i32, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
+        unsafe { _ = SetWindowPos(self.hwnd, None, self.at_x.round() as i32, self.rest.1 + self.off.round() as i32 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
         self.redraw();
         // The beat goes on until the last part has arrived.
         self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
@@ -592,6 +621,13 @@ impl Sheet {
     }
 
     fn show(&mut self, kind: usize) {
+        // The dashboard is open: this begins in its place.
+        let from = crate::panel::shown().filter(|_| TAKES.swap(false, std::sync::atomic::Ordering::Relaxed) && !crate::rules::still()).map(|other| {
+            let mut at = RECT::default();
+            unsafe { _ = GetWindowRect(other, &mut at) };
+            (at, f32::from_bits(crate::panel::TALL.load(std::sync::atomic::Ordering::Relaxed)))
+        });
+        self.ghost = 0;
         let asked = std::time::Instant::now();
         let settings = Settings::load();
         let theme = settings.theme();
@@ -620,7 +656,10 @@ impl Sheet {
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
-        (self.sliding, self.old, self.speed) = (false, None, (0., 0.));
+        (self.sliding, self.old, self.speed, self.off) = (false, None, (0., 0.), 0.);
+        if let Some((at, tall)) = from {
+            (self.sliding, self.at_x, self.tall) = (true, at.left as f32, tall);
+        }
         self.steps[0] = asked.elapsed().as_millis();
         self.place();
         self.steps[1] = asked.elapsed().as_millis();
@@ -633,7 +672,9 @@ impl Sheet {
                     _ = windows::Win32::Graphics::Dwm::DwmFlush();
                 }
             }
-            self.canvas.snap_of(self.about());
+            if from.is_none() || !self.canvas.snap_again() {
+                self.canvas.snap_of(self.about());
+            }
         } else {
             self.canvas.unsnap();
         }
@@ -646,6 +687,12 @@ impl Sheet {
         unsafe {
             // The growing starts now, not before the picture of the screen was taken: no part of it is skipped.
             (self.born, self.fresh) = (ticks(), ticks());
+            if let Some((at, _)) = from {
+                let mut own = RECT::default();
+                _ = GetWindowRect(self.hwnd, &mut own);
+                self.off = if self.top { at.top - own.top } else { at.bottom - own.bottom } as f32;
+                (self.born, self.fresh, self.stepped) = (0, ticks() + (FADES * 0.5) as u64, ticks());
+            }
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             crate::beat::on(self.hwnd, 1);
@@ -661,6 +708,12 @@ impl Sheet {
                 _ = AttachThreadInput(own, front, false);
             }
             _ = SetFocus(Some(self.hwnd));
+            if from.is_some() {
+                crate::panel::hand();
+                self.stepped = ticks();
+                self.took = asked.elapsed().as_millis();
+                return;
+            }
             // Taking the keyboard can wait on another program. The growing starts after it, so that it is seen whole.
             (self.born, self.fresh) = (ticks(), ticks());
         }
@@ -732,13 +785,13 @@ impl Sheet {
             if !self.sliding {
                 self.at_x = x as f32;
             }
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.at_x.round() as i32, self.rest.1, w, h, SWP_NOACTIVATE);
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.at_x.round() as i32, self.rest.1 + self.off.round() as i32, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
         }
     }
 
     fn hide(&mut self) {
-        if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+        if self.visible() {
             self.gone = ticks();
             self.held = false;
             unsafe {
@@ -794,6 +847,7 @@ impl Sheet {
     }
 
     fn paint(&mut self) {
+        TALL.store(self.tall.to_bits(), std::sync::atomic::Ordering::Relaxed);
         self.canvas.grow_from(self.risen(), self.top);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
@@ -821,7 +875,8 @@ impl Sheet {
             (false, true) => left,
             _ => 0.,
         };
-        if frame > 0. {
+        let ghost = if self.ghost > 0 { 1. - (ticks() - self.ghost) as f32 / FADES } else { 1. };
+        if frame > 0. && self.ghost == 0 {
             let begun = self.canvas.faint(frame);
             self.canvas.surface(whole, round, &look);
             self.canvas.whole_again(begun);
@@ -845,7 +900,7 @@ impl Sheet {
         }
         // Only what is here now can be pressed.
         self.zones.clear();
-        let begun = if bare && !was_bare { self.canvas.faint(1. - left) } else { false };
+        let begun = if self.ghost > 0 { self.canvas.faint(ghost) } else if bare && !was_bare { self.canvas.faint(1. - left) } else { false };
         self.things(whole);
         self.canvas.part(1., 0.);
         self.canvas.whole_again(begun);
@@ -2337,12 +2392,24 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_OPEN => {
                 UNDER.store(l.0 as i32, std::sync::atomic::Ordering::Relaxed);
                 with(|s| {
-                    if s.visible() && s.kind == w.0 {
+                    if s.ghost > 0 {
+                        s.show(w.0)
+                    } else if s.visible() && s.kind == w.0 {
                         s.hide()
                     } else if IsWindowVisible(hwnd).as_bool() {
                         s.go_on(w.0)
                     } else {
                         s.show(w.0)
+                    }
+                });
+            }
+            WM_HAND => {
+                with(|s| {
+                    if s.ghost == 0 && IsWindowVisible(hwnd).as_bool() {
+                        (s.ghost, s.gone, s.sliding, s.old, s.held) = (ticks(), 0, false, None, false);
+                        _ = KillTimer(Some(hwnd), 2);
+                        _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+                        crate::beat::on(hwnd, 1);
                     }
                 });
             }
@@ -2631,7 +2698,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None };
+        let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;
@@ -2643,7 +2710,16 @@ pub fn start() {
 static UNDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// Opens the panel for the PC (0) or for the day (1), or closes it when it is the one that is open.
+/// The panel's window while it is there and in its own place.
+pub fn shown() -> Option<HWND> {
+    unsafe { FindWindowW(CLASS, None).ok().filter(|w| IsWindowVisible(*w).as_bool()) }
+}
+
 pub fn toggle_at(kind: usize, x: isize) {
+    TAKES.store(crate::panel::shown().is_some(), std::sync::atomic::Ordering::Relaxed);
+    if crate::panel::shown().is_some() {
+        crate::panel::keep();
+    }
     crate::panel::fold();
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
