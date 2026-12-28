@@ -692,6 +692,7 @@ impl Notch {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| z.0)));
         if self.canvas.lost.replace(false) {
             self.cover = (0, Vec::new());
             self.icons.values_mut().for_each(|i| i.1 = None);
@@ -1106,7 +1107,8 @@ impl Notch {
             if is {
                 self.canvas.circle(dot(cx, cy), round, look.accent);
             } else if light > 0. {
-                self.canvas.circle(dot(cx, cy), round, alpha(look.hover, look.hover.a * light));
+                // The day fills like a drop that lands.
+                self.canvas.circle(dot(cx, cy), round * (0.35 + 0.65 * light), alpha(look.hover, look.hover.a * light));
             }
             let ink = if is { look.on_accent } else if first + n < today { look.dim } else { look.text };
             self.canvas.text_in(&day.to_string(), rect(cx - 16., cy - 11., cx + 16., cy + 11.), if is { Font::Strong } else { Font::Body }, ink, Align::Center, false);
@@ -1145,7 +1147,10 @@ impl Notch {
             self.canvas.text("Choose a city", rect(r.l, r.t + 71., r.r, r.t + 90.), Font::Small, look.dim);
         } else {
             let (says, _) = crate::weather::sky(w.code);
+            let sign = rect(r.l, r.t, r.l + 48., r.t + 42.);
+            self.closer(sign, self.lit(Hit::Sky));
             self.weather_sign(dot(r.l + 24., r.t + 21.), w.code);
+            self.closer(sign, 0.);
             self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
             self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
             let day = w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1));
@@ -1156,7 +1161,10 @@ impl Notch {
         self.warmth(rect(r.l - 10., y - 8., r.r + 10., y + 136.), Hit::Moon);
         let round = crate::bar::moon_round();
         let (name, lit) = crate::bar::moon();
+        let ball = rect(r.l - 1., y + 1., r.l + 77., y + 79.);
+        self.closer(ball, self.lit(Hit::Moon));
         self.canvas.moon(dot(r.l + 38., y + 40.), 39., round);
+        self.closer(ball, 0.);
         self.canvas.large(&format!("{lit}%"), rect(r.l + 88., y + 16., r.r + 12., y + 44.), 20., true, look.text, Align::Left);
         self.canvas.text("lit", rect(r.l + 88., y + 42., r.r + 12., y + 60.), Font::Small, look.dim);
         self.canvas.text(name, rect(r.l, y + 92., r.r + 8., y + 112.), Font::Strong, look.text);
@@ -1176,6 +1184,12 @@ impl Notch {
             let ink = if i + 6 == hour { look.accent } else { alpha(look.text, if *h == 0 { 0.13 } else { 0.35 + 0.5 * part }) };
             self.canvas.fill(rect(x + 1., r.b - tall, x + each - 1.4, r.b), ink, if self.square { 0. } else { 2.2 });
         }
+    }
+
+    /// What is drawn next comes a little nearer, about the middle of this place. 0: as it was.
+    fn closer(&self, r: Rect, light: f32) {
+        let light = if crate::rules::still() { 0. } else { light };
+        self.canvas.sized((r.l + r.r) / 2., (r.t + r.b) / 2., 1. + 0.07 * light);
     }
 
     /// Light under the mouse for a group that has no ground of its own.
@@ -1248,12 +1262,15 @@ impl Notch {
             let y = r.t + i as f32 * step;
             let spot = rect(r.l, y, r.l + SIDE, y + SIDE);
             self.warmth(rect(r.l - 10., y - 10., r.r + 10., y + SIDE + 10.), Hit::Part(which));
+            let light = self.lit(Hit::Part(which));
+            self.closer(spot, light);
             match which {
                 0 => self.chip(spot, there),
                 1 => self.sticks(spot, names.sticks.len().clamp(1, 4)),
-                _ if names.card => self.fan(spot, there),
+                _ if names.card => self.fan(spot, there, light),
                 _ => self.screen_part(spot),
             }
+            self.closer(spot, 0.);
             let l = spot.r + 18.;
             self.canvas.large(&number, rect(l, y + 12., r.r + 14., y + 40.), 22., true, look.text, Align::Left);
             self.canvas.text(&name, rect(l, y + 40., r.r + 12., y + 58.), Font::Small, look.dim);
@@ -1347,13 +1364,13 @@ impl Notch {
     }
 
     /// The graphics card: its fan turns as fast as it works, a ring says how much.
-    fn fan(&self, r: Rect, there: f32) {
+    fn fan(&self, r: Rect, there: f32, light: f32) {
         let (c, look) = (&self.canvas, self.look);
         let (m, radius) = (dot((r.l + r.r) / 2., (r.t + r.b) / 2.), r.w() / 2. - 1.);
         let (accent, _) = self.liquid();
         let (top, low) = self.body();
         c.shade(rect(m.x - radius, m.y - radius, m.x + radius, m.y + radius), top, low, radius);
-        c.blades(m, radius - 6.5, self.turned[0], alpha(look.text, 0.1), alpha(look.text, 0.32));
+        c.blades(m, radius - 6.5, self.turned[0] + 0.3 * light, alpha(look.text, 0.1), alpha(look.text, 0.32));
         c.circle(m, 8.5, if look.dark { rgb(0x2A2C32, 1.) } else { rgb(0xFFFFFF, 1.) });
         c.arc(m, radius - 1.5, 1., alpha(look.text, 0.13), 3.);
         let load = self.levels[2];
@@ -1419,6 +1436,10 @@ impl Notch {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|n| n.paint());
                 _ = ValidateRect(Some(hwnd), None);
@@ -1519,6 +1540,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
+        canvas.own_light.set(true);
         let mut notch = Notch {
             hwnd,
             canvas,

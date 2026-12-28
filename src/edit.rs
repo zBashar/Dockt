@@ -589,6 +589,9 @@ impl Edit {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        // The places are kept as they are seen; on a page that scrolls the things are drawn further down.
+        let slid = if matches!(self.page, 1 | 2 | 3 | 5) { self.slid } else { 0. };
+        self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| if z.0.l >= LEFT { rect(z.0.l, z.0.t + slid, z.0.r, z.0.b + slid) } else { z.0 })));
         self.zones.clear();
         self.canvas.mirror(crate::words::arabic(), WIDE);
         let look = self.look;
@@ -1334,6 +1337,10 @@ impl Edit {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|e| e.paint());
                 _ = ValidateRect(Some(hwnd), None);

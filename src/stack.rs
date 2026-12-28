@@ -236,6 +236,11 @@ impl Stack {
         }
         let look = self.look;
         let (w, h) = self.size();
+        self.canvas.touched(self.hot.map(|n| match n {
+            usize::MAX => rect(w - PAD - 96., 9., w - PAD, HEAD - 9.),
+            n if n == usize::MAX - 1 => rect(w - PAD - 200., 9., w - PAD - 104., HEAD - 9.),
+            n => self.cell(n),
+        }));
         self.canvas.mirror(crate::words::arabic(), w);
         let risen = self.risen();
         self.canvas.veil(crate::rules::shown(risen));
@@ -274,7 +279,7 @@ impl Stack {
             if self.hot == Some(i) {
                 self.canvas.fill(cell.inset(3., 3.), look.hover, if self.square { 0. } else { crate::rules::ROW });
             }
-            let size = if self.hot == Some(i) { 50. } else { 46. };
+            let size = 46.;
             let mid = (cell.l + cell.r) / 2.;
             if let Some(Some(bitmap)) = self.bitmaps.get(i) {
                 self.canvas.image(bitmap, rect(mid - size / 2., cell.t + 34. - size / 2., mid + size / 2., cell.t + 34. + size / 2.), come);
@@ -317,6 +322,10 @@ impl Stack {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);

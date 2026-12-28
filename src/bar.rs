@@ -1307,6 +1307,7 @@ impl Bar {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| z.0)));
         let part = rules::ease(ticks().saturating_sub(self.fade_from) as f32 / rules::LEAVE);
         self.canvas.veil(self.care.1 * if self.fade_out { 1. - part } else { part });
         if self.canvas.lost.replace(false) {
@@ -2186,6 +2187,10 @@ impl Bar {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|b| b.paint());
                 _ = ValidateRect(Some(hwnd), None);

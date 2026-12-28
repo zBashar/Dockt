@@ -327,6 +327,7 @@ impl Toast {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| (z.1, z.2) == h).map(|z| z.0)));
         if self.canvas.lost.replace(false) {
             self.signs.clear();
         }
@@ -588,6 +589,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     unsafe {
         let redraw = || _ = InvalidateRect(Some(hwnd), None, false);
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|t| t.paint());
                 _ = ValidateRect(Some(hwnd), None);

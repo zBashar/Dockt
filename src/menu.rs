@@ -144,6 +144,7 @@ impl Menu {
         }
         let look = self.look;
         let (w, h) = (self.wide, self.high());
+        self.canvas.touched(self.hot.map(|n| rect(PAD, self.top(n), w - PAD, self.top(n) + ROW)));
         self.canvas.mirror(crate::words::arabic(), w);
         self.canvas.veil(crate::rules::shown(self.risen()));
         let round = if self.square { 0. } else { 14. };
@@ -223,6 +224,10 @@ fn monitor_of(at: POINT) -> RECT {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|m| m.paint());
                 _ = ValidateRect(Some(hwnd), None);

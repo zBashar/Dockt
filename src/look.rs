@@ -142,6 +142,79 @@ fn water(dark: bool) -> &'static crate::kit::Tints {
 /// A pane that was made: how big, how round, light or dark, where on the ground and which ground.
 type Made = (usize, usize, u32, bool, i32, i32, u64);
 
+/// How a sign stands: turned (in rounds) about a point above or below its middle, how large, and moved, both counted in
+/// its own size.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub turn: f32,
+    pub about: f32,
+    pub size: f32,
+    pub x: f32,
+    pub y: f32,
+}
+pub const REST: Pose = Pose { turn: 0., about: 0., size: 1., x: 0., y: 0. };
+
+/// What a sign does under the mouse, `k` of the way (0 to 1): each in the way of the thing it shows. It is a place on a
+/// path and not a film, so it can turn round at any moment, and it ends in a calm pose.
+pub fn pose(glyph: u16, k: f32) -> Pose {
+    let tau = std::f32::consts::TAU;
+    // A swing that dies away: nothing at both ends.
+    let swing = |rounds: f32| (k * tau * rounds).sin() * (1. - k);
+    let by = |x: f32, y: f32| Pose { x: x * k, y: y * k, ..REST };
+    match glyph {
+        // The gear turns, a tooth and a half on.
+        0xE713 | 0xE90F | 0xF8B0 => Pose { turn: k * 0.25, ..REST },
+        // What goes round goes round.
+        0xE72C | 0xE895 | 0xE777 | 0xE117 | 0xE8B1 | 0xE8EE => Pose { turn: k * 0.5, ..REST },
+        // The bell swings from its top.
+        0xEA8F | 0xE7ED | 0xEDAC | 0xE7E7 => Pose { turn: swing(1.5) * 0.07, about: -0.45, size: 1. + 0.06 * k, ..REST },
+        // The sun warms: a slow turn, a little larger.
+        0xE706 | 0xE793 | 0xEC8A | 0xE945 => Pose { turn: k * 0.125, size: 1. + 0.12 * k, ..REST },
+        // The moon rocks back.
+        0xE708 | 0xEC46 | 0xF0CE => Pose { turn: -0.05 * k, size: 1. + 0.06 * k, ..REST },
+        // The glass goes looking about.
+        0xE721 | 0xE71E | 0xE8A3 => Pose { x: swing(1.) * 0.16, y: -(1. - (k * tau).cos()) * 0.05, size: 1. + 0.08 * k, ..REST },
+        // The hand of the clock, and the stopwatch, tick on.
+        0xE823 | 0xE916 | 0xE81C | 0xE917 => Pose { turn: swing(2.) * 0.035, about: 0.3, size: 1. + 0.05 * k, ..REST },
+        // Sound comes out of the loudspeaker; the note bounces.
+        0xE767 | 0xE74F | 0xE992..=0xE995 | 0xE7F5 | 0xE7F6 => Pose { size: 1. + 0.1 * k + swing(2.) * 0.07, ..REST },
+        0xE8D6 | 0xEC4F => Pose { y: -(swing(1.).max(0.)) * 0.18, turn: swing(1.) * 0.02, ..REST },
+        // Arrows go the way they point.
+        0xE76C | 0xE72A | 0xE893 | 0xE974 => by(0.14, 0.),
+        0xE76B | 0xE72B | 0xE892 | 0xE973 => by(-0.14, 0.),
+        0xE70D | 0xE74B | 0xE896 => by(0., 0.13),
+        0xE70E | 0xE74A | 0xE898 | 0xE718 => by(0., -0.13),
+        0xE8A7 | 0xE8AD => by(0.08, -0.08),
+        // The cross and the plus turn a quarter.
+        0xE711 | 0xE8BB | 0xE710 => Pose { turn: k * 0.25, size: 1. + 0.06 * k, ..REST },
+        // The lock and the bin shake a little, the cup of tea tips.
+        0xE72E | 0xE785 | 0xE74D => Pose { turn: swing(2.) * 0.035, about: 0.35, size: 1. + 0.05 * k, ..REST },
+        0xEB51 | 0xEC32 => Pose { turn: swing(1.) * 0.045, about: 0.3, size: 1. + 0.08 * k, ..REST },
+        // The cloud drifts.
+        0xE753 => Pose { x: swing(1.) * 0.12, ..REST },
+        // The switch of the PC, play and all others come a little nearer.
+        _ => Pose { size: 1. + 0.1 * k, y: -0.02 * k, ..REST },
+    }
+}
+
+/// The timer with which a window draws the answer of what the mouse is on.
+pub const WARM: usize = 77;
+
+/// A thing under the mouse, or one the mouse has just left: how far it is on its way, 0 to 1, evenly in time; the
+/// ground it had when it was lit and the one it has at rest; and whether that ground is drawn in this picture already.
+struct Warm {
+    at: Rect,
+    hot: bool,
+    much: f32,
+    lit: Option<(Rect, Color, f32)>,
+    rest: Option<Color>,
+    drawn: bool,
+}
+
+fn near(a: Rect, b: Rect) -> bool {
+    (a.l - b.l).abs() + (a.t - b.t).abs() + (a.r - b.r).abs() + (a.b - b.b).abs() < 10.
+}
+
 /// The knob of a slider while it moves: where its tail is, how fast that goes, how much it is pressed, and since when.
 #[derive(Clone, Copy)]
 struct Knob {
@@ -497,6 +570,12 @@ pub struct Canvas {
     behind_along: RefCell<Vec<f32>>,
     /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
     pub drops: Cell<bool>,
+    /// What the mouse is on and what it was on a moment ago, each on its way in or out; when that last moved; the small
+    /// grounds of the picture before and of this one; and whether the window lights its things by itself.
+    warm: RefCell<Vec<Warm>>,
+    warm_at: Cell<u64>,
+    grounds: RefCell<(Vec<(Rect, Color)>, Vec<(Rect, Color)>)>,
+    pub own_light: Cell<bool>,
     /// The style this canvas draws in: it says how round things are.
     shape_now: Cell<Shape>,
     grain: RefCell<Option<ID2D1Bitmap>>,
@@ -573,6 +652,10 @@ impl Canvas {
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
+                warm: RefCell::default(),
+                warm_at: Cell::new(0),
+                grounds: RefCell::default(),
+                own_light: Cell::new(false),
                 shape_now: Cell::new(Shape::Windows),
                 grain: RefCell::default(),
                 seen: RefCell::default(),
@@ -936,6 +1019,7 @@ impl Canvas {
 
     pub fn end(&self) -> bool {
         self.lights();
+        self.cooled();
         self.arriving.set((1., 0.));
         if self.veiled.replace(false) {
             unsafe { self.t().PopLayer() }
@@ -948,6 +1032,89 @@ impl Canvas {
             self.drop_all();
         }
         ok
+    }
+
+    /// Tells what the mouse is on, once for every picture and before anything is drawn. Everything in it then answers by
+    /// itself, each sign in its own way: the ground, the signs, the pictures and the words.
+    pub fn touched(&self, on: Option<Rect>) {
+        let now = ticks();
+        let passed = now.saturating_sub(self.warm_at.replace(now)).min(40) as f32;
+        let still = crate::rules::still();
+        let mut warm = self.warm.borrow_mut();
+        for w in warm.iter_mut() {
+            w.hot = on.is_some_and(|r| near(r, w.at));
+            if w.hot {
+                w.at = on.unwrap_or(w.at);
+            }
+            let step = if still { 1. } else if w.hot { passed / 300. } else { -passed / 240. };
+            w.much = (w.much + if still && !w.hot { -1. } else { step }).clamp(0., 1.);
+            w.drawn = false;
+        }
+        warm.retain(|w| w.hot || w.much > 0.);
+        if let Some(at) = on.filter(|_| !warm.iter().any(|w| w.hot)) {
+            warm.push(Warm { at, hot: true, much: if still { 1. } else { 0. }, lit: None, rest: None, drawn: false });
+        }
+    }
+
+    /// After a picture: whether the next one is needed for it.
+    fn cooled(&self) {
+        {
+            let mut g = self.grounds.borrow_mut();
+            let (old, new) = &mut *g;
+            std::mem::swap(old, new);
+            new.clear();
+        }
+        if self.warm.borrow().iter().any(|w| if w.hot { w.much < 1. } else { w.much > 0. }) {
+            crate::beat::on(self.window, WARM);
+        } else {
+            crate::beat::off(self.window, WARM);
+        }
+    }
+
+    /// How warm the thing is that this place belongs to: 0 at rest, 1 under the mouse, soft at both ends.
+    fn warmth(&self, x: f32, y: f32) -> f32 {
+        let p = dot(x, y);
+        let much = self.warm.borrow().iter().filter(|w| w.at.has(p)).fold(0f32, |m, w| m.max(w.much));
+        much * much * (3. - 2. * much)
+    }
+
+    /// The colour of a small ground on its way between lit and at rest.
+    fn tempered(&self, r: Rect, color: Color, radius: f32) -> Color {
+        if self.own_light.get() || r.h() < 16. || r.h() > 130. || r.w() < 16. {
+            return color;
+        }
+        let mut g = self.grounds.borrow_mut();
+        if g.1.len() < 400 {
+            g.1.push((r, color));
+        }
+        let mut warm = self.warm.borrow_mut();
+        let Some(w) = warm.iter_mut().find(|w| near(w.at, r)) else { return color };
+        if std::mem::replace(&mut w.drawn, true) {
+            return color;
+        }
+        let much = w.much * w.much * (3. - 2. * w.much);
+        if w.hot {
+            w.lit = Some((r, color, radius));
+            let rest = *w.rest.get_or_insert_with(|| g.0.iter().find(|b| near(b.0, r)).map_or(fade(color, 0.), |b| b.1));
+            mix(rest, color, much)
+        } else {
+            w.lit.map_or(color, |l| mix(color, l.1, much))
+        }
+    }
+
+    /// A ground that is only there while it is lit goes softly too: it is drawn before the first thing that lies on it.
+    fn afterglow(&self, r: Rect) {
+        if self.own_light.get() {
+            return;
+        }
+        let p = dot((r.l + r.r) / 2., (r.t + r.b) / 2.);
+        let left = self.warm.borrow_mut().iter_mut().find(|w| !w.hot && !w.drawn && w.at.has(p)).and_then(|w| {
+            w.drawn = true;
+            w.lit.map(|(r, c, round)| (r, fade(c, w.much * w.much * (3. - 2. * w.much)), round))
+        });
+        if let Some((r, color, radius)) = left {
+            self.filled_box(r, color, self.own_corner(r, radius));
+        }
     }
 
     fn t(&self) -> ID2D1RenderTarget {
@@ -1046,7 +1213,7 @@ impl Canvas {
     }
 
     pub fn fill(&self, r: Rect, color: Color, radius: f32) {
-        self.filled_box(r, color, self.own_corner(r, radius));
+        self.filled_box(r, self.tempered(r, color, radius), self.own_corner(r, radius));
     }
 
     pub fn stroke(&self, r: Rect, color: Color, radius: f32, width: f32) {
@@ -1988,6 +2155,9 @@ impl Canvas {
         if text.is_empty() || r.w() <= 0. {
             return;
         }
+        self.afterglow(r);
+        // Quiet words grow a little firmer under the mouse.
+        let color = if color.a > 0.4 && color.a < 1. { alpha(color, color.a + (1. - color.a) * 0.6 * self.warmth((r.l + r.r) / 2., (r.t + r.b) / 2.)) } else { color };
         let text = &*crate::words::said(text);
         let r = self.flip(r);
         // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,
@@ -2025,6 +2195,13 @@ impl Canvas {
 
     /// In the middle of the box.
     pub fn icon(&self, glyph: u16, r: Rect, size: f32, color: Color) {
+        self.afterglow(r);
+        let warm = self.warmth((r.l + r.r) / 2., (r.t + r.b) / 2.);
+        self.posed(glyph, r, size, color, if warm > 0. && !crate::rules::still() { pose(glyph, warm) } else { REST });
+    }
+
+    /// A sign turned, sized and moved about its middle.
+    pub fn posed(&self, glyph: u16, r: Rect, size: f32, color: Color, pose: Pose) {
         let mut icons = self.icons.borrow_mut();
         // On liquid glass the signs are drawn with a thicker line, so that they hold over whatever is behind.
         let thick = self.drops.get();
@@ -2042,12 +2219,20 @@ impl Canvas {
         // Arrows that point along the reading direction point the other way in Arabic.
         let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
         unsafe {
-            if turn {
-                let home = self.home();
-                t.SetTransform(&Matrix3x2 { m11: -home.m11, m12: 0., m21: 0., m22: home.m22, m31: home.m11 * (r.l + r.r) + home.m31, m32: home.m32 });
+            let moved = turn || pose != REST;
+            if moved {
+                let (x, y) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
+                let (sin, cos) = (pose.turn * std::f32::consts::TAU).sin_cos();
+                // Things that point along the reading go the other way in Arabic.
+                let (way, by) = if self.rtl.get() { (if turn { -1. } else { 1. }, -pose.x) } else { (1., pose.x) };
+                let own = Matrix3x2 { m11: cos * pose.size * way, m12: sin * pose.size * way, m21: -sin * pose.size, m22: cos * pose.size, m31: 0., m32: 0. };
+                // About the point it hangs from or stands on.
+                let (ax, ay) = (x, y + pose.about * size);
+                let (px, py) = (ax * own.m11 + ay * own.m21, ax * own.m12 + ay * own.m22);
+                t.SetTransform(&(Matrix3x2 { m31: ax - px + by * size, m32: ay - py + pose.y * size, ..own } * self.home()));
             }
             t.DrawText(&[glyph], &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
-            if turn {
+            if moved {
                 t.SetTransform(&self.home());
             }
         }
@@ -2084,6 +2269,11 @@ impl Canvas {
     }
 
     pub fn image(&self, bitmap: &ID2D1Bitmap, r: Rect, opacity: f32) {
+        self.afterglow(r);
+        // A program's sign lifts a little under the mouse, and settles again.
+        let warm = if r.w() < 90. && !crate::rules::still() { self.warmth((r.l + r.r) / 2., (r.t + r.b) / 2.) } else { 0. };
+        let (more, up) = (r.w() * 0.045 * warm, r.w() * 0.04 * warm);
+        let r = rect(r.l - more, r.t - more - up, r.r + more, r.b + more - up);
         let r = self.flip(r);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity * self.arriving.get().0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }

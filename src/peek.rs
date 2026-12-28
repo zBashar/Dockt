@@ -201,6 +201,7 @@ impl Peek {
         let scale = self.canvas.scale();
         let whole = rect(0., 0., client.right as f32 / scale, client.bottom as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), whole.r);
+        self.canvas.touched(self.hot.and_then(|h| self.zones.get(h.0).map(|z| if h.1 { z.1 } else { z.0 })));
         let round = if self.square { 0. } else { crate::rules::PANEL - 4. };
         self.canvas.veil(risen);
         self.canvas.surface(whole, round, &look);
@@ -235,6 +236,10 @@ impl Peek {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|p| p.paint());
                 _ = ValidateRect(Some(hwnd), None);

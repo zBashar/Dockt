@@ -383,6 +383,7 @@ impl Pop {
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
+        self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| z.0)));
         if self.canvas.lost.replace(false) {
             self.cover = None;
         }
@@ -574,6 +575,10 @@ impl Pop {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == crate::look::WARM => {
+                _ = InvalidateRect(Some(hwnd), None, false);
+                _ = UpdateWindow(hwnd);
+            }
             WM_PAINT => {
                 with(|p| p.paint());
                 _ = ValidateRect(Some(hwnd), None);
