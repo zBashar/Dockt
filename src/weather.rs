@@ -30,6 +30,16 @@ fn hour(text: &str, name: &str) -> String {
 
 /// The times of prayer for a town, from Aladhan (aladhan.com), which asks for no account and no key.
 fn prayers(town: &str) -> Vec<(String, String)> {
+    // The place that knows them is now and then slow to answer: it is asked up to three times before the widget stays away.
+    for again in 0..3 {
+        if again > 0 { std::thread::sleep(std::time::Duration::from_secs(2)) }
+        let found = prayers_once(town);
+        if !found.is_empty() { return found }
+    }
+    Vec::new()
+}
+
+fn prayers_once(town: &str) -> Vec<(String, String)> {
     let Some(answer) = crate::update::fetch(&format!("https://api.aladhan.com/v1/timingsByAddress?address={}", escaped(town)), 1 << 16) else { return Vec::new() };
     let answer = String::from_utf8_lossy(&answer);
     let mut found = Vec::new();
