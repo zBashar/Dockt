@@ -179,6 +179,21 @@ jobs:
       - shell: pwsh
         run: ./tools/pops.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
 
+  # Whole-screen pictures for the launch video, when a commit asks for them.
+  film:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test' && contains(github.event.head_commit.message, 'pictures for the video')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+          path: got
+      - shell: pwsh
+        run: ./tools/film.ps1 got\build\Dockt.exe
+
   # Nothing of the song's pill is left when nothing plays.
   song:
     needs: build
