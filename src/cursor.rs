@@ -7,14 +7,14 @@
 //! Nothing here stands in the way of the mouse: no hook, only a look at the buttons from a thread of its own.
 
 use crate::arrows::{FRAMES, KINDS, Kind, Set, set as set_of};
-use crate::base::{h, join};
+use crate::base::{h, join, ticks};
 use resvg::{tiny_skia, usvg};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 use windows::Win32::Foundation::{ERROR_SUCCESS, POINT};
-use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, EnumDisplayMonitors, GetObjectW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, EnumDisplayMonitors, GetBitmapBits, GetObjectW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -323,6 +323,29 @@ fn wide(cursor: HCURSOR) -> u32 {
     }
 }
 
+/// What the arrow looks like now, as one number: another one than ours means that Windows has read its cursors anew,
+/// because the person chose others or another size, or because a theme came. Windows does not always say so.
+fn sign() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut all = std::hash::DefaultHasher::new();
+    unsafe {
+        let mut info = ICONINFO::default();
+        let Ok(arrow) = LoadCursorW(None, IDC_ARROW) else { return 0 };
+        if GetIconInfo(HICON(arrow.0), &mut info).is_err() {
+            return 0;
+        }
+        let map = if info.hbmColor.is_invalid() { info.hbmMask } else { info.hbmColor };
+        let mut bits = vec![0u8; 256 * 256 * 4];
+        let got = GetBitmapBits(map, bits.len() as i32, bits.as_mut_ptr() as *mut _);
+        (info.xHotspot, info.yHotspot, &bits[..got.max(0) as usize]).hash(&mut all);
+        _ = DeleteObject(info.hbmMask.into());
+        if !info.hbmColor.is_invalid() {
+            _ = DeleteObject(info.hbmColor.into());
+        }
+    }
+    all.finish()
+}
+
 /// The steps of a press going in and springing out, and the last of them at rest.
 const IN: [f32; 3] = [0.45, 0.85, 1.];
 const OUT: [f32; 6] = [0.55, 0.1, -0.3, -0.38, -0.18, 0.];
@@ -387,9 +410,10 @@ fn run(hear: Receiver<Option<Wish>>) {
     let mut set = set_of("", true, 0);
     let (mut lively, mut last, mut still, mut screen) = (false, POINT::default(), 0u32, 0u32);
     let mut held = false;
+    // What the arrow is to look like, when that was last looked at, and how often in a row it was another one.
+    let (mut ours, mut looked, mut lost) = (0u64, 0u64, 0u32);
     loop {
-        // With nothing to press there is nothing to look at either.
-        let got = if worn.is_some() && lively { hear.recv_timeout(Duration::from_millis(if still > 100 { 40 } else { 15 })) } else { hear.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        let got = if worn.is_some() { hear.recv_timeout(Duration::from_millis(if !lively { 2000 } else if still > 100 { 40 } else { 15 })) } else { hear.recv().map_err(|_| RecvTimeoutError::Disconnected) };
         match got {
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
@@ -424,8 +448,26 @@ fn run(hear: Receiver<Option<Wish>>) {
                 put_on(&folder);
                 presses = None;
                 worn = Some(now);
+                (ours, looked, lost) = (sign(), ticks(), 0);
                 continue;
             }
+        }
+        if !held && ticks() - looked > 2000 && let Some((w, sizes, _)) = &mut worn {
+            looked = ticks();
+            if sign() == ours {
+                lost = 0;
+            } else if lost < 5 {
+                // Another program that keeps changing them has its way after a few rounds.
+                lost += 1;
+                let now = self::sizes();
+                if let Some(folder) = files(w, &set, &now, lively) {
+                    put_on(&folder);
+                    (*sizes, presses, ours) = (now, None, sign());
+                }
+            }
+        }
+        if !lively {
+            continue;
         }
         let mut at = POINT::default();
         unsafe { _ = GetCursorPos(&mut at) };
@@ -438,6 +480,7 @@ fn run(hear: Receiver<Option<Wish>>) {
             let there = dpi(unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) });
             if screen != 0 && there != screen && presses.take().is_some() && let Some((w, sizes, lively)) = &worn && let Some(folder) = files(w, &set, sizes, *lively) {
                 put_on(&folder);
+                ours = sign();
             }
             screen = there;
         }
@@ -462,6 +505,7 @@ fn run(hear: Receiver<Option<Wish>>) {
         // Pressed on one and let go over the other: both are at rest again.
         if !down {
             KINDS[..2].iter().filter(|k| k.0 != id).for_each(|k| p.show(k.0, IN.len() + OUT.len() - 1));
+            (ours, looked) = (sign(), ticks());
         }
     }
 }

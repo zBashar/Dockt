@@ -109,7 +109,18 @@ With 0x50; Start-Sleep 1; Picture "project"; Tap 0x1B; Start-Sleep 1; Told "Wind
 With 0x20; Start-Sleep 1; Picture "language"; Start-Sleep 1; Told "Windows+Space"
 foreach ($k in @(0x4E, "N"), @(0x41, "A"), @(0x4B, "K"), @(0x58, "X"), @(0x57, "W"), @(0x48, "H"), @(0xBE, "dot"), @(0x5A, "Z"), @(0x47, "G"), @(0x43, "C")) { With $k[0]; Start-Sleep 2; Picture "win-$($k[1])"; Tap 0x1B; Start-Sleep 1; Told "Windows+$($k[1])" }
 Tap 0x14; Start-Sleep 1; Tap 0x14; Start-Sleep 1; Told "caps lock"
-"do not disturb off: $([P]::Disturb(0))"; Send "First"; Start-Sleep 5; Picture "toast"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner" }; Start-Sleep 8; Told "a notification"
+# Do Not Disturb is on in the first hour of a new Windows: switched off where a person does it, in the notification panel.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Quiet-Off {
+  With 0x4E; Start-Sleep 3
+  $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq "Windows.UI.Core.CoreWindow" -and (Get-Process -Id $_.Current.ProcessId).Name -eq "ShellExperienceHost" }
+  $buttons = @($all | ForEach-Object { $_.FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button))) })
+  $b = @($buttons | Where-Object { $_.Current.Name -match "disturb" })[0]
+  if ($b) { $p = $null; if ($b.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $was = $p.Current.ToggleState; if ("$was" -eq "On") { $p.Toggle() }; Start-Sleep 1; "quiet: '$($b.Current.Name)' was $was, is $($p.Current.ToggleState)" } elseif ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); "quiet: pressed '$($b.Current.Name)'" } }
+  else { "quiet: no button among $(($buttons | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" }) -join ', ')" }
+  Start-Sleep 1; Tap 0x1B; Start-Sleep 1
+}
+Quiet-Off; Send "First"; Start-Sleep 5; Picture "toast"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner" }; Start-Sleep 8; Told "a notification"
 [P]::Do = 1
 Send "Second"; Start-Sleep 5; Picture "toast-moved"; if ([P]::Toast -ne [IntPtr]::Zero) { Tree ([P]::Toast) "the banner, moved away"; Press-Banner ([P]::Toast) }; Start-Sleep 8; Get-Content "$env:TEMP\went.txt" -ErrorAction SilentlyContinue; Told "a notification, its banner moved away"
 Send "Third"; Start-Sleep 1; Send "Fourth"; Start-Sleep 12; Told "two at once, moved away"

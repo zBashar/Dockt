@@ -427,12 +427,23 @@ impl Note {
                 _ = CoAllowSetForegroundWindow(&ear, None);
                 let (name, value) = written.map_or((HSTRING::new(), HSTRING::new()), |w| (h(&w.0), h(&w.1)));
                 let field = [NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(name.as_ptr()), Value: PCWSTR(value.as_ptr()) }];
-                if ear.Activate(&h(&from), &h(&says), if name.is_empty() { &[] } else { &field }).is_ok() {
+                let done = ear.Activate(&h(&from), &h(&says), if name.is_empty() { &[] } else { &field });
+                note_for_tests(&format!("handed on {done:?}"));
+                if done.is_ok() {
                     return;
                 }
+            } else {
+                note_for_tests("nobody listens");
             }
             open(&format!("shell:AppsFolder\\{from}"), "");
         });
+    }
+}
+
+/// How handing an answer on went, never what it said; only where a test runs.
+fn note_for_tests(how: &str) {
+    if std::env::var("DOCKT_FOLDER").is_ok() {
+        _ = std::fs::write(crate::base::join(&crate::settings::folder(), "answered.txt"), how);
     }
 }
 

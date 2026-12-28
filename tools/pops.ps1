@@ -157,7 +157,8 @@ public static class Run { public static void Main() { new RegistrationServices()
 '@.Replace("HEARD", $heard))
 & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:$server "$PWD\ear.cs"
 $k = "HKCU:\Software\Classes\AppUserModelId\Dockt.Test"; New-Item -Force $k | Out-Null; Set-ItemProperty $k DisplayName "Messages"; Set-ItemProperty $k CustomActivator $ear
-New-Item -Force "HKCU:\Software\Classes\CLSID\$ear\LocalServer32" | Out-Null; Set-ItemProperty "HKCU:\Software\Classes\CLSID\$ear\LocalServer32" "(default)" "`"$server`""
+# For the whole PC: a program with an administrator's rights, as everything on this machine, is not led to a person's own list.
+foreach ($at in "HKCU:", "HKLM:") { New-Item -Force "$at\Software\Classes\CLSID\$ear\LocalServer32" | Out-Null; Set-ItemProperty "$at\Software\Classes\CLSID\$ear\LocalServer32" "(default)" "`"$server`"" }
 # A face for the one who writes.
 $b = New-Object Drawing.Bitmap 96, 96; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(222, 140, 90)); $g.FillEllipse([Drawing.Brushes]::Bisque, 28, 18, 40, 44); $g.FillEllipse([Drawing.Brushes]::SteelBlue, 12, 64, 72, 60); $g.Dispose(); $face = "$env:DOCKT_FOLDER\face.png"; $b.Save($face)
 function Send($xml, $id = "Dockt.Test", $tag = "") {
@@ -175,6 +176,38 @@ $plain = '<toast launch="open=3"><visual><binding template="ToastGeneric"><text>
 "do not disturb on: $([L]::Disturb(1))"; [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`nnotes=1`r`n"); Start-Dockt
 Send $plain; Start-Sleep 1; Check ((Cards) -match "^cards 0") "Do Not Disturb keeps the cards away"; Stop-Dockt
 "do not disturb off: $([L]::Disturb(0))"
+# Do Not Disturb is on in the first hour of a new Windows: switched off where a person does it, in the notification panel.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Quiet-Off {
+  Key 0x5B; Tap 0x4E; Key 0x5B $true; Start-Sleep 3
+  $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq "Windows.UI.Core.CoreWindow" -and (Get-Process -Id $_.Current.ProcessId).Name -eq "ShellExperienceHost" }
+  $buttons = @($all | ForEach-Object { $_.FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button))) })
+  $b = @($buttons | Where-Object { $_.Current.Name -match "disturb" })[0]
+  if ($b) { $p = $null; if ($b.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $was = $p.Current.ToggleState; if ("$was" -eq "On") { $p.Toggle() }; Start-Sleep 1; "quiet: '$($b.Current.Name)' was $was, is $($p.Current.ToggleState)" } elseif ($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); "quiet: pressed '$($b.Current.Name)'" } }
+  else { "quiet: no button among $(($buttons | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" }) -join ', ')" }
+  Start-Sleep 1; Tap 0x1B; Start-Sleep 1
+}
+Quiet-Off
+# The banner of Windows and our card: first that this machine shows banners at all, then that none is seen beside ours.
+function Watch-Banner($time) {
+  $w = [Diagnostics.Stopwatch]::StartNew(); $frames = @(); $wide = 460
+  while ($w.ElapsedMilliseconds -lt $time) { $b = New-Object Drawing.Bitmap $wide, $screen.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($screen.Width - $wide, 0, 0, 0, $b.Size); $g.Dispose(); $frames += [pscustomobject]@{ at = $w.ElapsedMilliseconds; b = $b }; Start-Sleep -Milliseconds 15 }
+  $frames
+}
+# How much of the lower part, where Windows has its banner, is another than at first.
+function Changed($a, $b) { $n = 0; for ($y = $screen.Height - 260; $y -lt $screen.Height - 52; $y += 4) { for ($x = 40; $x -lt 450; $x += 6) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 30) { $n++ } } }; $n }
+function Send-Soon($xml, $id) { $f = "$env:TEMP\soon.xml"; [IO.File]::WriteAllText($f, $xml); Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; `$null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; `$x = New-Object Windows.Data.Xml.Dom.XmlDocument; `$x.LoadXml([IO.File]::ReadAllText('$f')); [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('$id').Show([Windows.UI.Notifications.ToastNotification]::new(`$x))"))) }
+function Film($name, $frames) { $pick = @(0..7 | ForEach-Object { $frames[[int](($frames.Count - 1) * $_ / 7)] }); $s = New-Object Drawing.Bitmap (230 * 8), ([int]($screen.Height / 2)); $g = [Drawing.Graphics]::FromImage($s); $n = 0; foreach ($f in $pick) { $g.DrawImage($f.b, (New-Object Drawing.Rectangle (230 * $n++), 0, 229, $s.Height)) }; $g.Dispose(); Say $name $s }
+if ($Part -eq 0) {
+  [L]::SetCursorPos(300, 500) | Out-Null; Send-Soon $talk "Dockt.Test"; $f = Watch-Banner 6000; $most = ($f | ForEach-Object { Changed $f[0].b $_.b } | Measure-Object -Maximum).Maximum; "Windows alone: $($f.Count) stills, most changed $most"; Film "banner-windows" $f; $shows = $most -gt 200; Start-Sleep 6
+  foreach ($round in 1..3) {
+    if ($round -eq 1) { Start-Dockt; [L]::SetCursorPos(300, 500) | Out-Null; Start-Sleep 1 }
+    Send-Soon $talk "Dockt.Test"; $f = Watch-Banner 6000; $each = @($f | ForEach-Object { Changed $f[0].b $_.b }); $most = ($each | Measure-Object -Maximum).Maximum
+    if ($shows) { Check ($most -lt 20) "Windows' banner is not seen beside the card, round ${round}: $($f.Count) stills, most changed $most, at $(@(0..($f.Count - 1) | Where-Object { $each[$_] -ge 20 } | ForEach-Object { $f[$_].at }) -join ' ')" } else { "this machine shows no banner of its own: nothing proven" }
+    Check ((Cards) -match "^cards [123]") "and ours is there"; Film "banner-ours-$round" $f; Start-Sleep 6
+  }
+  Stop-Dockt
+}
 foreach ($look in $looks) {
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nnotes=1`r`n"); Remove-Item $heard, "$env:DOCKT_FOLDER\notes-gone.txt" -ErrorAction SilentlyContinue
   [L]::SetCursorPos(300, 500) | Out-Null; Start-Dockt; Start-Sleep 1
@@ -185,7 +218,7 @@ foreach ($look in $looks) {
   $all = Cards; Check (@($all | Where-Object { $_ -match "typed yes, four" }).Count -eq 1) "${look}: the line takes what is written"
   $shot = Grab; Say "toast-$look-written" $shot.Clone($area, $shot.PixelFormat)
   [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..20) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }
-  $h = "$(Get-Content $heard -ErrorAction SilentlyContinue)"; Check ($h -match "Dockt.Test \| send \| answer=yes, four") "${look}: Enter sends it to the program: $h"
+  $h = "$(Get-Content $heard -ErrorAction SilentlyContinue)"; Check ($h -match "Dockt.Test \| send \| answer=yes, four") "${look}: Enter sends it to the program: $h ($(Get-Content "$env:DOCKT_FOLDER\answered.txt" -ErrorAction SilentlyContinue))"
   Start-Sleep -Milliseconds 500; $all = Cards; Check (-not ($all -match "Messages \| Sara")) "${look}: answered, it is gone"
   Press-At (Zone $all "Code"); Start-Sleep -Milliseconds 400; Check ((Get-Clipboard) -eq "482913") "${look}: the code is copied: $(Get-Clipboard)"
   [L]::SetCursorPos(300, 500) | Out-Null; Start-Sleep 9; Check ((Cards) -match "^cards [01]") "${look}: they leave by themselves: $(@(Cards)[0])"
