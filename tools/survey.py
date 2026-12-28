@@ -24,7 +24,12 @@ for q, ask in enumerate(l.strip() for l in open(sys.argv[1], encoding="utf-8") i
         "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 40,
         "gsrsearch": ask + " filetype:bitmap filew:>3000", "prop": "imageinfo",
         "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 320})
-    answer = get(url)
+    answer = None
+    for again in range(5):
+        answer = get(url)
+        if answer and b'"error"' not in answer[:300]: break
+        print("SLOW", again, (answer or b"")[:160], flush=True)
+        time.sleep(35)
     pages = sorted((json.loads(answer).get("query", {}).get("pages", {}) if answer else {}).values(), key=lambda p: p.get("index", 0))
     kept = []
     for p in pages:
@@ -52,4 +57,4 @@ for q, ask in enumerate(l.strip() for l in open(sys.argv[1], encoding="utf-8") i
         ImageDraw.Draw(sheet).text((x + 3, y + 2), str(n), fill=(255, 255, 0))
     out = io.BytesIO(); sheet.save(out, "JPEG", quality=62)
     print(f"SHEET {q} " + base64.b64encode(out.getvalue()).decode(), flush=True)
-    time.sleep(4)
+    time.sleep(22)

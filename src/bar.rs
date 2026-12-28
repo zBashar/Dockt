@@ -381,20 +381,60 @@ pub fn moon_round() -> f64 {
     ((seconds - 947_182_440.) / 86400. / 29.530588).rem_euclid(1.)
 }
 
-/// The moon as a small disc with its lit part, as seen from the north of the world: it grows from the right.
-pub fn draw_moon(c: &Canvas, at: Dot, radius: f32, round: f64, look: &Look) {
-    c.circle(at, radius, alpha(look.text, 0.16));
-    let turn = (round * std::f64::consts::TAU).cos() as f32;
-    let step = 0.5;
-    let mut y = -radius + step / 2.;
-    while y < radius {
-        let half = (radius * radius - y * y).sqrt();
-        let (l, r) = if round < 0.5 { (half * turn, half) } else { (-half, -half * turn) };
-        if r - l > 0.2 {
-            c.fill(rect(at.x + l, at.y + y - step / 2., at.x + r, at.y + y + step / 2.), look.text, 0.);
+/// The near side of the moon as the earth sees it, north up: 256 by 256 shades of grey, made from NASA's map of the
+/// whole moon (CGI Moon Kit of NASA's Scientific Visualization Studio, public domain).
+static MOON: &[u8] = include_bytes!("moon.gray");
+
+/// The moon as it stands in the sky of the north of the world: the real face, lit from the right while it grows and
+/// from the left while it wanes, the edge of the shadow soft, craters standing out along it, the dark side faint.
+pub fn moon_picture(side: usize, round: f64) -> Picture {
+    let angle = round * std::f64::consts::TAU;
+    // Where the sun stands, seen from the moon's face: behind it when new, in front when full.
+    let (sun_x, sun_z) = (angle.sin() as f32, -angle.cos() as f32);
+    let face = |x: f32, y: f32| -> f32 {
+        let (u, v) = (((x + 1.) * 127.5).clamp(0., 254.99), ((1. - y) * 127.5).clamp(0., 254.99));
+        let (iu, iv, fu, fv) = (u as usize, v as usize, u.fract(), v.fract());
+        let at = |a: usize, b: usize| MOON[b * 256 + a] as f32 / 255.;
+        (at(iu, iv) * (1. - fu) + at(iu + 1, iv) * fu) * (1. - fv) + (at(iu, iv + 1) * (1. - fu) + at(iu + 1, iv + 1) * fu) * fv
+    };
+    let fine = if side < 96 { 3 } else { 2 };
+    let mut pixels = vec![0u8; side * side * 4];
+    for py in 0..side {
+        for px in 0..side {
+            let (mut light, mut cover) = (0f32, 0f32);
+            for sy in 0..fine {
+                for sx in 0..fine {
+                    let x = (px as f32 + (sx as f32 + 0.5) / fine as f32) / side as f32 * 2. - 1.;
+                    let y = 1. - (py as f32 + (sy as f32 + 0.5) / fine as f32) / side as f32 * 2.;
+                    let far = x * x + y * y;
+                    if far > 1. { continue }
+                    let z = (1. - far).sqrt();
+                    let ground = face(x, y);
+                    // The ground's own rise and fall, read from how its brightness changes towards the sun.
+                    let rise = (face(x + 0.012, y) - face(x - 0.012, y)) * sun_x.signum() * 1.6;
+                    let towards = x * sun_x + z * sun_z + rise * (1. - (x * sun_x + z * sun_z).abs()).max(0.) * 0.5;
+                    // Dust scatters light back the way it came: a full moon is as bright at its rim as in its middle.
+                    let lit = if towards > 0. { (2. * towards / (towards + z + 0.02)).min(1.) } else { 0. };
+                    let lit = lit * lit * (3. - 2. * lit);
+                    light += (ground.powf(0.85) * 1.5).min(1.) * (0.10 + 0.90 * lit);
+                    cover += 1.;
+                }
+            }
+            if cover == 0. { continue }
+            let (shade, alpha) = (light / cover, cover / (fine * fine) as f32);
+            let at = (py * side + px) * 4;
+            pixels[at] = (shade * 0.93 * alpha * 255.) as u8;
+            pixels[at + 1] = (shade * 0.98 * alpha * 255.) as u8;
+            pixels[at + 2] = (shade * alpha * 255.) as u8;
+            pixels[at + 3] = (alpha * 255.) as u8;
         }
-        y += step;
     }
+    Picture { key: String::new(), width: side as i32, height: side as i32, pixels }
+}
+
+/// The moon as a small disc with its lit part, as seen from the north of the world: it grows from the right.
+pub fn draw_moon(c: &Canvas, at: Dot, radius: f32, round: f64, _look: &Look) {
+    c.moon(at, radius, round);
 }
 
 pub fn moon() -> (&'static str, u32) {

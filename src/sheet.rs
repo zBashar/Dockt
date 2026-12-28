@@ -903,7 +903,13 @@ impl Sheet {
         for (n, (days, what)) in crate::usage::sky().into_iter().take(SKY_ROWS).enumerate() {
             let row = rect(card.l + 4., card.t + pad + 30. + n as f32 * 32., card.r - 4., card.t + pad + 30. + (n + 1) as f32 * 32.);
             let sign = if what.contains("moon") || what.contains("quarter") { 0xE708u16 } else if what.contains("meteors") { 0xE734 } else { 0xE706 };
-            self.canvas.icon(sign, rect(row.l + 6., row.t, row.l + 34., row.b), 13., second);
+            // Each turn of the moon shows the moon as it will stand then.
+            let low = what.to_lowercase();
+            let turn = if low.contains("last quarter") { Some(0.75) } else if low.contains("first quarter") { Some(0.25) } else if low.contains("full moon") { Some(0.5) } else if low.contains("new moon") { Some(0.) } else { None };
+            match turn {
+                Some(turn) => self.canvas.moon(dot(row.l + 20., (row.t + row.b) / 2.), 9., turn),
+                None => self.canvas.icon(sign, rect(row.l + 6., row.t, row.l + 34., row.b), 13., second),
+            }
             let when = match days {
                 0 => crate::words::said("Tonight").to_string(),
                 1 => crate::words::said("Tomorrow").to_string(),

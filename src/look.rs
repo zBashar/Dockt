@@ -503,6 +503,8 @@ pub struct Canvas {
     icon_font: String,
     icons: RefCell<HashMap<i32, IDWriteTextFormat>>,
     widths: RefCell<HashMap<(Font, String), f32>>,
+    /// The moons already made for this window, by their size and how far the moon is on its round.
+    moons: RefCell<HashMap<(u32, u32), ID2D1Bitmap>>,
     /// The letters the fonts were last made for: making them again asks Windows for its whole list of fonts.
     fonts_for: RefCell<Option<(String, u32)>>,
     surface: RefCell<Surface>,
@@ -574,6 +576,7 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
+                moons: RefCell::default(),
                 fonts_for: RefCell::default(),
                 surface: RefCell::new(Surface::None),
                 target: RefCell::default(),
@@ -708,6 +711,7 @@ impl Canvas {
             visual.SetContent(&swap)?;
             on.SetRoot(&visual)?;
             device.Commit()?;
+            self.moons.borrow_mut().clear();
             *self.target.borrow_mut() = Some(context.cast()?);
             let c = Composed { swap, context, _keep: (device, on, visual) };
             self.back_buffer(&c)?;
@@ -738,6 +742,7 @@ impl Canvas {
     fn drop_all(&self) {
         *self.brush.borrow_mut() = None;
         *self.wall.borrow_mut() = None;
+        self.moons.borrow_mut().clear();
         *self.target.borrow_mut() = None;
         *self.surface.borrow_mut() = Surface::None;
         self.lost.set(true);
@@ -791,6 +796,7 @@ impl Canvas {
         let about = D2D1_RENDER_TARGET_PROPERTIES { dpiX: self.dpi.get(), dpiY: self.dpi.get(), ..Default::default() };
         let on = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: self.window, pixelSize: D2D_SIZE_U { width, height }, presentOptions: D2D1_PRESENT_OPTIONS_NONE };
         let p = unsafe { self.factory.CreateHwndRenderTarget(&about, &on)? };
+        self.moons.borrow_mut().clear();
         *self.target.borrow_mut() = Some(p.cast()?);
         *self.surface.borrow_mut() = Surface::Plain(p);
         Ok(())
@@ -1434,6 +1440,24 @@ impl Canvas {
         }
         widths.insert((font, text.to_string()), m.widthIncludingTrailingWhitespace);
         m.widthIncludingTrailingWhitespace
+    }
+
+    /// The real moon, lit as it is at this place of its round (0 new, a half full), drawn sharp at any size.
+    pub fn moon(&self, at: Dot, radius: f32, round: f64) {
+        let side = ((radius * 2. * self.scale()).ceil() as u32).clamp(8, 512);
+        let key = (side, (round.rem_euclid(1.) * 720.) as u32);
+        let known = self.moons.borrow().get(&key).cloned();
+        let bitmap = match known {
+            Some(b) => b,
+            None => {
+                let Some(b) = self.bitmap(&crate::bar::moon_picture(side as usize, key.1 as f64 / 720.)) else { return };
+                let mut moons = self.moons.borrow_mut();
+                if moons.len() > 96 { moons.clear() }
+                moons.insert(key, b.clone());
+                b
+            }
+        };
+        self.image(&bitmap, rect(at.x - radius, at.y - radius, at.x + radius, at.y + radius), 1.);
     }
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap> {

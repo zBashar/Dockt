@@ -1,11 +1,8 @@
 AlUla
 Elephant Rock Saudi Arabia
-Hail Saudi Arabia mountains
 Jubbah
 Jebel Fihrayn
-Riyadh skyline
 Kingdom Centre Riyadh
-Al-Balad Jeddah
 Jeddah corniche
 Wadi Disah
 Rub' al Khali
@@ -17,5 +14,4 @@ arcade cabinets
 gaming setup
 pinball
 Milky Way dark sky
-modern architecture facade
 mosque interior
