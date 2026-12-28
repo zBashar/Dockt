@@ -270,7 +270,8 @@ pub struct Settings {
     pub pops: bool,
     /// One notch in the middle of the top edge in place of the bar's pieces.
     pub notch: bool,
-    /// The mouse cursors of the style, in the place of Windows' own.
+    /// The mouse cursors of the style, in the place of Windows' own. Off until the person turns them on: neither a new
+    /// copy, nor an update, nor another style ever changes the person's own cursor.
     pub cursors: bool,
     pub layout: usize,
     /// The keyboard's language was offered on the bar once already.
@@ -333,7 +334,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, cursors: true, tiling: false, layout: 0, rate: String::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, cursors: false, tiling: false, layout: 0, rate: String::new() }
     }
 }
 

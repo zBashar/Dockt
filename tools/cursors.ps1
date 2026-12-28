@@ -57,7 +57,7 @@ function Say($name, $b) { $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.
 function Registry { (Get-Item "HKCU:\Control Panel\Cursors").GetValueNames() | Sort-Object | ForEach-Object { "$_=" + (Get-Item "HKCU:\Control Panel\Cursors").GetValue($_, "", "DoNotExpandEnvironmentNames") + ":" + (Get-Item "HKCU:\Control Panel\Cursors").GetValueKind($_) } | Out-String }
 $env:DOCKT_FOLDER = Join-Path $env:TEMP "dockt-cursors"; Remove-Item $env:DOCKT_FOLDER -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $env:DOCKT_FOLDER | Out-Null
 function Start-Dockt($look, $more = "") {
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`n$more"); $script:p = Start-Process $Exe -PassThru
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`ncursors=1`r`n$more"); $script:p = Start-Process $Exe -PassThru
   foreach ($n in 1..80) { Start-Sleep -Milliseconds 250; if ([C]::FindWindowW("Dockt", [NullString]::Value) -ne [IntPtr]::Zero) { break } }
 }
 function Stop-Dockt { [C]::PostMessageW([C]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; $script:p.WaitForExit(10000) | Out-Null }
@@ -91,6 +91,14 @@ foreach ($look in $looks) {
   Stop-Dockt; Start-Sleep -Milliseconds 300; Check ((Marks) -eq $own -and (Registry) -eq $reg) "${look}: closed, the person's own are back"; $row++
 }
 $g.Dispose(); Say "cursors" $sheet
+# Nobody asked for them: a new copy, an update and another style leave the person's own cursor alone.
+function Wait-Dockt { foreach ($n in 1..80) { Start-Sleep -Milliseconds 250; if ([C]::FindWindowW("Dockt", [NullString]::Value) -ne [IntPtr]::Zero) { break } }; Start-Sleep 4 }
+function Change($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", $text); [C]::PostMessageW([C]::FindWindowW("Dockt", [NullString]::Value), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 4 }
+Remove-Item "$env:DOCKT_FOLDER\*" -Recurse -Force; $script:p = Start-Process $Exe -PassThru; Wait-Dockt; Check ((Marks) -eq $own -and (Registry) -eq $reg) "a new copy leaves the cursor alone"; Stop-Dockt
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Mac`r`ndock=1`r`n"); $script:p = Start-Process $Exe -PassThru; Wait-Dockt; Check ((Marks) -eq $own -and (Registry) -eq $reg) "an update from a version before leaves the cursor alone"
+foreach ($look in "Liquid", "Kashkool", "Island") { Change "island=1`r`nlook=$look`r`ndock=1`r`n"; Check ((Marks) -eq $own -and (Registry) -eq $reg) "another style ($look) leaves the cursor alone" }
+Change "island=1`r`nlook=Mac`r`ndock=1`r`ncursors=1`r`n"; Check ((Marks) -ne $own) "turned on by the person, they come"
+Change "island=1`r`nlook=Mac`r`ndock=1`r`ncursors=0`r`n"; Check ((Marks) -eq $own -and (Registry) -eq $reg) "turned off, the person's own are back at once"; Stop-Dockt
 # Another size chosen in Windows.
 Start-Dockt "Mac"; Wait-Other $own | Out-Null; Start-Sleep 1
 Set-ItemProperty "HKCU:\Control Panel\Cursors" CursorBaseSize 64 -Type DWord; "bigger: $([C]::Big(64))"; Start-Sleep 5; $size = [C]::Size(32512); "the size chosen in Windows: $size (this machine does not enlarge its own either)"
