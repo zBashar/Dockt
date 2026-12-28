@@ -86,3 +86,7 @@ All rights reserved for now. A short rule for using and sharing Dockt will follo
 
 Dockt is built with the `windows` crates for Rust by Microsoft (MIT or Apache 2.0) and reads the weather from
 Open-Meteo.
+
+The sharp logos of well-known programs on the dock come from [theSVG](https://github.com/glincker/thesvg). Logos and
+trademarks belong to their owners; the licence of each is listed in [NOTICE.txt](src/logos/NOTICE.txt), which Dockt
+also keeps as `Logos-NOTICE.txt` in its settings folder.

@@ -2505,6 +2505,11 @@ pub fn run() {
         rate::watch(window, WM_RATE, pairs_end);
         crate::notes::watch(window, WM_NOTE);
         // A copy that has just updated itself says so once, by the clock.
+        // The licences of the logos of other programs go along with the program, where a person can read them.
+        let notice = join(&crate::settings::folder(), "Logos-NOTICE.txt");
+        if !std::path::Path::new(&notice).exists() {
+            _ = std::fs::write(&notice, include_str!("logos/NOTICE.txt"));
+        }
         let seen = join(&crate::settings::folder(), "version.txt");
         let before = std::fs::read_to_string(&seen).unwrap_or_default();
         if before.trim() != crate::VERSION {

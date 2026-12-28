@@ -389,7 +389,12 @@ if (-not $env:DOCKT_COVERED) {
     Get-Content "$env:DOCKT_FOLDER\edit.txt" -ErrorAction SilentlyContinue
   }
   function Press($what) {
-    $z = (Edit | Where-Object { $_ -like "zone * $what" } | Select-Object -First 1) -split " "
+    # A long section scrolls: what is not in sight is looked for further down, then the section goes back up.
+    foreach ($try in 0..11) {
+      $z = (Edit | Where-Object { $_ -like "zone * $what" } | Select-Object -First 1) -split " "
+      if ($z) { break }
+      [W]::PostMessageW($edit, 0x020A, $(if ($try -lt 6) { -7864320 } else { 7864320 }), 0) | Out-Null; Start-Sleep -Milliseconds 600
+    }
     if ($z) { Click $z[1] $z[2] 1500 } else { Check $false "the window has $what to press" }
   }
   [W]::PostMessageW($edit, 0x803C, 0, 0) | Out-Null; Start-Sleep 2

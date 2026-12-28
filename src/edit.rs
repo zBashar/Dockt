@@ -139,6 +139,16 @@ struct Edit {
     line: crate::field::Field,
     line_at: Rect,
     led: Option<&'static str>,
+    /// How far a long section is scrolled, where it is going, how deep the section is, when it last moved, and the
+    /// section it belongs to. And where the setting lies that the search led to, to bring it into sight once.
+    slid: f32,
+    slide_to: f32,
+    deep: f32,
+    slid_at: u64,
+    slid_page: usize,
+    led_at: std::cell::Cell<Option<f32>>,
+    led_fresh: bool,
+    grouped: bool,
     /// The diagnostics were just copied.
     told: bool,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
@@ -442,6 +452,9 @@ impl Edit {
     fn label(&self, words: &str, y: f32) {
         // The heading the search led to is lit.
         let led = self.led == Some(words);
+        if led {
+            self.led_at.set(Some(y));
+        }
         self.canvas.text(words, rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, if led { self.look.accent } else { self.look.dim });
     }
 
@@ -458,6 +471,7 @@ impl Edit {
     fn lead(&mut self, n: usize) {
         if let Some((words, page)) = self.found().get(n).copied() {
             (self.page, self.turned, self.led) = (page, ticks(), Some(words));
+            self.led_fresh = true;
             self.typed.clear();
             self.line.end();
             self.redraw();
@@ -469,10 +483,16 @@ impl Edit {
         let look = self.look;
         let round = if self.square { 0. } else { rules::CARD };
         let hot = self.hot == Some(hit);
-        self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), round);
+        // In a group the ground is the group's: a row only lights under the mouse.
+        if !self.grouped {
+            self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), round);
+        } else if hot {
+            self.canvas.fill(r, alpha(look.text, 0.05), round);
+        }
         if self.led == Some(words) {
             // The setting the search led to wears a ring until something else is pressed.
-            self.canvas.stroke(r, look.accent, round, 2.);
+            self.canvas.stroke(r.inset(1., 1.), look.accent, round, 2.);
+            self.led_at.set(Some(r.t));
         }
         let mut x = r.l + 12.;
         if sign != 0 {
@@ -503,17 +523,30 @@ impl Edit {
         rect(r.l, r.t + 6., r.r, r.b - 28.)
     }
 
-    /// Switches in two columns, from `y` on. Gives back where they end.
+    /// Switches as one group, a row each, from `y` on: the words at the start, the switch at the end, a thin line
+    /// between two rows. Gives back where the group ends.
     fn switches(&mut self, which: &[(usize, u16)], y: f32) -> f32 {
-        let each = (RIGHT - LEFT - 8.) / 2.;
-        for (n, (i, sign)) in which.iter().enumerate() {
-            let (col, row) = (n % 2, n / 2);
-            let r = rect(LEFT + col as f32 * (each + 8.), y + row as f32 * 56., LEFT + col as f32 * (each + 8.) + each, y + row as f32 * 56. + 48.);
-            let on = self.switched(*i);
-            self.switch(r, *sign, SWITCHES[*i], on, Hit::Switch(*i));
-        }
-        y + which.len().div_ceil(2) as f32 * 56.
+        let rows: Vec<(u16, &str, bool, Hit)> = which.iter().map(|(i, sign)| (*sign, SWITCHES[*i], self.switched(*i), Hit::Switch(*i))).collect();
+        self.group(&rows, y)
     }
+
+    fn group(&mut self, rows: &[(u16, &str, bool, Hit)], y: f32) -> f32 {
+        const EACH: f32 = 44.;
+        let look = self.look;
+        let whole = rect(LEFT, y, RIGHT, y + rows.len() as f32 * EACH);
+        self.canvas.fill(whole, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
+        self.grouped = true;
+        for (n, (sign, words, on, hit)) in rows.iter().enumerate() {
+            let r = rect(LEFT, y + n as f32 * EACH, RIGHT, y + (n + 1) as f32 * EACH);
+            if n > 0 {
+                self.canvas.fill(rect(r.l + if *sign != 0 { 44. } else { 12. }, r.t - 0.5, r.r - 12., r.t + 0.5), alpha(look.text, 0.10), 0.);
+            }
+            self.switch(r, *sign, words, *on, *hit);
+        }
+        self.grouped = false;
+        whole.b + 8.
+    }
+
 
     fn paint(&mut self) {
         // The pane grows out of its top edge first, then its groups arrive one after another.
@@ -595,6 +628,27 @@ impl Edit {
         let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
         self.canvas.part(turn, 6.);
         self.canvas.text(PAGES[self.page].0, rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
+        // A section with more than fits is one column that scrolls, softly, under its heading.
+        let scrolls = matches!(self.page, 1 | 2 | 3 | 5);
+        let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 10.);
+        let from = self.zones.len();
+        if self.slid_page != self.page {
+            (self.slid_page, self.slid, self.slide_to) = (self.page, 0., 0.);
+        }
+        if scrolls {
+            let now = ticks();
+            if (self.slid - self.slide_to).abs() > 0.5 {
+                self.slid = rules::follow(self.slid, self.slide_to, now.saturating_sub(self.slid_at).min(50) as f32);
+                self.redraw();
+            } else {
+                self.slid = self.slide_to;
+            }
+            self.slid_at = now;
+            self.canvas.push(view);
+            self.canvas.nudge(0., -self.slid);
+            self.canvas.part(turn, 6.);
+        }
+        self.led_at.set(None);
         match self.page {
             0 => self.looks_page(),
             1 => self.bar_page(),
@@ -659,6 +713,39 @@ impl Edit {
                 self.canvas.text(if self.told { "Copied" } else { "For a report when something is not working" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.zones.push((r, Hit::Tell));
             }
+        }
+        if scrolls {
+            self.canvas.nudge(0., 0.);
+            self.canvas.part(turn, 6.);
+            self.canvas.pop();
+            // What was drawn lies where it was scrolled to: so do the places that answer the mouse.
+            let slid = self.slid;
+            self.deep = self.zones[from..].iter().map(|z| z.0.b).fold(0., f32::max) + 20.;
+            let mut kept = Vec::new();
+            for (mut r, hit) in self.zones.split_off(from) {
+                (r.t, r.b) = ((r.t - slid).max(view.t), (r.b - slid).min(view.b));
+                if r.b - r.t > 6. {
+                    kept.push((r, hit));
+                }
+            }
+            self.zones.extend(kept);
+            let most = (self.deep - view.b).max(0.);
+            self.slide_to = self.slide_to.clamp(0., most);
+            if std::mem::take(&mut self.led_fresh)
+                && let Some(y) = self.led_at.get()
+            {
+                // The setting the search led to comes into sight.
+                self.slide_to = (y - 220.).clamp(0., most);
+                self.redraw();
+            }
+            if most > 0. {
+                let track = rect(WIDE - 9., view.t + 6., WIDE - 5., view.b - 6.);
+                let part = (view.b - view.t) / (self.deep - view.t);
+                let top = track.t + (track.b - track.t) * (1. - part) * (self.slid / most).clamp(0., 1.);
+                self.canvas.fill(rect(track.l, top, track.r, top + (track.b - track.t) * part), alpha(look.text, 0.22), 2.);
+            }
+        } else {
+            self.led_fresh = false;
         }
         self.canvas.part(1., 0.);
         self.canvas.end();
@@ -814,22 +901,11 @@ impl Edit {
         }
 
         self.label("Show on the bar", card.b + 12.);
-        let each = (RIGHT - LEFT - 16.) / 3.;
-        let top = card.b + 36.;
-        let mut n = 0;
-        let mut tile = |e: &mut Edit, sign: u16, words: &str, on: bool, hit: Hit| {
-            let (col, row) = (n % 3, n / 3);
-            let r = rect(LEFT + col as f32 * (each + 8.), top + row as f32 * 56., LEFT + col as f32 * (each + 8.) + each, top + row as f32 * 56. + 48.);
-            e.switch(r, sign, words, on, hit);
-            n += 1;
-        };
-        for (i, (name, words, sign)) in crate::settings::FIXED.iter().enumerate() {
-            tile(self, *sign, words, !s.hides(name), Hit::Fixed(i));
-        }
-        tile(self, 0xE9D9, SWITCHES[2], s.meters, Hit::Switch(2));
-        tile(self, 0xE8A7, SWITCHES[15], s.title, Hit::Switch(15));
-        tile(self, 0xE916, SWITCHES[1], s.seconds, Hit::Switch(1));
-        let y = top + 4. * 56. + 8.;
+        let mut rows: Vec<(u16, &str, bool, Hit)> = crate::settings::FIXED.iter().enumerate().map(|(i, (name, words, sign))| (*sign, *words, !s.hides(name), Hit::Fixed(i))).collect();
+        rows.push((0xE9D9, SWITCHES[2], s.meters, Hit::Switch(2)));
+        rows.push((0xE8A7, SWITCHES[15], s.title, Hit::Switch(15)));
+        rows.push((0xE916, SWITCHES[1], s.seconds, Hit::Switch(1)));
+        let y = self.group(&rows, card.b + 36.) + 4.;
         self.label("Position", y);
         self.switches(&[(0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701), (22, 0xE7F4)], y + 24.);
     }
@@ -991,15 +1067,18 @@ impl Edit {
             x = self.chip(x, card.b + 36., words, Hit::Small(i), s.pill_small == *seconds, false);
         }
         self.label("Content", card.b + 80.);
-        self.switches(&[(14, 0xE790), (20, 0xE8D6), (6, 0xE8C1), (12, 0xE916)], card.b + 104.);
-        let each = (RIGHT - LEFT - 8.) / 2.;
-        // The pill itself, on a line of its own under the four.
-        let r = rect(LEFT, card.b + 104. + 112., LEFT + each, card.b + 104. + 160.);
-        self.switch(r, 0xE8D6, "Show the song pill", !s.hides("song"), Hit::Fixed(0));
-        self.label("Hide the pill when the song is paused", card.b + 278.);
+        let rows = [
+            (0xE8D6u16, "Show the song pill", !s.hides("song"), Hit::Fixed(0)),
+            (0xE790, SWITCHES[14], self.switched(14), Hit::Switch(14)),
+            (0xE8D6, SWITCHES[20], self.switched(20), Hit::Switch(20)),
+            (0xE8C1, SWITCHES[6], self.switched(6), Hit::Switch(6)),
+            (0xE916, SWITCHES[12], self.switched(12), Hit::Switch(12)),
+        ];
+        let y = self.group(&rows, card.b + 104.) + 4.;
+        self.label("Hide the pill when the song is paused", y);
         let mut x = LEFT;
         for (i, (seconds, words)) in REST.iter().enumerate() {
-            x = self.chip(x, card.b + 302., words, Hit::Rest(i), s.pill_rest == *seconds, false);
+            x = self.chip(x, y + 24., words, Hit::Rest(i), s.pill_rest == *seconds, false);
         }
     }
 
@@ -1326,6 +1405,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.page == 0 {
                         e.scroll = if up { e.scroll.saturating_sub(1) } else { e.scroll + 1 };
                     }
+                    if matches!(e.page, 1 | 2 | 3 | 5) {
+                        e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
+                        e.slid_at = ticks();
+                    }
                     let most = e.settings.more.len().saturating_sub(ROWS);
                     e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };
                     e.redraw();
@@ -1349,7 +1432,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, told: false, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
