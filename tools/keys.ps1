@@ -10,6 +10,9 @@ public static class K {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  public static string Name() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { return "nothing"; } }
 }
 "@
 $script:bad = 0
@@ -18,6 +21,9 @@ function Key($k, $up = $false) { [K]::keybd_event($k, 0, $(if ($up) { 2 } else {
 function Tap($k) { Key $k; Key $k $true }
 function With($k) { Key 0x5B; Tap $k; Key 0x5B $true }
 function Finder { [K]::IsWindowVisible([K]::FindWindowW("DocktFind", [NullString]::Value)) }
+# Whether the search shows, looked at ten times a second for two seconds: 1 shows, 0 does not.
+function Seen { $out = ""; foreach ($n in 1..20) { $out += [int](Finder); Start-Sleep -Milliseconds 100 }; $out }
+function Front { [K]::Name() }
 function Others { Get-Process Kept, Typt -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "$($_.Name)" } }
 function Running { Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(Kept|Typt|Dockt)" } | ForEach-Object { "runs: $($_.Name) $(($_.CommandLine -replace '^"[^"]*"\s*', '') -replace '^\S+\.exe\s*', '')" } }
 function Away {
@@ -64,9 +70,12 @@ foreach ($round in 1..4) {
   Check $f "Windows+S opens Dockt's search"
   Check (-not ($o -contains "Typt")) "Windows+S does not open Typt"
   Away
-  Tap 0x5B; Start-Sleep 2
+  "before the key alone: in front $(Front)"
+  Tap 0x5B; $seen = Seen
+  "after the key alone: $seen, in front $(Front)"
   Check (Finder) "the Windows key alone opens Dockt's search"
-  Tap 0x5B; Start-Sleep 2
+  Tap 0x5B; $seen = Seen
+  "after the key again: $seen, in front $(Front)"
   Check (-not (Finder)) "and pressed again closes it"
   Away
   if ($round -lt 4) { Start-Sleep 22 }
