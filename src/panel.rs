@@ -245,7 +245,7 @@ impl Panel {
         if self.square {
             self.canvas.stroke(r, look.line, 0., 1.);
         } else {
-            self.canvas.fill(r, alpha(look.text, look.text.a * 0.06), crate::rules::CARD);
+            self.canvas.fill(r, look.plate(), crate::rules::CARD);
         }
     }
 
@@ -375,7 +375,7 @@ impl Panel {
             crate::beat::on(self.hwnd, 2);
             if !IsWindowVisible(self.hwnd).as_bool() {
                 _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-                if self.look.back != 7 {
+                if !self.look.sees() {
                     self.canvas.unsnap();
                 } else if after.is_none() || !self.canvas.snap_again() {
                     self.canvas.snap_of(self.along());

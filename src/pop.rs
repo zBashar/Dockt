@@ -304,7 +304,7 @@ impl Pop {
         unsafe {
             self.put();
             if !there {
-                if self.look.back == 7 { self.canvas.snap() } else { self.canvas.unsnap() }
+                if self.look.sees() { self.canvas.snap() } else { self.canvas.unsnap() }
                 self.born = ticks();
                 self.canvas.grow_at(None);
                 self.paint();
@@ -369,7 +369,8 @@ impl Pop {
             self.put();
         }
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) };
-        self.gone > 0 || risen < 1. || self.size != self.to || self.level != self.aim || self.light != self.chosen as f32 || ((now - self.fresh) as f32) < crate::rules::CONTENT + 3. * crate::rules::AFTER
+        let moving = self.canvas.moving.replace(false);
+        moving || self.gone > 0 || risen < 1. || self.size != self.to || self.level != self.aim || self.light != self.chosen as f32 || ((now - self.fresh) as f32) < crate::rules::CONTENT + 3. * crate::rules::AFTER
     }
 
     fn part(&self, place: usize) {
@@ -426,9 +427,13 @@ impl Pop {
         let at = track.l + track.w() * self.level / 100.;
         let colour = if self.off { look.dim } else { look.accent };
         let round = if self.square { 0. } else { 3. };
-        self.canvas.fill(track, look.line, round);
-        self.canvas.fill(rect(track.l, track.t, at, track.b), colour, round);
-        if self.over || self.held {
+        if look.back == DROP {
+            self.canvas.slider(track, self.level / 100., &look, self.off, self.over, self.held);
+        } else {
+            self.canvas.fill(track, look.line, round);
+            self.canvas.fill(rect(track.l, track.t, at, track.b), colour, round);
+        }
+        if look.back != DROP && (self.over || self.held) {
             self.canvas.circle(dot(at, y + LINE / 2.), if self.held { 9. } else { 7. }, colour);
         }
         self.zones.push((rect(track.l - 8., y, track.r + 8., y + LINE), Hit::Track));
@@ -438,7 +443,7 @@ impl Pop {
         self.part(1);
         let card = rect(whole.l + 8., whole.t + 8., whole.r - 8., whole.t + 8. + SONG);
         let round = if self.square { 0. } else { crate::rules::inner(crate::rules::PANEL, 8.) };
-        self.canvas.fill(card, alpha(look.text, 0.06), round);
+        self.canvas.fill(card, look.plate(), round);
         let cover = crate::bar::cover();
         let size = cover.as_ref().map_or(0, |c| c.pixels.len() + c.width as usize);
         if self.cover.as_ref().map(|c| c.0) != Some(size) {

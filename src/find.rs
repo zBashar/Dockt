@@ -1027,7 +1027,7 @@ impl Find {
             window.send(WM_PROGRAMS, 0, programs());
             window.send(WM_FILES, 0, files());
         });
-        self.canvas.ready(self.look.back == 7);
+        self.canvas.ready(self.look.sees());
         unsafe {
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -1346,7 +1346,7 @@ impl Find {
         let much = rules::ease(now.saturating_sub(self.card_at) as f32 / rules::CONTENT).min(rules::ease((since - rules::AFTER) / rules::CONTENT));
         // As tall as the room beside the list.
         let card = rect(self.split, top + 8., whole.r - 10., whole.b - FOOT - 8.);
-        self.canvas.fill(card, faded(alpha(look.text, 0.05), rules::ease(since / rules::CONTENT)), round(rules::CARD));
+        self.canvas.fill(card, faded(if look.back == DROP { look.plate() } else { alpha(look.text, 0.05) }, rules::ease(since / rules::CONTENT)), round(rules::CARD));
         let middle = (card.l + card.r) / 2.;
         let spot = rect(middle - 28., card.t + 26., middle + 28., card.t + 82.);
         match self.picture(&chosen.icon) {
@@ -1611,7 +1611,7 @@ impl Find {
         arrive(&self.canvas, 4);
         // A card of its own, like the tiles: the name at one end, the signs at the other.
         let (l, r) = (10. + 10., whole.r - 10. - 4.);
-        self.canvas.fill(rect(10., strip, whole.r - 10., strip + STRIP), alpha(look.text, 0.06), if self.square { 0. } else if mac { STRIP / 2. } else { rules::CARD });
+        self.canvas.fill(rect(10., strip, whole.r - 10., strip + STRIP), if look.back == DROP { look.plate() } else { alpha(look.text, 0.06) }, if self.square { 0. } else if mac { STRIP / 2. } else { rules::CARD });
         let cy = strip + STRIP / 2.;
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 13., cy), 13., alpha(look.text, 0.12));

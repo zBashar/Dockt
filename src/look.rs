@@ -65,7 +65,7 @@ pub fn fade(c: Color, a: f32) -> Color {
 /// The solid ground of a window that is no pane of glass (the settings, the wallpapers): never see-through, and
 /// always the opposite of the words on it.
 pub fn ground(look: &Look) -> Color {
-    if look.back == 7 || look.card.a < 0.9 {
+    if look.back >= 7 || look.card.a < 0.9 {
         rgb(if look.dark { 0x1E1F23 } else { 0xF3F3F6 }, 1.)
     } else {
         alpha(look.card, 1.)
@@ -125,6 +125,37 @@ pub fn on_white(c: Color) -> Color {
 /// The last part of the screen that was taken: where, how much smaller, how light it is in all and along its width.
 type Strip = ((i32, i32), f32, f32, Vec<f32>, Picture);
 static STRIP: std::sync::Mutex<Option<Strip>> = std::sync::Mutex::new(None);
+
+/// The ground of the style Liquid: every pane is a drop of water, made in `liquid.rs`.
+pub const DROP: usize = 8;
+
+/// What was on the screen, kept for liquid glass: sharp and soft, how much smaller each is, and a number of its own.
+#[derive(Clone)]
+struct Seen {
+    id: u64,
+    sharp: std::sync::Arc<Picture>,
+    soft: std::sync::Arc<Picture>,
+    by: ((f32, f32), (f32, f32)),
+}
+static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+
+/// The colours of the kit's liquid glass, dark and light: always the same two, whatever else is chosen.
+fn water(dark: bool) -> crate::kit::Tints {
+    static MADE: std::sync::OnceLock<[crate::kit::Tints; 2]> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| [false, true].map(|dark| crate::kit::tints(&crate::kit::Own { look: "Liquid".into(), dark: Some(dark), ..Default::default() }, dark, (0x005FB8, 0x60CDFF), true, None)))[dark as usize].clone()
+}
+
+/// A pane that was made: how big, how round, light or dark, where on the ground and which ground.
+type Made = (usize, usize, u32, bool, i32, i32, u64);
+
+/// The knob of a slider while it moves: where its tail is, how fast that goes, how much it is pressed, and since when.
+#[derive(Clone, Copy)]
+struct Knob {
+    tail: f32,
+    speed: f32,
+    press: f32,
+    seen: u64,
+}
 
 fn mix(a: Color, b: Color, much: f32) -> Color {
     let m = |x: f32, y: f32| x + (y - x) * much;
@@ -394,7 +425,7 @@ impl Look {
             look.radius = look.radius.max(8.);
             look.panel_radius = look.panel_radius.max(14.);
         }
-        if look.back == 7 {
+        if look.back >= 7 {
             // On liquid glass each control is a lighter piece of its own, and what is chosen is solid and bright.
             look.card = rgb(0xFFFFFF, if dark { 0.1 } else { 0.3 });
             look.hover = rgb(0xFFFFFF, if dark { 0.14 } else { 0.4 });
@@ -404,6 +435,14 @@ impl Look {
             look.radius = look.radius.max(12.);
             look.panel_radius = crate::rules::PANEL;
             look.gloss = 0.;
+        }
+        if look.back == DROP && !contrast {
+            // One sheet of glass: what is pointed at or chosen is a light laid on it. The kit says how much.
+            let t = water(dark);
+            let c = |t: crate::kit::Tint| rgb(t.rgb, t.a);
+            (look.text, look.dim, look.card, look.field) = (c(t.text), c(t.dim), c(t.card), c(t.field));
+            (look.hover, look.press, look.selected, look.selected_hover) = (c(t.hover), c(t.press), c(t.selected), c(t.selected_hover));
+            (look.line, look.field_line, look.panel_line) = (c(t.line), c(t.field_line), c(t.panel_line));
         }
         if look.back == 6 {
             look.panel_line = rgb(0xFFFFFF, 0.1);
@@ -434,6 +473,17 @@ impl Look {
             look.selected_hover = alpha(look.accent, 0.6);
         }
         look
+    }
+
+    /// Whether a window with this ground shows what is really behind it, and so takes a picture of that first.
+    pub fn sees(&self) -> bool {
+        matches!(self.back, 7 | DROP)
+    }
+
+    /// The quiet ground under a group of things. Liquid glass has none: what belongs together lies on the one sheet of
+    /// glass and is told apart by the room around it, as on a printed page.
+    pub fn plate(&self) -> Color {
+        alpha(self.text, if self.back == DROP { 0. } else { self.text.a * 0.06 })
     }
 
     /// Without Mica the panels have to stand out by themselves.
@@ -552,6 +602,14 @@ pub struct Canvas {
     behind_at: std::cell::Cell<Option<(i32, i32)>>,
     /// How light it is along its width.
     behind_along: RefCell<Vec<f32>>,
+    /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
+    drops: Cell<bool>,
+    seen: RefCell<Option<Seen>>,
+    panes: RefCell<Vec<(Made, ID2D1Bitmap)>>,
+    shapes: RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>,
+    knobs: RefCell<HashMap<(i32, i32), Knob>>,
+    /// Something of the canvas itself still moves (the knob of a slider): the window goes on drawing.
+    pub moving: Cell<bool>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -616,6 +674,12 @@ impl Canvas {
                 behind_at: std::cell::Cell::new(None),
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
+                drops: Cell::new(false),
+                seen: RefCell::default(),
+                panes: RefCell::default(),
+                shapes: RefCell::default(),
+                knobs: RefCell::default(),
+                moving: Cell::new(false),
             };
             canvas.set_fonts(theme)?;
             if plain || canvas.compose().is_err() {
@@ -627,15 +691,25 @@ impl Canvas {
     }
 
     pub fn set_fonts(&self, theme: &Theme) -> Result<()> {
+        let high = Look::read(theme).back;
+        self.drops.set(high == DROP);
+        if high != DROP {
+            *self.seen.borrow_mut() = None;
+            self.panes.borrow_mut().clear();
+        }
         // What was measured in the old letters, or in another language, no longer holds.
         self.widths.borrow_mut().clear();
         // The same letters as last time: nothing to make. A panel opens at once, not a quarter of a second later.
-        let wanted = Some((theme.font.clone(), theme.text.to_bits()));
+        // On liquid glass the words and the signs are a step heavier.
+        let drops = self.drops.get();
+        let wanted = Some((format!("{} {drops}", theme.font), theme.text.to_bits()));
         if *self.fonts_for.borrow() == wanted {
             return Ok(());
         }
         *self.fonts_for.borrow_mut() = wanted;
+        self.icons.borrow_mut().clear();
         let own = theme.font.as_str();
+        let plain = DWRITE_FONT_WEIGHT(if drops { 500 } else { 400 });
         let make = |names: &[&str], size: f32, weight| unsafe {
             let family = installed(&self.write, names);
             let f = self.write.CreateTextFormat(&h(&family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * theme.text, w!(""))?;
@@ -646,9 +720,9 @@ impl Canvas {
             Result::Ok(f)
         };
         *self.fonts.borrow_mut() = vec![
-            make(&[own, "Segoe UI Variable Text"], 13.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+            make(&[own, "Segoe UI Variable Text"], 13.5, plain)?,
             make(&[own, "Segoe UI Variable Text"], 13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
-            make(&[own, "Segoe UI Variable Small"], 12., DWRITE_FONT_WEIGHT_NORMAL)?,
+            make(&[own, "Segoe UI Variable Small"], 12., plain)?,
             make(&[own, "Segoe UI Variable Display"], 20., DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
         ];
         self.widths.borrow_mut().clear();
@@ -764,6 +838,7 @@ impl Canvas {
     fn drop_all(&self) {
         *self.brush.borrow_mut() = None;
         *self.wall.borrow_mut() = None;
+        self.panes.borrow_mut().clear();
         self.moons.borrow_mut().clear();
         *self.target.borrow_mut() = None;
         *self.surface.borrow_mut() = Surface::None;
@@ -973,7 +1048,9 @@ impl Canvas {
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
-            if radius > 0. {
+            if radius > 3. && self.drops.get() && let Some(shape) = self.shape(r, radius) {
+                self.placed(&t, r, || t.FillGeometry(&shape, &b, None));
+            } else if radius > 0. {
                 t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b);
             } else {
                 t.FillRectangle(&r.d2d(), &b);
@@ -987,7 +1064,10 @@ impl Canvas {
         let b = self.brush(&t, color);
         let rect = r.inset(width / 2., width / 2.).d2d();
         unsafe {
-            if radius > 0. {
+            let line = r.inset(width / 2., width / 2.);
+            if radius > 3. && self.drops.get() && let Some(shape) = self.shape(line, radius) {
+                self.placed(&t, line, || t.DrawGeometry(&shape, &b, width, None));
+            } else if radius > 0. {
                 t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }, &b, width, None);
             } else {
                 t.DrawRectangle(&rect, &b, width, None);
@@ -995,8 +1075,152 @@ impl Canvas {
         }
     }
 
-    /// The light on a pane of liquid glass: a shine that fades down from the top, a bright rim inside and a soft
-    /// dark one outside.
+    /// The outline of liquid glass for a rectangle of this size, its middle at 0, 0: kept, because the same few sizes come
+    /// again with every picture.
+    fn shape(&self, r: Rect, radius: f32) -> Option<ID2D1PathGeometry> {
+        let key = ((r.w() * 8.).round() as u32, (r.h() * 8.).round() as u32, (radius * 8.).round() as u32);
+        if let Some(shape) = self.shapes.borrow().get(&key) {
+            return Some(shape.clone());
+        }
+        let points: Vec<Dot> = crate::liquid::outline(r.w(), r.h(), radius).into_iter().map(|(x, y)| dot(x, y)).collect();
+        let shape = unsafe {
+            let shape: ID2D1PathGeometry = self.factory.cast::<ID2D1Factory>().ok()?.CreatePathGeometry().ok()?;
+            let pen = shape.Open().ok()?;
+            pen.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
+            pen.AddLines(&points[1..]);
+            pen.EndFigure(D2D1_FIGURE_END_CLOSED);
+            pen.Close().ok()?;
+            shape
+        };
+        let mut shapes = self.shapes.borrow_mut();
+        if shapes.len() > 160 {
+            shapes.clear();
+        }
+        shapes.insert(key, shape.clone());
+        Some(shape)
+    }
+
+    /// Draws something made about 0, 0 in the middle of a rectangle.
+    fn placed(&self, t: &ID2D1RenderTarget, r: Rect, draw: impl FnOnce()) {
+        unsafe {
+            let mut was = Matrix3x2::default();
+            t.GetTransform(&mut was);
+            let (x, y) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
+            t.SetTransform(&Matrix3x2 { m31: x * was.m11 + y * was.m21 + was.m31, m32: x * was.m12 + y * was.m22 + was.m32, ..was });
+            draw();
+            t.SetTransform(&was);
+        }
+    }
+
+    /// A pane of liquid glass over what is really behind the window, or over the desktop's picture. False: it could not
+    /// be made.
+    fn sheet(&self, r: Rect, radius: f32, dark: bool) -> bool {
+        use crate::liquid::*;
+        let r = self.flip(r);
+        let scale = self.scale();
+        let (x, y) = ((r.l * scale).round() as i32, (r.t * scale).round() as i32);
+        let (w, h) = (((r.r * scale).round() as i32 - x).max(0) as usize, ((r.b * scale).round() as i32 - y).max(0) as usize);
+        if w == 0 || h == 0 || w * h > 12_000_000 {
+            return false;
+        }
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.window, &mut at) };
+        let seen = self.seen.borrow().clone();
+        // Where the pane lies on the picture: on the part of the screen that was taken, or on the whole screen.
+        let from = if seen.is_some() { self.behind_at.get().unwrap_or((at.left, at.top)) } else { (0, 0) };
+        let seen = seen.unwrap_or_else(|| {
+            let ((id, soft), (_, sharp)) = (crate::glass::wall_of(crate::glass::SOFT), crate::glass::wall_of(crate::glass::SHARP));
+            let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32) };
+            let by = |p: &Picture| (screen.0 / p.width.max(1) as f32, screen.1 / p.height.max(1) as f32);
+            Seen { id, by: (by(&sharp), by(&soft)), sharp, soft }
+        });
+        let place = (at.left + x - from.0, at.top + y - from.1);
+        let key: Made = (w, h, (radius * scale * 4.) as u32, dark, place.0, place.1, seen.id);
+        let there = Rect { l: x as f32 / scale, t: y as f32 / scale, r: (x + w as i32) as f32 / scale, b: (y + h as i32) as f32 / scale };
+        let mut panes = self.panes.borrow_mut();
+        let bitmap = match panes.iter().position(|p| p.0 == key) {
+            Some(n) => {
+                let pane = panes.remove(n);
+                panes.push(pane);
+                panes.last().map(|p| p.1.clone())
+            }
+            None => {
+                let ground = |p: &'_ std::sync::Arc<Picture>, by| (p.clone(), by);
+                let ((sharp, sharp_by), (soft, soft_by)) = (ground(&seen.sharp, seen.by.0), ground(&seen.soft, seen.by.1));
+                let under = Under {
+                    sharp: Ground { pixels: &sharp.pixels, wide: sharp.width as usize, tall: sharp.height as usize, by: sharp_by },
+                    soft: Ground { pixels: &soft.pixels, wide: soft.width as usize, tall: soft.height as usize, by: soft_by },
+                    at: (place.0 as f32, place.1 as f32),
+                };
+                let pixels = pane(&under, w, h, radius * scale, scale, &water(dark));
+                let made = self.bitmap(&Picture { key: String::new(), width: w as i32, height: h as i32, pixels });
+                if let Some(b) = &made {
+                    if panes.len() > 24 {
+                        panes.remove(0);
+                    }
+                    panes.push((key, b.clone()));
+                }
+                made
+            }
+        };
+        let Some(bitmap) = bitmap else { return false };
+        unsafe { self.t().DrawBitmap(&bitmap, Some(&there.d2d()), 1., D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        true
+    }
+
+    /// A slider: how far it is pulled (0 to 1) and its knob. In liquid glass the knob is a drop: it swells and turns clear
+    /// under the finger, its tail comes after it, and it settles when the finger stops. The level itself never waits.
+    pub fn slider(&self, track: Rect, part: f32, look: &Look, off: bool, over: bool, held: bool) {
+        let colour = if off { look.faint } else { look.accent };
+        let knob = if off { look.dim } else { look.accent };
+        let (at, middle) = (track.l + track.w() * part, (track.t + track.b) / 2.);
+        let level = |more: f32| {
+            let round = if look.square { 0. } else { 3. + more };
+            self.fill(rect(track.l, track.t - more, track.r, track.b + more), look.line, round);
+            self.fill(rect(track.l, track.t - more, at, track.b + more), colour, round);
+        };
+        level(0.);
+        if !self.drops.get() {
+            self.circle(dot(at, middle), if over || held { 9. } else { 7. }, knob);
+            return;
+        }
+        let now = ticks();
+        let mut knobs = self.knobs.borrow_mut();
+        let k = knobs.entry((track.l as i32, track.w() as i32)).or_insert(Knob { tail: at, speed: 0., press: 0., seen: now });
+        let passed = now.saturating_sub(k.seen);
+        k.seen = now;
+        if passed > 400 || crate::rules::still() {
+            (k.tail, k.speed) = (at, 0.);
+            k.press = if held { 1. } else { 0. };
+        }
+        for _ in 0..passed.min(60) {
+            // A spring that swings over once, hardly to be seen.
+            k.speed += (at - k.tail) * 0.0009 - k.speed * 0.042;
+            k.tail += k.speed;
+        }
+        k.press = crate::rules::follow(k.press, if held { 1. } else if over { 0.25 } else { 0. }, passed.min(60) as f32);
+        if (k.tail - at).abs() > 0.1 || k.speed.abs() > 0.005 || (held && k.press < 0.99) || (!held && !over && k.press > 0.01) {
+            self.moving.set(true);
+            crate::beat::on(self.window, 1);
+        }
+        let (press, tail) = (k.press, k.tail.clamp(at - 26., at + 26.));
+        drop(knobs);
+        let long = (at - tail).abs();
+        let (half, high) = (11. + 6. * press, (7.5 + 5. * press) * (1. - long * 0.008));
+        let body = rect(at.min(tail) - half, middle - high, at.max(tail) + half, middle + high);
+        self.fill(body.inset(-1., -1.), rgb(0, 0.16), high + 1.);
+        self.fill(body, rgb(0xFFFFFF, 0.97 - 0.77 * press), high);
+        if press > 0.05 {
+            // Through the drop the track is seen a little larger.
+            let begun = self.faint(press);
+            self.push(body.inset(3., 2.));
+            level(2.5);
+            self.pop();
+            self.whole_again(begun);
+            self.stroke(body, rgb(0xFFFFFF, 0.75 * press), high, 1.);
+        }
+    }
+
     /// Fills a shape with what is behind the window, blurred: the piece of the desktop's picture that lies there.
     pub fn backdrop(&self, r: Rect, radius: f32) {
         self.backdrop_of(r, radius, false)
@@ -1044,6 +1268,9 @@ impl Canvas {
                     let mut pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
                     for p in pixels.chunks_exact_mut(4) {
                         p[3] = 255;
+                    }
+                    if self.drops.get() {
+                        self.see(&pixels, w as usize, h as usize);
                     }
                     // A big panel blurs more than a small one, as glass does that lies further from what is behind:
                     // a bright window behind it becomes a soft glow, not a block with edges.
@@ -1109,6 +1336,32 @@ impl Canvas {
         }
     }
 
+    /// Keeps what is behind for liquid glass: nearly sharp for the rim, and soft for the middle.
+    fn see(&self, pixels: &[u8], w: usize, h: usize) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        // A big part of the screen is kept at half its size: at the rim that is still sharp to the eye.
+        let by = if w * h > 1_200_000 { 2 } else { 1 };
+        let sharp = Picture { key: String::new(), width: (w / by).max(1) as i32, height: (h / by).max(1) as i32, pixels: crate::glass::smaller(pixels, w, h, by) };
+        let (sw, sh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut soft = crate::glass::smaller(pixels, w, h, 2);
+        let reach = ((if h as f32 / self.scale() > 260. { crate::lens::SOFT } else { crate::lens::SOFT * 0.7 }) * self.scale() / 2.).round().max(1.) as usize;
+        for _ in 0..2 {
+            crate::glass::smear(&mut soft, sw, sh, reach, false);
+            crate::glass::smear(&mut soft, sw, sh, reach, true);
+        }
+        let seen = Seen {
+            // Odd, and far from the numbers of the desktop's pictures.
+            id: (1 << 40) + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            sharp: std::sync::Arc::new(sharp),
+            soft: std::sync::Arc::new(Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft }),
+            by: ((by as f32, by as f32), (2., 2.)),
+        };
+        if let Ok(mut last) = SEEN.lock() {
+            *last = Some(seen.clone());
+        }
+        *self.seen.borrow_mut() = Some(seen);
+    }
+
     /// Takes over what another of our windows took of the same part of the screen: that window still stands there, and a
     /// new picture would show it. False: there is none.
     pub fn snap_again(&self) -> bool {
@@ -1119,11 +1372,15 @@ impl Canvas {
         self.behind_light.set(*light);
         *self.behind_along.borrow_mut() = along.clone();
         *self.behind.borrow_mut() = self.bitmap(picture);
+        if self.drops.get() {
+            *self.seen.borrow_mut() = SEEN.lock().ok().and_then(|s| s.clone());
+        }
         true
     }
 
     /// Forgets the picture taken by `snap`.
     pub fn unsnap(&self) {
+        *self.seen.borrow_mut() = None;
         *self.behind.borrow_mut() = None;
     }
 
@@ -1163,7 +1420,7 @@ impl Canvas {
         if self.behind(r, radius, 0.) {
             return;
         }
-        let (id, picture) = crate::glass::wall_of(clear);
+        let (id, picture) = crate::glass::wall_of(if clear { crate::glass::CLEAR } else { crate::glass::FAR });
         if self.wall.borrow().as_ref().is_none_or(|w| w.0 != id) {
             *self.wall.borrow_mut() = self.bitmap(&picture).map(|b| (id, b));
         }
@@ -1305,6 +1562,12 @@ impl Canvas {
             return;
         }
         match look.back {
+            // Windows' "Transparency effects" are off: the same shape, solid.
+            DROP if !look.glass => {
+                self.fill(r, ground(look), radius);
+                self.stroke(r, look.panel_line, radius, 1.);
+            }
+            DROP if self.sheet(r, radius, look.dark) => return,
             6 => {
                 // Dark glass: the desktop far blurred, nearly black over it, and one thin line of light.
                 self.backdrop(r, radius);
@@ -1312,7 +1575,7 @@ impl Canvas {
                 self.fill(r, rgb(0, 0.6), radius);
                 self.lit(r, radius, true);
             }
-            7 => {
+            7 | DROP => {
                 // Liquid glass: what is behind stays vivid and nearly sharp, bent along the rim, with only a breath
                 // of tint so that words read, and a hairline of light around it.
                 self.backdrop_of(r, radius, true);

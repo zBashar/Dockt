@@ -555,9 +555,10 @@ impl Sheet {
         }
         let far = ((1. - risen) * 22. * self.canvas.scale()) as i32;
         unsafe { _ = SetWindowPos(self.hwnd, None, self.at_x.round() as i32, self.rest.1 + self.off.round() as i32 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
+        let moving = self.canvas.moving.replace(false);
         self.redraw();
         // The beat goes on until the last part has arrived.
-        self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
+        moving || self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
 
     /// How tall the notifications are under their heading, and how many of them are shown.
@@ -665,7 +666,7 @@ impl Sheet {
         self.steps[1] = asked.elapsed().as_millis();
         // Liquid glass shows what is really behind the panel: taken now, while the panel is not yet there.
         // Also when another panel stood here a moment ago: it goes first, so that it is not in the picture itself.
-        if self.look.back == 7 {
+        if self.look.sees() {
             unsafe {
                 if self.visible() {
                     _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -840,7 +841,7 @@ impl Sheet {
             }
             return;
         }
-        let colour = if on { look.accent } else if hot { look.hover } else { alpha(look.text, 0.06) };
+        let colour = if on { look.accent } else if hot { look.hover } else { look.plate() };
         self.canvas.fill(r, colour, if self.square { 0. } else { round });
         if self.square {
             self.canvas.stroke(r, look.line, 0., 1.);
@@ -977,7 +978,7 @@ impl Sheet {
         // ---- the last seven days as bars, today in the look's colour
         self.group(1);
         let card = rect(l, y, r, y + 118.);
-        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         let most = week.iter().copied().max().unwrap_or(0).max(whole_day).max(60) as f32;
         let each = (card.w() - 24.) / 7.;
         let now = unsafe { GetLocalTime() };
@@ -999,7 +1000,7 @@ impl Sheet {
         let pad = crate::rules::CARD_PAD - 4.;
         let shown = apps.len().clamp(1, SCREEN_ROWS);
         let card = rect(l, y, r, y + 2. * pad + shown as f32 * APP);
-        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         if apps.is_empty() {
             self.canvas.text_in("Tracking starts now, app by app", card, Font::Small, second, Align::Center, false);
         }
@@ -1051,7 +1052,7 @@ impl Sheet {
         // ---- the moon tonight, large
         self.group(0);
         let card = rect(l, y, r, y + 132.);
-        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         let at = dot(card.l + 66., card.t + 66.);
         self.canvas.glow(at, 64., alpha(look.text, 0.10));
         crate::bar::draw_moon(&self.canvas, at, 44., turn, &look);
@@ -1067,7 +1068,7 @@ impl Sheet {
         // ---- the seven nights ahead
         self.group(1);
         let card = rect(l, y, r, y + 92.);
-        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         let each = (card.w() - 16.) / 7.;
         for n in 0..7 {
             let x = card.l + 8. + n as f32 * each;
@@ -1083,7 +1084,7 @@ impl Sheet {
         self.group(2);
         let pad = crate::rules::CARD_PAD - 4.;
         let card = rect(l, y, r, y + 2. * pad + 30. + SKY_ROWS as f32 * 32.);
-        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         self.canvas.text("Upcoming sky events", rect(card.l + 12., card.t + pad, card.r, card.t + pad + 26.), Font::Small, label);
         for (n, (days, what)) in crate::usage::sky().into_iter().take(SKY_ROWS).enumerate() {
             let row = rect(card.l + 4., card.t + pad + 30. + n as f32 * 32., card.r - 4., card.t + pad + 30. + (n + 1) as f32 * 32.);
@@ -1126,7 +1127,7 @@ impl Sheet {
             let half = (r - l - crate::rules::GAP) / 2.;
             for (n, (name, part, more)) in [("Processor", now.processor, String::new()), ("Memory", now.memory, crate::procs::size(now.memory_used))].into_iter().enumerate() {
                 let card = rect(l + n as f32 * (half + crate::rules::GAP), y, l + n as f32 * (half + crate::rules::GAP) + half, y + 62.);
-                self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+                self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
                 self.canvas.text(name, rect(card.l + 12., card.t + 6., card.r - 8., card.t + 26.), Font::Small, label);
                 let figure = format!("{part}%");
                 let w = self.canvas.measure(&figure, Font::Title);
@@ -1150,7 +1151,7 @@ impl Sheet {
         self.group(1);
         let pad = crate::rules::CARD_PAD - 4.;
         let card = rect(l, y, r, y + 2. * pad + rows.len().max(1) as f32 * APP);
-        self.canvas.fill(card, alpha(look.text, 0.06), round(crate::rules::CARD));
+        self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         if rows.is_empty() {
             let says = if self.apps.is_empty() { "Loading..." } else { "No background apps" };
             self.canvas.text_in(says, rect(card.l, card.t, card.r, card.b), Font::Small, second, Align::Center, false);
@@ -1263,10 +1264,7 @@ impl Sheet {
         let track = rect(spot.r + 14., y + 15., r - 80., y + 21.);
         self.track = (track.l, track.r);
         let part = volume.unwrap_or(0) as f32 / 100.;
-        self.canvas.fill(track, look.line, 3.);
-        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), if muted { look.faint } else { look.accent }, 3.);
-        let knob = if self.held || self.hot == Some(Hit::Slider) { 9. } else { 7. };
-        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), knob, if muted { look.dim } else { look.accent });
+        self.canvas.slider(track, part, &look, muted, self.hot == Some(Hit::Slider), self.held);
         if let Some(volume) = volume {
             self.canvas.text_in(&volume.to_string(), rect(r - 76., y, r - 40., y + 36.), Font::Strong, look.text, Align::Right, false);
         }
@@ -1478,10 +1476,7 @@ impl Sheet {
         let track = rect(l + 50., y + 15., r - end, y + 21.);
         self.bright_track = (track.l, track.r);
         let part = now as f32 / 100.;
-        self.canvas.fill(track, look.line, 3.);
-        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), look.accent, 3.);
-        let knob = if self.bright_held || self.hot == Some(Hit::Glow) { 9. } else { 7. };
-        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), knob, look.accent);
+        self.canvas.slider(track, part, &look, false, self.hot == Some(Hit::Glow), self.bright_held);
         self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, track.r + 40., y + 36.), Font::Strong, look.text, Align::Right, false);
         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Glow));
         if let Some(page) = page {
@@ -1573,10 +1568,8 @@ impl Sheet {
         let track = rect(l + 50., y + 15., r - 44., y + 21.);
         if slider == Hit::Mic { self.mic_track = (track.l, track.r) } else { self.track = (track.l, track.r) }
         let part = now.unwrap_or(0) as f32 / 100.;
-        self.canvas.fill(track, look.line, 3.);
-        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), if off { look.faint } else { look.accent }, 3.);
-        let held = if slider == Hit::Mic { self.mic_held } else { self.held };
-        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), if held || self.hot == Some(slider) { 9. } else { 7. }, if off { look.dim } else { look.accent });
+                let held = if slider == Hit::Mic { self.mic_held } else { self.held };
+        self.canvas.slider(track, part, &look, off, self.hot == Some(slider), held);
         if let Some(now) = now {
             self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, r, y + 36.), Font::Strong, look.text, Align::Right, false);
         }
@@ -1714,10 +1707,7 @@ impl Sheet {
                         let track = rect(split, y + 15., r - 44., y + 21.);
                         self.mix_tracks.push((track.l, track.r));
                         let part = now as f32 / 100.;
-                        self.canvas.fill(track, look.line, 3.);
-                        self.canvas.fill(rect(track.l, track.t, track.l + track.w() * part, track.b), if off { look.faint } else { look.accent }, 3.);
-                        let big = self.mix_held == Some(i) || self.hot == Some(Hit::Mix(i));
-                        self.canvas.circle(dot(track.l + track.w() * part, y + 18.), if big { 9. } else { 7. }, if off { look.dim } else { look.accent });
+                        self.canvas.slider(track, part, &look, off, self.hot == Some(Hit::Mix(i)), self.mix_held == Some(i));
                         self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, r, y + 36.), Font::Strong, look.text, Align::Right, false);
                         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Mix(i)));
                         y += 36.;

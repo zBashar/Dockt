@@ -105,7 +105,7 @@ impl Menu {
             let y = (if up { at.y - h - 8 } else { at.y + 8 }).clamp(screen.top + 8, (screen.bottom - h - 8).max(screen.top + 8));
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
-            self.canvas.ready(self.look.back == 7);
+            self.canvas.ready(self.look.sees());
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
                 let front = GetWindowThreadProcessId(GetForegroundWindow(), None);

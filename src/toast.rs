@@ -248,7 +248,7 @@ impl Toast {
             self.place = r;
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
-            if self.look.back == 7 {
+            if self.look.sees() {
                 // What lies behind is taken once for the whole height, while nothing of this covers it.
                 if !there {
                     self.canvas.snap_of(RECT { bottom: area.bottom, ..r });

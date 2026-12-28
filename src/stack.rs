@@ -187,7 +187,7 @@ impl Stack {
         self.place(Some(about.from));
         let (window, turn) = (Win::of(self.hwnd), self.turn);
         std::thread::spawn(move || newest(&about.folder, |things| window.send(WM_READY, turn, things)));
-        self.canvas.ready(self.look.back == 7);
+        self.canvas.ready(self.look.sees());
         unsafe {
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {

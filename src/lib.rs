@@ -2,6 +2,8 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod kit;
+pub mod lens;
+pub mod liquid;
 pub mod arrows;
 pub mod away;
 pub mod cursor;

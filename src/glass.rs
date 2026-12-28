@@ -13,7 +13,13 @@ struct Kept {
 }
 
 /// The far blurred picture, and the one for clear glass: blurred less, so one still knows what is behind.
-static KEPT: [Mutex<Option<Kept>>; 2] = [Mutex::new(None), Mutex::new(None)];
+static KEPT: [Mutex<Option<Kept>>; 4] = [const { Mutex::new(None) }; 4];
+
+/// Which picture is meant: far blurred, for clear glass, and the sharp and the soft one liquid glass is made of.
+pub const FAR: usize = 0;
+pub const CLEAR: usize = 1;
+pub const SHARP: usize = 2;
+pub const SOFT: usize = 3;
 
 /// One pass of a blur along the rows: each pixel becomes the mean of those within `reach` of it.
 pub fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bool) {
@@ -38,11 +44,34 @@ pub fn smear(pixels: &mut [u8], wide: usize, tall: usize, reach: usize, down: bo
     }
 }
 
-fn make(path: &str, screen: (i32, i32), clear: bool) -> Picture {
-    let wide = if clear { 768usize } else { 384 };
+/// The same picture this many times smaller, each point the mean of those it stands for.
+pub fn smaller(pixels: &[u8], wide: usize, tall: usize, by: usize) -> Vec<u8> {
+    if by <= 1 {
+        return pixels.to_vec();
+    }
+    let (w, h) = ((wide / by).max(1), (tall / by).max(1));
+    let mut small = vec![255u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..3 {
+                let mut sum = 0u32;
+                for dy in 0..by {
+                    for dx in 0..by {
+                        sum += pixels[((y * by + dy).min(tall - 1) * wide + (x * by + dx).min(wide - 1)) * 4 + c] as u32;
+                    }
+                }
+                small[(y * w + x) * 4 + c] = (sum / (by * by) as u32) as u8;
+            }
+        }
+    }
+    small
+}
+
+fn make(path: &str, screen: (i32, i32), which: usize) -> Picture {
+    let wide = [384usize, 768, 1536, 768][which];
     let tall = ((wide as i64 * screen.1 as i64 / screen.0.max(1) as i64) as usize).max(1);
     let mut pixels = vec![0u8; wide * tall * 4];
-    let source = std::fs::read(path).ok().and_then(|bytes| crate::media::decode(&bytes, 1024));
+    let source = std::fs::read(path).ok().and_then(|bytes| crate::media::decode(&bytes, wide.max(1024) as u32));
     match source {
         Some(s) if s.width > 0 && s.height > 0 => {
             // As Windows lays it out by default: it fills the screen, and what does not fit is cut off evenly.
@@ -64,16 +93,18 @@ fn make(path: &str, screen: (i32, i32), clear: bool) -> Picture {
             pixels.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[b, g, r, 255]));
         }
     }
-    let reach = if clear { 4 } else { 7 };
-    for _ in 0..3 {
+    let reach = [7, 4, 0, 2][which];
+    for _ in 0..if reach > 0 { 3 } else { 0 } {
         smear(&mut pixels, wide, tall, reach, false);
         smear(&mut pixels, wide, tall, reach, true);
     }
+    // Liquid glass gives the colour itself, when it is made.
+    let vivid = if which >= SHARP { 1. } else { 1.35 };
     // A little more colour, as glass gives what lies behind it.
     for p in pixels.chunks_exact_mut(4) {
         let grey = (p[0] as f32 * 0.114 + p[1] as f32 * 0.587 + p[2] as f32 * 0.299).round();
         for c in &mut p[..3] {
-            *c = (grey + (*c as f32 - grey) * 1.35).clamp(0., 255.) as u8;
+            *c = (grey + (*c as f32 - grey) * vivid).clamp(0., 255.) as u8;
         }
         p[3] = 255;
     }
@@ -92,7 +123,7 @@ fn key_now() -> (String, String, (i32, i32)) {
 /// blurred away from the window, and this goes on giving the old one until the new one is ready: so no step of
 /// something that moves ever waits for it.
 pub fn wall() -> (u64, Arc<Picture>) {
-    wall_of(false)
+    wall_of(FAR)
 }
 
 /// How light the picture of the desktop is in a part of the screen, each side given as a share of the whole: 0 is
@@ -117,16 +148,15 @@ pub fn light(l: f32, t: f32, r: f32, b: f32) -> f32 {
     sum as f32 / n.max(1) as f32 / 255.
 }
 
-/// The same for clear glass when `clear`. Its numbers are odd, the others even, so the two are never taken for one another.
-pub fn wall_of(clear: bool) -> (u64, Arc<Picture>) {
-    static LOOKING: [std::sync::atomic::AtomicBool; 2] = [std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)];
-    let which = clear as usize;
-    let first = 2 + which as u64;
+/// The same for one of the four pictures. No two of them ever have the same number.
+pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
+    static LOOKING: [std::sync::atomic::AtomicBool; 4] = [const { std::sync::atomic::AtomicBool::new(false) }; 4];
+    let first = 4 + which as u64;
     let mut kept = KEPT[which].lock().unwrap_or_else(|e| e.into_inner());
     match kept.as_mut() {
         None => {
             let (key, path, screen) = key_now();
-            let picture = Arc::new(make(&path, screen, clear));
+            let picture = Arc::new(make(&path, screen, which));
             *kept = Some(Kept { key, looked: ticks(), id: first, picture: picture.clone() });
             (first, picture)
         }
@@ -138,9 +168,9 @@ pub fn wall_of(clear: bool) -> (u64, Arc<Picture>) {
                     let _com = Com::start();
                     let (key, path, screen) = key_now();
                     if key != had {
-                        let picture = Arc::new(make(&path, screen, clear));
+                        let picture = Arc::new(make(&path, screen, which));
                         let mut kept = KEPT[which].lock().unwrap_or_else(|e| e.into_inner());
-                        let id = kept.as_ref().map_or(first, |k| k.id + 2);
+                        let id = kept.as_ref().map_or(first, |k| k.id + 4);
                         *kept = Some(Kept { key, looked: ticks(), id, picture });
                     }
                     LOOKING[which].store(false, std::sync::atomic::Ordering::Relaxed);

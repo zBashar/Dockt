@@ -194,6 +194,21 @@ jobs:
       - shell: pwsh
         run: ./tools/film.ps1 got\build\Dockt.exe
 
+  # The style Liquid over a photograph and over a page that is half white, half black.
+  water:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test' && contains(github.event.head_commit.message, 'glass pictures')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+          path: got
+      - shell: pwsh
+        run: ./tools/water.ps1 got\build\Dockt.exe
+
   # Nothing of the song's pill is left when nothing plays.
   song:
     needs: build
