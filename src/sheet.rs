@@ -529,6 +529,7 @@ impl Sheet {
         let risen = self.risen();
         if self.gone > 0 && risen <= 0. {
             self.gone = 0;
+            crate::away::hand(self.hwnd);
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
             return false;
         }

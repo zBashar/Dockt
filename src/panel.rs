@@ -974,10 +974,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if p.ghost > 0 && (ticks() - p.ghost) as f32 >= crate::sheet::FADES {
                         p.ghost = 0;
                         crate::beat::off(hwnd, 2);
+                        crate::away::hand(hwnd);
                         _ = ShowWindow(hwnd, SW_HIDE);
                     } else if p.gone > 0 && ticks() - p.gone >= GONE {
                         p.gone = 0;
                         crate::beat::off(hwnd, 2);
+                        crate::away::hand(hwnd);
                         _ = ShowWindow(hwnd, SW_HIDE);
                     } else if !p.moving() {
                         crate::beat::off(hwnd, 2);

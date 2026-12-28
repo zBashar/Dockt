@@ -93,6 +93,17 @@ unsafe fn front(window: HWND) {
     }
 }
 
+/// Before a window of this program hides: as long as it has the front it may hand it on, and it goes to the program that
+/// was used before, not to whatever Windows finds next.
+pub fn hand(window: HWND) {
+    unsafe {
+        let before = HWND(FRONT.load(Ordering::Relaxed) as _);
+        if GetForegroundWindow() == window && IsWindowVisible(before).as_bool() && !IsIconic(before).as_bool() {
+            _ = SetForegroundWindow(before);
+        }
+    }
+}
+
 /// A notification slides in: a window of Windows' own shell that is not as tall as the screen (that would be the list
 /// of the notifications, or the calendar) and that did not take the keyboard.
 unsafe fn banner(window: HWND) {

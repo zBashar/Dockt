@@ -424,6 +424,14 @@ pub fn show(window: isize) {
             SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32);
             _ = SetForegroundWindow(window);
         }
+        if GetForegroundWindow() != window {
+            // Some of Windows' own windows hold on to the front. Together with them it is given.
+            let (front, own) = (GetWindowThreadProcessId(GetForegroundWindow(), None), GetCurrentThreadId());
+            _ = AttachThreadInput(own, front, true);
+            _ = BringWindowToTop(window);
+            _ = SetForegroundWindow(window);
+            _ = AttachThreadInput(own, front, false);
+        }
     }
 }
 
