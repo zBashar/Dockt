@@ -175,7 +175,7 @@ struct Sheet {
     /// How long the last opening took from the asking to the first picture, in real milliseconds.
     took: u128,
     /// The same at its steps: read, placed, the glass taken, drawn.
-    steps: [u128; 4],
+    steps: [u128; 8],
     /// What the small pages show: how bright the screen is (None: it does not say), and the power mode.
     bright: Option<u32>,
     power: Option<usize>,
@@ -557,10 +557,13 @@ impl Sheet {
         let asked = std::time::Instant::now();
         let settings = Settings::load();
         let theme = settings.theme();
+        self.steps[4] = asked.elapsed().as_millis();
         self.look = Look::read(&theme);
+        self.steps[5] = asked.elapsed().as_millis();
         self.square = theme.style == Style::Kashkool;
         self.mac = settings.mac();
         _ = self.canvas.set_fonts(&theme);
+        self.steps[6] = asked.elapsed().as_millis();
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
         self.sounds = None;
         self.sub = 0;
@@ -570,6 +573,7 @@ impl Sheet {
             let window = self.hwnd.0 as isize;
             std::thread::spawn(move || bright_back(window, None));
         }
+        self.steps[7] = asked.elapsed().as_millis();
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
@@ -2129,7 +2133,7 @@ impl Sheet {
     }
 
     fn state(&self) {
-        let mut out = format!("took {} (read {}, placed {}, glass {}, drawn {})\r\n", self.took, self.steps[0], self.steps[1], self.steps[2], self.steps[3]);
+        let mut out = format!("took {} (settings {}, look {}, fonts {}, power {}, sized {}, placed {}, glass {}, drawn {})\r\n", self.took, self.steps[4], self.steps[5], self.steps[6], self.steps[7], self.steps[0], self.steps[1], self.steps[2], self.steps[3]);
         out += &format!("visible {}\r\nkind {}\r\nwifi {:?}\r\nbluetooth {:?}\r\nnets {}\r\nmonth {}\r\nsub {}\r\n", self.visible() as u8, self.kind, self.facts.wifi, self.facts.bluetooth, self.facts.nets.len(), self.month, self.sub);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
@@ -2418,7 +2422,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { took: 0, steps: [0; 4], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }

@@ -1082,6 +1082,13 @@ if ($fails -le 3 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue; [W]::PostMessageW($qs, 0x8052, 0, 0) | Out-Null; Start-Sleep 1
       "quick panel: from the asking to its first picture, real milliseconds: " + ((Get-Content "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^took" }) -join "")
       EscNow; Frames "quick-closes" 12 70 512 0 512 440; Start-Sleep 2
+      # The same once more: a first opening after the start also makes what later ones find ready.
+      if ($z) {
+        Click $z[1] $z[2] 3000
+        Remove-Item "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue; [W]::PostMessageW($qs, 0x8052, 0, 0) | Out-Null; Start-Sleep 1
+        "quick panel, second opening, real milliseconds: " + ((Get-Content "$env:DOCKT_FOLDER\sheet.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^took" }) -join "")
+        Tap 0x1B; Start-Sleep 2
+      }
       # The song's panel, out of its pill and back into it.
       $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
       if ($z) {
