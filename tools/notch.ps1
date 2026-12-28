@@ -92,8 +92,8 @@ $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe(
 # ---- as it is used: real time, a real mouse
 [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; Say "small"
 $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
-[L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; $s = State
-Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mouse on it opens it: $($s[0])"
+[L]::SetCursorPos($middle, 0) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; $s = State
+Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mouse at the very top over it opens it: $($s[0])"
 Check ($s -contains "through 0") "open, it hears the mouse"; Say "open"
 # The pages behind the arrows open within it, and going back leads back.
 function Press($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { "FAIL no $hit"; return }; $n = $z -split " "; [L]::SetCursorPos([int](([int]$n[1] + [int]$n[3]) / 2), [int](([int]$n[2] + [int]$n[4]) / 2)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }

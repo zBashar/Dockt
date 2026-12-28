@@ -84,7 +84,7 @@ impl Strip {
     fn place(&mut self, top: bool) {
         unsafe {
             let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
-            let high = (if self.notch { crate::notch::TOP + crate::notch::SMALL + 3. } else { SLIM } * scale).round() as i32;
+            let high = (if self.notch { crate::notch::STRIP } else { SLIM } * scale).round() as i32;
             // In a test it lies on the first screen, at the edge the bar does not use.
             let top = if std::env::var("DOCKT_SECOND_TEST").is_ok() { !top } else { top };
             let a = self.area;
@@ -180,7 +180,8 @@ impl Strip {
             self.canvas.text_in(&says, clock, Font::Small, look.text, Align::Center, false);
             clock
         };
-        zones.push((clock, Hit::Clock));
+        // Up to the very edge of the screen: the air over it is no gap for the mouse.
+        zones.push((rect(clock.l, 0., clock.r, clock.b), Hit::Clock));
 
         // ---- at the start: the programs with a window on this screen
         let programs = self.programs(&crate::bar::tasks());
@@ -231,7 +232,7 @@ impl Strip {
                 }
                 self.canvas.icon(0xE8D6, rect(pill.l + 6., top, pill.l + 30., bottom), 12., look.dim);
                 self.canvas.text_in(&says, rect(pill.l + 32., top, pill.r - 12., bottom), Font::Small, look.text, Align::Left, false);
-                zones.push((pill, Hit::Song));
+                zones.push((rect(pill.l, 0., pill.r, pill.b), Hit::Song));
             }
         }
         self.zones = zones;
@@ -247,6 +248,9 @@ impl Second {
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
+        if settings.notched() {
+            self.look = self.look.floating();
+        }
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.strips.iter_mut().for_each(|s| s.icons.clear());
         self.square = theme.square();

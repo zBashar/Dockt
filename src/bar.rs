@@ -715,7 +715,7 @@ impl Bar {
     fn place(&mut self) {
         unsafe {
             let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
-            let high = (BAR * scale).round() as i32;
+            let high = (if self.settings.notched() { crate::notch::STRIP } else { BAR } * scale).round() as i32;
             let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
             if !self.registered {

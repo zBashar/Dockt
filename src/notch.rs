@@ -41,8 +41,10 @@ const LISTS: usize = 7;
 pub const WM_FILM: u32 = WM_APP + 106;
 
 /// The small notch: how far under the edge of the screen, and how tall.
-pub const TOP: f32 = 5.;
+pub const TOP: f32 = 7.;
 pub const SMALL: f32 = 32.;
+/// The strip that is kept free for it: as much air under the pill as over it.
+pub const STRIP: f32 = SMALL + 2. * TOP;
 /// Room beside and under the board, for its shadow of light and for swinging a little over.
 pub const ROOM: f32 = 24.;
 /// How round the board is.
@@ -283,7 +285,8 @@ impl Notch {
     fn place(&mut self) {
         self.settings = Settings::load();
         let theme = self.settings.theme();
-        self.look = Look::read(&theme);
+        self.look = Look::read(&theme).floating();
+        self.canvas.floats.set(true);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         unsafe {
@@ -312,7 +315,7 @@ impl Notch {
             // An odd leftover would put it half a pixel beside the middle.
             let w = w + (screen - w).rem_euclid(2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), on.left + (screen - w) / 2, on.top, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
-            self.canvas.own_rows.set((42. * scale) as usize);
+            self.canvas.own_rows.set((STRIP * scale) as usize);
             self.canvas.aside.set(1);
         }
         self.canvas.resize();
@@ -2134,7 +2137,7 @@ pub fn start() {
         let mut notch = Notch {
             hwnd,
             canvas,
-            look: Look::read(&theme),
+            look: Look::read(&theme).floating(),
             square: false,
             settings,
             given: Given::default(),

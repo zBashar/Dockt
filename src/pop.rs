@@ -300,6 +300,10 @@ impl Pop {
             let settings = Settings::load();
             let theme = settings.theme();
             self.look = Look::read(&theme);
+            self.canvas.floats.set(settings.notched());
+            if settings.notched() {
+                self.look = self.look.floating();
+            }
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.cover = None;
@@ -443,7 +447,7 @@ impl Pop {
         let look = self.look;
         let whole = rect((w - self.size.0) / 2., h - self.size.1, (w + self.size.0) / 2., h);
         let whole = if self.spout.is_some() { rect(whole.l, UNDER, whole.r, UNDER + self.size.1) } else { whole };
-        let round = if self.square { 0. } else { crate::rules::PANEL.min(whole.h() / 2.) };
+        let round = if self.square { 0. } else { if self.spout.is_some() { crate::notch::ROUND } else { crate::rules::PANEL }.min(whole.h() / 2.) };
         self.canvas.veil(crate::rules::shown(risen));
         let begun = match self.spout {
             Some(from) => {

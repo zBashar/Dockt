@@ -1038,7 +1038,7 @@ impl Find {
                 self.cap = TALL.min(area.bottom as f32 / scale - crate::notch::TOP - HEAD - 16.);
                 (self.top, self.rest) = (true, ((screen - w) / 2, 0));
                 _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, 0, w, (ALL * scale) as i32, SWP_NOACTIVATE);
-                self.canvas.own_rows.set((42. * scale) as usize);
+                self.canvas.own_rows.set((crate::notch::STRIP * scale) as usize);
                 self.canvas.resize();
                 return;
             }
@@ -1055,6 +1055,10 @@ impl Find {
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
+        self.canvas.floats.set(settings.notched());
+        if settings.notched() {
+            self.look = self.look.floating();
+        }
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.icons.clear();
         self.square = theme.square();

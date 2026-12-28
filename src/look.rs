@@ -448,6 +448,11 @@ impl Look {
         }
     }
 
+    /// For the notch and all that pours out of it: a pill in every style but the two that are square on purpose.
+    pub fn floating(self) -> Look {
+        Look { panel_radius: crate::rules::PANEL, ..self }
+    }
+
     /// The corner a panel, a bar or a piece has in this style, where the kit's own panel would have `round`.
     pub fn corner(&self, round: f32, high: f32) -> f32 {
         if self.square { 0. } else { (round * self.panel_radius / crate::rules::PANEL).min(high / 2.) }
@@ -567,6 +572,8 @@ pub struct Canvas {
     /// The picture of the screen is put aside (1) for another window that opens where this one stands, or is taken from
     /// there (2), since the screen itself shows this program by then.
     pub aside: Cell<u8>,
+    /// The notch, or something that pours out of it: as round as `Look::floating` says.
+    pub floats: Cell<bool>,
     /// How light it is along its width.
     behind_along: RefCell<Vec<f32>>,
     /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
@@ -649,7 +656,7 @@ impl Canvas {
                 behind: RefCell::new(None),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
-                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0), aside: Cell::new(0),
+                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0), aside: Cell::new(0), floats: Cell::new(false),
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
@@ -1971,6 +1978,9 @@ impl Canvas {
 
     /// The same corner as `Look::corner` gives the ground.
     fn panel_corner(&self, r: Rect, radius: f32) -> f32 {
+        if self.floats.get() {
+            return radius.min(r.h() / 2.);
+        }
         let own = crate::kit::STYLES.iter().find(|s| s.shape == self.shape_now.get()).map_or(crate::rules::PANEL, |s| s.corners[0]);
         (radius * own / crate::rules::PANEL).min(r.h() / 2.)
     }

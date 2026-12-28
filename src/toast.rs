@@ -184,6 +184,10 @@ impl Toast {
             let settings = Settings::load();
             let theme = settings.theme();
             self.look = Look::read(&theme);
+            self.canvas.floats.set(settings.notched());
+            if settings.notched() {
+                self.look = self.look.floating();
+            }
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.signs.clear();
