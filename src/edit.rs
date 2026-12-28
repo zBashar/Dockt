@@ -7,6 +7,7 @@ use crate::update::{Stand, What};
 use crate::kit::STYLES;
 use crate::settings::{MORE, Settings, WORLD};
 use std::cell::RefCell;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,6 +29,7 @@ const WIDE: f32 = 940.;
 const TALL: f32 = 640.;
 /// The sections stand on the left, this wide; what a section holds is on the right of them.
 const SECTIONS: f32 = 200.;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const LEFT: f32 = SECTIONS + 16.;
 const RIGHT: f32 = WIDE - 20.;
 const HEAD: f32 = 64.;
@@ -79,6 +81,8 @@ const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Close,
+    /// The style, colour and shade from before.
+    Undo,
     /// A part of the notch: put on it or taken off. And the board itself, opened to pull them about.
     Board(usize),
     Arrange,
@@ -147,6 +151,11 @@ enum Hit {
 }
 
 struct Edit {
+    /// The style that is tried on, and how things were before the last changes.
+    tries: Option<usize>,
+    before: Vec<Worn>,
+    /// The row of cities is for the world clock.
+    clock: bool,
     /// How many pins came over from Windows: none asked yet, asking (the largest number), or the count.
     brought: Option<usize>,
     hwnd: HWND,
@@ -233,6 +242,16 @@ fn wheel(size: u32, light: f32) -> Picture {
         }
     }
     Picture { width: size as i32, height: size as i32, pixels, ..Default::default() }
+}
+
+/// What one step back brings again.
+#[derive(Clone, PartialEq)]
+struct Worn {
+    look: usize,
+    colour: Option<u32>,
+    dark: Option<bool>,
+    more: Vec<String>,
+    left: Vec<String>,
 }
 
 impl Edit {
@@ -325,7 +344,55 @@ impl Edit {
         }
     }
 
+    /// The style of this tile is worn everywhere for as long as the mouse or the arrow keys are on it.
+    fn try_on(&mut self, style: Option<usize>) {
+        self.tries = style;
+        if crate::settings::try_on(style, self.settings.look) {
+            let theme = Settings::load().theme();
+            self.look = Look::read(&theme);
+            self.square = theme.square();
+            _ = self.canvas.set_fonts(&theme);
+            crate::notch::changed(true);
+            crate::dock::read();
+        }
+        self.redraw();
+    }
+
+    /// The style, the colour and light or dark as they are, before one of them changes.
+    fn note(&mut self) {
+        let s = &self.settings;
+        let now = Worn { look: s.look, colour: s.colour, dark: s.dark, more: s.more.clone(), left: s.left.clone() };
+        if self.before.last() != Some(&now) {
+            self.before.push(now);
+        }
+        if self.before.len() > 40 {
+            self.before.remove(0);
+        }
+    }
+
+    /// One step back.
+    fn undo(&mut self) {
+        while let Some(was) = self.before.pop() {
+            let s = &mut self.settings;
+            if (s.look, s.colour, s.dark) == (was.look, was.colour, was.dark) {
+                continue;
+            }
+            (s.look, s.colour, s.dark, s.more, s.left) = (was.look, was.colour, was.dark, was.more, was.left);
+            self.paper = 0;
+            self.try_on(None);
+            return self.apply();
+        }
+        self.redraw();
+    }
+
     fn press(&mut self, hit: Hit) {
+        if hit == Hit::Undo {
+            return self.undo();
+        }
+        if matches!(hit, Hit::Look(_) | Hit::Shade(_)) || hit == Hit::Plain && self.page == 0 {
+            self.note();
+            self.try_on(None);
+        }
         if !matches!(hit, Hit::Find | Hit::Found(_)) {
             self.led = None;
         }
@@ -337,9 +404,10 @@ impl Edit {
             self.other_line[n].end();
             return self.redraw();
         }
+        let of_clock = self.of_clock();
         let s = &mut self.settings;
         match hit {
-            Hit::Find | Hit::Other(_) => {}
+            Hit::Find | Hit::Other(_) | Hit::Undo => {}
             Hit::Found(n) => self.lead(n),
             Hit::Close => {
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
@@ -456,8 +524,10 @@ impl Edit {
                 s.turn(&name, false);
             }
             Hit::Town => {
-                let at = WORLD.iter().position(|w| w.0 == s.world).map_or(0, |at| (at + 1) % WORLD.len());
-                s.world = WORLD[at].0.into();
+                // The row of cities below is for this clock now, or for the weather again.
+                self.clock = !self.clock;
+                self.redraw();
+                return;
             }
             Hit::Desk(i) => {
                 crate::desk::toggle(crate::desk::KINDS[i].0);
@@ -479,6 +549,7 @@ impl Edit {
                 }
                 s.turn(name, on);
             }
+            Hit::City(i) if of_clock => s.world = WORLD[i].0.into(),
             Hit::City(i) => s.town = WORLD[i].0.into(),
             Hit::Pair(i) => s.rate = PAIRS[i].into(),
             Hit::Switch(i) => match i {
@@ -870,7 +941,7 @@ impl Edit {
             let (l, t) = (LEFT + (i % 4) as f32 * (each + 12.), HEAD + 4. + (i / 4) as f32 * 132.);
             let tile = rect(l, t, l + each, t + 100.);
             let its = self.looks.get(i).copied().unwrap_or(look);
-            let (chosen, hot) = (self.settings.look == i, self.hot == Some(Hit::Look(i)));
+            let (chosen, hot) = (self.settings.look == i, self.hot == Some(Hit::Look(i)) || self.tries == Some(i));
             // The desktop, the notch at its top, and an opened panel under it.
             self.canvas.backdrop_of(tile, 12., true);
             self.canvas.push(tile);
@@ -888,7 +959,16 @@ impl Edit {
             self.canvas.pop();
             self.canvas.stroke(tile, if chosen { look.accent_edge } else if hot { look.dim } else { look.line }, if self.square { 0. } else { 12. }, if chosen { 2.5 } else { 1. });
             self.canvas.text_in(style.name, rect(l, t + 104., l + each, t + 124.), Font::Small, if chosen || hot { look.text } else { look.dim }, Align::Center, false);
+            if chosen {
+                let at = dot(tile.r - 15., tile.t + 15.);
+                self.canvas.circle(at, 10., look.accent);
+                self.canvas.icon(0xE73E, rect(at.x - 10., at.y - 10., at.x + 10., at.y + 10.), 10., look.on_accent);
+            }
             self.zones.push((rect(l, t, l + each, t + 126.), Hit::Look(i)));
+        }
+        if !self.before.is_empty() {
+            let w = self.canvas.measure("Undo", Font::Small) + 24.;
+            self.chip(RIGHT - 44. - w, 18., "Undo", Hit::Undo, false, false);
         }
         self.colour(HEAD + 4. + 264.);
         let mut x = LEFT;
@@ -1323,6 +1403,16 @@ impl Edit {
     }
 
     /// The small widgets: what is on the bar, in its order, and what can be added.
+    /// Something on the bar goes by the city.
+    fn by_place(&self) -> bool {
+        ["weather", "sun", "prayer"].iter().any(|n| self.settings.has(n))
+    }
+
+    /// The row of cities is for the world clock: it was asked for, or nothing else needs a city.
+    fn of_clock(&self) -> bool {
+        self.settings.has("world") && (self.clock || !self.by_place())
+    }
+
     fn widgets_page(&mut self) {
         let look = self.look;
         let card = if self.square { 0. } else { rules::CARD };
@@ -1430,15 +1520,17 @@ impl Edit {
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here
         // Under the widgets of the desktop, so that the two never lie on each other.
         let mut y = below + 40. + 64. + 12.;
-        if self.settings.has("weather") || self.settings.has("sun") || self.settings.has("prayer") {
+        let clock = self.of_clock();
+        if clock || self.by_place() {
             let mut x = LEFT;
-            self.canvas.text("City", rect(x, y, x + 60., y + 28.), Font::Small, look.dim);
-            x += self.canvas.measure("City", Font::Small) + 14.;
+            let says = if clock { "World clock" } else { "City" };
+            self.canvas.text(says, rect(x, y, x + 140., y + 28.), Font::Small, look.dim);
+            x += self.canvas.measure(&crate::words::said(says), Font::Small) + 14.;
             for (i, (town, _)) in WORLD.iter().enumerate() {
                 if x + self.canvas.measure(town, Font::Small) + 24. > RIGHT {
                     break;
                 }
-                x = self.chip(x, y, town, Hit::City(i), self.settings.town.eq_ignore_ascii_case(town), false);
+                x = self.chip(x, y, town, Hit::City(i), (if clock { &self.settings.world } else { &self.settings.town }).eq_ignore_ascii_case(town), false);
             }
             y += 36.;
         }
@@ -1558,9 +1650,30 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if hot != e.hot {
                         e.hot = hot;
                         e.redraw();
+                        // Resting on a style tries it on; going away takes it off.
+                        SetTimer(Some(hwnd), 7, 120, None);
+                        let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        _ = TrackMouseEvent(&mut track);
                     }
                 });
             }
+            WM_MOUSELEAVE => {
+                with(|e| {
+                    e.hot = None;
+                    e.try_on(None);
+                });
+            }
+            WM_TIMER if w.0 == 7 => {
+                _ = KillTimer(Some(hwnd), 7);
+                with(|e| {
+                    let on = if let Some(Hit::Look(i)) = e.hot { Some(i) } else { None };
+                    if on != e.tries {
+                        e.try_on(on);
+                    }
+                });
+            }
+            // Closed with a style tried on: it goes back too, once the closing is done.
+            WM_SHOWWINDOW if w.0 == 0 => _ = PostMessageW(Some(hwnd), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)),
             WM_CHAR => {
                 with(|e| {
                     let did = match e.focus {
@@ -1573,18 +1686,52 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_KEYDOWN => {
-                with(|e| match windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(w.0 as u16) {
-                    windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE if e.shown.pointing.is_some() => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::*;
+                let key = VIRTUAL_KEY(w.0 as u16);
+                let styles = with(|e| {
+                    if e.page != 0 || e.focus > 0 || !e.typed.is_empty() {
+                        return false;
+                    }
+                    let back = crate::words::arabic() != (key == VK_LEFT);
+                    let at = e.tries.unwrap_or(e.settings.look);
+                    let to = match key {
+                        VK_Z if GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+                            e.undo();
+                            return true;
+                        }
+                        VK_LEFT | VK_RIGHT => if back { at.checked_sub(1) } else { Some(at + 1) },
+                        VK_UP => at.checked_sub(4),
+                        VK_DOWN => Some(at + 4),
+                        VK_RETURN if e.tries.is_some() => {
+                            e.press(Hit::Look(at));
+                            return true;
+                        }
+                        VK_ESCAPE if e.tries.is_some() => {
+                            e.try_on(None);
+                            return true;
+                        }
+                        _ => return false,
+                    };
+                    if let Some(to) = to.filter(|t| *t < STYLES.len()) {
+                        e.try_on(Some(to));
+                    }
+                    true
+                });
+                if styles == Some(true) {
+                    return LRESULT(0);
+                }
+                with(|e| match key {
+                    VK_ESCAPE if e.shown.pointing.is_some() => {
                         e.shown.pointing = None;
                         e.redraw();
                     }
-                    windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE if !e.typed.is_empty() => {
+                    VK_ESCAPE if !e.typed.is_empty() => {
                         e.typed.clear();
                         e.line.end();
                         e.redraw();
                     }
-                    windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
-                    windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN if e.focus > 0 => {
+                    VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
+                    VK_RETURN if e.focus > 0 => {
                         // Another city, or another pair of currencies ("eur usd"), taken as typed.
                         let typed = e.other[e.focus - 1].trim().to_string();
                         if !typed.is_empty() {
@@ -1604,7 +1751,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             e.redraw();
                         }
                     }
-                    windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN => e.lead(0),
+                    VK_RETURN => e.lead(0),
                     key => {
                         if e.line.key(&mut e.typed, key) != crate::field::Did::Nothing {
                             e.redraw();
@@ -1625,6 +1772,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         return e.point_at(p);
                     }
                     if let Some(hit @ (Hit::Wheel | Hit::Light)) = e.at(l) {
+                        if e.page == 0 {
+                            e.note();
+                        }
                         e.turning = Some(hit);
                         SetCapture(hwnd);
                         return e.turn_wheel(l);
@@ -1705,7 +1855,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, shown: Default::default(), brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

@@ -438,6 +438,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Moon", "القمر"),
     ("Screen time", "وقت الشاشة"),
     ("Back", "رجوع"),
+    ("Undo", "تراجع"),
     ("On the notch", "على النتوء"),
     ("Arrange it by hand", "رتّبه بيدك"),
     ("Battery", "البطارية"),

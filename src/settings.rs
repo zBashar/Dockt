@@ -199,6 +199,21 @@ fn file() -> String {
     join(&folder(), "settings.txt")
 }
 
+/// The style that is only tried on, and the chosen one it goes back to.
+static TRIED: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+fn tried() -> Option<(usize, usize)> {
+    TRIED.lock().ok().and_then(|t| *t)
+}
+
+/// Tries a style on over the chosen one, or takes it off again. True: something changed.
+pub fn try_on(style: Option<usize>, own: usize) -> bool {
+    let Ok(mut t) = TRIED.lock() else { return false };
+    let new = style.filter(|s| *s != own).map(|s| (s, own));
+    let other = *t != new;
+    *t = new;
+    other
+}
+
 impl Settings {
     /// The notch stands at the top; at the foot of the screen there is only the bar.
     pub fn notched(&self) -> bool {
@@ -312,6 +327,9 @@ impl Settings {
         if s.offer() {
             s.save();
         }
+        if let Some((tried, _)) = tried() {
+            s.look = tried;
+        }
         s
     }
 
@@ -416,6 +434,13 @@ impl Settings {
 
     pub fn save(&mut self) {
         self.settle();
+        // A style that is only tried on is written nowhere.
+        let worn = self.look;
+        if let Some((tried, own)) = tried()
+            && tried == worn
+        {
+            self.look = own;
+        }
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
@@ -424,6 +449,7 @@ impl Settings {
             , self.colour.map(|c| format!("{c:06X}")).unwrap_or_default(), b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring, self.board, self.cursor, self.cursor_colour.map(|c| format!("{c:06X}")).unwrap_or_default(), self.cursor_size);
         _ = std::fs::write(file(), text);
         self.tell();
+        self.look = worn;
     }
 
     pub fn has(&self, more: &str) -> bool {

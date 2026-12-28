@@ -159,6 +159,13 @@ function Click($hit) { $a = Place $hit; if ($a) { [L]::SetCursorPos($a[0], $a[1]
 # The style's own wallpaper: only after a press.
 $paper = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Page 1; Check ((Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper -eq $paper) "the wallpaper is only offered"
 Click "Paper"; Start-Sleep 4; $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Check ($now -match "Sails") "a press puts the style's wallpaper on: $now"; Say "paper-on" 170; Say "paper-desktop"
+# A style is tried on by resting on it, and nothing is written until it is pressed; Undo goes back step by step.
+function Look { (Get-Content "$env:DOCKT_FOLDER\settings.txt") -match "^look=" | Select-Object -First 1 }
+function Shared { Get-Content "$env:KASHKOOL_STYLE\style.txt", "$env:KASHKOOL_STYLE" -ErrorAction SilentlyContinue | Out-String }
+Page 1; $own = Look; $all = Shared; $a = Place "Look(5)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Say "try-linux" 0
+Check ((Look) -eq $own -and (Shared) -eq $all) "a style that is tried on is written nowhere"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep 1; Say "try-back" 0
+Click "Look(3)"; Start-Sleep 1; $one = Look; Click "Look(1)"; Start-Sleep 1; $two = Look; Say "undo-there" 0; Click "Undo"; Start-Sleep -Milliseconds 700; $first = Look; Click "Undo"; Start-Sleep -Milliseconds 700
+Check ($one -ne $own -and $two -ne $one -and $first -eq $one -and (Look) -eq $own) "Undo goes back step by step: $own, $one, $two, then $first, $(Look)"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep -Milliseconds 500; Say "undo-done" 0
 Page 9; Start-Sleep 1; Say "cursors-page" 170; $a = Place "Set(2)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); foreach ($n in 1..5) { Start-Sleep -Milliseconds 700; Say "cursors-mood-$n" 170 }
 Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt")) "looking changes no cursor"
 Click "Set(0)"; Start-Sleep 2; Check ((Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and ((Get-Content "$env:DOCKT_FOLDER\settings.txt") -contains "cursor=mac-black")) "a press puts a set on"; Say "cursors-on" 170
