@@ -1895,10 +1895,8 @@ impl Canvas {
                 if tall > 0. {
                     let page = r.inset(7., 7.);
                     let round = (radius - 4.).max(2.);
-                    // The page is glass too: the page's colour with the tint of the frame in it, dense enough that small
-                    // words keep 4.5 to 1 over black and over white, and the shine once more over its upper part.
-                    let own = mix(tint(look.kit.page), rgb(look.kit.sheet, 1.), if look.dark { 0.35 } else { 0.7 });
-                    self.filled_box(page, fade(Color { a: if look.glass { if look.dark { 0.84 } else { 0.82 } } else { 1. }, ..own }, tall), round);
+                    // The page is glass too (`kit.page` is made for that), and the shine lies once more over its upper part.
+                    self.filled_box(page, fade(tint(look.kit.page), tall), round);
                     let shine = page.h().min(96.) * 0.62;
                     self.push(rect(page.l, page.t, page.r, page.t + shine));
                     let white = if look.dark { 0.1 } else { 0.62 };
