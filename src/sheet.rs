@@ -222,7 +222,29 @@ struct Sheet {
     tall: f32,
     aim: f32,
     stepped: u64,
+    /// While the open panel goes from one pill to the next: where it is along the screen, how fast it goes there, and
+    /// how fast its height changes.
+    sliding: bool,
+    at_x: f32,
+    speed: (f32, f32),
+    /// Since when what is on it arrives.
+    fresh: u64,
+    /// What was on it before the slide and fades.
+    old: Option<Old>,
 }
+
+struct Old {
+    kind: usize,
+    sub: usize,
+    month: i32,
+    tall: f32,
+    /// How much of it was there when it began to go, and when that was.
+    much: f32,
+    since: u64,
+}
+
+/// How long what was on the panel takes to fade when it slides on.
+const FADES: f32 = 110.;
 
 thread_local! {
     static THE: RefCell<Option<Sheet>> = const { RefCell::new(None) };
@@ -482,7 +504,17 @@ impl Sheet {
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
             return false;
         }
-        if self.tall != self.aim {
+        if self.sliding {
+            let now = ticks();
+            let passed = ((now - self.stepped) as f32).min(40.);
+            self.stepped = now;
+            (self.at_x, self.speed.0) = crate::rules::glide(self.at_x, self.speed.0, self.rest.0 as f32, passed);
+            (self.tall, self.speed.1) = crate::rules::glide(self.tall, self.speed.1, self.aim, passed);
+            if (self.at_x - self.rest.0 as f32).abs() < 0.5 && (self.tall - self.aim).abs() < 0.5 && self.speed.0.abs() < 0.02 && self.speed.1.abs() < 0.02 {
+                (self.sliding, self.tall) = (false, self.aim);
+                self.place();
+            }
+        } else if self.tall != self.aim {
             let now = ticks();
             self.tall = crate::rules::follow(self.tall, self.aim, (now - self.stepped) as f32);
             self.stepped = now;
@@ -493,10 +525,10 @@ impl Sheet {
             }
         }
         let far = ((1. - risen) * 22. * self.canvas.scale()) as i32;
-        unsafe { _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
+        unsafe { _ = SetWindowPos(self.hwnd, None, self.at_x.round() as i32, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
         self.redraw();
         // The beat goes on until the last part has arrived.
-        self.gone > 0 || risen < 1. || self.tall != self.aim || ((ticks() - self.born) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
+        self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
 
     /// How tall the notifications are under their heading, and how many of them are shown.
@@ -588,6 +620,7 @@ impl Sheet {
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
+        (self.sliding, self.old, self.speed) = (false, None, (0., 0.));
         self.steps[0] = asked.elapsed().as_millis();
         self.place();
         self.steps[1] = asked.elapsed().as_millis();
@@ -600,7 +633,7 @@ impl Sheet {
                     _ = windows::Win32::Graphics::Dwm::DwmFlush();
                 }
             }
-            self.canvas.snap();
+            self.canvas.snap_of(self.about());
         } else {
             self.canvas.unsnap();
         }
@@ -612,7 +645,7 @@ impl Sheet {
         }
         unsafe {
             // The growing starts now, not before the picture of the screen was taken: no part of it is skipped.
-            self.born = ticks();
+            (self.born, self.fresh) = (ticks(), ticks());
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             crate::beat::on(self.hwnd, 1);
@@ -629,9 +662,55 @@ impl Sheet {
             }
             _ = SetFocus(Some(self.hwnd));
             // Taking the keyboard can wait on another program. The growing starts after it, so that it is seen whole.
-            self.born = ticks();
+            (self.born, self.fresh) = (ticks(), ticks());
         }
         self.took = asked.elapsed().as_millis();
+    }
+
+    /// The part of the screen the panel can be in: all along the bar.
+    fn about(&self) -> RECT {
+        let mut area = RECT::default();
+        unsafe { _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default()) };
+        let most = ((760. * self.canvas.scale()) as i32).min(area.bottom - area.top);
+        if self.top { RECT { bottom: area.top + most, ..area } } else { RECT { top: area.bottom - most, ..area } }
+    }
+
+    /// The panel is open and another pill is pressed: it stays, goes to that pill, takes the size the new things need on
+    /// the way, and what was on it gives way to them. Also when it was already on its way somewhere, or going away.
+    fn go_on(&mut self, kind: usize) {
+        let now = ticks();
+        if self.gone > 0 {
+            // It was going: it turns round from where it is.
+            let there = 1. - (1. - crate::rules::left(now - self.gone).clamp(0., 1.)).cbrt();
+            (self.born, self.gone) = (now.saturating_sub((there * crate::rules::GROW * 1.25) as u64), 0);
+            unsafe { _ = SetTimer(Some(self.hwnd), 2, 1000, None) };
+        }
+        let much = crate::rules::content(now.saturating_sub(self.fresh), 0);
+        self.old = (much > 0.02).then(|| Old { kind: self.kind, sub: self.sub, month: self.month, tall: self.tall, much, since: now });
+        (self.kind, self.month, self.hot, self.held, self.sub, self.sounds) = (kind, 0, None, false, 0, None);
+        // The new things come while the old ones are still going.
+        self.fresh = now + (FADES * 0.5) as u64;
+        if kind == 0 {
+            let window = self.hwnd.0 as isize;
+            std::thread::spawn(move || {
+                power_back(window);
+                bright_back(window, None)
+            });
+        }
+        self.aim = self.needed();
+        self.stepped = now;
+        self.sliding = !crate::rules::still();
+        if !self.sliding {
+            self.tall = self.aim;
+        }
+        self.place();
+        gather(Win::of(self.hwnd));
+        if kind == 2 || kind == 3 {
+            self.ending.clear();
+            self.read_apps();
+        }
+        crate::beat::on(self.hwnd, 1);
+        self.redraw();
     }
 
     /// Under the end of the bar where the clock is, or above it when the bar is at the bottom.
@@ -650,7 +729,10 @@ impl Sheet {
             let x = if under != 0 { (under - w / 2).clamp(area.left + gap, (area.right - gap - w).max(area.left + gap)) } else { x };
             self.canvas.grow_at((under != 0).then(|| (under - x) as f32 / scale));
             self.rest = (x, if self.top { area.top + gap } else { area.bottom - gap - h });
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, h, SWP_NOACTIVATE);
+            if !self.sliding {
+                self.at_x = x as f32;
+            }
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.at_x.round() as i32, self.rest.1, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
         }
     }
@@ -673,7 +755,7 @@ impl Sheet {
         if self.gone > 0 {
             self.canvas.part(1., 0.);
         } else {
-            self.canvas.part(crate::rules::content(ticks() - self.born, place), 6.);
+            self.canvas.part(crate::rules::content(ticks().saturating_sub(self.fresh), place), 6.);
         }
     }
 
@@ -727,15 +809,52 @@ impl Sheet {
         let look = self.look;
         let round = if self.square { 0. } else { crate::rules::PANEL };
         self.canvas.veil(crate::rules::shown(self.risen()));
-        if !self.pieces() {
+        // How much of what was here before the slide is still there.
+        let left = self.old.as_ref().map_or(0., |o| o.much * (1. - ticks().saturating_sub(o.since) as f32 / FADES));
+        let old = self.old.take().filter(|_| left > 0.);
+        // The quick panel of the Mac look has no frame of its own: the frame goes and comes with what is on it.
+        let bare = self.pieces();
+        let was_bare = old.as_ref().map_or(bare, |o| self.mac && o.kind == 0 && o.sub == 0);
+        let frame = match (was_bare, bare) {
+            (false, false) => 1.,
+            (true, false) => 1. - left,
+            (false, true) => left,
+            _ => 0.,
+        };
+        if frame > 0. {
+            let begun = self.canvas.faint(frame);
             self.canvas.surface(whole, round, &look);
+            self.canvas.whole_again(begun);
         }
-        self.zones.clear();
         self.canvas.push(whole);
         if self.canvas.lost.replace(false) {
             self.icons.clear();
             self.cover = None;
         }
+        if let Some(mut old) = old {
+            let place = if self.top { rect(whole.l, whole.t, whole.r, whole.t + old.tall) } else { rect(whole.l, whole.b - old.tall, whole.r, whole.b) };
+            let begun = self.canvas.faint(left);
+            let fresh = std::mem::replace(&mut self.fresh, 0);
+            self.trade(&mut old);
+            self.things(place);
+            self.trade(&mut old);
+            self.fresh = fresh;
+            self.canvas.part(1., 0.);
+            self.canvas.whole_again(begun);
+            self.old = Some(old);
+        }
+        // Only what is here now can be pressed.
+        self.zones.clear();
+        let begun = if bare && !was_bare { self.canvas.faint(1. - left) } else { false };
+        self.things(whole);
+        self.canvas.part(1., 0.);
+        self.canvas.whole_again(begun);
+        self.canvas.pop();
+        self.canvas.end();
+    }
+
+    /// What is on the panel, whichever it is.
+    fn things(&mut self, whole: Rect) {
         match self.kind {
             0 => self.pc(whole),
             1 => self.day(whole),
@@ -743,9 +862,13 @@ impl Sheet {
             5 => self.sky(whole),
             _ => self.running(whole),
         }
-        self.canvas.part(1., 0.);
-        self.canvas.pop();
-        self.canvas.end();
+    }
+
+    /// Puts what was on the panel before in the place of what is on it now, or back.
+    fn trade(&mut self, old: &mut Old) {
+        std::mem::swap(&mut self.kind, &mut old.kind);
+        std::mem::swap(&mut self.sub, &mut old.sub);
+        std::mem::swap(&mut self.month, &mut old.month);
     }
 
     /// Reads the programs again, away from the window.
@@ -806,7 +929,7 @@ impl Sheet {
             let minutes = if n == 6 { whole_day } else { *minutes };
             let x = card.l + 12. + n as f32 * each;
             let (floor, top) = (card.b - 30., card.t + 14.);
-            let tall = ((floor - top) * minutes as f32 / most * crate::rules::content(ticks() - self.born, 1 + n / 2)).max(3.);
+            let tall = ((floor - top) * minutes as f32 / most * crate::rules::content(ticks().saturating_sub(self.fresh), 1 + n / 2)).max(3.);
             self.canvas.fill(rect(x + each * 0.24, floor - tall, x + each * 0.76, floor), if n == 6 { look.accent } else { alpha(look.text, 0.22) }, round(4.));
             // The day's first letters, from Windows' own names of the days.
             let (yy, mm, dd) = crate::usage::date(crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - (6 - n as i64));
@@ -2213,7 +2336,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_OPEN => {
                 UNDER.store(l.0 as i32, std::sync::atomic::Ordering::Relaxed);
-                with(|s| if s.visible() && s.kind == w.0 { s.hide() } else { s.show(w.0) });
+                with(|s| {
+                    if s.visible() && s.kind == w.0 {
+                        s.hide()
+                    } else if IsWindowVisible(hwnd).as_bool() {
+                        s.go_on(w.0)
+                    } else {
+                        s.show(w.0)
+                    }
+                });
             }
             WM_ACTIVATE => {
                 // The panel stays while the small menu of one of its tiles is up.
@@ -2500,7 +2631,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;

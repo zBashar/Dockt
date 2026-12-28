@@ -76,6 +76,29 @@ pub fn follow(at: f32, aim: f32, passed: f32) -> f32 {
     at + (aim - at) * (1. - (-passed / (SLIDE / 3.)).exp())
 }
 
+/// One step of something on its way to a place that may change while it goes: soft at the start and at the end, and it
+/// keeps its speed when it is sent somewhere else half way. Where it is and how fast, after `passed` thousandths.
+pub fn glide(at: f32, speed: f32, aim: f32, passed: f32) -> (f32, f32) {
+    const PULL: f32 = 0.0175;
+    let far = at - aim;
+    let turn = (speed + PULL * far) * passed;
+    let left = (-PULL * passed).exp();
+    (aim + (far + turn) * left, (speed - PULL * turn) * left)
+}
+
+#[test]
+fn a_glide_arrives_and_turns_without_a_jump() {
+    let (mut at, mut speed, mut most) = (0., 0., 0f32);
+    for n in 0..60 {
+        let was = at;
+        // Sent back half way.
+        (at, speed) = glide(at, speed, if n < 8 { 500. } else { 100. }, 8.);
+        most = most.max((at - was).abs());
+    }
+    assert!((at - 100.).abs() < 1. && speed.abs() < 0.01, "{at} {speed}");
+    assert!(most < 32., "{most}");
+}
+
 /// Whether the person switched the animations of Dockt off: then nothing moves or grows, only short fades stay.
 /// What Windows is set to does not count: many keep its own animations off and still want these.
 /// Read from the settings every two seconds at most.

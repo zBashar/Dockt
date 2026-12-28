@@ -129,6 +129,23 @@ jobs:
       - shell: pwsh
         run: ./tools/tiles.ps1 build\Dockt.exe
 
+  # An open panel that slides from pill to pill, in every look.
+  slide:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/slide.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
+
   # Pulled with a real mouse in every look: the pieces of the bar and the signs of the dock.
   pull:
     needs: build

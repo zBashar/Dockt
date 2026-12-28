@@ -544,6 +544,10 @@ pub struct Canvas {
     /// How bright that picture is, 0 to 1: bright things behind call for more tint, so that words stay readable.
     behind_light: std::cell::Cell<f32>,
     behind_by: std::cell::Cell<f32>,
+    /// Where on the screen that picture was taken, when it is of more than the window's own place.
+    behind_at: std::cell::Cell<Option<(i32, i32)>>,
+    /// How light it is along its width.
+    behind_along: RefCell<Vec<f32>>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -605,6 +609,8 @@ impl Canvas {
                 behind: RefCell::new(None),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
+                behind_at: std::cell::Cell::new(None),
+                behind_along: Default::default(),
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
@@ -836,6 +842,35 @@ impl Canvas {
         }
     }
 
+    /// Everything drawn from now until `whole_again` is this much there, all of it together. False: nothing was begun.
+    pub fn faint(&self, much: f32) -> bool {
+        if much >= 1. {
+            return false;
+        }
+        let t = self.t();
+        unsafe {
+            let Ok(layer) = t.CreateLayer(None) else { return false };
+            let about = D2D1_LAYER_PARAMETERS {
+                contentBounds: D2D_RECT_F { left: -1.0e6, top: -1.0e6, right: 1.0e6, bottom: 1.0e6 },
+                geometricMask: std::mem::ManuallyDrop::new(None),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: much.max(0.),
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            t.PushLayer(&about, &layer);
+        }
+        true
+    }
+
+    /// Ends what `faint` began.
+    pub fn whole_again(&self, begun: bool) {
+        if begun {
+            unsafe { self.t().PopLayer() }
+        }
+    }
+
     /// False: it could not be shown and has to be painted again.
     pub fn end(&self) -> bool {
         self.arriving.set((1., 0.));
@@ -976,14 +1011,21 @@ impl Canvas {
     /// Takes a picture of what is on the screen where this window will be, softly blurred, so that glass shows the
     /// windows that are really behind it and not only the desktop's picture. Call it while the window is hidden.
     pub fn snap(&self) {
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.window, &mut at) };
+        self.snap_of(at);
+        self.behind_at.set(None);
+    }
+
+    /// The same for a part of the screen the window will move about in.
+    pub fn snap_of(&self, at: RECT) {
         use windows::Win32::Graphics::Gdi::*;
         *self.behind.borrow_mut() = None;
         self.behind_light.set(0.);
+        self.behind_at.set(Some((at.left, at.top)));
         unsafe {
-            let mut at = RECT::default();
-            _ = GetWindowRect(self.window, &mut at);
             let (w, h) = (at.right - at.left, at.bottom - at.top);
-            if w <= 0 || h <= 0 || w > 4000 || h > 4000 {
+            if w <= 0 || h <= 0 || w > 8000 || h > 4000 {
                 return;
             }
             let screen = GetDC(None);
@@ -1038,6 +1080,17 @@ impl Canvas {
                         (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
                     }
                     self.behind_light.set(sum as f32 / n.max(1) as f32 / 255.);
+                    *self.behind_along.borrow_mut() = (0..64usize).map(|c| {
+                        let (from, to) = (c * w as usize / 64, ((c + 1) * w as usize / 64).max(c * w as usize / 64 + 1).min(w as usize));
+                        let (mut sum, mut n) = (0u64, 0u64);
+                        for y in (0..h as usize).step_by(5) {
+                            for x in (from..to).step_by(3) {
+                                let p = &pixels[(y * w as usize + x) * 4..];
+                                (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
+                            }
+                        }
+                        sum as f32 / n.max(1) as f32 / 255.
+                    }).collect();
                     *self.behind.borrow_mut() = self.bitmap(&Picture { key: String::new(), width: w, height: h, pixels });
                 }
                 SelectObject(memory, old);
@@ -1063,7 +1116,13 @@ impl Canvas {
             let k = self.behind_by.get() / self.scale();
             let (cx, cy) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
             let (kx, ky) = if band > 0. { (1. + (2.4 * band / r.w().max(1.)).min(0.2), 1. + (2.4 * band / r.h().max(1.)).min(0.5)) } else { (1., 1.) };
-            let lay = D2D1_BRUSH_PROPERTIES { opacity: if band > 0. { 0.9 } else { 1. }, transform: Matrix3x2 { m11: k * kx, m12: 0., m21: 0., m22: k * ky, m31: cx * (1. - kx), m32: cy * (1. - ky) } };
+            // Where the picture begins, seen from this window.
+            let (ox, oy) = self.behind_at.get().map_or((0., 0.), |(x, y)| {
+                let mut at = RECT::default();
+                _ = GetWindowRect(self.window, &mut at);
+                ((x - at.left) as f32 / self.scale(), (y - at.top) as f32 / self.scale())
+            });
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: if band > 0. { 0.9 } else { 1. }, transform: Matrix3x2 { m11: k * kx, m12: 0., m21: 0., m22: k * ky, m31: cx * (1. - kx) + ox * kx, m32: cy * (1. - ky) + oy * ky } };
             let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
             let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return false };
             if band > 0. {
@@ -1178,8 +1237,14 @@ impl Canvas {
 
     /// How light it is behind a part of this window: by the picture that was taken of it, else by the desktop's.
     fn light_behind(&self, r: Rect) -> f32 {
-        if self.behind.borrow().is_some() {
-            return self.behind_light.get();
+        if let Some(behind) = self.behind.borrow().as_ref() {
+            let (Some((x, _)), along) = (self.behind_at.get(), self.behind_along.borrow()) else { return self.behind_light.get() };
+            let (r, mut at) = (self.flip(r), RECT::default());
+            unsafe { _ = GetWindowRect(self.window, &mut at) };
+            let width = unsafe { behind.GetSize() }.width * self.behind_by.get();
+            let column = |v: f32| ((((at.left - x) as f32 + v * self.scale()) / width.max(1.) * 64.).clamp(0., 63.)) as usize;
+            let part = along.get(column(r.l)..=column(r.r)).unwrap_or_default();
+            return if part.is_empty() { self.behind_light.get() } else { part.iter().sum::<f32>() / part.len() as f32 };
         }
         let (r, scale, mut at) = (self.flip(r), self.scale(), RECT::default());
         let (w, h) = unsafe {
