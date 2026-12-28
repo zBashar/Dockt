@@ -1301,14 +1301,14 @@ impl Find {
             crate::beat::on(self.hwnd, 1);
         }
         let since = now.saturating_sub(self.listed) as f32;
-        let t = top + 6. + self.slid * ROW;
+        let t = top + 8. + self.slid * ROW;
         self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.selected, rules::ease(since / rules::CONTENT)), round(rules::inner(rules::PANEL, 8.)));
         let chosen = self.found[self.chosen].clone();
         for (i, f) in self.found.clone().iter().enumerate() {
             // The lines come one after another, each from a little lower.
             let much = rules::ease((since - i as f32 * rules::AFTER) / rules::CONTENT);
             let low = (1. - much) * 6.;
-            let row = rect(8., top + 6. + i as f32 * ROW + low, self.split - rules::GAP, top + 6. + (i + 1) as f32 * ROW + low);
+            let row = rect(8., top + 8. + i as f32 * ROW + low, self.split - rules::GAP, top + 8. + (i + 1) as f32 * ROW + low);
             let spot = rect(row.l + 10., row.t + (ROW - 28.) / 2., row.l + 38., row.t + (ROW + 28.) / 2.);
             match self.picture(&f.icon) {
                 Some(icon) => self.canvas.image(&icon, spot, much),
@@ -1845,7 +1845,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.hot_way = on;
                         s.redraw();
                     }
-                    let y = p.y - s.panel.t - FIELD - 6.;
+                    let y = p.y - s.panel.t - FIELD - 8.;
                     if p.x < s.split && y >= 0. && ((y / ROW) as usize) < s.found.len() {
                         let row = (y / ROW) as usize;
                         if message == WM_LBUTTONUP {

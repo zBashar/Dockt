@@ -1,0 +1,30 @@
+# The Windows key next to the real Kept and Typt, on a real Windows desktop. Reads public release files only.
+name: keys
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['tools/keys.ps1', '.github/workflows/keys.yml']
+permissions:
+  contents: read
+jobs:
+  keys:
+    name: Kept ${{ matrix.kept }}, ${{ matrix.order }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kept: [v1.0.3, test]
+        order: [dockt-first, dockt-last]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The three programs from their public pages
+        shell: pwsh
+        run: |
+          curl.exe -sSL -o Dockt.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          curl.exe -sSL -o Kept-Setup.exe https://github.com/zBashar/Kept/releases/download/${{ matrix.kept }}/Kept-Setup.exe
+          curl.exe -sSL -o Typt-Setup.exe https://github.com/zBashar/Typt/releases/latest/download/Typt-Setup.exe
+          Get-Item *.exe | ForEach-Object { "$($_.Name) $($_.Length)" }
+      - name: Press the keys
+        shell: pwsh
+        run: ./tools/keys.ps1 -Exe .\Dockt.exe -Order ${{ matrix.order }}

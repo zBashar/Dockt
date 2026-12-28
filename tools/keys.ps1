@@ -1,0 +1,75 @@
+# Tries the Windows key next to the real Kept and Typt: installs both from their public pages, starts Dockt before or
+# after them, and presses Windows+E, Windows+S and the Windows key alone, several times over more than a minute
+# (each of the three sets its listening to the keyboard anew now and then, so who listens first changes).
+param([string]$Exe = ".\Dockt.exe", [string]$Order = "dockt-last")
+$ErrorActionPreference = "Continue"
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class K {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+}
+"@
+$script:bad = 0
+function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:bad++ } }
+function Key($k, $up = $false) { [K]::keybd_event($k, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+function Tap($k) { Key $k; Key $k $true }
+function With($k) { Key 0x5B; Tap $k; Key 0x5B $true }
+function Finder { [K]::IsWindowVisible([K]::FindWindowW("DocktFind", [NullString]::Value)) }
+function Others { Get-Process Kept, Typt -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "$($_.Name)" } }
+function Running { Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(Kept|Typt|Dockt)" } | ForEach-Object { "runs: $($_.Name) $(($_.CommandLine -replace '^"[^"]*"\s*', '') -replace '^\S+\.exe\s*', '')" } }
+function Away {
+  if (Finder) { Tap 0x1B; Start-Sleep 1 }
+  Get-Process Kept, Typt -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+  foreach ($n in 1..4) { $e = [K]::FindWindowW("CabinetWClass", [NullString]::Value); if ($e -eq [IntPtr]::Zero) { break }; [K]::PostMessageW($e, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 600 }
+  Start-Sleep 1
+}
+function Dockt {
+  $env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
+  Start-Process $Exe; Start-Sleep 10
+  Check ([K]::FindWindowW("DocktFind", [NullString]::Value) -ne [IntPtr]::Zero) "Dockt runs"
+}
+function Tools {
+  foreach ($name in "Kept", "Typt") {
+    $p = Start-Process ".\$name-Setup.exe" -ArgumentList "/quiet", "/default" -Wait -PassThru
+    "setup of ${name}: $($p.ExitCode)"
+    Start-Sleep 3
+    if (-not (Get-Process $name -ErrorAction SilentlyContinue)) {
+      $at = "$env:ProgramFiles\$name\$name.exe"
+      if (Test-Path $at) { Start-Process $at; "started $name by hand" } else { "no $at" }
+    }
+  }
+  Start-Sleep 8
+  Check ([bool](Get-Process Kept -ErrorAction SilentlyContinue)) "Kept runs"
+  Check ([bool](Get-Process Typt -ErrorAction SilentlyContinue)) "Typt runs"
+}
+if ($Order -eq "dockt-first") { Dockt; Tools } else { Tools; Dockt }
+Running
+Away
+foreach ($round in 1..4) {
+  "round $round"
+  With 0x45; Start-Sleep 5
+  $f = Finder; $o = @(Others)
+  "after Windows+E: search $f, windows of: $($o -join ' ')"
+  Check (-not $f) "Windows+E does not open Dockt's search"
+  Check ($o -contains "Kept") "Windows+E opens Kept"
+  Away
+  With 0x53; Start-Sleep 3
+  $f = Finder; $o = @(Others)
+  "after Windows+S: search $f, windows of: $($o -join ' ')"
+  Check $f "Windows+S opens Dockt's search"
+  Check (-not ($o -contains "Typt")) "Windows+S does not open Typt"
+  Away
+  Tap 0x5B; Start-Sleep 2
+  Check (Finder) "the Windows key alone opens Dockt's search"
+  Tap 0x5B; Start-Sleep 2
+  Check (-not (Finder)) "and pressed again closes it"
+  Away
+  if ($round -lt 4) { Start-Sleep 22 }
+}
+Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep 3
+"$script:bad FAILED"
+exit $script:bad
