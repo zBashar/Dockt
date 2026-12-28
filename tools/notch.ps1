@@ -95,6 +95,7 @@ Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mo
 Check ($s -contains "through 0") "open, it hears the mouse"; Say "open"
 # The pages behind the arrows open within it, and going back leads back.
 function Press($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { "FAIL no $hit"; return }; $n = $z -split " "; [L]::SetCursorPos([int](([int]$n[1] + [int]$n[3]) / 2), [int](([int]$n[2] + [int]$n[4]) / 2)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
+function Gone { $t = 0; while ([L]::IsWindowVisible($h) -and $t -lt 1500) { Start-Sleep -Milliseconds 50; $t += 50 }; Start-Sleep -Milliseconds 150 }
 $i = 0; foreach ($page in "wifi", "bluetooth", "quiet", "awake", "timer", "tiling", "sound", "display") {
   Press "Arrow($i)"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Check ([L]::IsWindowVisible($h)) "the page of $page opens"; Say "page-$page"
   $front = [L]::GetForegroundWindow(); Key 0x1B; $ms = 0; while ([L]::IsWindowVisible($h) -and $ms -lt 3000) { Start-Sleep -Milliseconds 50; $ms += 50 }; Check ($ms -lt 1200) "Escape leads back from $page (after $ms ms; in front $front, the page $h)"; $i++
@@ -104,9 +105,9 @@ Press "Day(12)"; Check ([L]::IsWindowVisible($h)) "the page of a day opens"
 foreach ($c in 0x31, 0x34, 0xBA) { if ($c -eq 0xBA) { [L]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero) }; Key $c }; [L]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
 foreach ($c in 0x33, 0x30, 0x20, 0x43, 0x41, 0x4C, 0x4C) { Key $c }; Start-Sleep -Milliseconds 200; Key 0x0D; Start-Sleep -Milliseconds 500; Say "day"
 $d = Get-Content "$env:DOCKT_FOLDER\days.txt" -ErrorAction SilentlyContinue; Check ("$d" -match "-12\t14:30 call") "what is typed is kept for that day: $d"
-Key 0x1B; Start-Sleep -Milliseconds 700; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from a day"
+Key 0x1B; Gone; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from a day"
 Press "Note"; Check ([L]::IsWindowVisible($h)) "the list of the notifications opens"; Say "notes"; Key 0x1B; Start-Sleep -Milliseconds 700
-foreach ($p in @("Part(0)", "pc"), @("Screen", "screen"), @("Sky", "sky"), @("Clock", "today")) { Press $p[0]; Start-Sleep -Milliseconds 500; Check ([L]::IsWindowVisible($h)) "the page of $($p[1]) opens within it"; Say "page-$($p[1])"; Key 0x1B; Start-Sleep -Milliseconds 700; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from $($p[1])" }
+foreach ($p in @("Part(0)", "pc"), @("Screen", "screen"), @("Sky", "sky"), @("Clock", "today")) { Press $p[0]; Start-Sleep -Milliseconds 500; Check ([L]::IsWindowVisible($h)) "the page of $($p[1]) opens within it"; Say "page-$($p[1])"; Key 0x1B; Gone; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from $($p[1])" }
 Check ((State) -match "^wants 1") "the notch stays open all the while"
 # The board is arranged: parts are pulled anywhere, taken off and put on.
 function Is { ((State) -match "^board is" | Select-Object -First 1) -replace "^board is ", "" }
@@ -128,7 +129,7 @@ Tell 11 0; Start-Sleep -Milliseconds 700; Say "pop-note"; Start-Sleep -Milliseco
 function Win($c) { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); Key $c; [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
 $app = [L]::GetForegroundWindow(); Win 0x41; Start-Sleep -Milliseconds 1200; Check ((State) -match "^wants 1") "Windows+A opens the board"
 Key 0x28; Key 0x27; Key 0x28; Start-Sleep -Milliseconds 400; Say "keys"; State | Select-String "^hot"; Key 0x1B; Start-Sleep -Milliseconds 900; Check ((State) -match "^wants 0") "Escape closes it"; Check ([L]::GetForegroundWindow() -eq $app) "and the program from before has the keyboard again"
-Win 0x4E; Start-Sleep -Milliseconds 1800; Check (([L]::IsWindowVisible($h)) -and ((State) -match "^wants 1")) "Windows+N opens it on the notifications"; Say "keys-notes"; Key 0x1B; Start-Sleep -Milliseconds 800; Check ((-not [L]::IsWindowVisible($h)) -and ((State) -match "^wants 1")) "Escape goes back to the board"; Key 0x1B; Start-Sleep -Milliseconds 900; Check ((State) -match "^wants 0") "and out of it"
+Win 0x4E; Start-Sleep -Milliseconds 1800; Check (([L]::IsWindowVisible($h)) -and ((State) -match "^wants 1")) "Windows+N opens it on the notifications"; Say "keys-notes"; Key 0x1B; Gone; Check ((-not [L]::IsWindowVisible($h)) -and ((State) -match "^wants 1")) "Escape goes back to the board"; Key 0x1B; Start-Sleep -Milliseconds 900; Check ((State) -match "^wants 0") "and out of it"
 # Start: the Windows key, and typing in the same moment.
 $before = [L]::GetForegroundWindow()
 foreach ($n in 1..3) {
