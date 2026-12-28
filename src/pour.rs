@@ -177,7 +177,7 @@ pub fn body(from: &Blob, whole: &Blob, way: f32) -> (Blob, f32) {
     let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let mid = mix((from.l + from.r) / 2., (whole.l + whole.r) / 2., way);
     // First a drop comes out, then it widens; its top leaves the notch last.
-    let half = mix(((from.r - from.l) / 2. - 4.).min(24.), (whole.r - whole.l) / 2., way * way.sqrt());
+    let half = mix(((from.r - from.l) / 2. - 4.).min(24.), (whole.r - whole.l) / 2., way * way.abs());
     let b = mix(from.b - 3., whole.b, way);
     let t = mix(from.t + 6., whole.t, soft(way, 0., 0.7)).min(b - 8.);
     let round = whole.round.max(16.).min((b - t) / 2.).min(half);
@@ -188,8 +188,8 @@ pub fn body(from: &Blob, whole: &Blob, way: f32) -> (Blob, f32) {
 /// How much of what is on a surface is there when `way` of the surface is: the things come one after another, and go
 /// all before the surface does.
 pub fn there(way: f32, place: usize) -> f32 {
-    let from = 0.38 + 0.045 * place.min(7) as f32;
-    soft(way, from, from + 0.3)
+    let from = 0.5 + 0.045 * place.min(5) as f32;
+    soft(way, from, from + 0.27)
 }
 
 #[cfg(test)]

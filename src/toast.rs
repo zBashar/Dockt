@@ -130,6 +130,11 @@ pub fn is_quiet() -> bool {
     ticks() < quiet_for()
 }
 
+/// A made-up one, for the pictures of the tests: Windows' own calm does not hold it back.
+pub fn made(note: Note) {
+    with(|t| t.come(note));
+}
+
 /// A notification came. False: this program does not show it, Windows does.
 pub fn show(note: Note) -> bool {
     if is_quiet() {
@@ -291,13 +296,16 @@ impl Toast {
             }
             let under = self.spout.and_then(|_| crate::notch::home());
             if let Some(n) = under {
-                let (nw, nh, edge) = ((n.right - n.left) as f32 / scale, (n.bottom - n.top) as f32 / scale, 1. / scale);
+                let lead = (crate::pop::LEAD * scale) as i32;
+                let (nw, nh, edge) = ((n.right - n.left) as f32 / scale, (n.bottom - n.top) as f32 / scale, lead as f32 / scale);
+                self.canvas.own_rows.set(lead as usize);
                 self.spout = Some(rect((WIDE - nw) / 2., edge - nh, (WIDE + nw) / 2., edge));
             }
             let at = |x: i32| RECT { left: x, top: area.top + gap, right: x + w, bottom: area.top + gap + h };
             let r = if let Some(n) = under {
                 let x = (n.left + n.right - w) / 2;
-                RECT { left: x, top: n.bottom - 1, right: x + w, bottom: n.bottom - 1 + h }
+                let y = n.bottom - (crate::pop::LEAD * scale) as i32;
+                RECT { left: x, top: y, right: x + w, bottom: y + h }
             } else if there && self.place.right - self.place.left == w {
                 // Where they came they stay, also when the panel beside them has closed.
                 at(self.place.left)
@@ -410,7 +418,9 @@ impl Toast {
                 let look = self.look;
                 let body = self.canvas.poured(from, rect(0., y, WIDE, y + tall), round, way, &look);
                 let within = self.canvas.within(body, round.min(body.h() / 2.));
-                let begun = self.canvas.faint(pour::soft(way, 0.42, 0.8));
+                let begun = self.canvas.faint(pour::soft(way, 0.5, 0.85));
+                // What stands on it goes along with its middle.
+                let y = y + (body.t + body.b - 2. * y - tall) / 2.;
                 self.card(i, rect(0., y, WIDE, y + tall), false);
                 self.canvas.whole_again(begun);
                 self.canvas.whole_again(within);
@@ -670,6 +680,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     unsafe {
         let redraw = || _ = InvalidateRect(Some(hwnd), None, false);
         match message {
+            // The foot of the notch is the notch's.
+            WM_NCHITTEST if with(|t| t.spout.is_some() && crate::pop::above(l, t.place.top, t.canvas.scale())) == Some(true) => return LRESULT(HTTRANSPARENT as isize),
             WM_TIMER if w.0 == crate::look::WARM => {
                 _ = InvalidateRect(Some(hwnd), None, false);
                 _ = UpdateWindow(hwnd);

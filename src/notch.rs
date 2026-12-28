@@ -759,7 +759,17 @@ impl Notch {
         let Some(own) = own else { return };
         let half = (own.w() / 2. + 18.).max(if large { 200. } else if under { 160. } else { 0. }).min(b.w() / 2. - 14.);
         let middle = ((own.l + own.r) / 2.).clamp(b.l + 14. + half, b.r - 14. - half);
-        let over = rect(middle - half, if under { TOP + 104. } else { b.t + 14. }, middle + half, TOP + TALL - 14.);
+        // The large clock stays free: a page steps to its side, or goes under it where there is no room for that.
+        let (time, _) = self.small();
+        let (m, clock) = (self.middle(), self.canvas.figures_wide(&time) * 36. + 16.);
+        let (l, r) = if middle >= m { ((middle - half).max(m + clock), b.r - 14.) } else { (b.l + 14., (middle + half).min(m - clock)) };
+        let beside = large && page != crate::sheet::LARGE + 1 && r - l >= 340.;
+        let over = if beside {
+            let wide = (2. * half).min(r - l);
+            if middle >= m { rect(l, b.t + 14., l + wide, TOP + TALL - 14.) } else { rect(r - wide, b.t + 14., r, TOP + TALL - 14.) }
+        } else {
+            rect(middle - half, if under || large { TOP + 104. } else { b.t + 14. }, middle + half, TOP + TALL - 14.)
+        };
         self.page_over = over;
         let at = self.canvas_flip(over);
         let (from, at) = (self.on_screen(from), self.on_screen(at));
@@ -962,7 +972,7 @@ impl Notch {
         let s = self.canvas.scale();
         let glass = rect((glass.left - at.left) as f32 / s, (glass.top - at.top) as f32 / s, (glass.right - at.left) as f32 / s, (glass.bottom - at.top) as f32 / s);
         if self.full.at > 0.01 {
-            self.canvas.veil(pour::soft(self.full.at, 0., 0.7));
+            self.canvas.veil(pour::soft(self.full.at, 0.3, 1.));
             let begun = self.canvas.within(glass, round);
             self.things();
             self.cover_and_song(song);
@@ -2259,6 +2269,15 @@ pub fn lend() -> Option<(RECT, f32, f32)> {
         Some((n.on_screen(shape), round, open))
     })
     .flatten()
+}
+
+/// Start has drawn the shape anew: what is leaving the board stays within it.
+pub fn along() {
+    with(|n| {
+        if n.lent && n.full.at > 0.01 {
+            n.paint();
+        }
+    });
 }
 
 /// Start lies there now: what is leaving the board goes out over it.

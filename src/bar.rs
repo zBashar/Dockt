@@ -2610,7 +2610,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 10 => crate::pop::bright(l.0 as u32),
                 n => {
                     let (app, title, body) = if n == 11 { ("Messages", "Sara Al-Qahtani", "The new menu cards are ready. Can you have a look before four?") } else { ("Photos", "12 pictures saved", "They are in the album Riyadh") };
-                    crate::toast::show(crate::notes::Note { id: n as u32, app: app.into(), title: title.into(), body: body.into(), when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64), ..Default::default() });
+                    crate::toast::made(crate::notes::Note { id: n as u32, app: app.into(), title: title.into(), body: body.into(), when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64), ..Default::default() });
                 }
             },
             WM_MADE if crate::base::demo() => {
@@ -2720,8 +2720,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     return LRESULT(0);
                 }
                 with(|b| {
-                    b.settings = Settings::load();
-                    b.weather = Weather::default();
+                    let town = std::mem::replace(&mut b.settings, Settings::load()).town;
+                    if town != b.settings.town {
+                        b.weather = Weather::default();
+                    }
                     _ = b.towns.send(b.settings.town.clone());
                     if b.rate.pair != b.settings.rate {
                         b.rate = Rate::default();

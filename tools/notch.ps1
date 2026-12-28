@@ -58,6 +58,7 @@ if ($Said -notmatch "no film") {
 Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name): $($_.MainWindowTitle)" }; Tidy
 $env:DOCKT_FILM = "1"; [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; $n = Notch; Made 0
 "window $n"; $done = 0; $spent = 0; $none = [IntPtr]::Zero
+$FW = 1600; $FX = [int](($screen.Width - $FW) / 2); $fb = New-Object Drawing.Bitmap $FW, $H; $fg = [Drawing.Graphics]::FromImage($fb)
 $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 = { [L]::SetCursorPos($middle + 60, 30) }; 175 = { [L]::SetCursorPos($middle + 8, 18) }
   280 = { [L]::SetCursorPos(700, 190) }; 300 = { [L]::SetCursorPos(640, 210) }; 325 = { [L]::SetCursorPos(960, 230) }; 350 = { [L]::SetCursorPos(1420, 120) }; 380 = { [L]::SetCursorPos(1420, 700) }
   500 = { [L]::SetCursorPos($middle - 82, 20) }; 600 = { [L]::SetCursorPos($middle - 82, 600) }; 690 = { Made 0 }
@@ -73,7 +74,7 @@ $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 
   # The brightness and a notification, both out of the notch: alone, then one after the other.
   2080 = { Tell 10 40 }; 2110 = { Tell 10 55 }; 2130 = { Tell 10 70 }; 2330 = { Tell 11 0 }; 2430 = { Tell 12 0 } }
 $script:way = $null
-function Hold($from, $to, $first, $long) { $a = Zone $from; $z = Zone $to; if ($a -and $z) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; $script:way = @($a[0], $a[1], $z[0], ($z[1] - 40), $first, $long); [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) } }
+function Hold($from, $to, $first, $long) { $a = Zone $from; $z = Zone $to; if ($a -and $z) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; $script:way = @($a[0], $a[1], $z[0], ([Math]::Max($z[1] - 40, $a[1])), $first, $long); [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) } }
 $start = Start-Window
 foreach ($f in 0..2960) {
   if ($plan[$f]) { & $plan[$f] | Out-Null }
@@ -81,7 +82,7 @@ foreach ($f in 0..2960) {
   $w = 16 + [int](($f % 3) -gt 0); $t = [Diagnostics.Stopwatch]::StartNew()
   [L]::SendMessageTimeoutW($n, 0x806A, [IntPtr]$w, $none, 0, 4000, [ref]$none) | Out-Null; $spent += $t.Elapsed.TotalMilliseconds; $none = [IntPtr]::Zero
   [L]::SendMessageTimeoutW($start, 0x8024, [IntPtr]::Zero, $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
-  $g.CopyFromScreen($X, 0, 0, 0, $b.Size); $b.Save("$PWD\film\$('{0:d4}' -f $f).jpg", $jpeg, $q); $done++
+  $fg.CopyFromScreen($FX, 0, 0, 0, $fb.Size); $fb.Save("$PWD\film\$('{0:d4}' -f $f).jpg", $jpeg, $q); $done++
   if ($f -in 100, 270, 330) { State | Select-Object -First 90 }
 }
 "frames $done, each $([int]($spent / $done)) ms"; Stop-Dockt; Remove-Item Env:\DOCKT_FILM
@@ -179,7 +180,7 @@ Start-Dockt "Liquid Glass" "dark=1`r`nlanguage=ar`r`n"; Made 1; Start-Sleep 1; S
 Tell 10 60; Start-Sleep -Milliseconds 900; Say "arabic-pop"; Tell 11 0; Start-Sleep 1; Say "arabic-note"; Key 0x5B; Start-Sleep -Milliseconds 1300; Say "arabic-start"; Key 0x1B; Start-Sleep 1; Stop-Dockt
 # Another screen: its clock stands in the middle too, and the notch comes to it. (Here the one screen plays the other one.)
 $env:DOCKT_SECOND_TEST = "1"; Start-Dockt "Mac" "dark=0`r`nsecond=1`r`n"; Say "second" ($screen.Height - 700)
-[L]::SetCursorPos($middle, ($screen.Height - 20)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700; $s = State; Check ($s -match "^wants 1") "the clock of another screen calls the notch"; Say "second-open"
+[L]::SetCursorPos($middle, ($screen.Height - 98)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700; $s = State; Check ($s -match "^wants 1") "the clock of another screen calls the notch"; Say "second-open"
 Start-Sleep -Milliseconds 1500; Check ((State) -match "^visits 0") "and it goes home again"; Stop-Dockt; Remove-Item Env:DOCKT_SECOND_TEST
 # Small screens: what has no room steps aside, nothing is cut.
 foreach ($size in @(1280, 720), @(1024, 768)) {

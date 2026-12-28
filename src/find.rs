@@ -1344,6 +1344,9 @@ impl Find {
         self.canvas.pop();
         self.canvas.whole_again(begun);
         self.canvas.end();
+        if self.notch.is_some() {
+            crate::notch::along();
+        }
     }
 
     /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
@@ -1368,7 +1371,9 @@ impl Find {
         let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
         self.canvas.figures(&time, dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), mix(size, 20., p), self.look.text);
         // ---- the rest
-        let clear = if self.gone > 0 { 1. - pour::soft(ticks().saturating_sub(self.gone) as f32, 0., 130.) } else { pour::soft(p, 0.12, 0.55) };
+        // Out of the open board it waits until what was on it has gone.
+        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
+        let clear = if self.gone > 0 { 1. - pour::soft(ticks().saturating_sub(self.gone) as f32, 0., 130.) } else { pour::soft(p, from, to) };
         self.canvas.veil(clear);
         let begun = self.canvas.within(shape, own);
         self.canvas.mirror(crate::words::arabic(), WIDTH);

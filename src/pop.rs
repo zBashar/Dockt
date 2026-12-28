@@ -97,12 +97,18 @@ pub fn bright(part: u32) {
 }
 
 /// How far below the notch it comes to rest.
-pub const UNDER: f32 = 12.;
+pub const UNDER: f32 = LEAD + 12.;
+/// So much of the notch's foot lies within the window, so that what pours out can run around its corners.
+pub const LEAD: f32 = 16.;
 const PAD: f32 = crate::rules::PAD;
 const LINE: f32 = 48.;
 const SONG: f32 = 60.;
 const CHIP: f32 = 44.;
 const SCREEN: f32 = 92.;
+/// Whether the mouse is over the part of such a window that the notch lies in.
+pub fn above(l: LPARAM, top: i32, scale: f32) -> bool {
+    ((l.0 >> 16) as i16 as i32) < top + ((UNDER - 2.) * scale) as i32
+}
 /// How long it stays after the last press, and longer while there is something to choose.
 const STAYS: u64 = 2200;
 const WAITS: u64 = 9000;
@@ -363,11 +369,11 @@ impl Pop {
             if self.spout.is_some()
                 && let Some(n) = crate::notch::home()
             {
-                // Its top edge is the foot of the notch: what lies above belongs to the notch.
                 let (nw, nh) = ((n.right - n.left) as f32 / scale, (n.bottom - n.top) as f32 / scale);
                 let w = w.max(n.right - n.left);
-                let (x, y) = ((n.left + n.right - w) / 2, n.bottom - 1);
-                let edge = 1. / scale;
+                let (x, y) = ((n.left + n.right - w) / 2, n.bottom - (LEAD * scale) as i32);
+                let edge = (n.bottom - y) as f32 / scale;
+                self.canvas.own_rows.set((n.bottom - y) as usize);
                 let mid = w as f32 / scale / 2.;
                 self.spout = Some(rect(mid - nw / 2., edge - nh, mid + nw / 2., edge));
                 HANGS.store((self.to.1 + UNDER) as i32, Ordering::Relaxed);
@@ -377,6 +383,7 @@ impl Pop {
                 crate::toast::room();
                 return;
             }
+            self.canvas.own_rows.set(0);
             let gap = (crate::rules::GAP * 2. * scale) as i32;
             let area = about.rcWork;
             let (x, y) = ((area.left + area.right - w) / 2, area.bottom - gap - h);
@@ -449,9 +456,12 @@ impl Pop {
         let whole = if self.spout.is_some() { rect(whole.l, UNDER, whole.r, UNDER + self.size.1) } else { whole };
         let round = if self.square { 0. } else { if self.spout.is_some() { crate::notch::ROUND } else { crate::rules::PANEL }.min(whole.h() / 2.) };
         self.canvas.veil(crate::rules::shown(risen));
+        let mut off = 0.;
         let begun = match self.spout {
             Some(from) => {
                 let at = self.canvas.poured(from, whole, round, self.way.at, &look);
+                // What stands on it goes along with its middle.
+                off = ((at.t + at.b) - (whole.t + whole.b)) / 2.;
                 self.canvas.within(at, round.min(at.h() / 2.))
             }
             None => {
@@ -459,6 +469,7 @@ impl Pop {
                 false
             }
         };
+        let whole = rect(whole.l, whole.t + off, whole.r, whole.b + off);
         self.canvas.push(whole);
         self.zones.clear();
         match self.kind {
@@ -640,6 +651,8 @@ impl Pop {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            // The foot of the notch is the notch's.
+            WM_NCHITTEST if with(|p| p.spout.is_some() && above(l, p.place.top, p.canvas.scale())) == Some(true) => return LRESULT(HTTRANSPARENT as isize),
             WM_TIMER if w.0 == crate::look::WARM => {
                 _ = InvalidateRect(Some(hwnd), None, false);
                 _ = UpdateWindow(hwnd);

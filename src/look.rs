@@ -1766,15 +1766,14 @@ impl Canvas {
         let (body, neck) = body(&blob(from, if look.square { 0. } else { from.h() / 2. }), &blob(whole, round), way);
         let body = if look.square { Blob { round: 0., ..body } } else { body };
         let at = rect(body.l, body.t, body.r, body.b);
-        // The notch itself is the bar's: here only what has come out of it.
-        let under = rect(-4000., from.b - 1., 8000., 8000.);
+        // The notch itself is the bar's: here only what has come out of it, and the rim they share.
+        let begun = self.around(from.inset(1.5, 1.5), if look.square { 0. } else { from.h() / 2. - 1.5 });
         if neck < 0.5 {
-            self.push(under);
             self.surface(at, body.round, look);
-            self.pop();
         } else {
-            self.joined(blob(from, from.h() / 2.), body, neck, true, under, look);
+            self.joined(blob(from, from.h() / 2.), body, neck, true, rect(-4000., -4000., 8000., 8000.), look);
         }
+        self.whole_again(begun);
         at
     }
 
@@ -1963,8 +1962,9 @@ impl Canvas {
             let (far, deep) = (if whole.l - r.l > 280. { 460. } else { 300. }, if r.b > whole.b { 240. } else { 0. });
             self.surface(rect(whole.l - far, whole.t, whole.r + far, whole.b + deep), round, look);
         }
-        let last = self.faint(1. - (more / 90.).min(1.));
-        if more < 90. {
+        // The last one has a rim of its own: it comes only where the two rims lie on each other.
+        let last = self.faint(1. - (more / 8.).min(1.));
+        if more < 8. {
             self.surface(whole, round, look);
         }
         self.whole_again(last);
@@ -1983,6 +1983,31 @@ impl Canvas {
         }
         let own = crate::kit::STYLES.iter().find(|s| s.shape == self.shape_now.get()).map_or(crate::rules::PANEL, |s| s.corners[0]);
         (radius * own / crate::rules::PANEL).min(r.h() / 2.)
+    }
+
+    /// Only what lies outside of this rounded box is drawn from now until `whole_again`.
+    fn around(&self, r: Rect, radius: f32) -> bool {
+        let t = self.t();
+        let r = self.flip(r);
+        let all = D2D_RECT_F { left: -4000., top: -4000., right: 8000., bottom: 8000. };
+        unsafe {
+            let Ok(factory) = self.factory.cast::<ID2D1Factory>() else { return false };
+            let (Ok(out), Ok(hole)) = (factory.CreateRectangleGeometry(&all), factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius })) else { return false };
+            let both = [out.cast::<ID2D1Geometry>().ok(), hole.cast::<ID2D1Geometry>().ok()];
+            let (Ok(shape), Ok(layer)) = (factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &both).and_then(|g| g.cast::<ID2D1Geometry>()), t.CreateLayer(None)) else { return false };
+            let mut about = D2D1_LAYER_PARAMETERS {
+                contentBounds: all,
+                geometricMask: std::mem::ManuallyDrop::new(Some(shape)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.,
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            t.PushLayer(&about, &layer);
+            std::mem::ManuallyDrop::drop(&mut about.geometricMask);
+        }
+        true
     }
 
     /// Only what lies in this rounded box is drawn from now until `whole_again`.
@@ -2112,7 +2137,9 @@ impl Canvas {
         let b = self.brush(&t, color);
         let middle = dot(self.flip_x(middle.x), middle.y);
         let k = size / FULL;
-        let wide: Vec<u16> = text.encode_utf16().collect();
+        // With an Arabic word beside the figures the line reads from the right.
+        let arabic = text.chars().any(|c| ('\u{621}'..='\u{64A}').contains(&c));
+        let wide: Vec<u16> = arabic.then_some(0x200F).into_iter().chain(text.encode_utf16()).collect();
         unsafe {
             _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             t.SetTransform(&(Matrix3x2 { m11: k, m12: 0., m21: 0., m22: k, m31: middle.x, m32: middle.y } * self.home()));
