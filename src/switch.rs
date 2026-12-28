@@ -97,7 +97,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             WIN_AT.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
                             // This program listens first from here on, so that the next key is heard here even when
                             // another program takes it away from all who listen after it.
-                            tell(WM_ALONE, 1);
+                            first();
                             FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
                         }
                     } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
@@ -137,7 +137,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // Windows key is let go.
                         let one = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
                         SendInput(&[one(false), one(true)], size_of::<INPUT>() as i32);
-                        if which == 9 { crate::find::toggle() } else { crate::sheet::toggle(which) }
+                        tell(WM_ALONE, 10 + which);
                         return LRESULT(1);
                     }
                 }
@@ -149,7 +149,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 if down && k.vkCode == VK_ESCAPE.0 as u32 {
                     // Esc folds the dashboard too; the key itself goes on to whoever has the keyboard.
-                    crate::panel::fold();
+                    tell(WM_ALONE, 2);
                 }
                 let key = VIRTUAL_KEY(k.vkCode as u16);
                 if matches!(key, VK_LMENU | VK_RMENU | VK_MENU) {
@@ -619,7 +619,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);
             }
-            WM_ALONE if w.0 == 1 => first(),
+            WM_ALONE if w.0 == 2 => crate::panel::fold(),
+            WM_ALONE if w.0 == 19 => crate::find::toggle(),
+            WM_ALONE if w.0 >= 10 => crate::sheet::toggle(w.0 - 10),
             WM_ALONE => {
                 _ = SetTimer(Some(hwnd), 61, 30, None);
             }
@@ -728,7 +730,7 @@ pub fn start(on: bool) {
             use windows::Win32::UI::Input::*;
             _ = RegisterRawInputDevices(&[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd }], size_of::<RAWINPUTDEVICE>() as u32);
         }
-        HOOK.store(SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0).map_or(0, |h| h.0 as isize), Ordering::Relaxed);
+        listen();
         crate::tasks::watch_front();
         crate::bring::first();
         crate::whole::start();
@@ -747,17 +749,67 @@ pub fn watch_again() {
     first();
 }
 
-/// Sets the listening anew, which puts this program before all who listen to the keyboard already. The new listening
-/// stands before the old one is taken away, and both are this program's, so no key is lost in between.
-fn first() {
-    unsafe {
-        let old = HOOK.load(Ordering::Relaxed);
+/// The listening to the keyboard lives on a thread of its own that does nothing else. Windows waits only a moment
+/// for an answer about each key, and passes the key on by itself when the answer is late: on the thread that draws,
+/// a second press of the Windows key while the search was still opening went to Windows' own Start that way.
+static LISTENER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const AGAIN: u32 = WM_APP + 70;
+const MOUSE_ON: u32 = WM_APP + 71;
+const MOUSE_OFF: u32 = WM_APP + 72;
+/// A press of a mouse button anywhere, heard while asked for with `presses`.
+pub static PRESSED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+        PRESSED.store(true, Ordering::Relaxed);
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+fn listen() {
+    std::thread::spawn(|| unsafe {
+        use windows::Win32::System::Threading::*;
+        _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let instance = GetModuleHandleW(None).unwrap_or_default();
-        if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0) {
-            HOOK.store(new.0 as isize, Ordering::Relaxed);
-            if old != 0 {
-                _ = UnhookWindowsHookEx(HHOOK(old as *mut _));
+        // The queue of messages exists from the first asking on, so that nothing sent early is lost.
+        let mut m = MSG::default();
+        _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
+        LISTENER.store(GetCurrentThreadId(), Ordering::Relaxed);
+        HOOK.store(SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0).map_or(0, |h| h.0 as isize), Ordering::Relaxed);
+        let mut mouse_hook = 0isize;
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            match m.message {
+                // Set anew, this program stands before all who listen to the keyboard already. The new listening
+                // stands before the old one is taken away, and both are this program's, so no key is lost in between.
+                AGAIN => {
+                    let old = HOOK.load(Ordering::Relaxed);
+                    if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0) {
+                        HOOK.store(new.0 as isize, Ordering::Relaxed);
+                        if old != 0 {
+                            _ = UnhookWindowsHookEx(HHOOK(old as *mut _));
+                        }
+                    }
+                }
+                MOUSE_ON if mouse_hook == 0 => {
+                    PRESSED.store(false, Ordering::Relaxed);
+                    mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(instance.into()), 0).map_or(0, |h| h.0 as isize);
+                }
+                MOUSE_OFF if mouse_hook != 0 => {
+                    _ = UnhookWindowsHookEx(HHOOK(mouse_hook as *mut _));
+                    mouse_hook = 0;
+                }
+                _ => {}
             }
         }
-    }
+    });
+}
+
+fn first() {
+    unsafe { _ = PostThreadMessageW(LISTENER.load(Ordering::Relaxed), AGAIN, WPARAM(0), LPARAM(0)) }
+}
+
+/// Whether every press of a mouse button is to be heard (see `PRESSED`): only while something waits for a press
+/// elsewhere, since it costs a little with every move of the mouse.
+pub fn presses(on: bool) {
+    unsafe { _ = PostThreadMessageW(LISTENER.load(Ordering::Relaxed), if on { MOUSE_ON } else { MOUSE_OFF }, WPARAM(0), LPARAM(0)) }
 }

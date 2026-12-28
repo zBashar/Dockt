@@ -286,6 +286,27 @@ if (-not $env:DOCKT_COVERED) {
   Check ([W]::IsWindowVisible((Finder))) "the Windows key alone still opens the search"
   Tap 0x5B; Start-Sleep 2
   Check (-not [W]::IsWindowVisible((Finder))) "and pressed again closes it"
+  # Pressed twice, quickly or slowly or while the search is still opening: the search opens and closes, and Windows'
+  # own Start or search never comes instead
+  Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Front {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  public static string Name() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { return ""; } }
+  public static void Twice(int held, int between) { for (int n = 0; n < 2; n++) { keybd_event(0x5B, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(held); keybd_event(0x5B, 0, 2, UIntPtr.Zero); if (n == 0) System.Threading.Thread.Sleep(between); } }
+}
+"@
+  $own = 0; $shut = 0; $rounds = 0
+  foreach ($gap in 15, 40, 80, 150, 300, 600, 15, 40, 80, 150) {
+    [Front]::Twice(20, $gap); Start-Sleep -Milliseconds 1500; $rounds++
+    $front = [Front]::Name()
+    if ($front -match "StartMenuExperienceHost|SearchHost|SearchApp|ShellExperienceHost") { $own++; "twice with $gap ms: Windows' own came ($front)"; Tap 0x1B; Start-Sleep 1 }
+    if (-not [W]::IsWindowVisible((Finder))) { $shut++ } else { "twice with $gap ms: the search stayed open"; Keys "{ESC}" }
+  }
+  Check ($own -eq 0) "the Windows key pressed twice never brings Windows' own Start or search: $own of $rounds"
+  Check ($shut -eq $rounds) "and twice opens and closes the search each time: $shut of $rounds"
   # ---- the pill opens when the mouse rests on it
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
   [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
