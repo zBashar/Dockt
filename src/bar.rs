@@ -368,6 +368,32 @@ pub fn next_today() -> String {
     .unwrap_or_default()
 }
 
+/// A time of day in minutes, as the clock writes it.
+pub fn time_said(minutes: u32) -> String {
+    let at = windows::Win32::Foundation::SYSTEMTIME { wYear: 2026, wMonth: 1, wDay: 1, wHour: (minutes / 60) as u16, wMinute: (minutes % 60) as u16, ..Default::default() };
+    let mut time = [0u16; 64];
+    unsafe { GetTimeFormatEx(crate::words::locale(), TIME_NOSECONDS, Some(&at), None, Some(&mut time)) };
+    text(&time)
+}
+
+/// What was written down for this very minute is told as a notification.
+fn told_now() {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let minute = now.wHour as u32 * 60 + now.wMinute as u32;
+    let day = format!("{}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
+    static LAST: std::sync::Mutex<Option<(String, u32)>> = std::sync::Mutex::new(None);
+    let before = LAST.lock().unwrap().replace((day.clone(), minute));
+    // The first look only notes the time; after that every minute gone by is looked at once, also after a sleep.
+    let Some((_, from)) = before.filter(|b| b.0 == day && b.1 < minute) else { return };
+    for (_, line) in crate::lists::on_day(&day) {
+        if let Some((at, words)) = crate::lists::time_of(&line).filter(|t| t.0 > from && t.0 <= minute) {
+            let title = if words.is_empty() { crate::words::said("Calendar").into_owned() } else { words.to_string() };
+            crate::toast::show(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(at), long: true, ..Default::default() });
+            crate::system::ring(Settings::load().ring);
+        }
+    }
+}
+
 pub fn long_date() -> String {
     date_in(crate::words::locale(), w!("dddd d MMMM"))
 }
@@ -2298,6 +2324,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             b.desktops = now;
                             b.redraw();
                         }
+                    }
+                    if b.beat % 4 == 0 {
+                        told_now();
                     }
                     // Another program made its style universal: Dockt takes it too.
                     if b.beat % 4 == 0 {

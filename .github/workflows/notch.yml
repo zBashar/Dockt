@@ -23,6 +23,7 @@ jobs:
           key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
           restore-keys: rust-
       - run: rustc --edition 2024 -A dead_code --test src/pour.rs -o /tmp/pour && /tmp/pour
+      - run: rustc --edition 2024 -A dead_code --test src/board.rs -o /tmp/board && /tmp/board
       - run: ./build.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -40,4 +41,6 @@ jobs:
           name: notch
       - run: pip install --quiet imageio-ffmpeg
       - shell: pwsh
-        run: ./tools/notch.ps1 build\Dockt.exe
+        env:
+          SAID: ${{ github.event.head_commit.message }}
+        run: ./tools/notch.ps1 build\Dockt.exe -Said "$env:SAID"

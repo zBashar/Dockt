@@ -6,6 +6,7 @@
 //! the board is shut the window lets the mouse through, and the strip of the bar under it hears the mouse. The bar
 //! stays the one that knows everything; the notch only asks it.
 use crate::base::*;
+use crate::kit::Shape;
 use crate::look::*;
 use crate::board::{Board, Laid, MIDDLE, PARTS, TALL};
 use crate::pour::{self, Blob, Way};
@@ -72,8 +73,13 @@ pub struct Given {
 /// The parts that are asked after by themselves, by their numbers among `PARTS`.
 const MUSIC: usize = 0;
 const SWITCHES: usize = 1;
+const CALENDAR: usize = 2;
+const NOTE: usize = 3;
 const WEATHER: usize = 4;
 const TIMER: usize = 11;
+/// The pages of the sheet that lie over the days.
+const DAY: usize = 10;
+const NOTES: usize = 11;
 /// The board is never wider than this, however wide the screen is.
 const MOST: f32 = 1440.;
 /// The room under the board for the parts that are not on it, while it is being arranged.
@@ -203,6 +209,7 @@ struct Notch {
     lent: bool,
     /// How far a page has come that lies over the group of the settings.
     paged: f32,
+    page_over: Rect,
     /// Start has just given it back: it opens again only once the mouse has been away.
     spent: bool,
     /// The mouse goes through the window right now.
@@ -636,9 +643,20 @@ impl Notch {
     fn page(&mut self, page: usize, hit: Hit) {
         let Some(from) = self.zones.iter().find(|z| z.1 == hit).map(|z| self.canvas_flip(z.0)) else { return };
         let b = self.board();
-        // As wide as the column the control stands in.
-        let Some(own) = self.place_of(SWITCHES).or(self.place_of(TIMER)) else { return };
-        let at = self.canvas_flip(rect(own.l - 18., b.t + 14., own.r + 18., b.b - 14.));
+        // As wide as the column the control stands in. A day and the notifications leave the clock above them free.
+        let under = matches!(page, DAY | NOTES);
+        let owner = match hit {
+            Hit::Day(_) => CALENDAR,
+            Hit::Note => NOTE,
+            _ if self.place_of(SWITCHES).is_none() => TIMER,
+            _ => SWITCHES,
+        };
+        let Some(own) = self.place_of(owner) else { return };
+        let middle = (own.l + own.r) / 2.;
+        let half = (own.w() / 2. + 18.).max(if under { 160. } else { 0. });
+        let over = rect(middle - half, if under { TOP + 104. } else { b.t + 14. }, middle + half, TOP + TALL - 14.);
+        self.page_over = over;
+        let at = self.canvas_flip(over);
         let (from, at) = (self.on_screen(from), self.on_screen(at));
         crate::sheet::inside(page, from, at);
         self.heat(None);
@@ -724,14 +742,13 @@ impl Notch {
                     self.shut();
                 }
             }
-            Hit::Day(_) | Hit::Clock => self.lead(1),
-            Hit::Note => match crate::notes::recent().first() {
-                Some(note) => {
-                    note.answer(note.by, note.launch.clone(), None);
-                    self.shut();
-                }
-                None => self.lead(1),
-            },
+            Hit::Clock => self.lead(1),
+            Hit::Day(day) => {
+                let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+                crate::sheet::of_day(crate::panel::day_number(now.wYear as i64, now.wMonth as i64, day as i64));
+                self.page(DAY, hit);
+            }
+            Hit::Note => self.page(NOTES, hit),
             Hit::Sky | Hit::Moon => self.lead(5),
             Hit::Screen => self.lead(4),
             Hit::Part(_) => self.lead(3),
@@ -815,7 +832,16 @@ impl Notch {
             let (b, half) = (self.board(), self.board_aim() / 2.);
             let still = self.spread.rests(half / 50.) && self.shelf.rests(self.arranges as u8 as f32);
             let whole = if still { b } else { rect(ROOM.min(b.l), b.t, (ROOM + self.most).max(b.r), TOP + TALL + if self.shelf.at > 0. { SHELF } else { 0. }) };
-            self.canvas.through(shape, round, whole, ROUND, &look);
+            // Small, it is of the same piece as its droplet; what it is made of as a board comes over that as it grows.
+            let grown = pour::soft(self.open.at, 0.01, 0.3);
+            if grown > 0. {
+                self.canvas.through(shape, round, whole, ROUND, &look);
+            }
+            if grown < 1. {
+                let begun = self.canvas.faint(1. - grown);
+                self.canvas.surface(shape, round, &look);
+                self.canvas.whole_again(begun);
+            }
         }
         // ---- what stands on it
         if self.full.at > 0.01 {
@@ -880,6 +906,10 @@ impl Notch {
         let spot = rect(to, spot.t, to + spot.w(), spot.b);
         let round = if self.square { 0. } else { mix(mix(8., 14., tune), 14., open) };
         let much = out.max(tune).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
+        // It goes when a page comes over its column, and when the song has no place on the board.
+        let covered = self.place_of(MUSIC).is_some_and(|m| m.l < self.page_over.r && m.r > self.page_over.l && m.b > self.page_over.t);
+        let much = if covered { much * (1. - pour::soft(self.paged, 0., 0.45)) } else { much };
+        let much = if self.place_of(MUSIC).is_none() { much * (1. - pour::soft(open, 0., 0.3)) } else { much };
         let large = spot.w() * self.canvas.scale();
         match (self.cover.1.iter().find(|b| unsafe { b.GetSize().width } >= large).or(self.cover.1.last()), much > 0.01) {
             (Some(bitmap), true) => self.canvas.picture(bitmap, spot, round, much),
@@ -1163,14 +1193,14 @@ impl Notch {
         self.date(rect(m, TOP + 30., m + MIDDLE, TOP + 136.));
         // A page lies over the column of the switches: what stands there goes while the page comes.
         let clear = 1. - pour::soft(self.paged, 0., 0.45);
-        let paged = self.place_of(SWITCHES).or(self.place_of(TIMER)).filter(|_| self.paged > 0.);
+        let paged = Some(self.page_over).filter(|_| self.paged > 0.);
         let held = self.pulled.as_ref().map(|p| p.part);
         let all: Vec<(usize, Rect, f32)> = self.stood.iter().map(|s| (s.part, self.spot_of(s), s.there.at)).collect();
         for (part, r, there) in all.iter().copied().filter(|a| Some(a.0) != held) {
             let (side, column) = self.laid.columns.iter().find(|c| (c.2 - self.laid.wide / 2. + self.middle() - r.l).abs() < 40.).map_or((1, 0), |c| (c.0, c.1));
             let nth = (r.t > TOP + 200.) as usize;
             let there = there * come(match side { 1 => 1 + 2 * nth, 0 => 2 + nth, _ => 2 + 2 * column.min(1) });
-            let there = if paged.is_some_and(|p| r.l < p.r + 18. && r.r > p.l - 18.) { there * clear } else { there };
+            let there = if paged.is_some_and(|p| r.l < p.r && r.r > p.l && r.b > p.t) { there * clear } else { there };
             self.canvas.part(there, 10.);
             self.whole(part, r, there);
         }
@@ -1372,10 +1402,30 @@ impl Notch {
         for (i, (sign, name, says, is)) in tiles.into_iter().enumerate() {
             let (x, y) = (r.l + (i % 2) as f32 * (wide + gap), r.t + (i / 2) as f32 * (tall + gap));
             let t = rect(x, y, x + wide, y + tall);
-            self.plate(t, Hit::Tile(i), is, 18.);
-            let (ink, dim) = if is { (self.ink(), alpha(self.ink(), 0.66)) } else { (look.text, look.dim) };
+            // What is on is told in the way of the style: filled with the colour, a disc of it behind the sign, or white.
+            let disc = look.shape == Shape::Mac;
+            let filled = is && matches!(look.shape, Shape::Windows | Shape::Aero);
+            self.plate(t, Hit::Tile(i), is && !disc && !filled, 18.);
+            if filled {
+                let round = self.canvas.own_corner(t, 18.);
+                let light = self.lit(Hit::Tile(i));
+                if look.shape == Shape::Aero {
+                    let bright = crate::look::mix(look.accent, rgb(0xFFFFFF, 1.), 0.4 + 0.15 * light);
+                    self.canvas.shade(t, bright, look.accent, round);
+                } else {
+                    self.canvas.fill(t, crate::look::mix(look.accent, look.on_accent, 0.1 * light), 18.);
+                }
+            }
+            let (ink, dim) = if filled { (look.on_accent, alpha(look.on_accent, 0.8)) } else if is && !disc { (self.ink(), alpha(self.ink(), 0.66)) } else { (look.text, look.dim) };
             let from = if slim { t.l + 12. } else { t.l + 16. };
-            self.canvas.icon(sign, rect(from, t.t, from + 22., t.b), 17., ink);
+            let spot = rect(from, t.t, from + 22., t.b);
+            if disc {
+                let on = if is { look.accent } else { alpha(look.text, 0.16) };
+                self.canvas.circle(dot(from + 11., (t.t + t.b) / 2.), 15., on);
+                self.canvas.icon(sign, spot, 14., if is { look.on_accent } else { look.text });
+            } else {
+                self.canvas.icon(sign, spot, 17., ink);
+            }
             let words = from + if slim { 28. } else { 36. };
             let end = t.r - if slim { 6. } else { 34. };
             self.canvas.text(name, rect(words, t.t + 10., end, t.t + 29.), Font::Strong, ink);
@@ -1405,15 +1455,16 @@ impl Notch {
             };
             let begun = self.canvas.within(t, round);
             let x = t.l + 36. + (t.w() - 36.) * part;
-            self.canvas.fill(rect(t.l, t.t, x, t.b), look.text, if self.square { 0. } else { 18. });
+            let (full, over_it) = if matches!(look.shape, Shape::Windows | Shape::Aero) { (look.accent, look.on_accent) } else { (look.text, self.ink()) };
+            self.canvas.fill(rect(t.l, t.t, x, t.b), full, if self.square { 0. } else { 18. });
             if !slim {
                 // The way to its page, at the far end; what is full lies under it, so it turns to the other colour.
                 let over = part > 0.93;
                 let light = self.lit(Hit::Arrow(6 + i));
-                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 30., t.t, t.r - 6., t.b), 10., alpha(if over { self.ink() } else { look.text }, 0.5 + 0.5 * light));
+                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 30., t.t, t.r - 6., t.b), 10., alpha(if over { over_it } else { look.text }, 0.5 + 0.5 * light));
             }
             self.canvas.whole_again(begun);
-            self.canvas.icon(sign, rect(t.l + 7., t.t, t.l + 31., t.b), 15., self.ink());
+            self.canvas.icon(sign, rect(t.l + 7., t.t, t.l + 31., t.b), 15., over_it);
             if i == 0 {
                 self.zones.push((rect(t.l, t.t, t.l + 34., t.b), Hit::Mute));
             }
@@ -1485,6 +1536,8 @@ impl Notch {
             let name = crate::panel::week_letter(yy, mm, dd);
             self.canvas.text_in(&name, rect(r.l + i as f32 * each, head, r.l + (i + 1) as f32 * each, head + 18.), Font::Small, look.dim, Align::Center, false);
         }
+        // A point under the days for which something is written down.
+        let noted = crate::lists::days_of(&format!("{y}-{month:02}-"));
         let weeks = (lead + next - first + 6) / 7;
         let pitch = if weeks > 5 { 24. } else { 28. };
         for n in 0..next - first {
@@ -1498,6 +1551,9 @@ impl Notch {
             } else if light > 0. {
                 // The day fills like a drop that lands.
                 self.canvas.circle(dot(cx, cy), round * (0.35 + 0.65 * light), alpha(look.hover, look.hover.a * light));
+            }
+            if noted.contains(&day) {
+                self.canvas.circle(dot(cx, cy + 9.5), 1.7, if is { look.on_accent } else { look.accent });
             }
             let ink = if is { look.on_accent } else if first + n < today { look.dim } else { look.text };
             self.canvas.text_in(&day.to_string(), rect(cx - 16., cy - 11., cx + 16., cy + 11.), if is { Font::Strong } else { Font::Body }, ink, Align::Center, false);
@@ -2005,6 +2061,7 @@ pub fn start() {
             looked: 0,
             lent: false,
             paged: 0.,
+            page_over: rect(0., 0., 0., 0.),
             spent: false,
             through: true,
         };

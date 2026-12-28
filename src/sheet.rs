@@ -134,6 +134,10 @@ enum Hit {
     For(usize),
     Ring(u32),
     Usual(bool),
+    /// On the page of a day: the field for a new line, putting it there, and taking a line away.
+    Write,
+    Put,
+    Off(usize),
     Media(usize),
     Month(i32),
     Clear,
@@ -220,6 +224,9 @@ struct Sheet {
     idle: [Option<u32>; 2],
     asking: Option<String>,
     secret: String,
+    /// The day whose page is open, counted from 1970, and what is being written for it.
+    date: i64,
+    entry: String,
     field: crate::field::Field,
     joining: Option<&'static str>,
     sure: Option<usize>,
@@ -522,6 +529,12 @@ fn month_of(year: i32, month: i32) -> (i32, i32) {
     ((y + y / 4 - y / 100 + y / 400 + t[month as usize - 1] + 1).rem_euclid(7), days)
 }
 
+/// A day as the file of the days names it.
+pub fn day_name(day: i64) -> String {
+    let (y, m, d) = crate::panel::day_of(day);
+    format!("{y}-{m:02}-{d:02}")
+}
+
 fn written(year: i32, month: i32, day: i32, locale: PCWSTR, shape: PCWSTR) -> String {
     let when = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: day as u16, ..Default::default() };
     let mut out = [0u16; 96];
@@ -648,6 +661,8 @@ impl Sheet {
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
                 6 => 100.,
                 7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
+                10 => 30. + crate::lists::on_day(&day_name(self.date)).len() as f32 * 38. + 46.,
+                11 => crate::notes::grouped().len().max(1) as f32 * 50.,
                 9 => 58. + 22. + 2. * 42. + 26. + 38.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
@@ -755,15 +770,7 @@ impl Sheet {
             SetTimer(Some(self.hwnd), 2, 1000, None);
             self.paint();
             self.steps[3] = asked.elapsed().as_millis();
-            if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
-                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-                let own = GetCurrentThreadId();
-                _ = AttachThreadInput(own, front, true);
-                _ = BringWindowToTop(self.hwnd);
-                _ = SetForegroundWindow(self.hwnd);
-                _ = AttachThreadInput(own, front, false);
-            }
-            _ = SetFocus(Some(self.hwnd));
+            self.listen();
             if from.is_some() {
                 crate::panel::hand();
                 self.stepped = ticks();
@@ -810,7 +817,21 @@ impl Sheet {
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             crate::beat::on(self.hwnd, 1);
             SetTimer(Some(self.hwnd), 2, 1000, None);
-            _ = SetForegroundWindow(self.hwnd);
+            self.listen();
+        }
+    }
+
+    /// The keyboard is this window's, also when Windows would rather leave it with another program.
+    fn listen(&self) {
+        unsafe {
+            if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
+                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+                let own = GetCurrentThreadId();
+                _ = AttachThreadInput(own, front, true);
+                _ = BringWindowToTop(self.hwnd);
+                _ = SetForegroundWindow(self.hwnd);
+                _ = AttachThreadInput(own, front, false);
+            }
             _ = SetFocus(Some(self.hwnd));
         }
     }
@@ -1812,6 +1833,8 @@ impl Sheet {
             7 => ("Quiet", "Notification settings"),
             8 => ("Keep awake", "Power settings"),
             9 => ("Timer", "Clock"),
+            10 => ("", "Date and time settings"),
+            11 => ("Notifications", "Notification settings"),
             _ => ("Power", "Power settings"),
         };
         self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
@@ -2046,6 +2069,89 @@ impl Sheet {
                     }
                     self.zones.push((row, Hit::For(n)));
                     y += 40.;
+                }
+            }
+            10 => {
+                let (year, month, day) = crate::panel::day_of(self.date);
+                let names = if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() };
+                let of = |locale: PCWSTR, shape: PCWSTR| written(year as i32, month as i32, day as i32, locale, shape);
+                self.canvas.text(&of(names, w!("dddd d MMMM")), rect(back.r + 10., back.t, r - 72., back.b), Font::Strong, look.text);
+                for (n, (by, sign)) in [(-1, glyph::CHEVRON_LEFT), (1, glyph::CHEVRON_RIGHT)].into_iter().enumerate() {
+                    let spot = rect(r - 68. + n as f32 * 36., back.t, r - 36. + n as f32 * 36., back.b);
+                    self.plate(spot, Some(Hit::Month(by)), 16., false);
+                    self.canvas.icon(sign, spot, 11., look.text);
+                    self.zones.push((spot, Hit::Month(by)));
+                }
+                let other = w!("ar-SA");
+                self.canvas.text(&format!("{} {} \u{200E}{}", of(other, w!("d")), of(other, w!("MMMM")), of(other, w!("yyyy"))), rect(l + 2., y - 6., r, y + 16.), Font::Small, second);
+                y += 24.;
+                for (line, words) in crate::lists::on_day(&day_name(self.date)) {
+                    let row = rect(l, y, r, y + 36.);
+                    let hot = matches!(self.hot, Some(Hit::Off(n)) if n == line);
+                    self.canvas.fill(row, look.plate(), crate::rules::ROW);
+                    let mut from = l + 12.;
+                    let mut says = words.as_str();
+                    if let Some((at, rest)) = crate::lists::time_of(&words) {
+                        let time = crate::bar::time_said(at);
+                        let wide = self.canvas.measure(&time, Font::Strong);
+                        self.canvas.text(&time, rect(from, row.t, from + wide + 4., row.b), Font::Strong, look.text);
+                        (from, says) = (from + wide + 12., rest);
+                    }
+                    self.canvas.text(says, rect(from, row.t, r - 34., row.b), Font::Body, look.text);
+                    let off = rect(r - 32., y + 4., r - 4., y + 32.);
+                    self.canvas.icon(0xE711, off, 9., if hot { look.text } else { second });
+                    self.zones.push((off, Hit::Off(line)));
+                    y += 38.;
+                }
+                y += 4.;
+                let field = rect(l, y, r - 44., y + 36.);
+                self.canvas.fill(field, look.plate(), crate::rules::ROW);
+                let entry = self.entry.clone();
+                self.field.draw(&self.canvas, &entry, "14:30 Call the studio", field.inset(12., 0.), Font::Body, &look);
+                self.zones.push((field, Hit::Write));
+                let put = rect(r - 36., y, r, y + 36.);
+                self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
+                self.canvas.icon(0xE710, put, 13., if entry.trim().is_empty() { second } else { look.on_accent });
+                self.zones.push((put, Hit::Put));
+            }
+            11 => {
+                let notes = crate::notes::grouped();
+                if notes.is_empty() {
+                    self.canvas.text("You are all caught up", rect(l + 2., y, r, y + 30.), Font::Body, second);
+                } else {
+                    let clear = rect(r - 82., back.t, r, back.b);
+                    self.plate(clear, Some(Hit::Clear), 16., false);
+                    self.canvas.text_in("Clear all", clear, Font::Small, look.text, Align::Center, false);
+                    self.zones.push((clear, Hit::Clear));
+                }
+                let keys: Vec<String> = notes.iter().map(|n| format!("shell:AppsFolder\\{}", n.from)).collect();
+                let wanted: Vec<String> = keys.iter().filter(|k| k.len() > 16 && !self.pictures.contains_key(*k)).cloned().collect();
+                if !wanted.is_empty() {
+                    for k in &wanted {
+                        self.pictures.insert(k.clone(), Default::default());
+                    }
+                    crate::tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, (28. * self.canvas.scale()).round() as i32);
+                }
+                for (i, note) in notes.iter().enumerate() {
+                    let row = rect(l - 4., y, r + 4., y + 48.);
+                    let hot = matches!(self.hot, Some(Hit::Note(n) | Hit::NoteGone(n)) if n == i);
+                    self.plate(row, Some(Hit::Note(i)), crate::rules::ROW, false);
+                    match self.sign(&keys[i]) {
+                        Some(icon) => self.canvas.image(&icon, rect(l + 6., y + 10., l + 34., y + 38.), 1.),
+                        None => self.canvas.icon(0xEA8F, rect(l + 6., y + 10., l + 34., y + 38.), 14., second),
+                    }
+                    let head = if note.title.is_empty() { &note.app } else { &note.title };
+                    self.canvas.text(head, rect(l + 44., y + 4., r - 50., y + 25.), Font::Strong, look.text);
+                    self.canvas.text(note.body.lines().next().unwrap_or_default(), rect(l + 44., y + 24., r - 8., y + 44.), Font::Small, second);
+                    self.zones.push((row, Hit::Note(i)));
+                    if hot {
+                        let end = rect(r - 28., y + 2., r, y + 28.);
+                        self.canvas.icon(0xE711, end, 9., look.text);
+                        self.zones.push((end, Hit::NoteGone(i)));
+                    } else {
+                        self.canvas.text_in(&crate::notes::ago(note.when), rect(r - 60., y + 4., r - 6., y + 25.), Font::Small, look.dim, Align::Right, false);
+                    }
+                    y += 50.;
                 }
             }
             9 => {
@@ -2415,7 +2521,7 @@ impl Sheet {
             }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
-                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=9 => n, _ => 5 };
+                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=11 => n, _ => 5 };
                 match self.sub {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
@@ -2484,7 +2590,7 @@ impl Sheet {
                 crate::edit::open_at("Windows");
             }
             Hit::Go => {
-                let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 7 => "ms-settings:notifications", 9 => "ms-clock:", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
+                let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 7 | 11 => "ms-settings:notifications", 10 => "ms-settings:dateandtime", 9 => "ms-clock:", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
                 self.hide();
                 open(page, "");
             }
@@ -2566,7 +2672,23 @@ impl Sheet {
             }
             Hit::Layout(n) => tiling(|s| (s.tiling, s.layout) = (true, n)),
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
+            Hit::Month(by) if self.kind == 0 => {
+                self.date += by as i64;
+                self.fit();
+            }
             Hit::Month(by) => self.month += by,
+            Hit::Write => {}
+            Hit::Put => {
+                crate::lists::for_day(&day_name(self.date), &std::mem::take(&mut self.entry));
+                self.field.end();
+                self.fit();
+                crate::notch::changed(false);
+            }
+            Hit::Off(line) => {
+                crate::lists::off_day(line);
+                self.fit();
+                crate::notch::changed(false);
+            }
             Hit::Clear => {
                 crate::notes::clear();
                 self.fit();
@@ -2575,7 +2697,9 @@ impl Sheet {
                 // The program of the notification comes to the front.
                 if let Some(note) = crate::notes::grouped().get(i).filter(|n| !n.from.is_empty()) {
                     self.hide();
-                    open(&format!("shell:AppsFolder\\{}", note.from), "");
+                    // As a press on it would do in Windows: the program opens at what it was about.
+                    note.answer(note.by, note.launch.clone(), None);
+                    crate::notes::remove(note.id);
                 }
             }
             Hit::NoteGone(i) => {
@@ -2809,6 +2933,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|s| {
+                    if s.kind == 0 && s.sub == 10 && w.0 >= 32 {
+                        let mut entry = std::mem::take(&mut s.entry);
+                        s.field.letter(&mut entry, w.0 as u32);
+                        s.entry = entry;
+                        return s.redraw();
+                    }
                     if s.sub == 4 && s.asking.is_some() && s.joining.is_none() && w.0 >= 32 {
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.letter(&mut secret, w.0 as u32);
@@ -2821,6 +2951,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let key = VIRTUAL_KEY(w.0 as u16);
                 with(|s| {
                     let typing = s.sub == 4 && s.asking.is_some() && s.joining.is_none();
+                    if s.kind == 0 && s.sub == 10 && key != VK_ESCAPE {
+                        if key == VK_RETURN {
+                            return s.press(Hit::Put);
+                        }
+                        let mut entry = std::mem::take(&mut s.entry);
+                        s.field.key(&mut entry, key);
+                        s.entry = entry;
+                        return s.redraw();
+                    }
                     if key == VK_ESCAPE {
                         // Esc goes one step back: out of a password first, then a small page, then the panel.
                         if typing {
@@ -2972,7 +3111,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;
@@ -2992,6 +3131,15 @@ pub fn shown() -> Option<HWND> {
 /// Opens a small page within the notch: `at` is the part of the screen it may have, `from` the control it comes out of.
 pub fn inside(page: usize, from: RECT, at: RECT) {
     with(|s| s.inside(page, from, at));
+}
+
+/// Which day the page of a day is about.
+pub fn of_day(day: i64) {
+    with(|s| {
+        s.date = day;
+        s.entry.clear();
+        s.field.end();
+    });
 }
 
 /// The notch closes: its page goes with it, at once.

@@ -1,5 +1,5 @@
 # The notch on a real desktop: a film of every picture it draws (time goes on by one sixtieth of a second for each), and stills.
-param([string]$Exe = ".\Dockt.exe")
+param([string]$Exe = ".\Dockt.exe", [string]$Said = "")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -46,8 +46,11 @@ function State { $f = "$env:DOCKT_FOLDER\notch.txt"; Remove-Item $f -ErrorAction
 function Check($ok, $what) { if ($ok) { "ok   $what" } else { "FAIL $what" } }
 function Made($n) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$n, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 80 }
 $middle = [int]($screen.Width / 2)
+function Slide($x, $y, $steps) { $p = [Windows.Forms.Cursor]::Position; foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($p.X + ($x - $p.X) * $n / $steps), [int]($p.Y + ($y - $p.Y) * $n / $steps)) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 16 } }
+function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -Last 1; if ($z) { $n = $z -split " "; [int](([int]$n[1] + [int]$n[3]) / 2); [int](([int]$n[2] + [int]$n[4]) / 2) } }
 # ---- the film
 function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+if ($Said -notmatch "no film") {
 Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name): $($_.MainWindowTitle)" }; Tidy
 $env:DOCKT_FILM = "1"; [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; $n = Notch; Made 0
 "window $n"; $done = 0; $spent = 0; $none = [IntPtr]::Zero
@@ -71,6 +74,7 @@ foreach ($f in 0..1420) {
 $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
 & $ffmpeg -loglevel error -y -framerate 60 -i "$PWD\film\%04d.jpg" -c:v libx264 -preset slow -crf 15 -pix_fmt yuv420p "$PWD\film.mp4"
 "FILM notch " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\film.mp4"))
+}
 # ---- as it is used: real time, a real mouse
 [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; Say "small"
 $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
@@ -83,7 +87,24 @@ $i = 0; foreach ($page in "wifi", "bluetooth", "quiet", "awake", "timer", "tilin
   Press "Arrow($i)"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Check ([L]::IsWindowVisible($h)) "the page of $page opens"; Say "page-$page"
   Key 0x1B; Start-Sleep -Milliseconds 700; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from $page"; $i++
 }
+# A day and what is written down for it, and the list of the notifications.
+Press "Day(12)"; Check ([L]::IsWindowVisible($h)) "the page of a day opens"
+foreach ($c in 0x31, 0x34, 0xBA) { if ($c -eq 0xBA) { [L]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero) }; Key $c }; [L]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
+foreach ($c in 0x33, 0x30, 0x20, 0x43, 0x41, 0x4C, 0x4C) { Key $c }; Start-Sleep -Milliseconds 200; Key 0x0D; Start-Sleep -Milliseconds 500; Say "day"
+$d = Get-Content "$env:DOCKT_FOLDER\days.txt" -ErrorAction SilentlyContinue; Check ("$d" -match "-12\t14:30 call") "what is typed is kept for that day: $d"
+Key 0x1B; Start-Sleep -Milliseconds 700; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from a day"
+Press "Note"; Check ([L]::IsWindowVisible($h)) "the list of the notifications opens"; Say "notes"; Key 0x1B; Start-Sleep -Milliseconds 700
 Check ((State) -match "^wants 1") "the notch stays open all the while"
+# The board is arranged: parts are pulled anywhere, taken off and put on.
+function Is { ((State) -match "^board is" | Select-Object -First 1) -replace "^board is ", "" }
+Press "Foot(1)"; Say "arrange"; Check ((State) -contains "arranges 1") "the gear opens the shelf"
+$from = Zone "Whole(5)"; $to = Zone "Whole(7)"; [L]::SetCursorPos($from[0], $from[1]) | Out-Null; Start-Sleep -Milliseconds 100; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Slide ($to[0]) ($to[1] + 60) 30; Start-Sleep -Milliseconds 500; Say "in-hand"
+[L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900; Say "moved"; $is = Is; Check ($is -match "/.*moon") "the moon stands with the parts of the PC now: $is"
+$from = Zone "Add(14)"; $to = Zone "Whole(4)"; [L]::SetCursorPos($from[0], $from[1]) | Out-Null; Start-Sleep -Milliseconds 100; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Slide ($to[0]) ($to[1] + 70) 30; Start-Sleep -Milliseconds 300; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900
+$is = Is; Check ($is -match "weather\+sun") "the sun came out of the shelf to its place: $is"
+Press "Gone(6)"; $is = Is; Check ($is -notmatch "screen") "the cross takes a part off: $is"; Press "Add(11)"; $is = Is; Check ($is -match "timer") "a press puts one on: $is"; Say "arranged"
+Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt") -contains "board=$is") "the board is kept"
+Press "Usual"; $is = Is; Check ($is -eq "music+switches|calendar+notes|weather+moon+screen/chip+memory+graphics+lines") "as it was at first: $is"; Press "Done"; Check ((State) -contains "arranges 0") "done"
 [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1600; $s = State
 Check (($s -match "^wants 0") -and ($s -contains "through 1")) "away from it, it shuts: $($s[0])"
 # Start: the Windows key, and typing in the same moment.
@@ -103,4 +124,6 @@ foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "K
   if ($dark) { Key 0x5B; foreach ($c in 0x53, 0x45) { Key $c }; Start-Sleep -Milliseconds 1200; Say "$name-start"; Key 0x1B; Start-Sleep -Milliseconds 700 }
   Stop-Dockt } }
 # The page of the styles, with the wheel.
-Start-Dockt "Windows" "dark=1`r`n"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1500; Say "styles"; Stop-Dockt
+Start-Dockt "Windows" "dark=1`r`n"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1500; Say "styles"
+function Page($n) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$n, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1200 }
+Page 2; Say "settings-bar"; Page 8; Say "settings-about"; Stop-Dockt

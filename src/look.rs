@@ -488,6 +488,7 @@ pub mod glyph {
     pub const MORE: u16 = 0xE712;
     pub const TOOLS: u16 = 0xE71D;
     pub const PANE: u16 = 0xE8A0;
+    pub const CHEVRON_LEFT: u16 = 0xE76B;
     pub const CHEVRON_RIGHT: u16 = 0xE76C;
     pub const CHEVRON_DOWN: u16 = 0xE70D;
     pub const CHEVRON_UP: u16 = 0xE70E;
@@ -1195,7 +1196,7 @@ impl Canvas {
     }
 
     /// How round a row, a button or a card is in this style. What is a circle or a capsule on purpose stays one.
-    fn own_corner(&self, r: Rect, radius: f32) -> f32 {
+    pub fn own_corner(&self, r: Rect, radius: f32) -> f32 {
         let half = r.h().min(r.w()) / 2.;
         if radius < 3.5 || radius > half - 0.75 {
             return radius;
@@ -2217,7 +2218,7 @@ impl Canvas {
         let b = self.brush(&t, color);
         let r = self.flip(r);
         // Arrows that point along the reading direction point the other way in Arabic.
-        let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_RIGHT);
+        let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_LEFT | glyph::CHEVRON_RIGHT);
         unsafe {
             let moved = turn || pose != REST;
             if moved {
