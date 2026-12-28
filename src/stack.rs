@@ -113,21 +113,26 @@ fn put_back(held: &str) -> bool {
     true
 }
 
-/// The newest things in a folder, with their pictures. Takes a moment, so away from the window.
-fn newest(folder: &str) -> Vec<(String, String, Picture)> {
+/// The newest things of a folder, told to the panel as they are known: first their names, at once, then again each
+/// time one more picture is ready. A picture that is slow to make (the first page of a PDF) is made last, and never
+/// keeps the list itself from showing.
+fn newest(folder: &str, tell: impl Fn(Vec<(String, String, Picture)>)) {
     let _com = Com::start();
-    if folder == BIN {
-        return thrown().into_iter().take(COLUMNS * 3).map(|(_, was, held)| {
-            let picture = crate::tasks::small(&held, 96);
-            (was.rsplit('\\').next().unwrap_or(&was).to_string(), held, picture)
-        }).collect();
+    let mut things: Vec<(String, String, Picture)> = if folder == BIN {
+        thrown().into_iter().take(COLUMNS * 3).map(|(_, was, held)| (was.rsplit('\\').next().unwrap_or(&was).to_string(), held, Picture::default())).collect()
+    } else {
+        let mut all: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().to_string(), f.path().to_string_lossy().to_string()))).filter(|f| !f.1.starts_with('.') && f.1.to_lowercase() != "desktop.ini").collect();
+        all.sort_by(|a, b| b.0.cmp(&a.0));
+        all.into_iter().take(COLUMNS * 3).map(|(_, name, path)| (name, path, Picture::default())).collect()
+    };
+    tell(things.clone());
+    let slow = |path: &str| path.to_lowercase().ends_with(".pdf");
+    let mut order: Vec<usize> = (0..things.len()).collect();
+    order.sort_by_key(|i| slow(&things[*i].1));
+    for i in order {
+        things[i].2 = crate::tasks::small(&things[i].1, 96);
+        tell(things.clone());
     }
-    let mut all: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().into_owned(), f.path().to_string_lossy().into_owned()))).filter(|f| !f.1.starts_with('.') && f.1.to_lowercase() != "desktop.ini").collect();
-    all.sort_by(|a, b| b.0.cmp(&a.0));
-    all.into_iter().take(COLUMNS * 3).map(|(_, name, path)| {
-        let picture = crate::tasks::small(&path, 96);
-        (name, path, picture)
-    }).collect()
 }
 
 impl Stack {
@@ -181,7 +186,7 @@ impl Stack {
         (self.born, self.gone) = (ticks(), 0);
         self.place(Some(about.from));
         let (window, turn) = (Win::of(self.hwnd), self.turn);
-        std::thread::spawn(move || window.send(WM_READY, turn, newest(&about.folder)));
+        std::thread::spawn(move || newest(&about.folder, |things| window.send(WM_READY, turn, things)));
         self.canvas.ready(self.look.back == 7);
         unsafe {
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -283,7 +288,7 @@ impl Stack {
     fn again(&mut self) {
         self.turn += 1;
         let (window, turn, folder) = (Win::of(self.hwnd), self.turn, self.folder.clone());
-        std::thread::spawn(move || window.send(WM_READY, turn, newest(&folder)));
+        std::thread::spawn(move || newest(&folder, |things| window.send(WM_READY, turn, things)));
     }
 
     fn at(&self, l: LPARAM) -> Option<usize> {
@@ -324,11 +329,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let things = take::<Vec<(String, String, Picture)>>(l);
                 with(|s| {
                     if w.0 == s.turn {
+                        // Only a list of another length changes the panel's shape; a picture more is just drawn.
+                        let other = s.things.len() != things.len() || s.things.iter().zip(things.iter()).any(|(a, b)| a.1 != b.1);
                         s.things = *things;
-                        s.bitmaps = s.things.iter().map(|t| s.canvas.bitmap(&t.2)).collect();
-                        s.born = ticks();
-                        s.place(None);
-                        crate::beat::on(s.hwnd, 1);
+                        s.bitmaps = s.things.iter().map(|t| if t.2.pixels.is_empty() { None } else { s.canvas.bitmap(&t.2) }).collect();
+                        if other {
+                            s.born = ticks();
+                            s.place(None);
+                            crate::beat::on(s.hwnd, 1);
+                        }
+                        s.redraw();
                     }
                 });
             }
