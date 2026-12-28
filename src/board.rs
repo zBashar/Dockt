@@ -53,7 +53,7 @@ pub fn number(name: &str) -> Option<usize> {
     PARTS.iter().position(|p| p.name == name)
 }
 
-/// As it comes: Bashar's order.
+/// As it comes.
 pub const USUAL: &str = "music+switches|calendar+notes|weather+moon+screen/chip+memory+graphics+lines";
 
 pub const TALL: f32 = 456.;

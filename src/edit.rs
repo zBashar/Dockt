@@ -57,8 +57,8 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 51] = [
-    ("One notch at the top", 1),
+const FIND: [(&str, usize); 52] = [
+    ("One notch at the top", 1), ("On the notch", 1),
     ("Cursors", 8),
     ("Your own cursor", 8),
     ("Your files", 8),
@@ -79,6 +79,9 @@ const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Close,
+    /// A part of the notch: put on it or taken off. And the board itself, opened to pull them about.
+    Board(usize),
+    Arrange,
     /// Copies what helps to find a fault.
     Tell,
     /// The line for another city (0) or another pair of currencies (1).
@@ -376,6 +379,13 @@ impl Edit {
                 self.redraw();
                 return;
             }
+            // The board keeps itself in the settings.
+            Hit::Board(part) => {
+                crate::notch::put(part);
+                self.settings = Settings::load();
+                return self.redraw();
+            }
+            Hit::Arrange => return crate::notch::arrange(),
             Hit::Fixed(i) => {
                 let name = crate::settings::FIXED[i].0;
                 if s.hides(name) { s.hide.retain(|h| h != name) } else { s.hide.push(name.into()) }
@@ -1029,7 +1039,46 @@ impl Edit {
     }
 
     /// The bar: a picture of it as it is set, and each of its own things to show or to take off.
+    /// The notch: how it looks when it is small, what is on it when it is open, and where it stands.
+    fn notch_page(&mut self) {
+        let look = self.look;
+        let round = if self.square { 0. } else { rules::CARD };
+        let card = rect(LEFT, HEAD, RIGHT, HEAD + 72.);
+        self.canvas.backdrop(card, round);
+        self.canvas.fill(card, alpha(look.base, 0.25), round);
+        let own = |r: f32| if look.radius == 0. { 0. } else { r };
+        let (time, w) = crate::notch::small_clock(&self.canvas);
+        let (mid, t, b) = ((card.l + card.r) / 2., card.t + 8., card.t + 40.);
+        self.canvas.surface(rect(mid - w / 2., t, mid + w / 2., b), own(16.), &look);
+        self.canvas.figures(&time, dot(mid, (t + b) / 2.), 15., look.text);
+        let drop = rect(mid - w / 2. - 8. - 78., t, mid - w / 2. - 8., b);
+        self.canvas.surface(drop, own(16.), &look);
+        self.canvas.fill(rect(drop.l + 4., t + 4., drop.l + 28., b - 4.), look.accent, own(8.));
+        for (k, tall) in [5f32, 9., 7., 4.].into_iter().enumerate() {
+            let x = drop.r - 30. + k as f32 * 5.;
+            self.canvas.fill(rect(x, (t + b) / 2. - tall, x + 3., (t + b) / 2. + tall), look.text, own(1.5));
+        }
+
+        self.label("On the notch", card.b + 14.);
+        let board = crate::board::Board::read(&self.settings.board);
+        let (mut x, mut y) = (LEFT, card.b + 38.);
+        for (n, part) in crate::board::PARTS.iter().enumerate().filter(|(n, _)| crate::notch::knows(*n)) {
+            if x > LEFT && x + self.canvas.measure(&crate::words::said(part.words), Font::Small) + 24. > RIGHT {
+                (x, y) = (LEFT, y + 34.);
+            }
+            x = self.chip(x, y, part.words, Hit::Board(n), board.has(n), false);
+        }
+        y += 44.;
+        self.chip(LEFT, y, "Arrange it by hand", Hit::Arrange, false, false);
+        y += 44.;
+        self.label("Position", y);
+        self.switches(&[(26, 0xE96D), (1, 0xE916), (22, 0xE7F4)], y + 24.);
+    }
+
     fn bar_page(&mut self) {
+        if self.settings.notched() {
+            return self.notch_page();
+        }
         let look = self.look;
         let s = self.settings.clone();
         let card = rect(LEFT, HEAD, RIGHT, HEAD + 72.);

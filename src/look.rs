@@ -2171,6 +2171,9 @@ impl Canvas {
         // Quiet words grow a little firmer under the mouse.
         let color = if color.a > 0.4 && color.a < 1. { alpha(color, color.a + (1. - color.a) * 0.6 * self.warmth((r.l + r.r) / 2., (r.t + r.b) / 2.)) } else { color };
         let text = &*crate::words::said(text);
+        // Kashkool writes its large headings in capitals.
+        let large = (font == Font::Title && self.shape_now.get() == Shape::Kashkool).then(|| text.to_uppercase());
+        let text = large.as_deref().unwrap_or(text);
         let r = self.flip(r);
         // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,
         // such as an English file name or a size, is still written from left to right.

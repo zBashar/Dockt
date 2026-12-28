@@ -2330,6 +2330,30 @@ pub fn small_clock(canvas: &Canvas) -> (String, f32) {
     clock_of(canvas, with(|n| n.settings.seconds) == Some(true))
 }
 
+/// What this PC can show on the board.
+pub fn knows(part: usize) -> bool {
+    with(|n| n.has(part)) != Some(false)
+}
+
+/// From the settings: a part is put on the board, where there is room, or taken off.
+pub fn put(part: usize) {
+    with(|n| {
+        let board = if n.board.has(part) { Some(n.board.without(part)) } else { n.board.somewhere(part, n.most) };
+        if let Some(board) = board {
+            n.board = board;
+            n.keep();
+        }
+    });
+}
+
+/// From the settings: the board opens to be arranged.
+pub fn arrange() {
+    with(|n| {
+        n.reveal(true);
+        n.arrange(true);
+    });
+}
+
 /// The clock on another screen was reached: the notch comes there and opens.
 pub fn visit(screen: RECT, stays: bool) {
     with(|n| {
