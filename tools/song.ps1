@@ -24,7 +24,7 @@ function Apart($a, $b) { $n = 0; for ($y = 0; $y -lt 46; $y += 1) { for ($x = 0;
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 function Say($name, $b) { $q = New-Object Drawing.Imaging.EncoderParameters 1; $q.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 88L; $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q); "LOOK $name " + [Convert]::ToBase64String($m.ToArray()) }
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; [S]::SetCursorPos(300, 500) | Out-Null
-$looks = "Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool", "GNOME", "Plasma", "Tiling"
+$looks = "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted"
 $sheet = New-Object Drawing.Bitmap ($wide * 3), (46 * $looks.Count); $g = [Drawing.Graphics]::FromImage($sheet); $row = 0
 foreach ($look in $looks) {
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`ncursors=0`r`npill_rest=1`r`n")
@@ -37,9 +37,9 @@ foreach ($look in $looks) {
   foreach ($k in 1..6) { Song 1; Start-Sleep -Milliseconds 90; Song 0; Start-Sleep -Milliseconds 70; Song 3; Start-Sleep -Milliseconds 60; Song 2; Start-Sleep -Milliseconds 50 }; Song 0; Start-Sleep -Milliseconds 800
   $b = Middle; $n = Apart $b $none; Check ($n -eq 0 -and (Pill) -eq 0) "${look}: started and stopped quickly, then nothing: $n points left"
   foreach ($k in 1..4) { Song 0; Start-Sleep -Milliseconds 70; Song 3; Start-Sleep -Milliseconds 90 }; Start-Sleep 1; Check ((Pill) -gt 0) "${look}: and with a song at the end the pill is there"
-  if ($look -in "Island", "Mac", "Terminal") {
+  if ($look -in "Liquid Glass", "Mac", "Linux") {
     $strip = New-Object Drawing.Bitmap $wide, (46 * 14); $t = [Drawing.Graphics]::FromImage($strip); Start-Sleep -Milliseconds 2500; Song 0
-    $all = foreach ($k in 0..13) { Middle; Start-Sleep -Milliseconds 12 }; $k = 0; foreach ($b in $all) { $t.DrawImage($b, 0, 46 * $k++) }; $t.Dispose(); Say "song-leaves-$look" $strip
+    $all = foreach ($k in 0..13) { Middle; Start-Sleep -Milliseconds 12 }; $k = 0; foreach ($b in $all) { $t.DrawImage($b, 0, 46 * $k++) }; $t.Dispose(); Say "song-leaves-$($look -replace ' ', '-')" $strip
   }
   [S]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; $p.WaitForExit(8000) | Out-Null; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 300
 }

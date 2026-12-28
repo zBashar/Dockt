@@ -778,13 +778,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);
             }
-            WM_ALONE if w.0 == 2 => crate::panel::fold(),
-            WM_ALONE if w.0 == 19 => crate::find::toggle(),
-            WM_ALONE if w.0 >= 10 => {
-                if !crate::notch::called(w.0 - 10) {
-                    crate::sheet::toggle(w.0 - 10)
+            WM_ALONE if w.0 == 2 => {
+                crate::panel::fold();
+                // One step back: a page of the notch first, then its board.
+                if !crate::sheet::escape() {
+                    crate::notch::escape();
                 }
             }
+            WM_ALONE if w.0 == 19 => crate::find::toggle(),
+            WM_ALONE if w.0 >= 10 => crate::sheet::ask(w.0 - 10),
             WM_ALONE => {
                 // A press before this one that still waits for its moment was alone too: it is not forgotten.
                 if WAITS.swap(true, Ordering::Relaxed) {

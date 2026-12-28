@@ -33,7 +33,9 @@ const WM_BEHIND: u32 = WM_APP + 104;
 /// Writes where everything is into `notch.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 105;
 
-/// A moment after the board was asked for with its list of notifications.
+/// The board was asked for while Start had the shape.
+const WM_CALLED: u32 = WM_APP + 107;
+/// A moment after the board was asked for with one of its pages.
 const LISTS: usize = 7;
 /// For a film of a test: so many thousandths of a second go by, and the picture of that moment is drawn.
 pub const WM_FILM: u32 = WM_APP + 106;
@@ -176,6 +178,11 @@ struct Notch {
     over: bool,
     /// It was opened by a press or a key: it stays until something else is pressed.
     pinned: bool,
+    /// What the board opens on once Start is back, and the page it opens now.
+    later: Option<usize>,
+    asked: usize,
+    /// It was opened with a key and is used with the keys: the arrows go from thing to thing.
+    keyed: bool,
     /// Since when the mouse is on the small notch or on the droplet, and since when it is away.
     rests: u64,
     away: u64,
@@ -569,9 +576,26 @@ impl Notch {
         if self.paged > 0. {
             crate::sheet::leave();
         }
+        if std::mem::take(&mut self.keyed) {
+            crate::away::hand(self.hwnd);
+        }
         self.heat(None);
         self.let_through(true);
         self.wake();
+    }
+
+    /// The page of something, whichever part of it is on the board.
+    fn turn_to(&mut self, what: usize) {
+        let hit = self.zones.iter().map(|z| z.1).find(|h| match what {
+            1 => *h == Hit::Note,
+            3 => matches!(h, Hit::Part(_)),
+            4 => *h == Hit::Screen,
+            5 => matches!(h, Hit::Sky | Hit::Moon),
+            _ => false,
+        });
+        if let Some(hit) = hit {
+            self.press(hit);
+        }
     }
 
     fn on_screen(&self, r: Rect) -> RECT {
@@ -610,6 +634,55 @@ impl Notch {
     fn lit(&self, hit: Hit) -> f32 {
         let part = crate::rules::ease(ticks().saturating_sub(self.warm) as f32 / 140.);
         if self.hot == Some(hit) { part } else if self.was == Some(hit) { 1. - part } else { 0. }
+    }
+
+    /// A key on the open board. The arrows go to the nearest thing on that side, Tab to the next one, Enter presses.
+    /// On the sound and the brightness, left and right change them.
+    fn key(&mut self, key: VIRTUAL_KEY) {
+        if self.paged > 0. {
+            return;
+        }
+        let arabic = crate::words::arabic();
+        let (side, down) = match key {
+            VK_LEFT => (if arabic { 1. } else { -1. }, 0.),
+            VK_RIGHT => (if arabic { -1. } else { 1. }, 0.),
+            VK_UP => (0., -1.),
+            VK_DOWN => (0., 1.),
+            _ => (0., 0.),
+        };
+        match (key, self.hot) {
+            (VK_RETURN | VK_SPACE, Some(hit)) => return self.press(hit),
+            (VK_LEFT | VK_RIGHT, Some(hit @ (Hit::Sound | Hit::Light))) => {
+                let (from, to) = self.tracks[(hit == Hit::Light) as usize];
+                let now = if hit == Hit::Light { self.bright.unwrap_or(50) as f32 } else { self.given.now.volume.unwrap_or(0) as f32 };
+                return self.pull(hit, from + (to - from) * (now + 5. * side).clamp(0., 100.) / 100.);
+            }
+            _ => {}
+        }
+        let middle = |r: Rect| dot((r.l + r.r) / 2., (r.t + r.b) / 2.);
+        let all: Vec<(Dot, Hit)> = self.zones.iter().map(|z| (middle(z.0), z.1)).collect();
+        let Some(at) = self.hot.and_then(|h| all.iter().position(|z| z.1 == h)) else {
+            // The first press lands on the switches, where the hand most often wants to go.
+            let first = all.iter().find(|z| matches!(z.1, Hit::Tile(0))).or(all.first()).map(|z| z.1);
+            return self.heat(first);
+        };
+        let next = if key == VK_TAB {
+            let back = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
+            Some(all[(at + if back { all.len() - 1 } else { 1 }) % all.len()].1)
+        } else if side != 0. || down != 0. {
+            let from = all[at].0;
+            let far = |p: Dot| {
+                let (x, y) = (p.x - from.x, p.y - from.y);
+                let (along, across) = (x * side + y * down, (x * down).abs() + (y * side).abs());
+                (along > 3.).then_some(along + 2.5 * across)
+            };
+            all.iter().filter_map(|z| far(z.0).map(|f| (f, z.1))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|z| z.1)
+        } else {
+            None
+        };
+        if next.is_some() {
+            self.heat(next);
+        }
     }
 
     fn at(&self, p: Dot) -> Option<Hit> {
@@ -654,23 +727,18 @@ impl Notch {
             _ if self.place_of(SWITCHES).is_none() => TIMER,
             _ => SWITCHES,
         };
-        let Some(own) = self.place_of(owner) else { return };
-        let middle = (own.l + own.r) / 2.;
-        let half = (own.w() / 2. + 18.).max(if under { 160. } else { 0. });
+        // The PC, the screen time and the sky come out of their own part and want the room of a whole panel.
+        let large = page >= crate::sheet::LARGE;
+        let own = if large { self.zones.iter().find(|z| z.1 == hit).map(|z| z.0) } else { self.place_of(owner) };
+        let Some(own) = own else { return };
+        let half = (own.w() / 2. + 18.).max(if large { 200. } else if under { 160. } else { 0. }).min(b.w() / 2. - 14.);
+        let middle = ((own.l + own.r) / 2.).clamp(b.l + 14. + half, b.r - 14. - half);
         let over = rect(middle - half, if under { TOP + 104. } else { b.t + 14. }, middle + half, TOP + TALL - 14.);
         self.page_over = over;
         let at = self.canvas_flip(over);
         let (from, at) = (self.on_screen(from), self.on_screen(at));
         crate::sheet::inside(page, from, at);
         self.heat(None);
-    }
-
-    /// A panel of the bar takes over: it comes out of the notch as the board goes back into it.
-    fn lead(&mut self, kind: usize) {
-        let mut at = RECT::default();
-        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
-        self.shut();
-        crate::sheet::toggle_at(kind, ((at.left + at.right) / 2) as isize);
     }
 
     fn press(&mut self, hit: Hit) {
@@ -695,7 +763,7 @@ impl Notch {
             Hit::Tile(_) => crate::sheet::tiling(|s| s.tiling = !s.tiling),
             // Network, Bluetooth, quiet, awake, timer, tiling, sound, display: as the sheet counts its pages.
             Hit::Arrow(i) => self.page([4, 3, 7, 8, 9, 6, 0, 1][i.min(7)], if i < 6 { Hit::Tile(i) } else if i == 6 { Hit::Sound } else { Hit::Light }),
-            Hit::Foot(3) => self.lead(2),
+            Hit::Foot(3) => self.page(crate::sheet::LARGE + 2, hit),
             Hit::Mute => {
                 crate::system::toggle_mute();
                 crate::bar::look_again();
@@ -733,10 +801,10 @@ impl Notch {
                 "disk" => _ = open("shell:MyComputerFolder", ""),
                 "keyboard" => crate::system::next_keyboard(),
                 "address" => crate::find::copy(&self.given.now.address.map(|n| n.to_string()).join(".")),
-                "todo" => self.lead(1),
-                "hijri" | "year" | "world" => self.lead(1),
-                "prayer" | "sun" => self.lead(5),
-                "network" | "ping" | "uptime" | "battery" => self.lead(3),
+                "todo" => self.page(crate::sheet::LARGE + 1, hit),
+                "hijri" | "year" | "world" => self.page(crate::sheet::LARGE + 1, hit),
+                "prayer" | "sun" => self.page(crate::sheet::LARGE + 5, hit),
+                "network" | "ping" | "uptime" | "battery" => self.page(crate::sheet::LARGE + 3, hit),
                 _ => {}
             },
             Hit::Program(i) => {
@@ -745,16 +813,16 @@ impl Notch {
                     self.shut();
                 }
             }
-            Hit::Clock => self.lead(1),
+            Hit::Clock => self.page(crate::sheet::LARGE + 1, hit),
             Hit::Day(day) => {
                 let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
                 crate::sheet::of_day(crate::panel::day_number(now.wYear as i64, now.wMonth as i64, day as i64));
                 self.page(DAY, hit);
             }
             Hit::Note => self.page(NOTES, hit),
-            Hit::Sky | Hit::Moon => self.lead(5),
-            Hit::Screen => self.lead(4),
-            Hit::Part(_) => self.lead(3),
+            Hit::Sky | Hit::Moon => self.page(crate::sheet::LARGE + 5, hit),
+            Hit::Screen => self.page(crate::sheet::LARGE + 4, hit),
+            Hit::Part(_) => self.page(crate::sheet::LARGE + 3, hit),
         }
         self.redraw();
     }
@@ -1206,6 +1274,15 @@ impl Notch {
             let there = if paged.is_some_and(|p| r.l < p.r && r.r > p.l && r.b > p.t) { there * clear } else { there };
             self.canvas.part(there, 10.);
             self.whole(part, r, there);
+        }
+        // Used with the keys, the thing they are on has a line around it.
+        if self.keyed
+            && self.paged == 0.
+            && let Some(r) = self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h)).map(|z| z.0)
+        {
+            self.canvas.part(1., 0.);
+            let round = if self.square { 0. } else { 12f32.min(r.h() / 2. + 3.) };
+            self.canvas.stroke(r.inset(-3., -3.), self.look.accent, round, 2.);
         }
         if self.shelf.at > 0.01 {
             self.canvas.part(pour::soft(self.shelf.at, 0.3, 1.), 10.);
@@ -1897,9 +1974,10 @@ impl Notch {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_CALLED => _ = called(w.0),
             WM_TIMER if w.0 == LISTS => {
                 _ = KillTimer(Some(hwnd), LISTS);
-                with(|n| if n.wants { n.press(Hit::Note) });
+                with(|n| if n.wants { n.turn_to(n.asked) });
             }
             WM_TIMER if w.0 == crate::look::WARM => {
                 _ = InvalidateRect(Some(hwnd), None, false);
@@ -1962,7 +2040,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
-            WM_MOUSELEAVE => _ = with(|n| n.heat(None)),
+            WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 => {}
+            WM_KEYDOWN => _ = with(|n| n.key(VIRTUAL_KEY(w.0 as u16))),
+            WM_ACTIVATE if w.0 & 0xFFFF == 0 => {
+                // Another program is used: the board goes. Its own page is not another program.
+                let mut class = [0u16; 32];
+                let count = GetClassNameW(HWND(l.0 as *mut _), &mut class) as usize;
+                if !String::from_utf16_lossy(&class[..count]).starts_with("Dockt") {
+                    with(|n| if n.keyed { n.shut() });
+                }
+            }
+            WM_MOUSELEAVE => _ = with(|n| if !n.keyed { n.heat(None) }),
             WM_LBUTTONDOWN => {
                 with(|n| {
                     n.held = n.hot;
@@ -2046,6 +2134,9 @@ pub fn start() {
             tunes: false,
             over: false,
             pinned: false,
+            later: None,
+            asked: 0,
+            keyed: false,
             rests: 0,
             away: 0,
             last: None,
@@ -2149,12 +2240,18 @@ pub fn home() -> Option<RECT> {
     with(|n| n.on_screen(rect(n.middle() - n.small().1 / 2., TOP, n.middle() + n.small().1 / 2., TOP + SMALL)))
 }
 
-/// Asked for with the keyboard: the board opens and stays (0), or opens on the list of the notifications (1); asked again
-/// it goes. False: there is no notch to open.
+/// Asked for from elsewhere, by a key or by Start: the board opens and stays (0), on the list of the notifications (1),
+/// or on the page of the PC (3), the screen time (4) or the sky (5). Asked again it goes. False: there is no notch to
+/// open.
 pub fn called(what: usize) -> bool {
     with(|n| {
-        if !n.settings.notched() || n.hides || n.lent {
+        if !n.settings.notched() || n.hides {
             return false;
+        }
+        if n.lent {
+            // Start has the shape: once it is back, the board follows out of it.
+            n.later = Some(what);
+            return true;
         }
         if n.wants && (what == 0 || n.paged > 0.) {
             n.shut();
@@ -2162,12 +2259,33 @@ pub fn called(what: usize) -> bool {
             return true;
         }
         n.reveal(true);
-        if what == 1 {
+        n.keyed = true;
+        crate::away::take(n.hwnd);
+        if what > 0 {
             // Its place is known once the board is laid out.
+            n.asked = what;
             unsafe { SetTimer(Some(n.hwnd), LISTS, if n.full.at > 0.9 { 10 } else { 420 }, None) };
         }
         true
     }) == Some(true)
+}
+
+/// A page has gone: the keys are the board's again, if it is used with them.
+pub fn listen() -> bool {
+    let window = with(|n| (n.wants && n.keyed).then_some(n.hwnd)).flatten();
+    if let Some(window) = window {
+        crate::away::take(window);
+    }
+    window.is_some()
+}
+
+/// Escape was pressed, in whichever program: the board goes.
+pub fn escape() {
+    with(|n| {
+        if n.wants {
+            if n.arranges { n.press(Hit::Done) } else { n.shut() }
+        }
+    });
 }
 
 /// Where the small notch is, when something can pour out of it: it is there, small, and not lent to Start.
@@ -2188,6 +2306,9 @@ pub fn back() {
             unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };
             n.paint();
             n.wake();
+            if let Some(what) = n.later.take() {
+                unsafe { _ = PostMessageW(Some(n.hwnd), WM_CALLED, WPARAM(what), LPARAM(0)) };
+            }
         }
     });
 }

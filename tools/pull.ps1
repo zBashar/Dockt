@@ -81,7 +81,7 @@ function Part($b, $x, $y, $w, $h) { $b.Clone((New-Object Drawing.Rectangle ([Mat
 # English and Arabic, as on a PC in Riyadh.
 [L]::LoadKeyboardLayoutW("00000401", 0x80) | Out-Null; [L]::LoadKeyboardLayoutW("00000409", 0x81) | Out-Null
 $map = Start-Process charmap.exe -PassThru; Start-Sleep 3
-$looks = "Mac", "Liquid", "Island", "Windows", "Aero", "Midnight", "Terminal", "Kashkool", "Wallpaper", "Pure black", "Pure white", "Frosted", "GNOME", "Plasma", "Tiling"
+$looks = "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted"
 $looks = @(0..($looks.Count - 1) | Where-Object { $_ % $Parts -eq $Part } | ForEach-Object { $looks[$_] })
 $half = $screen.Width / 2
 foreach ($look in $looks) {
@@ -142,8 +142,8 @@ foreach ($look in $looks) {
   $shared = @(Get-Content "$env:KASHKOOL_STYLE\style.txt" -ErrorAction SilentlyContinue)
   Check ($shared -contains "look=$look") "$look is told to the other programs: $($shared -join ' ')"
   if ($look -eq "Mac") {
-    [IO.File]::WriteAllText("$env:KASHKOOL_STYLE\style.txt", "look=Midnight`r`ntone=0`r`ndark=1`r`naccent=`r`nstamp=99`r`nby=Kept`r`n"); Start-Sleep 3
-    Check ((State) -contains "look Midnight") "a style made universal in another program is taken"
+    [IO.File]::WriteAllText("$env:KASHKOOL_STYLE\style.txt", "look=Aero`r`ntone=0`r`ndark=1`r`naccent=`r`nstamp=99`r`nby=Kept`r`n"); Start-Sleep 3
+    Check ((State) -contains "look Aero") "a style made universal in another program is taken"
     Remove-Item "$env:KASHKOOL_STYLE\style.txt"
   }
   Stop-Dockt

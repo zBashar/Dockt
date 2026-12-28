@@ -33,6 +33,7 @@ public static class W {
 $fails = 0
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
 function Shot($name) {
+  $name = $name -replace ' ', '-'
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   $b = New-Object Drawing.Bitmap $s.Width, $s.Height
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)
@@ -369,15 +370,15 @@ public static class Front {
 }
 
 # ---- other looks and the top of the screen. A second start takes the place of the first.
-foreach ($look in "Mac", "Liquid", "Aero", "Kashkool") {
+foreach ($look in "Mac", "Liquid Glass", "Aero", "Kashkool") {
   Settings "look=$look`r`ndark=1`r`n"; Start-Bar; Shot "look-$look"
 }
-Settings "look=Sand`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
+Settings "look=Windows`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
 [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
 Check ($r.t -eq 0) "the bar can lie along the top: $($r.l) $($r.t) $($r.r) $($r.b)"
 Check (-not (TrayShows)) "the taskbar stays away through all of this"
 Check (@(Get-Process Dockt).Count -le 3) "old runs have ended: $(@(Get-Process Dockt).Count) left"
-Shot "look-Sand-top"
+Shot "look-top"
 
 # ---- widgets, and the newer looks
 Settings "look=Neon`r`nnetwork=1`r`ndisk=1`r`nuptime=1`r`nworld=London`r`ntown=London`r`n"; Start-Bar
@@ -471,7 +472,7 @@ if (-not $env:DOCKT_COVERED) {
   Press "Close"; Check (-not [W]::IsWindowVisible($edit)) "and it closes"
 }
 Remove-Item "$env:DOCKT_FOLDER\shelf.txt", "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
-foreach ($look in "Sunset", "Mint", "Coffee", "Glass", "Terminal", "Wallpaper", "Wall glass", "Pure black", "Black glass", "White glass", "Frost", "Sequoia", "GNOME", "Nord", "Catppuccin") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
+foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Settings "look=$look`r`nworld=Tokyo`r`ndisk=1`r`n"; Start-Bar; Shot "look-$look" }
 
 # ---- the words of a song come from LRCLIB (only their number is written down)
 Start-Process $Exe "--lyrics `"Queen`" `"Bohemian Rhapsody`"" -Wait
@@ -479,7 +480,7 @@ $words = Get-Content "$env:DOCKT_FOLDER\lyrics.txt" -ErrorAction SilentlyContinu
 Check ($words -match "^lines [1-9]\d+ until second [1-9]\d\d") "the words of a song are found, each with its time"
 
 # ---- the sun, the prayers, the moon and the rest
-Settings "look=Ocean`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,screen`r`n"; Start-Bar
+Settings "look=Windows`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,screen`r`n"; Start-Bar
 $sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset) \d\d:\d\d" }).Count -eq 1 } 40
 Check $sun "sunrise and sunset come with the weather"
 $state = State; $state | Where-Object { $_ -match "^widget" }
@@ -560,7 +561,7 @@ Shot "after-kill"
 
 # ---- quit as a person does
 # ---- the dock: the programs in a shelf at the bottom, the bar at the top without them
-Settings "look=Glass`r`n"; Start-Bar
+Settings "look=Liquid Glass`r`n"; Start-Bar
 function DockState {
   Remove-Item "$env:DOCKT_FOLDER\dock.txt" -ErrorAction SilentlyContinue
   [W]::PostMessageW([W]::FindWindowW("DocktDock", [NullString]::Value), 0x8047, 0, 0) | Out-Null
@@ -729,7 +730,7 @@ if (-not $env:DOCKT_COVERED) {
     WallState | Where-Object { $_ -match "^(asked|found|small|wall) " } | ForEach-Object { "walls $_" }
     Shot "walls"
     # The kind drawn by Dockt itself: nothing is fetched for it.
-    WallPress "Kind(13)" 1500
+    WallPress "Kind(14)" 1500
     $macs = Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30
     Check ($macs -and @(WallState | Where-Object { $_ -match "^wall .*Drawn by Dockt" }).Count -eq 6) "the Mac style kind opens on six pictures drawn here"
     Shot "walls-mac"
@@ -739,7 +740,7 @@ if (-not $env:DOCKT_COVERED) {
     $made = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 60
     Check $made "a drawn picture is saved as Full HD"
     WallPress "Back" 800
-    WallPress "Kind(0)" 1500
+    WallPress "Kind(1)" 1500
     Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30 | Out-Null
     WallPress "Tile(0)" 1200
     Check (@(WallState | Where-Object { $_ -eq "open 0" }).Count -eq 1) "a press on a picture opens it"
@@ -760,19 +761,19 @@ if (-not $env:DOCKT_COVERED) {
   } else { Shot "walls-none"; WallState | Select-Object -First 9 | ForEach-Object { "walls $_" } }
   if (-not $env:DOCKT_PICK) { Tap 0x1B; Tap 0x1B; Start-Sleep 1 }
 }
-# ---- a copy from before the starting look moves to it once, remembers the look it had, and keeps all else
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "notch=0`r`nlook=Mac`r`nmore=date,ping`r`ndock=1`r`n"); Start-Bar
+# ---- a copy with a look that is no longer offered moves to the nearest one and keeps all else
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "notch=0`r`nlook=Island`r`nmore=date,ping`r`ndock=1`r`n"); Start-Bar
 $kept = Get-Content "$env:DOCKT_FOLDER\settings.txt"
-Check ((State | Where-Object { $_ -eq "look Island" }).Count -eq 1) "a copy from before starts in the new look"
-Check (($kept -contains "before=Mac") -and ($kept -contains "island=1") -and ($kept -contains "more=date,ping")) "it remembers the look it had and keeps the widgets"
+Check ((State | Where-Object { $_ -eq "look Liquid Glass" }).Count -eq 1) "a copy from before gets the nearest look"
+Check ($kept -contains "more=date,ping") "and keeps the widgets"
 Shot "look-Island"
 if (-not $env:DOCKT_COVERED) {
   Tap 0x5B; Start-Sleep 2; Shot "island-search"
   if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
   Key 0x12; Tap 0x09; Start-Sleep 1; Shot "island-alt-tab"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
 }
-Settings "before=Mac`r`nlook=Midnight`r`nmore=date,ping`r`n"; Start-Bar
-Check ((State | Where-Object { $_ -eq "look Midnight" }).Count -eq 1) "and a look chosen afterwards stays"
+Settings "look=Aero`r`nmore=date,ping`r`n"; Start-Bar
+Check ((State | Where-Object { $_ -eq "look Aero" }).Count -eq 1) "and a look chosen afterwards stays"
 # ---- frosted glass, over the picture that was just put on the desktop
 Settings "look=Frosted`r`ndock=1`r`nworld=Tokyo`r`n"; Start-Bar; Start-Sleep 1; Shot "glass-Frosted"
 Check ((State | Where-Object { $_ -eq "look Frosted" }).Count -eq 1) "the frosted glass look is there"
@@ -795,7 +796,7 @@ if (-not $env:DOCKT_COVERED) {
 $pinsOld = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw -ErrorAction SilentlyContinue
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "c:\windows\system32\charmap.exe`tCharacter Map`tC:\Windows\System32\charmap.exe`r`nc:\windows\system32\mspaint.exe`tPaint`tC:\Windows\System32\mspaint.exe`r`n")
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "buy milk`r`n")
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nbefore=`r`ntop=1`r`ndock=1`r`ndock_zoom=1`r`ndock_size=52`r`nreplace=1`r`nlook=Liquid`r`ndark=1`r`nseconds=1`r`nalt_tab=1`r`nwin_key=1`r`npill_small=5`r`ndock_sign=dockt`r`nlanguage=en`r`nmore=moon,date`r`nmotion=1`r`n")
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nbefore=`r`ntop=1`r`ndock=1`r`ndock_zoom=1`r`ndock_size=52`r`nreplace=1`r`nlook=Liquid Glass`r`ndark=1`r`nseconds=1`r`nalt_tab=1`r`nwin_key=1`r`npill_small=5`r`ndock_sign=dockt`r`nlanguage=en`r`nmore=moon,date`r`nmotion=1`r`n")
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\version.txt", "0.0.9-test.1")
 Start-Bar
 Check ((State | Where-Object { $_ -like "note Updated to*" }).Count -eq 1) "after an update a note by the clock says so"
@@ -804,7 +805,7 @@ $after = Get-Content "$env:DOCKT_FOLDER\settings.txt"
 $pinsNow = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw
 Check (($pinsNow -match "charmap") -and ($pinsNow -match "mspaint")) "after an update the pins are kept"
 Check (($after -contains "dock_size=52") -and ($after -contains "dock_sign=dockt") -and ($after -contains "more=moon,date") -and ($after -contains "seconds=1")) "and the settings: $(($after | Where-Object { $_ -match '^(dock_size|dock_sign|more|seconds)=' }) -join ' ')"
-Check ((State | Where-Object { $_ -eq "look Liquid" }).Count -eq 1) "and the look"
+Check ((State | Where-Object { $_ -eq "look Liquid Glass" }).Count -eq 1) "and the look"
 Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw) -match "buy milk") "and the list of things to do"
 Remove-Item "$env:DOCKT_FOLDER\todo.txt" -ErrorAction SilentlyContinue
 if ($pinsOld) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", $pinsOld) } else { Remove-Item "$env:DOCKT_FOLDER\pins.txt" -ErrorAction SilentlyContinue }
@@ -826,7 +827,7 @@ $pen = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(230, 255, 255, 255)), 3
 for ($i = 0; $i -lt 40; $i++) { $gr.DrawLine($pen, $i * $sz.Width / 20, 0, $i * $sz.Width / 20 - $sz.Height, $sz.Height) }
 $file = "$env:TEMP\dockt-colours.png"; $pic.Save($file, [Drawing.Imaging.ImageFormat]::Png)
 [D.Desk]::SystemParametersInfoW(20, 0, $file, 3) | Out-Null; Start-Sleep 2
-foreach ($look in "Liquid", "Mac") {
+foreach ($look in "Liquid Glass", "Mac") {
   Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 4
   Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2
   Shot "glass7-$look"; Tap 0x1B; Start-Sleep 1
@@ -924,6 +925,7 @@ if ($asks.Count -gt 0 -and -not $env:DOCKT_COVERED -and -not $fails) {
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 3
 }
 function Snap($name, $x = 0, $y = 0, $w = 0, $h = 0) {
+  $name = $name -replace ' ', '-'
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   if ($w -eq 0) { $w = $s.Width; $h = $s.Height }
   $b = New-Object Drawing.Bitmap $w, $h
@@ -1011,7 +1013,7 @@ function Frames($name, $count = 9, $gap = 0, $fx = -1, $fy = 0, $fw = 0, $fh = 0
 # the strip lies at the edge the bar does not use.
 [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
 $env:DOCKT_SECOND_TEST = "1"
-Settings "look=Island`r`ndock=0`r`n"; Start-Bar; Start-Sleep 3
+Settings "look=Liquid Glass`r`ndock=0`r`n"; Start-Bar; Start-Sleep 3
 function SecondState {
   Remove-Item "$env:DOCKT_FOLDER\second.txt" -ErrorAction SilentlyContinue
   [W]::PostMessageW([W]::FindWindowW("DocktSecond", [NullString]::Value), 0x8073, 0, 0) | Out-Null
@@ -1021,7 +1023,7 @@ function SecondState {
 $sec = SecondState
 Check ($sec -contains "strips 1") "another screen gets its slim bar: $($sec -join ' | ')"
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") { Snap "second-bar" }
-Settings "look=Island`r`ndock=0`r`nsecond=0`r`n"; [W]::PostMessageW((Bar), 0x800B, 0, 0) | Out-Null; Start-Sleep 2
+Settings "look=Liquid Glass`r`ndock=0`r`nsecond=0`r`n"; [W]::PostMessageW((Bar), 0x800B, 0, 0) | Out-Null; Start-Sleep 2
 Check ([W]::FindWindowW("DocktSecond", [NullString]::Value) -eq 0) "and its switch takes it away"
 [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
 Remove-Item Env:DOCKT_SECOND_TEST
@@ -1086,7 +1088,7 @@ Stop-Process $p -Force -ErrorAction SilentlyContinue
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   # A widget of the bar is carried past its neighbour: the two change places, and the new order is kept.
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
-  Settings "look=Island`r`ndock=1`r`nmore=date,moon`r`n"; Start-Bar; Start-Sleep 2
+  Settings "look=Liquid Glass`r`ndock=1`r`nmore=date,moon`r`n"; Start-Bar; Start-Sleep 2
   $st = State
   $names = @{}; $st | Where-Object { $_ -match "^widget (\d+) (\w+)" } | ForEach-Object { $null = $_ -match "^widget (\d+) (\w+)"; $names[$Matches[2]] = $Matches[1] }
   $spot = @{}; $st | Where-Object { $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)" } | ForEach-Object { $null = $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)"; $spot[$Matches[3]] = @([int]$Matches[1], [int]$Matches[2]) }
@@ -1117,7 +1119,7 @@ if ($fails -le 3 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       $form.BackColor = if ($ground -eq "dark") { [Drawing.Color]::FromArgb(18, 18, 20) } else { [Drawing.Color]::White }
       $form.Show(); [Windows.Forms.Application]::DoEvents(); Start-Sleep 1
     }
-    foreach ($look in "Mac", "Liquid", "Island", "Kashkool") {
+    foreach ($look in "Mac", "Liquid Glass", "Frosted", "Kashkool") {
       [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
       Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 3
       if ($form) { [Windows.Forms.Application]::DoEvents() }
@@ -1167,7 +1169,7 @@ if ($fails -le 3 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       # What a PC in use shows, which this machine does not have: a song with its cover, sound, Wi-Fi, Bluetooth,
       # notifications. Made up for these pictures only.
       $env:DOCKT_DEMO = "1"
-      foreach ($look in "Mac", "Liquid") {
+      foreach ($look in "Mac", "Liquid Glass") {
         [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
         Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`npill_small=5`r`n"; Start-Bar; Start-Sleep 3
         Snap "demo-$look-pill"

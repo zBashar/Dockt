@@ -111,7 +111,7 @@ function Send($xml, $id = "Dockt.Test", $tag = "") {
   powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))) 2>&1 | Select-Object -First 3
 }
 "do not disturb off: $([L]::Disturb(0))"
-Set-Up "Island"; Start-Dockt
+Set-Up "Liquid Glass"; Start-Dockt
 Shot "windows-before"
 foreach ($l in @(0, "desk"), @(1, "rails"), @(2, "rows")) { Tile 1 $l[0]; Shot "tiling-$($l[1])-three" }
 Start-Process explorer $photos; Start-Sleep 4
@@ -122,12 +122,12 @@ $k = "HKCU:\Software\Classes\AppUserModelId\Dockt.Film"; New-Item -Force $k | Ou
 $b = New-Object Drawing.Bitmap "$photos\At-Turaif.jpg"; $f = New-Object Drawing.Bitmap 96, 96; $g = [Drawing.Graphics]::FromImage($f); $g.InterpolationMode = "HighQualityBicubic"; $g.DrawImage($b, (New-Object Drawing.Rectangle 0, 0, 96, 96), (New-Object Drawing.Rectangle ([int]($b.Width / 3)), 0, $b.Height, $b.Height), [Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $f.Save("$photos\..\face.png")
 $note = '<toast launch="open=1"><visual><binding template="ToastGeneric"><text>Layla</text><text>The light in Diriyah was perfect tonight. Sending you the photos now.</text><image placement="appLogoOverride" hint-crop="circle" src="FACE"/></binding></visual></toast>'.Replace("FACE", "$PWD\face.png")
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-foreach ($look in "Mac", "Liquid", "Island", "Frosted", "GNOME", "Plasma", "Terminal") {
-  Set-Up $look; Start-Dockt; Shot "desktop-$look"
-  if ($look -in "Mac", "Liquid", "Island") {
-    foreach ($n in 1..3) { [L]::keybd_event(0xAE, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0xAE, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 350; Say "volume-$look" (Grab); Start-Sleep 3
-    Send $note "Dockt.Film"; Start-Sleep 1; Say "notification-$look" (Grab)
-    With-Win 0x41; Start-Sleep 2; Say "panel-$look" (Grab)
+foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") {
+  Set-Up $look; Start-Dockt; Shot "desktop-$($look -replace ' ', '-')"
+  if ($look -in "Mac", "Liquid Glass", "Frosted") {
+    foreach ($n in 1..3) { [L]::keybd_event(0xAE, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0xAE, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 350; Say "volume-$($look -replace ' ', '-')" (Grab); Start-Sleep 3
+    Send $note "Dockt.Film"; Start-Sleep 1; Say "notification-$($look -replace ' ', '-')" (Grab)
+    With-Win 0x41; Start-Sleep 2; Say "panel-$($look -replace ' ', '-')" (Grab)
   }
   Stop-Dockt
 }

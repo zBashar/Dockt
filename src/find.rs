@@ -844,15 +844,15 @@ impl Find {
                 }
                 Some("pc") => {
                     self.hide();
-                    crate::sheet::toggle(3);
+                    crate::sheet::ask(3);
                 }
                 Some("clock" | "date" | "hijri" | "moon" | "year") => {
                     self.hide();
-                    crate::sheet::toggle(1);
+                    crate::sheet::ask(1);
                 }
                 Some("network" | "battery") => {
                     self.hide();
-                    crate::sheet::toggle(0);
+                    crate::sheet::ask(0);
                 }
                 Some("disk") => self.launch("ms-settings:storagesense"),
                 Some("bin") => self.launch("shell:RecycleBinFolder"),

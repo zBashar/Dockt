@@ -15,7 +15,6 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -568,7 +567,10 @@ impl Sheet {
             crate::notch::paged(h.way.at);
             if self.gone > 0 && !moves {
                 (self.gone, self.host) = (0, None);
-                crate::away::hand(self.hwnd);
+                // A board that is used with the keys goes on with them.
+                if !crate::notch::listen() {
+                    crate::away::hand(self.hwnd);
+                }
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
                 return false;
             }
@@ -803,7 +805,15 @@ impl Sheet {
         self.canvas.unsnap();
         (self.kind, self.month, self.hot, self.held, self.sounds, self.old, self.ghost, self.sliding, self.gone) = (0, 0, None, false, None, None, 0, false, 0);
         self.from_notch(page, from, at);
-        self.press(Hit::Page(page));
+        if page >= LARGE {
+            (self.kind, self.sub) = (page - LARGE, 0);
+            if self.kind == 3 {
+                self.ending.clear();
+                self.read_apps();
+            }
+        } else {
+            self.press(Hit::Page(page));
+        }
         gather(Win::of(self.hwnd));
         let window = self.hwnd.0 as isize;
         std::thread::spawn(move || {
@@ -825,17 +835,7 @@ impl Sheet {
 
     /// The keyboard is this window's, also when Windows would rather leave it with another program.
     fn listen(&self) {
-        unsafe {
-            if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
-                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-                let own = GetCurrentThreadId();
-                _ = AttachThreadInput(own, front, true);
-                _ = BringWindowToTop(self.hwnd);
-                _ = SetForegroundWindow(self.hwnd);
-                _ = AttachThreadInput(own, front, false);
-            }
-            _ = SetFocus(Some(self.hwnd));
-        }
+        crate::away::take(self.hwnd);
     }
 
     fn from_notch(&mut self, _page: usize, from: RECT, at: RECT) {
@@ -1061,12 +1061,25 @@ impl Sheet {
         let begun = self.canvas.within(shape, round);
         self.canvas.veil(crate::pour::soft(h.way.at, 0.25, 0.75));
         self.canvas.mirror(crate::words::arabic(), w);
-        let need = self.needed().max(tall);
+        // A panel gets the way back over it; the small pages bring their own.
+        let head = if self.kind == 0 { 0. } else { 32. };
+        let need = (self.needed() + head).max(tall);
         let push = h.push.clamp(0., need - tall);
         self.canvas.nudge(0., -push);
         self.canvas.part(1., 0.);
         self.zones.clear();
-        self.small_page(rect(0., 0., w, need));
+        if self.kind == 0 {
+            self.small_page(rect(0., 0., w, need));
+        } else {
+            self.group(0);
+            let back = rect(PAD, PAD - 4., PAD + 32., PAD + 28.);
+            self.plate(back, Some(Hit::Back), crate::rules::ROW, false);
+            self.canvas.icon(0xE72B, back, 12., look.text);
+            self.zones.push((back, Hit::Back));
+            // What it is about stands at its head already.
+            self.canvas.text("Back", rect(back.r + 8., back.t + 6., w - PAD, back.b), Font::Small, alpha(look.text, look.text.a * crate::rules::SECOND));
+            self.things(rect(0., head, w, need));
+        }
         self.canvas.nudge(0., 0.);
         self.canvas.part(1., 0.);
         // Longer than there is room for: a thin mark says how far one is.
@@ -2984,6 +2997,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.entry = entry;
                         return s.redraw();
                     }
+                    if s.host.is_some() && key == VK_BACK && !typing {
+                        return s.hide();
+                    }
                     if key == VK_ESCAPE {
                         // Esc goes one step back: out of a password first, then a small page, then the panel.
                         if typing {
@@ -3152,6 +3168,16 @@ pub fn shown() -> Option<HWND> {
     unsafe { FindWindowW(CLASS, None).ok().filter(|w| IsWindowVisible(*w).as_bool()) }
 }
 
+/// From this number on, a page within the notch is one of the panels themselves: 3 the PC, 4 the screen time, 5 the sky.
+pub const LARGE: usize = 100;
+
+/// One of the panels, asked for by a key or by Start: within the notch where there is one.
+pub fn ask(kind: usize) {
+    if !crate::notch::called(kind) {
+        toggle(kind);
+    }
+}
+
 /// Opens a small page within the notch: `at` is the part of the screen it may have, `from` the control it comes out of.
 pub fn inside(page: usize, from: RECT, at: RECT) {
     with(|s| s.inside(page, from, at));
@@ -3164,6 +3190,18 @@ pub fn of_day(day: i64) {
         s.entry.clear();
         s.field.end();
     });
+}
+
+/// Escape was pressed while another program has the keyboard: the page goes too. True: there was one.
+pub fn escape() -> bool {
+    with(|s| {
+        // Also while it is still on its way back: one press is one step.
+        let there = s.host.is_some();
+        if there && s.gone == 0 && unsafe { GetForegroundWindow() } != s.hwnd {
+            s.hide();
+        }
+        there
+    }) == Some(true)
 }
 
 /// The notch closes: its page goes with it, at once.

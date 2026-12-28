@@ -437,6 +437,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Prayer times", "مواقيت الصلاة"),
     ("Moon", "القمر"),
     ("Screen time", "وقت الشاشة"),
+    ("Back", "رجوع"),
     ("Battery", "البطارية"),
     ("No response", "لا استجابة"),
     ("Checking for updates...", "جارٍ البحث عن تحديثات..."),

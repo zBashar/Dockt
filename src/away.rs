@@ -7,7 +7,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Where they are put: far left of every screen.
@@ -90,6 +92,21 @@ unsafe fn front(window: HWND) {
         }
         let before = HWND(FRONT.load(Ordering::Relaxed) as _);
         crate::tasks::show(if IsWindowVisible(before).as_bool() { before } else { GetShellWindow() }.0 as isize);
+    }
+}
+
+/// The keyboard is this window's, also when Windows would rather leave it with another program.
+pub fn take(window: HWND) {
+    unsafe {
+        if !SetForegroundWindow(window).as_bool() || GetForegroundWindow() != window {
+            let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            let own = GetCurrentThreadId();
+            _ = AttachThreadInput(own, front, true);
+            _ = BringWindowToTop(window);
+            _ = SetForegroundWindow(window);
+            _ = AttachThreadInput(own, front, false);
+        }
+        _ = SetFocus(Some(window));
     }
 }
 

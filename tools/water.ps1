@@ -121,7 +121,7 @@ $page = "$PWD\half.html"; [IO.File]::WriteAllText($page, "<!doctype html><meta c
 foreach ($ground in "photo", "page") {
   if ($ground -eq "page") { Start-Process $edge "--app=file:///$($page -replace '\\', '/' -replace ' ', '%20')", "--no-first-run", "--no-default-browser-check", "--user-data-dir=$env:TEMP\half", "--start-maximized"; Start-Sleep 7 }
   foreach ($mode in "dark", "light") {
-    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=Liquid`r`ndark=$([int]($mode -eq "dark"))`r`ndock=1`r`nmore=date,moon,weather,screen`r`ntown=Riyadh`r`ncursors=0`r`n")
+    [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=Liquid Glass`r`ndark=$([int]($mode -eq "dark"))`r`ndock=1`r`nmore=date,moon,weather,screen`r`ntown=Riyadh`r`ncursors=0`r`n")
     Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Bar) -ne [IntPtr]::Zero) { break } }; Start-Sleep 4
     $t = "$ground-$mode"; [L]::SetCursorPos(500, 800) | Out-Null
     foreach ($n in 1..3) { [L]::keybd_event(0xAE, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0xAE, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 500; $b = Grab; Say "$t-volume" $b; $b.Dispose(); Start-Sleep 3
