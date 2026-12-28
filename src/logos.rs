@@ -56,6 +56,18 @@ pub fn of(path: &str) -> Option<&'static str> {
     table::BY_FILE.iter().find(|(f, _)| *f == stem).map(|f| f.1)
 }
 
+/// The cup of tea that all our tools show beside "Buy me a cup of tea", in this colour (0xRRGGBB).
+pub fn tea(size: i32, colour: u32) -> Option<Picture> {
+    let drawing = include_str!("tea.svg").replace("#000", &format!("#{colour:06x}"));
+    let tree = usvg::Tree::from_data(drawing.as_bytes(), &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let mut map = tiny_skia::Pixmap::new(size as u32, size as u32)?;
+    let k = size as f32 / tree.size().width();
+    resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut map.as_mut());
+    let mut pixels = map.take();
+    pixels.chunks_exact_mut(4).for_each(|c| c.swap(0, 2));
+    Some(Picture { key: "tea".into(), width: size, height: size, pixels })
+}
+
 /// Draws a logo at exactly this many pixels, with a little air around it as the icons of Windows have.
 pub fn draw(name: &str, key: &str, size: i32) -> Option<Picture> {
     let drawing = &pack().iter().find(|(n, _)| n == name)?.1;
