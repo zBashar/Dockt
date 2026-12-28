@@ -48,6 +48,13 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static WIN_ON: AtomicBool = AtomicBool::new(false);
 static WIN: AtomicBool = AtomicBool::new(false);
 static WIN_USED: AtomicBool = AtomicBool::new(false);
+/// When the Windows key went down, and when the keyboard itself last told of any other key: by the PC's own count of
+/// milliseconds. Another program may take a key away before this one sees it (Kept takes the E of Windows+E) and let
+/// the Windows key go by itself in the same breath; what the keyboard told then lies only a moment behind.
+static WIN_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static OTHER_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Says to this program's window that the Windows key was let go, as far as is known alone.
+const WM_ALONE: u32 = WM_APP + 61;
 
 /// Whether the cards of Alt+Tab are up.
 pub fn is_open() -> bool {
@@ -87,6 +94,10 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         let was_down = GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
                         if !WIN.swap(true, Ordering::Relaxed) || !was_down {
                             WIN_USED.store(false, Ordering::Relaxed);
+                            WIN_AT.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
+                            // This program listens first from here on, so that the next key is heard here even when
+                            // another program takes it away from all who listen after it.
+                            tell(WM_ALONE, 1);
                             FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
                         }
                     } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
@@ -94,7 +105,8 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // nothing goes in between, and then the Windows key is let go by us.
                         let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
                         SendInput(&[one(0xE8, false), one(0xE8, true), one(k.vkCode as u16, true)], size_of::<INPUT>() as i32);
-                        crate::find::toggle();
+                        // The search opens a moment later, once it is sure that no other key went with it.
+                        tell(WM_ALONE, 0);
                         return LRESULT(1);
                     }
                 } else if down && WIN.load(Ordering::Relaxed) && GetAsyncKeyState(VK_LWIN.0 as i32) >= 0 && GetAsyncKeyState(VK_RWIN.0 as i32) >= 0 {
@@ -108,8 +120,8 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let ours = match k.vkCode as u8 {
                         b'A' => Some(0),
                         b'N' => Some(1),
-                        // Windows+S is left alone: Typt may hold it.
-                        b'Q' => Some(9),
+                        // The search, as in Windows: on S and on Q.
+                        b'S' | b'Q' => Some(9),
                         _ => None,
                     };
                     if let Some(which) = ours.filter(|_| !more) {
@@ -594,8 +606,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if GetRawInputData(HRAWINPUT(l.0 as *mut _), RID_INPUT, Some(&mut raw as *mut _ as *mut _), &mut size, size_of::<RAWINPUTHEADER>() as u32) as i32 > 0 && raw.header.dwType == RIM_TYPEKEYBOARD.0 {
                     let key = raw.data.keyboard;
                     let other = ![VK_LWIN.0, VK_RWIN.0, 0xE8, 0xFF].contains(&key.VKey);
-                    if other && key.Flags & 1 == 0 && WIN.load(Ordering::Relaxed) {
-                        WIN_USED.store(true, Ordering::Relaxed);
+                    if other && key.Flags & 1 == 0 {
+                        OTHER_AT.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
+                        if WIN.load(Ordering::Relaxed) {
+                            WIN_USED.store(true, Ordering::Relaxed);
+                        }
                     }
                 }
                 return DefWindowProcW(hwnd, message, w, l);
@@ -603,6 +618,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_PAINT => {
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_ALONE if w.0 == 1 => first(),
+            WM_ALONE => {
+                _ = SetTimer(Some(hwnd), 61, 30, None);
+            }
+            WM_TIMER if w.0 == 61 => {
+                _ = KillTimer(Some(hwnd), 61);
+                // Alone means: no key was told of since the Windows key went down, and no window came to the front.
+                let other = OTHER_AT.load(Ordering::Relaxed).wrapping_sub(WIN_AT.load(Ordering::Relaxed)) < 0x8000_0000 && OTHER_AT.load(Ordering::Relaxed) != 0;
+                if !WIN_USED.load(Ordering::Relaxed) && !other && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
+                    crate::find::toggle();
+                }
             }
             WM_TIMER if w.0 == 9 => {
                 if IsWindowVisible(hwnd).as_bool() {
@@ -713,11 +740,17 @@ static HOOK: AtomicIsize = AtomicIsize::new(0);
 /// Windows drops a watcher of the keys without a word when it once answered too slowly. So it is set anew now and
 /// then, and what was believed about held keys is forgotten. On the thread that handles the messages.
 pub fn watch_again() {
+    // Never while a key of ours is held: its letting go must still be seen.
+    if WIN.load(Ordering::Relaxed) || ALT.load(Ordering::Relaxed) || OPEN.load(Ordering::Relaxed) {
+        return;
+    }
+    first();
+}
+
+/// Sets the listening anew, which puts this program before all who listen to the keyboard already. The new listening
+/// stands before the old one is taken away, and both are this program's, so no key is lost in between.
+fn first() {
     unsafe {
-        // Never while a key of ours is held: its letting go must still be seen.
-        if WIN.load(Ordering::Relaxed) || ALT.load(Ordering::Relaxed) || OPEN.load(Ordering::Relaxed) {
-            return;
-        }
         let old = HOOK.load(Ordering::Relaxed);
         let instance = GetModuleHandleW(None).unwrap_or_default();
         if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(watch), Some(instance.into()), 0) {

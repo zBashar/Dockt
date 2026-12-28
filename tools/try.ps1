@@ -273,6 +273,19 @@ if (-not $env:DOCKT_COVERED) {
   Key 0x5B; Tap 0x51; Key 0x5B $true; Start-Sleep 2
   Check ([W]::IsWindowVisible((Finder))) "Windows+Q opens the search"
   Keys "{ESC}"
+  # Windows+S opens the search too, and Windows+E never does: it belongs to the file explorer
+  Key 0x5B; Tap 0x53; Key 0x5B $true; Start-Sleep 2
+  Check ([W]::IsWindowVisible((Finder))) "Windows+S opens the search"
+  Keys "{ESC}"
+  Key 0x5B; Tap 0x45; Key 0x5B $true; Start-Sleep 3
+  Check (-not [W]::IsWindowVisible((Finder))) "Windows+E does not open the search"
+  foreach ($round in 1..5) { $e = [W]::FindWindowW("CabinetWClass", [NullString]::Value); if ($e -eq [IntPtr]::Zero) { break }; [W]::PostMessageW($e, 0x10, 0, 0) | Out-Null; Start-Sleep -Milliseconds 700 }
+  if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
+  # The Windows key alone still opens the search after all that, and closes it again
+  Tap 0x5B; Start-Sleep 2
+  Check ([W]::IsWindowVisible((Finder))) "the Windows key alone still opens the search"
+  Tap 0x5B; Start-Sleep 2
+  Check (-not [W]::IsWindowVisible((Finder))) "and pressed again closes it"
   # ---- the pill opens when the mouse rests on it
   $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" }) -split " "
   [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2
@@ -1010,7 +1023,9 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     $d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "
     "desk: clock from $($c[2]),$($c[3]) to $($d[2]),$($d[3])"
     Check (([int]$d[3] - [int]$c[3]) -gt 100 -and (([int]$d[3] - 0) % 12) -le 12) "a widget of the desktop is carried to a new place and stays there"
-    Check ((Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1) "and its place is kept"
+    # The widget may still be settling on its line: the place is read again until what is kept says the same.
+    $kept = Wait { $script:d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "; (Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1 } 6
+    Check $kept "and its place is kept"
     Snap "desk-carried"
   }
   # A window opened over them lies above them.
