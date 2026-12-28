@@ -276,7 +276,11 @@ fn blob(r: Rect, round: f32) -> Blob {
 
 impl Notch {
     fn redraw(&self) {
-        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+        unsafe {
+            if IsWindowVisible(self.hwnd).as_bool() {
+                _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
+        }
     }
 
     fn middle(&self) -> f32 {
@@ -392,6 +396,9 @@ impl Notch {
 
     /// One step of everything that moves. False: all is at rest.
     fn step(&mut self) -> bool {
+        if !self.settings.notched() {
+            return false;
+        }
         let now = ticks();
         let passed = now.saturating_sub(std::mem::replace(&mut self.stepped, now)).min(100) as f32;
         let to = |on: bool| if on { 1. } else { 0. };
@@ -2027,6 +2034,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = InvalidateRect(Some(hwnd), None, false);
                 _ = UpdateWindow(hwnd);
             }
+            // While it is hidden, `ValidateRect` does nothing and the same message would come again without end, before
+            // every timer of the program. What Windows does by itself takes it off.
+            WM_PAINT if !IsWindowVisible(hwnd).as_bool() => return DefWindowProcW(hwnd, message, w, l),
             WM_PAINT => {
                 with(|n| n.paint());
                 _ = ValidateRect(Some(hwnd), None);
@@ -2232,7 +2242,7 @@ pub fn changed(all: bool) {
         if let Some(window) = with(|n| n.hwnd) {
             if all {
                 _ = PostMessageW(Some(window), WM_CHANGED, WPARAM(1), LPARAM(0));
-            } else {
+            } else if IsWindowVisible(window).as_bool() {
                 _ = InvalidateRect(Some(window), None, false);
             }
         }

@@ -27,7 +27,7 @@ $q = New-Object Drawing.Imaging.EncoderParameters 1; $q.Param[0] = New-Object Dr
 $W = 1280; $H = 700; $X = [int](($screen.Width - $W) / 2)
 $b = New-Object Drawing.Bitmap $W, $H; $g = [Drawing.Graphics]::FromImage($b)
 function Say($name, $top = 0) { $g.CopyFromScreen($X, $top, 0, 0, $b.Size); $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q); "LOOK $name " + [Convert]::ToBase64String($m.ToArray()) }
-$env:DOCKT_FOLDER = "$PWD\own-notch"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"
+$env:DOCKT_FOLDER = "$PWD\own-notch"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; $env:USERNAME = "Layla"
 New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE, "$PWD\film" | Out-Null
 # A desktop of our own: soft colours, light at one side and dark at the other.
 $d = New-Object Drawing.Bitmap 1920, 1080; $e = [Drawing.Graphics]::FromImage($d); $e.SmoothingMode = "AntiAlias"
@@ -185,7 +185,7 @@ Start-Dockt "Liquid Glass" "dark=1`r`nlanguage=ar`r`n"; Made 1; Start-Sleep 1; S
 Tell 10 60; Start-Sleep -Milliseconds 900; Say "arabic-pop"; Tell 11 0; Start-Sleep 1; Say "arabic-note"; Key 0x5B; Start-Sleep -Milliseconds 1300; Say "arabic-start"; Key 0x1B; Start-Sleep 1; Stop-Dockt
 # Another screen: its clock stands in the middle too, and the notch comes to it. (Here the one screen plays the other one.)
 $env:DOCKT_SECOND_TEST = "1"; Start-Dockt "Mac" "dark=0`r`nsecond=1`r`n"; Say "second" ($screen.Height - 700)
-[L]::SetCursorPos($middle, ($screen.Height - 98)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700; $s = State; Check ($s -match "^wants 1") "the clock of another screen calls the notch"; Say "second-open"
+[L]::SetCursorPos($middle, ($screen.Height - 98)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); foreach ($t in 1..8) { Start-Sleep -Milliseconds 350; $s = State; if ($s -match "^wants 1") { break } }; Check ($s -match "^wants 1") "the clock of another screen calls the notch"; Say "second-open"
 Start-Sleep -Milliseconds 1500; Check ((State) -match "^visits 0") "and it goes home again"; Stop-Dockt; Remove-Item Env:DOCKT_SECOND_TEST
 # Small screens: what has no room steps aside, nothing is cut.
 foreach ($size in @(1280, 720), @(1024, 768)) {

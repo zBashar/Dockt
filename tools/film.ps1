@@ -78,7 +78,7 @@ function Say($name, $b) {
   "LOOK $name " + [Convert]::ToBase64String($m.ToArray())
 }
 
-$env:DOCKT_FOLDER = "$PWD\own-film"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"
+$env:DOCKT_FOLDER = "$PWD\own-film"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; $env:USERNAME = "Layla"
 New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
 # Photographs that anybody may use (CC0 or public domain), from the list of wallpapers.
 $photos = "$PWD\Photos"; New-Item -ItemType Directory -Force $photos | Out-Null; $all = Get-Content "$PSScriptRoot\..\src\picks.txt"
