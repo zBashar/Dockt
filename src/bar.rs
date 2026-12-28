@@ -368,6 +368,11 @@ pub fn next_today() -> String {
     .unwrap_or_default()
 }
 
+/// What stands where the weather will be: the town, when one is chosen and its weather is not here (yet).
+pub fn sky_waits() -> String {
+    with(|b| b.settings.town.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Choose a city".into())
+}
+
 /// A time of day in minutes, as the clock writes it.
 pub fn time_said(minutes: u32) -> String {
     let at = windows::Win32::Foundation::SYSTEMTIME { wYear: 2026, wMonth: 1, wDay: 1, wHour: (minutes / 60) as u16, wMinute: (minutes % 60) as u16, ..Default::default() };
@@ -704,8 +709,11 @@ fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
 
 fn clock(seconds: bool) -> (String, String) {
     let (mut time, mut date) = ([0u16; 64], [0u16; 64]);
+    // Test pictures may show a time of their own: "21:41".
+    let set = std::env::var("DOCKT_CLOCK").ok().filter(|_| crate::base::demo()).and_then(|c| c.split_once(':').and_then(|(h, m)| Some((h.parse().ok()?, m.parse().ok()?))));
+    let at = set.map(|(h, m)| windows::Win32::Foundation::SYSTEMTIME { wYear: 2026, wMonth: 1, wDay: 1, wHour: h, wMinute: m, ..Default::default() });
     unsafe {
-        GetTimeFormatEx(crate::words::locale(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, None, None, Some(&mut time));
+        GetTimeFormatEx(crate::words::locale(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, at.as_ref().map(|a| a as *const _), None, Some(&mut time));
         GetDateFormatEx(crate::words::locale(), ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut date), None);
     }
     (text(&time), text(&date))

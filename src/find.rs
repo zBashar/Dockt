@@ -751,7 +751,12 @@ impl Find {
                         grid.push(program(i));
                     }
                 }
-                None => grid.push((pin.clone(), leaf(pin).to_string())),
+                None => {
+                    // A file is known by its name, not by its kind.
+                    let name = leaf(pin);
+                    let end = [".lnk", ".exe", ".url"].iter().find(|e| name.to_lowercase().ends_with(**e)).map_or(0, |e| e.len());
+                    grid.push((pin.clone(), name[..name.len() - end].to_string()));
+                }
             }
         }
         // What was opened most from here comes next; before anything was, what is pinned to the taskbar.
@@ -1589,7 +1594,7 @@ impl Find {
                 "weather" if glance.weather.town.is_empty() => {
                     // The sign small above, and under it room for the words on two lines.
                     self.canvas.icon(0xE753, rect(inner.l - 4., inner.t, inner.l + 22., inner.t + 24.), 18., look.faint);
-                    self.canvas.text_in("Choose a city", rect(inner.l, inner.t + 26., inner.r, t.b - 6.), Font::Small, look.dim, Align::Left, true);
+                    self.canvas.text_in(&if glance.town.is_empty() { "Choose a city".to_string() } else { glance.town.clone() }, rect(inner.l, inner.t + 26., inner.r, t.b - 6.), Font::Small, look.dim, Align::Left, true);
                 }
                 "weather" => {
                     let (sky, sign) = crate::weather::sky(glance.weather.code);

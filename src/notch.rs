@@ -1727,7 +1727,7 @@ impl Notch {
         if w.town.is_empty() {
             self.canvas.icon(0xE706, rect(r.l, r.t, r.l + 40., r.t + 44.), 26., look.text);
             self.canvas.text("Weather", rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
-            self.canvas.text("Choose a city", rect(r.l, r.t + 71., r.r, r.t + 90.), Font::Small, look.dim);
+            self.canvas.text(&crate::bar::sky_waits(), rect(r.l, r.t + 71., r.r, r.t + 90.), Font::Small, look.dim);
         } else {
             let (says, _) = crate::weather::sky(w.code);
             let sign = rect(r.l, r.t, r.l + 48., r.t + 42.);

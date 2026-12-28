@@ -706,7 +706,7 @@ impl Panel {
         self.canvas.text("Weather", rect(card.l + p + 20., card.t + p - 5., card.r - p, card.t + p + 15.), Font::Small, look.dim);
         let low = rect(card.l + p, card.b - p - 22., card.r - p, card.b - p + 2.);
         if weather.town.is_empty() {
-            self.canvas.text("Choose a city", low, Font::Body, look.faint);
+            self.canvas.text(&crate::bar::sky_waits(), low, Font::Body, look.faint);
         } else {
             let (says, sign) = crate::weather::sky(weather.code);
             let degrees = format!("{:.0}°", weather.degrees);

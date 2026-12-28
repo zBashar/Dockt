@@ -25,7 +25,7 @@ public static class L {
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 "size $([L]::Size(1920, 1080))"; Start-Sleep 3
 "scale $([L]::Scale(0x9F, 2, [IntPtr]::Zero, 1))"; Start-Sleep 5
-$env:DOCKT_FOLDER = "$PWD\own-takes"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; $env:USERNAME = "Layla"
+$env:DOCKT_FOLDER = "$PWD\own-takes"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; $env:USERNAME = "Layla"; $env:DOCKT_CLOCK = "21:41"
 $out = "$PWD\takes"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE, $out, "$PWD\film" | Out-Null
 # The wallpaper as it is: Windows would press it to a JPEG of 85 %.
 Set-ItemProperty "HKCU:\Control Panel\Desktop" JPEGImportQuality 100 -Type DWord
@@ -33,7 +33,8 @@ Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Persona
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" HideIcons 1 -Type DWord; Stop-Process -Name explorer -Force; Start-Sleep 8
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 function Wall($name) { [L]::SystemParametersInfoW(20, 0, (Resolve-Path "$Pictures\$name.png").Path, 3) | Out-Null; Start-Sleep 3 }
-function Clock { Set-Date -Date ((Get-Date).Date.AddHours(21).AddMinutes(41).AddSeconds(10)) | Out-Null }
+# A window of the machine's own that comes at its start: about its paging file.
+function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
 function Bar { [L]::FindWindowW("Dockt", [NullString]::Value) }
 function Notch { [L]::FindWindowW("DocktNotch", [NullString]::Value) }
 function Start-Window { [L]::FindWindowW("DocktFind", [NullString]::Value) }
@@ -43,7 +44,7 @@ function Tell($what, $with = 0) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$what
 function At($x, $y) { [L]::SetCursorPos($x, $y) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero) }
 function State { $f = "$env:DOCKT_FOLDER\notch.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW((Notch), 0x8069, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 60; if (Test-Path $f) { break } }; Get-Content $f -ErrorAction SilentlyContinue }
 function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -Last 1; if ($z) { $n = $z -split " "; [int](([int]$n[1] + [int]$n[3]) / 2); [int](([int]$n[2] + [int]$n[4]) / 2) } }
-function Start-Dockt($look, $dark) { Clock; [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`ntown=Riyadh`r`ncursors=0`r`n"); Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Notch) -ne [IntPtr]::Zero) { break } }; Start-Sleep 5; Clock; Start-Sleep 1 }
+function Start-Dockt($look, $dark) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`ncursors=0`r`n"); Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Notch) -ne [IntPtr]::Zero) { break } }; Start-Sleep 9; Tidy }
 function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 300; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force }
 function Undocked { [L]::ShowWindow([L]::FindWindowW("DocktDock", [NullString]::Value), 0) | Out-Null }
 $b = New-Object Drawing.Bitmap 1920, 1080, ([Drawing.Imaging.PixelFormat]::Format24bppRgb); $g = [Drawing.Graphics]::FromImage($b)
@@ -57,7 +58,7 @@ foreach ($n in "Kept", "Snipt", "Typt") {
 }
 Start-Sleep 4
 $known = Get-StartApps; $pins = foreach ($n in "Kept", "Snipt", "Typt", "Settings", "Terminal", "File Explorer", "Calculator", "Notepad", "Photos", "Paint", "Clock", "Microsoft Edge", "Snipping Tool", "Character Map", "Control Panel", "Task Manager", "WordPad", "Magnifier", "Remote Desktop Connection", "Windows Media Player Legacy", "Steps Recorder") { $known | Where-Object Name -eq $n | Select-Object -First 1 | ForEach-Object { "shell:AppsFolder\$($_.AppID)" } }
-[IO.File]::WriteAllLines("$env:DOCKT_FOLDER\menu.txt", [string[]]$pins); "on the menu: $($pins.Count) $($pins -join ' | ')"
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\brought.txt", "0"); [IO.File]::WriteAllLines("$env:DOCKT_FOLDER\menu.txt", [string[]]$pins); "on the menu: $($pins.Count) $($pins -join ' | ')"
 $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 [IO.File]::WriteAllLines("$env:DOCKT_FOLDER\pins.txt", [string[]]@("Kept", "Snipt", "Typt" | ForEach-Object { $f = "$env:ProgramFiles\$_\$_.exe"; "$($f.ToLower())`t$_`t$f" }) + "$($edge.ToLower())`tMicrosoft Edge`t$edge")
 $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
@@ -83,7 +84,7 @@ function Take($name, $frames, $song, $plan) {
   Get-ChildItem "$PWD\film" | Remove-Item -Force
   foreach ($f in -150..$frames) {
     if ($f -ge 0 -and $plan[$f]) { & $plan[$f] | Out-Null }
-    if ($f % 40 -eq 0) { Clock; Undocked }
+    if ($f % 40 -eq 0) { Undocked }
     [L]::SendMessageTimeoutW($n, 0x806A, [IntPtr](16 + [int]([Math]::Abs($f) % 3 -gt 0)), $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
     [L]::SendMessageTimeoutW($start, 0x8024, [IntPtr]::Zero, $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
     if ($f -ge 0) { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$PWD\film\$('{0:d4}' -f $f).bmp", [Drawing.Imaging.ImageFormat]::Bmp) }
