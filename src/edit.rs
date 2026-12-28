@@ -639,7 +639,6 @@ impl Edit {
             let now = ticks();
             if (self.slid - self.slide_to).abs() > 0.5 {
                 self.slid = rules::follow(self.slid, self.slide_to, now.saturating_sub(self.slid_at).min(50) as f32);
-                self.redraw();
             } else {
                 self.slid = self.slide_to;
             }
@@ -736,7 +735,7 @@ impl Edit {
             {
                 // The setting the search led to comes into sight.
                 self.slide_to = (y - 220.).clamp(0., most);
-                self.redraw();
+                crate::beat::on(self.hwnd, 5);
             }
             if most > 0. {
                 let track = rect(WIDE - 9., view.t + 6., WIDE - 5., view.b - 6.);
@@ -1280,7 +1279,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
                     e.redraw();
-                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260) && IsWindowVisible(e.hwnd).as_bool()
+                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5) && IsWindowVisible(e.hwnd).as_bool()
                 });
                 if still != Some(true) {
                     crate::beat::off(hwnd, 5);
@@ -1408,6 +1407,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if matches!(e.page, 1 | 2 | 3 | 5) {
                         e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
                         e.slid_at = ticks();
+                        // The beat carries the scrolling until it has arrived.
+                        crate::beat::on(e.hwnd, 5);
                     }
                     let most = e.settings.more.len().saturating_sub(ROWS);
                     e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };

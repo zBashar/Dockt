@@ -434,7 +434,8 @@ pub fn hijri() -> String {
             return format!("{day} {} {year}", MONTHS[month as usize - 1]);
         }
     }
-    date_in(w!("ar-SA"), w!("d MMMM yyyy"))
+    // The mark before the year keeps the two numbers from standing together on one side of the month's name.
+    format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy")))
 }
 
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
@@ -597,7 +598,7 @@ impl Bar {
                     all.push((0, "Uptime".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
                 }
                 "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(crate::words::locale(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
-                "hijri" => all.push((0, "Hijri".into(), format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy"))), "hijri")),
+                "hijri" => all.push((0, "Hijri".into(), hijri(), "hijri")),
                 "year" => {
                     // How far the day and the year have gone, side by side.
                     let clock = local_clock();

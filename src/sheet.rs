@@ -1744,7 +1744,8 @@ impl Sheet {
         // The other calendar: day, month, year. The mark before the year keeps the two numbers from standing
         // together on one side of the month's name, whichever way the line is read.
         let other = w!("ar-SA");
-        let hijri = format!("{} {} \u{200E}{}", written(year, month, today, other, w!("d")), written(year, month, today, other, w!("MMMM")), written(year, month, today, other, w!("yyyy")));
+        // Today's goes the one way the bar writes it, with Latin month names in English; another day's as Windows writes it.
+        let hijri = if self.month == 0 { crate::bar::hijri() } else { format!("{} {} \u{200E}{}", written(year, month, today, other, w!("d")), written(year, month, today, other, w!("MMMM")), written(year, month, today, other, w!("yyyy"))) };
         self.canvas.text(&hijri, rect(card.l + p, card.t + p + 58., card.r - p, card.b - p + 2.), Font::Small, second);
         y += TODAY + gap;
 
