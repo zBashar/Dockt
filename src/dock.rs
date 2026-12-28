@@ -5,7 +5,7 @@
 //! The bar hands over the list of programs (`set`), so both always agree, and with the dock on the bar shows none.
 use crate::base::*;
 use crate::look::*;
-use crate::settings::Settings;
+use crate::settings::{Settings, Way};
 use crate::tasks::{self, Task};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -586,7 +586,11 @@ impl Dock {
         let shelf = rect((wide - total) / 2. - AROUND - 4., floor - self.shelf(), (wide + total) / 2. + AROUND + 4., floor);
 
         // ---- the shelf, in the way of the look
+        let way = self.settings.way();
         let round = match self.theme.style {
+            _ if way == Way::Gnome => self.shelf() * 0.36,
+            _ if way == Way::Plasma => 8.,
+            _ if way == Way::Tiling => 4.,
             Style::Kashkool => 0.,
             // A full capsule, as the bar's islands are.
             Style::Mac => self.shelf() / 2.,
@@ -597,6 +601,10 @@ impl Dock {
         // when the picture is shifted a pixel to spare the screen.
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
         self.canvas.surface(shelf, round, &look);
+        if way == Way::Tiling {
+            // The window in use has a line of colour around it there, and so has the shelf here.
+            self.canvas.stroke(shelf.inset(1., 1.), look.accent, 3., 2.);
+        }
 
         // ---- what stands on it
         let mut zones = Vec::new();
@@ -621,6 +629,13 @@ impl Dock {
             let up = up + if lifted { 7. } else { 0. };
             let spot = rect(x + dx, floor - AROUND - size - up, x + dx + size, floor - AROUND - up);
             zones.push((rect(x - self.gap() / 2., shelf.t - (size - base), x + size + self.gap() / 2., high), n));
+            let running = if let What::Task(t) = what { self.tasks.get(t).filter(|t| !t.windows.is_empty()).map(|t| t.windows.contains(&self.front)) } else { None };
+            // Panels of Plasma mark a program on its whole place: a tint and a line along the top, stronger in front.
+            if way == Way::Plasma && let Some(front) = running {
+                let tile = rect(spot.l - self.gap() / 2., shelf.t + 3., spot.r + self.gap() / 2., shelf.b - 3.);
+                self.canvas.fill(tile, alpha(look.accent, if front { 0.26 } else { 0.1 }), 4.);
+                self.canvas.fill(rect(tile.l + 3., tile.t, tile.r - 3., tile.t + 2.5), alpha(look.accent, if front { 1. } else { 0.55 }), 1.25);
+            }
             match what {
                 What::Sign => {
                     // The program's own sign: a square and a pill on a plate.
@@ -681,9 +696,10 @@ impl Dock {
             if let What::Task(t) = what
                 && let Some(task) = self.tasks.get(t)
                 && !task.windows.is_empty()
+                && way != Way::Plasma
             {
                 let in_front = task.windows.contains(&self.front);
-                let half = if in_front { 6. } else { 2. };
+                let half = if way == Way::Tiling { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
                 let (cx, y) = ((spot.l + spot.r) / 2., floor - 6.);
                 self.canvas.fill(rect(cx - half, y, cx + half, y + 3.5), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
             }

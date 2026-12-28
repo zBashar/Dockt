@@ -2,7 +2,7 @@
 # after a new start; a running program let go at the far right of the dock is pinned there; a piece answers the mouse
 # in its own shape; the keyboard's language changes with a press; and a style made universal reaches the shared file
 # and comes back from it. Pictures go into the log as LOOK lines.
-param([string]$Exe = ".\Dockt.exe")
+param([string]$Exe = ".\Dockt.exe", [int]$Part = 0, [int]$Parts = 1)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -81,7 +81,8 @@ function Part($b, $x, $y, $w, $h) { $b.Clone((New-Object Drawing.Rectangle ([Mat
 # English and Arabic, as on a PC in Riyadh.
 [L]::LoadKeyboardLayoutW("00000401", 0x80) | Out-Null; [L]::LoadKeyboardLayoutW("00000409", 0x81) | Out-Null
 $map = Start-Process charmap.exe -PassThru; Start-Sleep 3
-$looks = "Mac", "Liquid", "Island", "Windows", "Aero", "Midnight", "Terminal", "Kashkool", "Wallpaper", "Pure black", "Pure white", "Frosted"
+$looks = "Mac", "Liquid", "Island", "Windows", "Aero", "Midnight", "Terminal", "Kashkool", "Wallpaper", "Pure black", "Pure white", "Frosted", "GNOME", "Plasma", "Tiling"
+$looks = @(0..($looks.Count - 1) | Where-Object { $_ % $Parts -eq $Part } | ForEach-Object { $looks[$_] })
 $half = $screen.Width / 2
 foreach ($look in $looks) {
   Remove-Item "$env:DOCKT_FOLDER\*.txt" -ErrorAction SilentlyContinue

@@ -1,7 +1,7 @@
 # Whole-screen pictures of every look, dark and light, on a dark and on a light desktop picture, at a large screen
 # size: the bar and dock at rest, Alt+Tab, the quick controls and the search, four to a sheet. They go into the log
 # as text: LOOK <name> <base64 jpeg>. Nothing is checked here; the pictures are looked at.
-param([string]$Exe = ".\Dockt.exe")
+param([string]$Exe = ".\Dockt.exe", [int]$Part = 0, [int]$Parts = 1)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -85,14 +85,15 @@ Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction S
 "A short note." | Set-Content "$PWD\Note.txt"; Start-Process notepad "$PWD\Note.txt"; Start-Process explorer "$env:USERPROFILE\Pictures"; Start-Process mspaint
 Start-Sleep 6
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-$looks = "Mac", "Liquid", "Island", "Windows", "Aero", "Midnight", "Terminal", "Kashkool", "Wallpaper", "Pure black", "Pure white", "Frosted"
+$looks = "Mac", "Liquid", "Island", "Windows", "Aero", "Midnight", "Terminal", "Kashkool", "Wallpaper", "Pure black", "Pure white", "Frosted", "GNOME", "Plasma", "Tiling"
+$looks = @(0..($looks.Count - 1) | Where-Object { $_ % $Parts -eq $Part } | ForEach-Object { $looks[$_] })
 foreach ($paper in 1, 0) {
   Paper ([bool]$paper)
   foreach ($look in $looks) {
     # On the light picture only the looks that let it through are looked at again.
-    if (-not $paper -and $look -notin "Mac", "Liquid", "Island", "Frosted", "Windows") { continue }
+    if (-not $paper -and $look -notin "Mac", "Liquid", "Island", "Frosted", "Windows", "Aero", "Midnight") { continue }
     foreach ($dark in 1, 0) {
-      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`nmore=date,weather,moon`r`ntown=Riyadh`r`n")
+      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`nmore=date,weather,moon$(if ($look -in "GNOME", "Plasma", "Tiling") { ",desktops`r`nleft=desktops" })`r`ntown=Riyadh`r`n")
       Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 500; if ((Bar) -ne [IntPtr]::Zero) { break } }; Start-Sleep 4
       [L]::SetCursorPos([int]($screen.Width * 0.3), [int]($screen.Height * 0.7)) | Out-Null
       $four = @($null, $null, $null, $null)

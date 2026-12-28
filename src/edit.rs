@@ -280,6 +280,12 @@ impl Edit {
             }
             Hit::Look(i) => {
                 s.look = i;
+                // The numbers of the desktops at the left belong to that kind of bar.
+                if LOOKS[i].0 == "Tiling" && !s.has("desktops") {
+                    s.turn("desktops", true);
+                    s.left.retain(|l| l != "desktops");
+                    s.left.push("desktops".into());
+                }
                 if LOOKS[i].0 == s.before {
                     s.before.clear();
                 }
@@ -1203,7 +1209,7 @@ impl Edit {
             }
             let sign = match *name {
                 "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
-                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, _ => 0xE83F,
+                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, "desktops" => 0xE7C4, _ => 0xE83F,
             };
             self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 32., tile.b), 14., if on { look.text } else { look.dim });
             // A name of two words that is too long for one line takes two.

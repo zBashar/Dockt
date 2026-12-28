@@ -5,7 +5,7 @@ use crate::look::*;
 use crate::media::{self, Key, Song};
 use crate::lists;
 use crate::rate::{self, Rate};
-use crate::settings::{LOOKS, MORE, Settings, WORLD, folder};
+use crate::settings::{LOOKS, MORE, Settings, WORLD, Way, folder};
 use crate::weather::{self, Weather};
 use crate::system::{Meter, Now};
 use crate::tasks::{self, Task};
@@ -64,6 +64,9 @@ const EDGE: f32 = 8.;
 const GAP: f32 = crate::rules::GAP;
 const SLOT: f32 = 36.;
 
+/// How wide the number of a virtual desktop is.
+const CELL: f32 = 26.;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
     Start,
@@ -75,6 +78,8 @@ enum Act {
     Card,
     Meters,
     Widget(usize),
+    /// One of the virtual desktops of Windows.
+    Desktop(usize),
     Status,
     Clock,
     /// The icons by the clock of Windows.
@@ -102,6 +107,8 @@ struct Bar {
     /// The language the keyboard writes, as last shown, and when the shared style was last written.
     keyboard: u16,
     kit_written: u64,
+    /// The virtual desktop in use, and how many there are.
+    desktops: (usize, usize),
     now: Now,
     /// The last readings of the processor and of the answer time, oldest first, for the small graphs.
     cpu_past: Vec<f32>,
@@ -616,6 +623,9 @@ impl Bar {
             let light = self.behind();
             BEHIND.store(light.to_bits(), std::sync::atomic::Ordering::Relaxed);
             theme.dark = Some(light < 0.5);
+        } else if self.settings.way() == Way::Gnome {
+            // The strip is black whatever is chosen, and so its words are light.
+            theme.dark = Some(true);
         }
         self.look = Look::read(&theme);
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
@@ -663,6 +673,7 @@ impl Bar {
     /// How round an island of this size is in the chosen look.
     fn round_of(&self, r: Rect) -> f32 {
         match self.settings.theme().style {
+            _ if self.settings.way() == Way::Tiling => 4.,
             Style::Kashkool => 0.,
             Style::Mac => r.h() / 2.,
             Style::Aero => 7.,
@@ -671,9 +682,11 @@ impl Bar {
     }
 
     fn island(&self, r: Rect) {
-        // The Mac look has one bar across the screen: what stands on it has no ground of its own.
-        if self.settings.mac() {
-            return;
+        // Where one bar goes across the screen, what stands on it has no ground of its own.
+        match self.settings.way() {
+            Way::Mac | Way::Gnome | Way::Plasma => return,
+            Way::Tiling => return self.canvas.fill(r, alpha(self.look.card, 1.), 4.),
+            Way::Islands => {}
         }
         self.canvas.surface(r, self.round_of(r), &self.look);
     }
@@ -730,6 +743,7 @@ impl Bar {
                     all.push((0, "Day · Year".into(), format!("{}% · {}%", minutes * 100 / 1440, (day - 1) * 100 / days), "year"));
                 }
                 "address" if now.address != [0; 4] => all.push((0, "Address".into(), now.address.map(|n| n.to_string()).join("."), "address")),
+                "desktops" => all.push((0xE7C4, String::new(), format!("{} / {}", self.desktops.0 + 1, self.desktops.1), "desktops")),
                 "keyboard" => all.push((0xE765, String::new(), crate::system::keyboard_name(crate::system::keyboard()), "keyboard")),
                 "ping" => all.push((0, "Ping".into(), now.ping.map_or("No response".into(), |p| format!("{p} ms")), "ping")),
                 "sun" if !self.weather.sunset.is_empty() => {
@@ -788,6 +802,7 @@ impl Bar {
             Act::Status | Act::Tray => Some("status"),
             Act::Meters => Some("meters"),
             Act::Widget(i) => self.widgets().get(i).map(|w| w.3),
+            Act::Desktop(_) => Some("desktops"),
             _ => None,
         }
     }
@@ -867,6 +882,7 @@ impl Bar {
             "status" => self.status_wide(),
             // On a narrow screen the meters make room for the programs and the pill.
             "meters" => (self.settings.meters && wide >= 1200.).then_some(2. * 104. + 12.),
+            "desktops" => widgets.iter().any(|w| w.3 == name).then(|| self.desktops.1 as f32 * CELL + 8.),
             _ => widgets.iter().find(|w| w.3 == name).map(|(sign, name, value, _)| self.widget_width(*sign, name, value)),
         }
     }
@@ -876,6 +892,7 @@ impl Bar {
             "clock" => self.clock_island(r),
             "status" => self.status_island(r),
             "meters" => self.meters_island(r),
+            "desktops" => self.desktops_island(r),
             _ => {
                 if let Some((i, (sign, name, value, _))) = widgets.iter().enumerate().find(|(_, w)| w.3 == name) {
                     self.widget(r, i, *sign, name, value);
@@ -897,6 +914,7 @@ impl Bar {
                 }
             }
             "meters" => zones.push((r, Act::Meters)),
+            "desktops" => zones.extend((0..self.desktops.1).map(|n| (rect(r.l + 4. + n as f32 * CELL, r.t, r.l + 4. + (n + 1) as f32 * CELL, r.b), Act::Desktop(n)))),
             _ => zones.extend(widgets.iter().position(|w| w.3 == name).map(|i| (r, Act::Widget(i)))),
         }
     }
@@ -908,6 +926,21 @@ impl Bar {
         }
         let by = self.slide.get(name).copied().unwrap_or(0.);
         self.piece_draw(name, widgets, rect(r.l + by, r.t, r.r + by, r.b));
+    }
+
+    /// The virtual desktops of Windows as numbers; the one in use is filled, a press goes to another.
+    fn desktops_island(&self, r: Rect) {
+        self.island(r);
+        for n in 0..self.desktops.1 {
+            let cell = rect(r.l + 4. + n as f32 * CELL, r.t + 4., r.l + 4. + (n + 1) as f32 * CELL, r.b - 4.).inset(1., 0.);
+            let round = (self.round_of(r) - 4.).clamp(0., cell.h() / 2.);
+            let now = n == self.desktops.0;
+            if now {
+                self.canvas.fill(cell, self.look.accent, round);
+            }
+            self.light(cell, round, self.grown(Act::Desktop(n)));
+            self.canvas.text_in(&(n + 1).to_string(), cell, Font::Small, if now { self.look.on_accent } else { self.look.dim }, Align::Center, false);
+        }
     }
 
     fn widget(&self, r: Rect, index: usize, sign: u16, name: &str, value: &str) {
@@ -1198,6 +1231,18 @@ impl Bar {
             let middle = 1. - ((light - 0.5).abs() * 2.6).min(1.);
             let veil = 0.1 + 0.5 * middle;
             self.canvas.fill(rect(0., 0., wide, high), if look.dark { rgb(0x0A0B0E, veil) } else { rgb(0xFFFFFF, veil) }, 0.);
+        }
+
+        match self.settings.way() {
+            Way::Gnome => self.canvas.fill(rect(0., 0., wide, high), rgb(0x0B0B0D, 1.), 0.),
+            Way::Plasma => {
+                // A panel that floats a little off the edges.
+                let panel = rect(4., 2., wide - 4., high - 2.);
+                self.canvas.fill(panel, alpha(look.base, 0.97), 8.);
+                self.canvas.stroke(panel.inset(0.5, 0.5), look.line, 7.5, 1.);
+            }
+            Way::Tiling => self.canvas.fill(rect(0., 0., wide, high), alpha(look.base, 1.), 0.),
+            Way::Mac | Way::Islands => {}
         }
 
         // ---- the right side, from the edge inwards
@@ -1512,7 +1557,9 @@ impl Bar {
         let mut sign: Option<Rect> = None;
         // ---- what the pill shows: a notification, the timer, or the song
         if out > 0.02 {
-            if self.settings.mac() {
+            if self.settings.way() == Way::Gnome {
+                self.canvas.fill(pill, rgb(0xFFFFFF, 0.1), pill.h() / 2.);
+            } else if self.settings.mac() {
                 self.canvas.surface(pill, pill.h() / 2., &self.look);
             } else {
                 self.island(pill);
@@ -1522,7 +1569,7 @@ impl Bar {
         let mut look = look.clone();
         if alone && self.settings.pill_colour && self.tint.is_some() && out > 0.02 {
             let c = self.tint_now;
-            let round = match self.settings.theme().style { Style::Kashkool => 0., Style::Mac => pill.h() / 2., Style::Aero => 7., Style::Windows => 9. };
+            let round = self.round_of(pill);
             self.canvas.fill(pill, alpha(c, 0.92), round);
             let light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b < 0.6;
             look.text = if light { rgb(0xFFFFFF, 1.) } else { rgb(0x101010, 1.) };
@@ -1727,6 +1774,7 @@ impl Bar {
                 Some("keyboard") => crate::system::next_keyboard(),
                 _ => {}
             },
+            Act::Desktop(n) => crate::system::go_desktop(self.desktops.0, n),
             Act::Tray => crate::sheet::toggle_at(2, self.spot(act)),
             Act::Status => crate::sheet::toggle_at(0, self.spot(act)),
             Act::Clock => crate::sheet::toggle_at(1, self.spot(act)),
@@ -2111,6 +2159,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let now = crate::system::keyboard();
                         if now != b.keyboard {
                             b.keyboard = now;
+                            b.redraw();
+                        }
+                    }
+                    if b.settings.has("desktops") {
+                        let now = crate::system::desktops();
+                        if now != b.desktops {
+                            b.desktops = now;
                             b.redraw();
                         }
                     }
@@ -2668,6 +2723,7 @@ pub fn run() {
             front: 0,
             keyboard: 0,
             kit_written: u64::MAX,
+            desktops: crate::system::desktops(),
             now: Now::default(),
             cpu_past: Vec::new(),
             ping_past: Vec::new(),

@@ -813,7 +813,7 @@ pub fn presses(on: bool) {
 
 /// Presses keys together, as Dockt itself, so that its own hook lets them through.
 pub fn keys(all: &[u16]) {
-    let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
+    let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if matches!(key, 0x25..=0x28 | 0x5B) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
     let every: Vec<INPUT> = all.iter().map(|k| one(*k, false)).chain(all.iter().rev().map(|k| one(*k, true))).collect();
     unsafe { SendInput(&every, size_of::<INPUT>() as i32) };
 }

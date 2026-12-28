@@ -219,6 +219,14 @@ pub fn reg_text(key: &str, name: &str) -> Option<String> {
     (got == ERROR_SUCCESS).then(|| text(&out))
 }
 
+pub fn reg_bytes(key: &str, name: &str) -> Option<Vec<u8>> {
+    let mut out = vec![0u8; 1024];
+    let mut size = out.len() as u32;
+    let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, &h(key), &h(name), RRF_RT_REG_BINARY, None, Some(out.as_mut_ptr() as *mut _), Some(&mut size)) };
+    out.truncate(size as usize);
+    (got == ERROR_SUCCESS).then_some(out)
+}
+
 pub fn reg_write(key: &str, name: &str, value: &str) -> bool {
     let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &h(key), &h(name), REG_SZ.0, Some(units.as_ptr() as *const _), units.len() as u32 * 2) == ERROR_SUCCESS }

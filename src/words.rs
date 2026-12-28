@@ -396,6 +396,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Dockt settings", "إعدادات Dockt"),
     ("Make it universal", "تطبيقه على جميع البرامج"),
     ("Applied to all apps", "طُبِّق على جميع البرامج"),
+    ("Virtual desktops", "أسطح المكتب"),
     ("Keyboard language", "لغة لوحة المفاتيح"),
     ("Restore previous look", "استعادة المظهر السابق"),
     ("Weather in {}", "الطقس في {}"),

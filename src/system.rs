@@ -846,3 +846,21 @@ pub fn next_keyboard() {
         }
     });
 }
+
+// ---- the virtual desktops of Windows
+
+/// The one in use, counted from 0, and how many there are. Windows keeps both in the registry, 16 bytes for each.
+pub fn desktops() -> (usize, usize) {
+    const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops";
+    let all = crate::base::reg_bytes(KEY, "VirtualDesktopIDs").unwrap_or_default();
+    let now = crate::base::reg_bytes(KEY, "CurrentVirtualDesktop").unwrap_or_default();
+    let at = all.chunks_exact(16).position(|d| d == now.as_slice()).unwrap_or(0);
+    (at, (all.len() / 16).clamp(1, 12))
+}
+
+/// Goes there step by step, with the keys of Windows for it, so that Windows slides as it always does.
+pub fn go_desktop(now: usize, to: usize) {
+    for _ in 0..now.abs_diff(to) {
+        crate::switch::keys(&[0x5B, 0x11, if to > now { 0x27 } else { 0x25 }]);
+    }
+}

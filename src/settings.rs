@@ -17,7 +17,7 @@ pub fn folder() -> String {
 }
 
 /// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
+pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 66] = [
     ("Windows", Style::Windows, 0, None, 0),
     ("Mac", Style::Mac, 0, Some(true), 7),
     ("Liquid", Style::Windows, 7, Some(true), 7),
@@ -61,7 +61,7 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
     // In the way of other desktops, and colour sets many people know.
     ("Sequoia", Style::Mac, 24, None, 3),
     ("GNOME", Style::Mac, 25, None, 1),
-    ("KDE", Style::Windows, 26, None, 1),
+    ("Plasma", Style::Windows, 26, None, 1),
     ("Ubuntu", Style::Mac, 27, Some(true), 1),
     ("Nord", Style::Windows, 28, Some(true), 1),
     ("Dracula", Style::Mac, 29, Some(true), 1),
@@ -87,13 +87,26 @@ pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 65] = [
     ("Midnight glass", Style::Mac, 7, Some(true), 4),
     ("Neon glass", Style::Mac, 15, Some(true), 5),
     ("Gold glass", Style::Mac, 18, Some(true), 4),
+    // As the desktops of Linux that lay windows out like tiles.
+    ("Tiling", Style::Windows, 32, Some(true), 1),
     // The look Dockt starts with: dark glass capsules, whatever Windows is set to.
     ("Island", Style::Mac, 35, Some(true), 6),
 ];
 
+/// How the bar and the dock are built: as islands; as one clear strip from edge to edge; as a black strip over a
+/// round dash; as panels that float a little off the edge; or as flat tiles with a line of colour around them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Way {
+    Islands,
+    Mac,
+    Gnome,
+    Plasma,
+    Tiling,
+}
+
 /// Looks that differed from another only in their colour. They are no longer offered: the colour is a choice of its
 /// own now. Each names the look that stands in for it and the colour (a place in the palettes) it brings along.
-pub const MERGED: [(&str, &str, usize); 53] = [
+pub const MERGED: [(&str, &str, usize); 52] = [
     ("Vista", "Aero", 11), ("Sand", "Windows", 2), ("Rose", "Windows", 3), ("Forest", "Windows", 4),
     ("Ocean", "Windows", 5), ("Lavender", "Windows", 6), ("Graphite", "Windows", 1), ("Black", "Pure black", 8),
     ("Sunset", "Windows", 12), ("Mint", "Windows", 13), ("Coffee", "Midnight", 14), ("Neon", "Midnight", 15),
@@ -101,7 +114,7 @@ pub const MERGED: [(&str, &str, usize); 53] = [
     ("Black ice", "Pure black", 17), ("Black gold", "Pure black", 18), ("Black rose", "Pure black", 19), ("Black mint", "Pure black", 20),
     ("Black lines", "Terminal", 16), ("White glass", "Pure white", 0), ("Milk", "Pure white", 0), ("Paper", "Pure white", 22),
     ("Snow", "Pure white", 23), ("Frost", "Pure white", 23), ("White lines", "Kashkool", 21), ("Sequoia", "Mac", 24),
-    ("GNOME", "Windows", 25), ("KDE", "Windows", 26), ("Ubuntu", "Midnight", 27), ("Nord", "Midnight", 28),
+    ("KDE", "Plasma", 0), ("Ubuntu", "Midnight", 27), ("Nord", "Midnight", 28),
     ("Dracula", "Midnight", 29), ("Catppuccin", "Midnight", 30), ("Gruvbox", "Midnight", 31), ("Tokyo Night", "Midnight", 32),
     ("Solarized", "Windows", 33), ("Rose Pine", "Midnight", 34), ("Clear", "Frosted", 0), ("Smoke", "Frosted", 0),
     ("Clear smoke", "Frosted", 0), ("Milk glass", "Frosted", 0), ("Clear milk", "Frosted", 0), ("Wall frost", "Frosted", 0),
@@ -262,7 +275,7 @@ fn merged(name: &str) -> &str {
     }
 }
 
-pub const MORE: [(&str, &str); 18] = [
+pub const MORE: [(&str, &str); 19] = [
     ("weather", "Weather"),
     ("rate", "Currency"),
     ("world", "World clock"),
@@ -281,6 +294,7 @@ pub const MORE: [(&str, &str); 18] = [
     ("screen", "Screen time"),
     ("battery", "Battery"),
     ("keyboard", "Keyboard language"),
+    ("desktops", "Virtual desktops"),
 ];
 
 /// Towns for the second clock, with the names Windows has for their time.
@@ -548,6 +562,17 @@ impl Settings {
         self.more.iter().any(|m| m == more) || self.tiles.iter().any(|m| m == more)
     }
 
+    /// How the bar and the dock of this look are built, beyond their colours.
+    pub fn way(&self) -> Way {
+        match LOOKS[self.look.min(LOOKS.len() - 1)].0 {
+            "Mac" => Way::Mac,
+            "GNOME" => Way::Gnome,
+            "Plasma" => Way::Plasma,
+            "Tiling" => Way::Tiling,
+            _ => Way::Islands,
+        }
+    }
+
     /// The look that is the whole Mac feeling: one bar across the screen, panels like its control centre.
     pub fn mac(&self) -> bool {
         LOOKS[self.look.min(LOOKS.len() - 1)].0 == "Mac"
@@ -558,6 +583,6 @@ impl Settings {
         let palette = if self.tone > 0 { self.tone } else { palette };
         let name = LOOKS[self.look.min(LOOKS.len() - 1)].0;
         let accent = if name.starts_with("Wall") { wallpaper() } else { None };
-        Theme { style, palette, dark: self.dark.or(dark), back, accent, ..Default::default() }
+        Theme { style, palette, dark: self.dark.or(dark), back, accent, font: if name == "Tiling" { "Consolas".into() } else { String::new() }, ..Default::default() }
     }
 }
