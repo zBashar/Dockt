@@ -1737,6 +1737,37 @@ impl Bar {
         }
     }
 
+}
+
+/// A press of a mouse button, anywhere, while the panel of the pill is open. Asking four times a second whether a
+/// button is down misses a quick press when another program asked first; so while that panel is open, and only then,
+/// Windows tells this program of each press.
+static PRESSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MOUSE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+        PRESSED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+fn mouse_heard(on: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    unsafe {
+        let old = MOUSE.load(Relaxed);
+        if on && old == 0 {
+            PRESSED.store(false, Relaxed);
+            let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+            MOUSE.store(SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(instance.into()), 0).map_or(0, |h| h.0 as isize), Relaxed);
+        } else if !on && old != 0 {
+            _ = UnhookWindowsHookEx(HHOOK(old as *mut _));
+            MOUSE.store(0, Relaxed);
+        }
+    }
+}
+
+impl Bar {
     fn panel_show(&mut self) {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
@@ -1751,6 +1782,7 @@ impl Bar {
             self.rested = ticks();
         }
         self.panel_open = true;
+        mouse_heard(true);
         self.peek_hide();
     }
 
@@ -1758,6 +1790,7 @@ impl Bar {
         if self.panel_open {
             crate::panel::hide(self.panel);
             self.panel_open = false;
+            mouse_heard(false);
         }
     }
 
@@ -1778,9 +1811,12 @@ impl Bar {
             let _ = on_pill;
             // Down now, or pressed and let go since the last look: a quick press is not missed between two looks.
             let pressed = [1, 2].iter().any(|&b| windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(b) as u16 & 0x8001 != 0);
+            // And every press since the last look, as Windows itself told of it: the quickest one too.
+            let pressed = PRESSED.swap(false, std::sync::atomic::Ordering::Relaxed) || pressed;
             // The press that opened it does not count: only one made after it has been open a moment.
             if !self.panel_open {
                 self.rested = ticks();
+                mouse_heard(false);
             }
             if self.panel_open && pressed && !on_pill && !on_panel && ticks() - self.rested > 500 {
                 self.held = false;
