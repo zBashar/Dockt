@@ -128,7 +128,7 @@ impl Peek {
         self.drop_thumbs();
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         self.titles = self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
         unsafe {

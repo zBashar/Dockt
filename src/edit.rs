@@ -3,7 +3,8 @@
 use crate::base::*;
 use crate::look::*;
 use crate::rules;
-use crate::settings::{LOOKS, MORE, Settings, WORLD};
+use crate::kit::STYLES;
+use crate::settings::{MORE, Settings, WORLD};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -57,7 +58,6 @@ const FIND: [(&str, usize); 48] = [
     ("Language", 6), ("Check for updates", 7),
 ];
 /// The kinds of looks, and the first look of each.
-const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
 const SWITCHES: [&str; 26] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups", "Mouse cursors of the style"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -71,11 +71,10 @@ enum Hit {
     Find,
     Found(usize),
     Look(usize),
-    /// A kind of looks: colours, black, white, other desktops.
-    #[allow(dead_code)]
-    Group(usize),
-    /// Back to the look this copy had before it was moved to the starting look.
-    Before,
+    /// The colour wheel, how light its colours are, and back to the style's own colour.
+    Wheel,
+    Light,
+    Plain,
     /// The other programs of the kit take this style too.
     Universal,
     /// 0 as Windows, 1 light, 2 dark.
@@ -92,7 +91,6 @@ enum Hit {
     Add(usize),
     City(usize),
     Pair(usize),
-    Tone(usize),
     Switch(usize),
     /// A section on the left.
     Section(usize),
@@ -132,8 +130,13 @@ struct Edit {
     pulled: Option<usize>,
     /// Rows scrolled past, when there are more than fit.
     first: usize,
-    /// Which kind of looks is shown.
-    group: usize,
+    /// The colour wheel as it is drawn: for how light, how large, and the picture. And what of it is being pulled.
+    wheel: Option<(u32, u32, windows::Win32::Graphics::Direct2D::ID2D1Bitmap)>,
+    turning: Option<Hit>,
+    wheel_at: Rect,
+    light_at: Rect,
+    /// How light the wheel stands, also while the colour in the middle of it is plain grey.
+    light: f32,
     /// When it was opened: it grows first, then its parts arrive from the top.
     born: u64,
     /// The section that is shown, when it was turned to, and how many rows of looks are scrolled past.
@@ -177,6 +180,25 @@ fn words_of(more: &str) -> &'static str {
     MORE.iter().find(|m| m.0 == more).map_or("", |m| m.1)
 }
 
+/// The wheel as a picture: every colour there is at this light, grey in the middle, its rim smooth.
+fn wheel(size: u32, light: f32) -> Picture {
+    let half = size as f32 / 2.;
+    let mut pixels = vec![0u8; (size * size * 4) as usize];
+    for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i as u32 % size) as f32 + 0.5 - half, half - (i as u32 / size) as f32 - 0.5);
+        let far = x.hypot(y);
+        let there = (half - far).clamp(0., 1.);
+        if there > 0. {
+            let c = crate::colour::wheel(y.atan2(x) / std::f32::consts::TAU, (far / half).min(1.), light);
+            for (n, shift) in [0, 8, 16].into_iter().enumerate() {
+                p[n] = ((c >> shift & 255) as f32 * there) as u8;
+            }
+            p[3] = (there * 255.) as u8;
+        }
+    }
+    Picture { width: size as i32, height: size as i32, pixels, ..Default::default() }
+}
+
 impl Edit {
     fn redraw(&self) {
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
@@ -188,9 +210,9 @@ impl Edit {
         crate::words::choose(&self.settings.language);
         let theme = self.settings.theme();
         self.look = Look::read(&theme);
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
-        self.looks = (0..LOOKS.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
+        self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
         self.first = self.first.min(self.settings.more.len().saturating_sub(ROWS));
     }
 
@@ -208,7 +230,9 @@ impl Edit {
 
     fn open(&mut self) {
         self.read();
-        self.group = GROUPS.iter().rposition(|g| g.1 <= self.settings.look).unwrap_or(0);
+        if let Some(c) = self.settings.colour {
+            self.light = crate::colour::place(c).2;
+        }
         unsafe {
             self.canvas.fit(1.);
             self.canvas.resize();
@@ -287,22 +311,14 @@ impl Edit {
             Hit::Look(i) => {
                 s.look = i;
                 // The numbers of the desktops at the left belong to that kind of bar.
-                if LOOKS[i].0 == "Tiling" && !s.has("desktops") {
+                if STYLES[i].shape == crate::kit::Shape::Linux && !s.has("desktops") {
                     s.turn("desktops", true);
                     s.left.retain(|l| l != "desktops");
                     s.left.push("desktops".into());
                 }
-                if LOOKS[i].0 == s.before {
-                    s.before.clear();
-                }
             }
-            Hit::Before => {
-                if let Some(i) = LOOKS.iter().position(|l| l.0 == s.before) {
-                    s.look = i;
-                    self.group = GROUPS.iter().rposition(|g| g.1 <= i).unwrap_or(0);
-                }
-                s.before.clear();
-            }
+            Hit::Wheel | Hit::Light => return,
+            Hit::Plain => s.colour = None,
             Hit::Universal => {
                 s.universal();
                 self.shared = ticks();
@@ -366,12 +382,6 @@ impl Edit {
                 crate::base::open("https://github.com/sponsors/zBashar", "");
                 return;
             }
-            Hit::Group(i) => {
-                self.group = i;
-                self.scroll = 0;
-                self.redraw();
-                return;
-            }
             Hit::Shade(i) => s.dark = [None, Some(false), Some(true)][i],
             Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
             Hit::Row(_) => return,
@@ -409,7 +419,6 @@ impl Edit {
             }
             Hit::City(i) => s.town = WORLD[i].0.into(),
             Hit::Pair(i) => s.rate = PAIRS[i].into(),
-            Hit::Tone(n) => s.tone = crate::settings::TONES[n],
             Hit::Switch(i) => match i {
                 0 => s.top = !s.top,
                 1 => s.seconds = !s.seconds,
@@ -480,7 +489,7 @@ impl Edit {
         if led {
             self.led_at.set(Some(y));
         }
-        self.canvas.text(words, rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, if led { self.look.accent } else { self.look.dim });
+        self.canvas.text(words, rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, if led { self.look.accent_text } else { self.look.dim });
     }
 
     /// The settings whose words hold what is typed, in English or in the language shown: at most nine.
@@ -516,7 +525,7 @@ impl Edit {
         }
         if self.led == Some(words) {
             // The setting the search led to wears a ring until something else is pressed.
-            self.canvas.stroke(r.inset(1., 1.), look.accent, round, 2.);
+            self.canvas.stroke(r.inset(1., 1.), look.accent_edge, round, 2.);
             self.led_at.set(Some(r.t));
         }
         let mut x = r.l + 12.;
@@ -541,7 +550,7 @@ impl Edit {
         let hot = self.hot == Some(hit);
         self.canvas.fill(r, alpha(look.text, if on { 0.14 } else if hot { 0.10 } else { 0.06 }), round);
         if on {
-            self.canvas.stroke(r, look.accent, round, 2.);
+            self.canvas.stroke(r, look.accent_edge, round, 2.);
         }
         self.canvas.text_in(words, rect(r.l + 4., r.b - 26., r.r - 4., r.b - 6.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
         self.zones.push((r, hit));
@@ -775,64 +784,35 @@ impl Edit {
         self.canvas.end();
     }
 
-    /// The looks: each as a small picture of the bar and the dock in its own colours.
+    /// The styles, each as a small picture of itself in its own material, and under them the one colour.
     fn looks_page(&mut self) {
         let look = self.look;
-        let mut x = LEFT;
-        // The kind the program starts with comes first in the row, though its look is the last in the list.
-        // Few looks, each clearly its own: one grid, no kinds to choose between first.
-        _ = (&mut x, GROUPS);
-        let (from, to) = (0, LOOKS.len());
         let each = (RIGHT - LEFT - 3. * 12.) / 4.;
-        let (top, foot) = (HEAD + 4., TALL - 60.);
-        let pitch = 96. + 28. + 8.;
-        // A look that only was another colour of a look is no longer shown: the colour dots below do that.
-        let mut shown: Vec<usize> = (from..to).filter(|i| !crate::settings::MERGED.iter().any(|m| m.0 == LOOKS[*i].0)).collect();
-        // The look the program starts with stands first.
-        shown.rotate_right(1);
-        let rows = shown.len().div_ceil(4);
-        let seen = ((foot - top) / pitch) as usize;
-        self.scroll = self.scroll.min(rows.saturating_sub(seen));
-        self.canvas.push(rect(LEFT - 4., top - 4., RIGHT + 4., foot));
-        for (n, i) in shown.into_iter().enumerate() {
-            let (col, row) = (n % 4, n / 4);
-            if row < self.scroll || row > self.scroll + seen {
-                continue;
-            }
-            let l = LEFT + col as f32 * (each + 12.);
-            let t = top + (row - self.scroll) as f32 * pitch;
-            let tile = rect(l, t, l + each, t + 96.);
+        for (i, style) in STYLES.iter().enumerate() {
+            let (l, t) = (LEFT + (i % 4) as f32 * (each + 12.), HEAD + 4. + (i / 4) as f32 * 132.);
+            let tile = rect(l, t, l + each, t + 100.);
             let its = self.looks.get(i).copied().unwrap_or(look);
-            let (round, small): (f32, f32) = match LOOKS[i].1 {
-                Style::Kashkool => (0., 0.),
-                Style::Mac => (16., 6.),
-                _ => (rules::CARD, 4.),
-            };
-            // A glass look shows its glass: the desktop behind this very tile.
-            if its.back >= 2 && !its.square { self.canvas.surface(tile, round, &its) } else { self.canvas.fill(tile, alpha(its.base, 1.), round) }
-            // The bar as three islands, the dock as a shelf with four signs, a word in the look's own letters.
-            let island = if its.back >= 2 { alpha(its.text, 0.16) } else { alpha(its.card, 1.) };
-            for (a, b) in [(10., 44.), (each / 2. - 22., each / 2. + 22.), (each - 40., each - 10.)] {
-                self.canvas.fill(rect(l + a, t + 10., l + b, t + 21.), island, small.min(5.5));
-            }
-            self.canvas.circle(dot(l + each / 2. - 14., t + 15.5), 2.5, its.accent);
-            self.canvas.text_in("Aa", rect(l, t + 26., l + each, t + 62.), Font::Strong, its.text, Align::Center, false);
-            let shelf = rect(l + each / 2. - 38., t + 66., l + each / 2. + 38., t + 86.);
-            self.canvas.fill(shelf, island, small * 1.5);
-            for k in 0..4 {
-                let sx = shelf.l + 7. + k as f32 * 17.;
-                self.canvas.fill(rect(sx, shelf.t + 4., sx + 12., shelf.b - 4.), if k == 0 { its.accent } else { alpha(its.text, 0.5) }, small.min(3.));
-            }
-            let chosen = self.settings.look == i;
-            let hot = self.hot == Some(Hit::Look(i));
-            self.canvas.stroke(tile, if chosen { look.accent } else if hot { look.dim } else { look.line }, round, if chosen { 2.5 } else { 1. });
-            self.canvas.text_in(LOOKS[i].0, rect(l - 4., t + 100., l + each + 4., t + 120.), Font::Small, if chosen { look.text } else { look.dim }, Align::Center, false);
-            self.zones.push((rect(l, t, l + each, (t + 122.).min(foot)), Hit::Look(i)));
+            let (chosen, hot) = (self.settings.look == i, self.hot == Some(Hit::Look(i)));
+            // The desktop, the notch at its top, and an opened panel under it.
+            self.canvas.backdrop_of(tile, 12., true);
+            self.canvas.push(tile);
+            let small = rect(l + each / 2. - 26., t + 7., l + each / 2. + 26., t + 21.);
+            self.canvas.surface(small, 7., &its);
+            self.canvas.circle(dot(small.r - 9., (small.t + small.b) / 2.), 2.2, its.accent);
+            let panel = rect(l + 18., t + 28., l + each - 18., t + 92.);
+            self.canvas.surface(panel, 14., &its);
+            self.canvas.text_in("Aa", rect(panel.l + 12., panel.t + 7., panel.l + 44., panel.t + 31.), Font::Strong, its.text, Align::Left, false);
+            let round = if its.square { 0. } else { 4. };
+            let row = rect(panel.l + 10., panel.t + 36., panel.r - 14., panel.t + 52.);
+            self.canvas.fill(row, its.chosen, round);
+            self.canvas.fill(rect(row.l + 7., row.t + 6., row.l + 48., row.t + 10.), its.on_chosen, if its.square { 0. } else { 2. });
+            self.canvas.fill(rect(panel.r - 40., panel.t + 12., panel.r - 16., panel.t + 26.), its.accent, round);
+            self.canvas.pop();
+            self.canvas.stroke(tile, if chosen { look.accent_edge } else if hot { look.dim } else { look.line }, if self.square { 0. } else { 12. }, if chosen { 2.5 } else { 1. });
+            self.canvas.text_in(style.name, rect(l, t + 104., l + each, t + 124.), Font::Small, if chosen || hot { look.text } else { look.dim }, Align::Center, false);
+            self.zones.push((rect(l, t, l + each, t + 126.), Hit::Look(i)));
         }
-        self.canvas.pop();
-        if rows > seen {
-            self.canvas.text_in("Scroll for more", rect(LEFT, foot, RIGHT, foot + 16.), Font::Small, look.faint, Align::Right, false);
-        }
+        self.colour(HEAD + 4. + 264.);
         let mut x = LEFT;
         let shade = match self.settings.dark {
             None => 0,
@@ -842,37 +822,91 @@ impl Edit {
         for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
         }
-        // The colour, apart from the look: a row of dots. The first is the look's own.
-        x += 12.;
-        for (n, tone) in crate::settings::TONES.into_iter().enumerate() {
-            let c = dot(x + 10., TALL - 30.);
-            let colour = if tone == 0 { look.dim } else { crate::look::rgb(crate::look::PALETTES[tone].1[5], 1.) };
-            if self.settings.tone == tone {
-                self.canvas.circle(c, 11., look.text);
-                self.canvas.circle(c, 9.5, alpha(look.base, 1.));
-            }
-            self.canvas.circle(c, if self.hot == Some(Hit::Tone(n)) { 8.5 } else { 7.5 }, colour);
-            self.zones.push((rect(x - 2., TALL - 42., x + 22., TALL - 18.), Hit::Tone(n)));
-            x += 24.;
-        }
         // One press gives the whole kit this style: Kept, Typt and Snipt take it within a moment.
         let done = self.shared > 0 && ticks().saturating_sub(self.shared) < 2500;
         let words = if done { "Applied to all apps" } else { "Make it universal" };
         let w = self.canvas.measure(words, Font::Small) + 24.;
         let r = rect(RIGHT - w, TALL - 44., RIGHT, TALL - 16.);
         self.canvas.fill(r, if self.hot == Some(Hit::Universal) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
-        self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
+        self.canvas.text_in(words, r, Font::Small, look.accent_text, Align::Center, false);
         self.zones.push((r, Hit::Universal));
-        let right = r.l - 8.;
-        if !self.settings.before.is_empty() {
-            // One press brings back the look this copy had before it was moved to the starting look.
-            let words = "Restore previous look";
-            let w = self.canvas.measure(words, Font::Small) + 24.;
-            let r = rect(right - w, TALL - 44., right, TALL - 16.);
-            self.canvas.fill(r, if self.hot == Some(Hit::Before) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
-            self.canvas.text_in(words, r, Font::Small, look.accent, Align::Center, false);
-            self.zones.push((r, Hit::Before));
+    }
+
+    /// The one colour: a wheel to pull a point about on, how light it is, and what becomes of it in this style.
+    fn colour(&mut self, top: f32) {
+        let look = self.look;
+        let card = rect(LEFT, top, RIGHT, TALL - 56.);
+        self.canvas.fill(card, look.plate(), if self.square { 0. } else { rules::CARD });
+        let size = card.h() - 32.;
+        let at = rect(card.l + 16., card.t + 16., card.l + 16. + size, card.t + 16. + size);
+        self.wheel_at = at;
+        let pixels = (size * self.canvas.scale()).round() as u32;
+        let step = (self.light * 60.).round() as u32;
+        if self.canvas.lost.replace(false) || self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (step, pixels)) {
+            self.wheel = self.canvas.bitmap(&wheel(pixels, step as f32 / 60.)).map(|b| (step, pixels, b));
         }
+        if let Some((_, _, picture)) = &self.wheel {
+            self.canvas.picture(picture, at, 0., 1.);
+        }
+        let shown = [look.accent.r, look.accent.g, look.accent.b].iter().fold(0u32, |all, v| all << 8 | (v * 255.).round() as u32);
+        let (turn, out, _) = crate::colour::place(self.settings.colour.unwrap_or(shown));
+        let (y, x) = (turn * std::f32::consts::TAU).sin_cos();
+        let spot = dot((at.l + at.r) / 2. + x * out * size / 2., (at.t + at.b) / 2. - y * out * size / 2.);
+        // The wheel turns the same way in Arabic, so the point is set there where the picture has it.
+        let spot = if crate::words::arabic() { dot(at.l + at.r - spot.x, spot.y) } else { spot };
+        let big = if self.turning == Some(Hit::Wheel) || self.hot == Some(Hit::Wheel) { 12. } else { 10. };
+        self.canvas.circle(spot, big + 1., rgb(0, 0.35));
+        self.canvas.circle(spot, big, rgb(0xFFFFFF, 1.));
+        self.canvas.circle(spot, big - 2.5, look.accent);
+        self.zones.push((at, Hit::Wheel));
+
+        let (l, r) = (at.r + 28., card.r - 20.);
+        self.canvas.text("Colour", rect(l, card.t + 12., r, card.t + 36.), Font::Strong, look.text);
+        self.canvas.text("The words on it and its edges are always chosen so that they read", rect(l, card.t + 34., r, card.t + 54.), Font::Small, look.dim);
+        // ---- how light
+        let line = rect(l, card.t + 70., r, card.t + 86.);
+        self.light_at = line;
+        let (h, c) = (turn, out);
+        for n in 0..24 {
+            let part = |n: f32| line.l + line.w() * n / 24.;
+            self.canvas.fill(rect(part(n as f32), line.t, part(n as f32 + 1.) + 0.5, line.b), rgb(crate::colour::wheel(h, c.max(0.02), (n as f32 + 0.5) / 24.), 1.), 0.);
+        }
+        self.canvas.stroke(line, look.line, 0., 1.);
+        let x = line.l + line.w() * self.light;
+        self.canvas.circle(dot(x, (line.t + line.b) / 2.), 11., rgb(0, 0.35));
+        self.canvas.circle(dot(x, (line.t + line.b) / 2.), 10., rgb(0xFFFFFF, 1.));
+        self.zones.push((rect(line.l - 8., line.t - 8., line.r + 8., line.b + 8.), Hit::Light));
+        // ---- what becomes of it
+        let y = card.t + 106.;
+        let button = rect(l, y, l + 120., y + 32.);
+        let round = if self.square { 0. } else { rules::ROW };
+        self.canvas.fill(button, look.accent, round);
+        self.canvas.stroke(button, look.accent_edge, round, 1.);
+        self.canvas.text_in("Button", button, Font::Body, look.on_accent, Align::Center, false);
+        self.canvas.icon(0xE713, rect(button.r + 12., y, button.r + 44., y + 32.), 16., look.accent_text);
+        self.canvas.text("Coloured words", rect(button.r + 48., y, r, y + 32.), Font::Body, look.accent_text);
+        self.chip(l, card.b - 44., "The style's own colour", Hit::Plain, self.settings.colour.is_none(), false);
+    }
+
+    /// The point on the wheel, or the light, follows the mouse. The settings are written when it is let go.
+    fn turn_wheel(&mut self, l: LPARAM) {
+        let Some(what) = self.turning else { return };
+        let p = self.spot(l);
+        let (turn, out, _) = self.settings.colour.map_or((0., 0., 0.), crate::colour::place);
+        self.settings.colour = Some(if what == Hit::Light {
+            self.light = ((p.x - self.light_at.l) / self.light_at.w()).clamp(0., 1.);
+            crate::colour::wheel(turn, out, self.light)
+        } else {
+            let at = self.wheel_at;
+            let (mut x, y) = ((p.x - (at.l + at.r) / 2.) / (at.w() / 2.), ((at.t + at.b) / 2. - p.y) / (at.h() / 2.));
+            if crate::words::arabic() {
+                x = -x;
+            }
+            crate::colour::wheel(y.atan2(x) / std::f32::consts::TAU, x.hypot(y).min(1.), self.light)
+        });
+        self.look = Look::read(&self.settings.theme());
+        self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
+        self.redraw();
     }
 
     /// The bar: a picture of it as it is set, and each of its own things to show or to take off.
@@ -1019,7 +1053,7 @@ impl Edit {
             x = self.chip(x, y + 28., words, Hit::Grow(i), on, false);
         }
         let half = LEFT + (RIGHT - LEFT) / 2. + 4.;
-        self.canvas.text("Spacing", rect(half, y + 4., RIGHT, y + 24.), Font::Small, if self.led == Some("Spacing") { look.accent } else { look.dim });
+        self.canvas.text("Spacing", rect(half, y + 4., RIGHT, y + 24.), Font::Small, if self.led == Some("Spacing") { look.accent_text } else { look.dim });
         let mut x = half;
         for (i, (gap, words)) in GAPS.iter().enumerate() {
             x = self.chip(x, y + 28., words, Hit::Gap(i), s.dock_gap == *gap, false);
@@ -1183,7 +1217,7 @@ impl Edit {
             let round = if self.square { 0. } else { rules::ROW + 2. };
             self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
             if on {
-                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent, 0.8), round, 1.);
+                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
             }
             let sign = [0xE823u16, 0xE787, 0xE706, 0xE8D6, 0xE7F4, 0xE73A][i];
             self.canvas.icon(sign, rect(tile.l, tile.t + 6., tile.r, tile.t + 36.), 18., look.text);
@@ -1214,7 +1248,7 @@ impl Edit {
             let round = if self.square { 0. } else { rules::ROW };
             self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
             if on {
-                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent, 0.8), round, 1.);
+                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
             }
             let sign = match *name {
                 "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
@@ -1260,7 +1294,7 @@ impl Edit {
             let field = rect(x, y, x + 170., y + 30.);
             self.canvas.fill(field, alpha(look.text, if self.focus == n + 1 { 0.12 } else { 0.07 }), if self.square { 0. } else { rules::ROW });
             if self.focus == n + 1 {
-                self.canvas.stroke(field, look.accent, if self.square { 0. } else { rules::ROW }, 1.5);
+                self.canvas.stroke(field, look.accent_edge, if self.square { 0. } else { rules::ROW }, 1.5);
             }
             let typed = self.other[n].clone();
             if self.focus == n + 1 {
@@ -1287,7 +1321,7 @@ impl Edit {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
         let scale = self.canvas.scale();
-        let mut out = format!("more {}\r\nleft {}\r\nlook {}\r\n", self.settings.more.join(","), self.settings.left.join(","), LOOKS[self.settings.look].0);
+        let mut out = format!("more {}\r\nleft {}\r\nlook {}\r\n", self.settings.more.join(","), self.settings.left.join(","), self.settings.style().name);
         out += &format!("page {}\r\n", self.page);
         for (zone, hit) in &self.zones {
             let zone = self.canvas.flip(*zone);
@@ -1341,6 +1375,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE => {
                 with(|e| {
+                    if e.turning.is_some() {
+                        return e.turn_wheel(l);
+                    }
                     if e.pulled.is_some() {
                         let y = e.spot(l).y;
                         return e.pull(y);
@@ -1407,6 +1444,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.line.press(&e.canvas, &typed, x);
                         return e.redraw();
                     }
+                    if let Some(hit @ (Hit::Wheel | Hit::Light)) = e.at(l) {
+                        e.turning = Some(hit);
+                        SetCapture(hwnd);
+                        return e.turn_wheel(l);
+                    }
                     if let Some(Hit::Row(i)) = e.at(l) {
                         e.pulled = Some(i);
                         SetCapture(hwnd);
@@ -1416,6 +1458,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|e| {
+                    if e.turning.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.apply();
+                    }
                     if e.pulled.take().is_some() {
                         _ = ReleaseCapture();
                         return e.redraw();
@@ -1444,9 +1490,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|e| {
                     let up = (w.0 >> 16) as i16 > 0;
-                    if e.page == 0 {
-                        e.scroll = if up { e.scroll.saturating_sub(1) } else { e.scroll + 1 };
-                    }
                     if matches!(e.page, 1 | 2 | 3 | 5) {
                         e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
                         e.slid_at = ticks();
@@ -1476,7 +1519,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, group: 0, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

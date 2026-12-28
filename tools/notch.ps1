@@ -49,7 +49,7 @@ $middle = [int]($screen.Width / 2)
 # ---- the film
 function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
 Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name): $($_.MainWindowTitle)" }; Tidy
-$env:DOCKT_FILM = "1"; [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Island" "dark=1`r`n"; $n = Notch; Made 0
+$env:DOCKT_FILM = "1"; [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; $n = Notch; Made 0
 "window $n"; $done = 0; $spent = 0; $none = [IntPtr]::Zero
 $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 = { [L]::SetCursorPos($middle + 60, 30) }; 175 = { [L]::SetCursorPos($middle + 8, 18) }
   280 = { [L]::SetCursorPos(700, 190) }; 300 = { [L]::SetCursorPos(640, 210) }; 325 = { [L]::SetCursorPos(960, 230) }; 350 = { [L]::SetCursorPos(1420, 120) }; 380 = { [L]::SetCursorPos(1420, 700) }
@@ -72,7 +72,7 @@ $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe(
 & $ffmpeg -loglevel error -y -framerate 60 -i "$PWD\film\%04d.jpg" -c:v libx264 -preset slow -crf 15 -pix_fmt yuv420p "$PWD\film.mp4"
 "FILM notch " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\film.mp4"))
 # ---- as it is used: real time, a real mouse
-[L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Island" "dark=1`r`n"; Say "small"
+[L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; Say "small"
 $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
 [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; $s = State
 Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mouse on it opens it: $($s[0])"
@@ -97,4 +97,10 @@ foreach ($n in 1..3) {
 "in front before $before, now $([L]::GetForegroundWindow())"
 Key 0x5B; Start-Sleep -Milliseconds 1200; Say "start"; [L]::SetCursorPos($middle, 14) | Out-Null; Key 0x5B; Start-Sleep -Milliseconds 1500; $s = State
 Check ($s -match "^wants 0") "the board does not open by itself under a mouse that lies there"; [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; Stop-Dockt
-foreach ($look in "Liquid", "Mac", "Frosted", "Kashkool", "Pure white", "GNOME") { Start-Dockt $look ""; Say "$look-small"; [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1700; Say "$look-open"; [L]::SetCursorPos(300, 800) | Out-Null; Stop-Dockt }
+foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { foreach ($dark in 1, 0) {
+  $name = ($look -replace " ", "") + $(if ($dark) { "-dark" } else { "-light" }); Start-Dockt $look "dark=$dark`r`n"; Made 1; Start-Sleep -Milliseconds 1500; Say "$name-small"
+  [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1700; Say "$name-open"; [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1300
+  if ($dark) { Key 0x5B; foreach ($c in 0x53, 0x45) { Key $c }; Start-Sleep -Milliseconds 1200; Say "$name-start"; Key 0x1B; Start-Sleep -Milliseconds 700 }
+  Stop-Dockt } }
+# The page of the styles, with the wheel.
+Start-Dockt "Windows" "dark=1`r`n"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1500; Say "styles"; Stop-Dockt

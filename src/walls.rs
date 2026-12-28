@@ -469,7 +469,7 @@ impl Walls {
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         (self.born, self.gone, self.hot) = (ticks(), 0, None);
         self.tiny = false;

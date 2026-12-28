@@ -274,12 +274,12 @@ impl Panel {
             }
             let mark = rect(row.l + 2., row.t, row.l + 30., row.b);
             if shelf {
-                self.canvas.icon(0xE8A5, mark, 15., look.accent);
+                self.canvas.icon(0xE8A5, mark, 15., look.accent_text);
                 let off = rect(row.r - 30., row.t, row.r, row.b);
                 self.canvas.icon(0xE711, off, 11., if self.hot == Some(side) { look.text } else { look.dim });
                 self.zones.push((off, side));
             } else {
-                self.canvas.icon(if self.hot == Some(main) { 0xE73A } else { 0xE739 }, mark, 15., look.accent);
+                self.canvas.icon(if self.hot == Some(main) { 0xE73A } else { 0xE739 }, mark, 15., look.accent_text);
             }
             let words = if shelf { leaf(line) } else { line.as_str() };
             self.canvas.text(words, rect(mark.r + 4., row.t, row.r - if shelf { 32. } else { 6. }, row.b), Font::Body, look.text);
@@ -348,7 +348,7 @@ impl Panel {
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
         self.badge = None;
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         unsafe {
             let scale = self.canvas.scale();
@@ -543,7 +543,7 @@ impl Panel {
             self.canvas.fill(rect(line.l, line.t, line.l + line.w() * part, line.b), look.accent, 1.5);
         }
         if let Some(words) = self.words() {
-            self.canvas.text_in(if words.is_empty() { "♪" } else { &words }, rect(card.l + p, card.t + SONG - 8., card.r - p, card.b - 6.), Font::Body, look.accent, Align::Center, false);
+            self.canvas.text_in(if words.is_empty() { "♪" } else { &words }, rect(card.l + p, card.t + SONG - 8., card.r - p, card.b - 6.), Font::Body, look.accent_text, Align::Center, false);
         }
     }
 
@@ -577,7 +577,7 @@ impl Panel {
                 if self.todo.len() == 1 {
                     // The only one has no line below, so it is ticked off here.
                     let mark = rect(low.l - 4., low.t, low.l + 20., low.b);
-                    self.canvas.icon(if self.hot == Some(DONE) { 0xE73A } else { 0xE739 }, mark, 15., look.accent);
+                    self.canvas.icon(if self.hot == Some(DONE) { 0xE73A } else { 0xE739 }, mark, 15., look.accent_text);
                     self.canvas.text(first, rect(mark.r + 4., low.t, low.r, low.b), Font::Strong, look.text);
                     self.zones.push((low, DONE));
                 } else {
@@ -756,7 +756,7 @@ impl Panel {
                     if self.hot == Some(id) {
                         self.canvas.fill(row, look.hover, if self.square { 0. } else { crate::rules::ROW });
                     }
-                    self.canvas.icon(if self.hot == Some(id) { 0xE73A } else { 0xE739 }, rect(row.l, y, row.l + 28., y + LINE), 15., look.accent);
+                    self.canvas.icon(if self.hot == Some(id) { 0xE73A } else { 0xE739 }, rect(row.l, y, row.l + 28., y + LINE), 15., look.accent_text);
                     self.canvas.text(line, rect(row.l + 32., y, r, y + LINE), Font::Body, look.text);
                     self.zones.push((row, id));
                     y += LINE;

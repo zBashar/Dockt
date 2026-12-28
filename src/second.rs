@@ -233,7 +233,7 @@ impl Second {
         self.look = Look::read(&theme);
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.strips.iter_mut().for_each(|s| s.icons.clear());
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         self.top = settings.top;
         let wanted = if settings.second { screens() } else { Vec::new() };
         let mut n = 0;
@@ -412,7 +412,7 @@ pub fn start() {
         RegisterClassW(&class);
     }
     let theme = Settings::load().theme();
-    let second = Second { look: Look::read(&theme), square: theme.style == Style::Kashkool, top: true, strips: Vec::new(), pictures: HashMap::new() };
+    let second = Second { look: Look::read(&theme), square: theme.square(), top: true, strips: Vec::new(), pictures: HashMap::new() };
     THE.with(|s| *s.borrow_mut() = Some(second));
     read();
 }

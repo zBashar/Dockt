@@ -4,6 +4,7 @@
 //!
 //! The bar hands over the list of programs (`set`), so both always agree, and with the dock on the bar shows none.
 use crate::base::*;
+use crate::kit::Shape;
 use crate::look::*;
 use crate::settings::{Settings, Way};
 use crate::tasks::{self, Task};
@@ -579,7 +580,7 @@ impl Dock {
         let (wide, high) = ((self.at.right - self.at.left) as f32 / scale, (self.at.bottom - self.at.top) as f32 / scale);
         self.canvas.mirror(crate::words::arabic(), wide);
         let (look, base) = (self.look, self.base());
-        let kashkool = self.theme.style == Style::Kashkool;
+        let kashkool = self.theme.square();
         let sunk = (1. - self.shown) * (UNDER + self.shelf() + 6.);
         let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let floor = high - UNDER + sunk;
@@ -587,25 +588,16 @@ impl Dock {
 
         // ---- the shelf, in the way of the look
         let way = self.settings.way();
-        let round = match self.theme.style {
-            _ if way == Way::Gnome => self.shelf() * 0.36,
-            _ if way == Way::Plasma => 8.,
-            _ if way == Way::Tiling => 4.,
-            Style::Kashkool => 0.,
-            // A full capsule, as the bar's islands are.
-            Style::Mac => self.shelf() / 2.,
-            Style::Aero => 9.,
-            Style::Windows => crate::rules::CARD,
+        // A full capsule where the style is round, as the bar's islands are; `Look::corner` makes the style's own of it.
+        let round = match self.theme.shape() {
+            _ if self.theme.square() => 0.,
+            Shape::Windows | Shape::Aero | Shape::Mac => crate::rules::PANEL * 1.6,
+            _ => self.shelf() / 2.,
         };
         // A square shelf keeps a little off the rim of its window, so that all four of its lines are whole, also
         // when the picture is shifted a pixel to spare the screen.
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
         self.canvas.surface(shelf, round, &look);
-        if way == Way::Tiling {
-            // The window in use has a line of colour around it there, and so has the shelf here.
-            self.canvas.stroke(shelf.inset(1., 1.), look.accent, 3., 2.);
-        }
-
         // ---- what stands on it
         let mut zones = Vec::new();
         let mut x = (wide - total) / 2.;
@@ -629,13 +621,6 @@ impl Dock {
             let up = up + if lifted { 7. } else { 0. };
             let spot = rect(x + dx, floor - AROUND - size - up, x + dx + size, floor - AROUND - up);
             zones.push((rect(x - self.gap() / 2., shelf.t - (size - base), x + size + self.gap() / 2., high), n));
-            let running = if let What::Task(t) = what { self.tasks.get(t).filter(|t| !t.windows.is_empty()).map(|t| t.windows.contains(&self.front)) } else { None };
-            // Panels of Plasma mark a program on its whole place: a tint and a line along the top, stronger in front.
-            if way == Way::Plasma && let Some(front) = running {
-                let tile = rect(spot.l - self.gap() / 2., shelf.t + 3., spot.r + self.gap() / 2., shelf.b - 3.);
-                self.canvas.fill(tile, alpha(look.accent, if front { 0.26 } else { 0.1 }), 4.);
-                self.canvas.fill(rect(tile.l + 3., tile.t, tile.r - 3., tile.t + 2.5), alpha(look.accent, if front { 1. } else { 0.55 }), 1.25);
-            }
             match what {
                 What::Sign => {
                     // The program's own sign: a square and a pill on a plate.
@@ -696,7 +681,6 @@ impl Dock {
             if let What::Task(t) = what
                 && let Some(task) = self.tasks.get(t)
                 && !task.windows.is_empty()
-                && way != Way::Plasma
             {
                 let in_front = task.windows.contains(&self.front);
                 let half = if way == Way::Tiling { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };

@@ -1057,7 +1057,7 @@ impl Find {
         self.look = Look::read(&theme);
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.icons.clear();
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         self.tiles = settings.tiles.clone();
         _ = self.canvas.set_fonts(&theme);
         self.uses = std::fs::read_to_string(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
@@ -1122,6 +1122,7 @@ impl Find {
                 _ = AttachThreadInput(own, front, false);
             }
             _ = SetFocus(Some(self.hwnd));
+            crate::switch::hand_on();
         }
     }
 
@@ -1435,7 +1436,7 @@ impl Find {
         }
         let since = now.saturating_sub(self.listed) as f32;
         let t = top + 8. + self.slid * ROW;
-        self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.selected, rules::ease(since / rules::CONTENT)), round(rules::inner(rules::PANEL, 8.)));
+        self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.chosen, rules::ease(since / rules::CONTENT)), round(rules::inner(rules::PANEL, 8.)));
         let chosen = self.found[self.chosen].clone();
         for (i, f) in self.found.clone().iter().enumerate() {
             // The lines come one after another, each from a little lower.
@@ -1460,12 +1461,15 @@ impl Find {
                 let words = ways(f, &self.menu).first().map_or("Open", |w| w.1);
                 right = self.key(right, (row.t + row.b) / 2., "Enter", much) - 8.;
                 let w = self.canvas.measure(words, Font::Small);
-                self.canvas.text_in(words, rect(right - w - 2., row.t, right, row.b), Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Right, false);
+                self.canvas.text_in(words, rect(right - w - 2., row.t, right, row.b), Font::Small, faded(alpha(look.on_chosen, rules::SECOND), much), Align::Right, false);
                 right -= w + 12.;
             }
+            // On the chosen line the words take the colour that reads on it, as the ground slides there.
+            let over = 1. - (i as f32 - self.slid).abs().min(1.);
+            let ink = crate::look::mix(look.text, look.on_chosen, if over > 0.5 { 1. } else { 0. });
             let words = rect(spot.r + 12., row.t, right, row.b);
-            self.canvas.text(&f.name, rect(words.l, row.t + 4., words.r, row.t + 25.), if matches!(f.act, Do::Copy(_)) { Font::Strong } else { Font::Body }, faded(look.text, much));
-            self.canvas.text(&kind, rect(words.l, row.t + 22., words.r, row.b - 4.), Font::Small, faded(alpha(look.text, rules::LABEL + 0.1), much));
+            self.canvas.text(&f.name, rect(words.l, row.t + 4., words.r, row.t + 25.), if matches!(f.act, Do::Copy(_)) { Font::Strong } else { Font::Body }, faded(ink, much));
+            self.canvas.text(&kind, rect(words.l, row.t + 22., words.r, row.b - 4.), Font::Small, faded(alpha(ink, rules::LABEL + 0.1), much));
         }
 
         // The card of the chosen result: what it is, and what can be done with it. It fades over when another is chosen.
@@ -2075,6 +2079,11 @@ pub fn glass() -> Option<(RECT, f32)> {
 /// Sends the menu away, if it is out: something else on the bar was pressed.
 pub fn close() {
     with(|s| s.hide());
+}
+
+/// Whether it stands there now. Asked from any thread.
+pub fn shown() -> bool {
+    unsafe { FindWindowW(CLASS, None).is_ok_and(|w| IsWindowVisible(w).as_bool()) }
 }
 
 pub fn toggle() {

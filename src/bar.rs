@@ -5,7 +5,8 @@ use crate::look::*;
 use crate::media::{self, Key, Song};
 use crate::lists;
 use crate::rate::{self, Rate};
-use crate::settings::{LOOKS, MORE, Settings, WORLD, Way, folder};
+use crate::kit::{STYLES, Shape};
+use crate::settings::{MORE, Settings, WORLD, Way, folder};
 use crate::weather::{self, Weather};
 use crate::system::{Meter, Now};
 use crate::tasks::{self, Task};
@@ -193,7 +194,6 @@ struct Bar {
     warm: u64,
     cold: Option<Act>,
     /// The colour last taken from the picture on the desktop.
-    wall: Option<u32>,
     /// Today, and the minutes of it in which the mouse or the keyboard was used.
     screen: (String, u32),
     /// The bar has stepped aside while the taskbar of Windows is out for its icons.
@@ -715,10 +715,7 @@ impl Bar {
             // one, whatever is chosen for the panels.
             let light = self.behind();
             BEHIND.store(light.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            theme.dark = Some(light < 0.5);
-        } else if self.settings.way() == Way::Gnome {
-            // The strip is black whatever is chosen, and so its words are light.
-            theme.dark = Some(true);
+            theme.own.dark = Some(light < 0.5);
         }
         self.look = Look::read(&theme);
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
@@ -731,8 +728,7 @@ impl Bar {
 
     /// The mouse cursors that go with the look.
     fn cursors(&self) {
-        let name = LOOKS[self.settings.look.min(LOOKS.len() - 1)].0;
-        let style = crate::kit::find(name).map_or(name, |f| crate::kit::STYLES[f.0].name);
+        let style = self.settings.style().name;
         let c = self.look.accent;
         let accent = [c.r, c.g, c.b].iter().fold(0, |all, part| all << 8 | (part.clamp(0., 1.) * 255.).round() as u32);
         crate::cursor::set(self.settings.cursors, style, style == "Kashkool" && self.look.dark, accent, self.settings.motion);
@@ -776,20 +772,18 @@ impl Bar {
     /// The shape and colour every island has in this look.
     /// How round an island of this size is in the chosen look.
     fn round_of(&self, r: Rect) -> f32 {
-        match self.settings.theme().style {
-            _ if self.settings.way() == Way::Tiling => 4.,
-            Style::Kashkool => 0.,
-            Style::Mac => r.h() / 2.,
-            Style::Aero => 7.,
-            Style::Windows => 9.,
+        // The style's own corner is made of it by `Look::corner`.
+        match self.settings.style().shape {
+            Shape::Windows | Shape::Aero => 20.,
+            _ => r.h() / 2.,
         }
     }
 
     fn island(&self, r: Rect) {
         // Where one bar goes across the screen, what stands on it has no ground of its own.
         match self.settings.way() {
-            Way::Mac | Way::Gnome | Way::Plasma => return,
-            Way::Tiling => return self.canvas.fill(r, alpha(self.look.card, 1.), 4.),
+            Way::Mac => return,
+            Way::Tiling => return self.canvas.stroke(r.inset(0., 3.), self.look.line, 0., 1.),
             Way::Islands => {}
         }
         self.canvas.surface(r, self.round_of(r), &self.look);
@@ -1066,7 +1060,7 @@ impl Bar {
         }
         self.canvas.text(value, rect(x, r.t, r.r - 2., r.b), Font::Small, self.look.text);
         if name == "Ping" && self.ping_past.len() > 1 {
-            self.graph(rect(r.r - 40., (r.t + r.b) / 2. - 6., r.r - 12., (r.t + r.b) / 2. + 6.), &self.ping_past, 0., self.look.accent);
+            self.graph(rect(r.r - 40., (r.t + r.b) / 2. - 6., r.r - 12., (r.t + r.b) / 2. + 6.), &self.ping_past, 0., self.look.accent_edge);
         }
     }
 
@@ -1297,7 +1291,7 @@ impl Bar {
             self.canvas.text_in(&format!("{part}%"), rect(x + 28., r.t, x + 62., r.b), Font::Small, look.text, Align::Right, false);
             if i == 0 && self.cpu_past.len() > 1 {
                 // The processor's last readings as a small line.
-                self.graph(rect(x + 68., (r.t + r.b) / 2. - 6., x + 96., (r.t + r.b) / 2. + 6.), &self.cpu_past, 100., if *part > 90 { look.danger } else { look.accent });
+                self.graph(rect(x + 68., (r.t + r.b) / 2. - 6., x + 96., (r.t + r.b) / 2. + 6.), &self.cpu_past, 100., if *part > 90 { look.danger } else { look.accent_edge });
                 continue;
             }
             let meter = rect(x + 68., (r.t + r.b) / 2. - 2., x + 96., (r.t + r.b) / 2. + 2.);
@@ -1347,13 +1341,6 @@ impl Bar {
         }
 
         match self.settings.way() {
-            Way::Gnome => self.canvas.fill(rect(0., 0., wide, high), rgb(0x0B0B0D, 1.), 0.),
-            Way::Plasma => {
-                // A panel that floats a little off the edges.
-                let panel = rect(4., 2., wide - 4., high - 2.);
-                self.canvas.fill(panel, alpha(look.base, 0.97), 8.);
-                self.canvas.stroke(panel.inset(0.5, 0.5), look.line, 7.5, 1.);
-            }
             Way::Tiling => self.canvas.fill(rect(0., 0., wide, high), alpha(look.base, 1.), 0.),
             Way::Mac | Way::Islands => {}
         }
@@ -1683,9 +1670,7 @@ impl Bar {
         self.canvas.sized(mid, (top + bottom) / 2., out.max(0.01));
         // ---- what the pill shows: a notification, the timer, or the song
         if out > 0.02 {
-            if self.settings.way() == Way::Gnome {
-                self.canvas.fill(pill, rgb(0xFFFFFF, 0.1), pill.h() / 2.);
-            } else if self.settings.mac() {
+            if self.settings.mac() {
                 self.canvas.surface(pill, pill.h() / 2., &self.look);
             } else {
                 self.island(pill);
@@ -1718,7 +1703,7 @@ impl Bar {
             let cy = (pill.t + pill.b) / 2.;
             let tile = rect(inner.l - 5., cy - 13., inner.l + 21., cy + 13.);
             self.canvas.fill(tile, alpha(look.accent, 0.22), if look.radius == 0. { 0. } else { 6. });
-            self.canvas.icon(if note.code.is_empty() { 0xE8BD } else { 0xE72E }, tile, 13., look.accent);
+            self.canvas.icon(if note.code.is_empty() { 0xE8BD } else { 0xE72E }, tile, 13., look.accent_text);
             let x = tile.r + 10.;
             if note.code.is_empty() {
                 let from = if note.app.is_empty() { note.title.clone() } else { note.app.clone() };
@@ -1758,7 +1743,7 @@ impl Bar {
             } else if busy {
                 // Sound from a browser comes without a cover: a tile in the look's own colour stands in.
                 self.canvas.fill(tile, alpha(look.accent, 0.22), round);
-                self.canvas.icon(0xE8D6, tile, 13., look.accent);
+                self.canvas.icon(0xE8D6, tile, 13., look.accent_text);
             }
             // The sign of the program that plays, small, on the corner of the cover.
             let source = self.sign_of_source();
@@ -1966,7 +1951,7 @@ impl Bar {
             _ => None,
         };
         match id {
-            100..200 if id - 100 < LOOKS.len() => self.settings.look = id - 100,
+            100..200 if id - 100 < STYLES.len() => self.settings.look = id - 100,
             200 => self.settings.dark = None,
             201 => self.settings.dark = Some(false),
             202 => self.settings.dark = Some(true),
@@ -2173,7 +2158,7 @@ impl Bar {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
         let scale = self.canvas.scale();
-        let mut out = format!("version {}\r\nbar {} {} {} {}\r\ntaskbar away={} showing={}\r\nlook {}\r\nfront {}\r\n", crate::VERSION, r.left, r.top, r.right, r.bottom, taskbar::away() as u8, taskbar::showing() as u8, LOOKS[self.settings.look].0, self.front);
+        let mut out = format!("version {}\r\nbar {} {} {} {}\r\ntaskbar away={} showing={}\r\nlook {}\r\nfront {}\r\n", crate::VERSION, r.left, r.top, r.right, r.bottom, taskbar::away() as u8, taskbar::showing() as u8, self.settings.style().name, self.front);
         if let Some((note, _, _)) = &self.note {
             // Only Dockt's own notes are named: those of other programs are private.
             out += &format!("note {}\r\n", if note.app == "Dockt" { note.title.as_str() } else { "other" });
@@ -2357,20 +2342,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = std::fs::write(join(&folder(), "screen.txt"), format!("{} {}", b.screen.0, b.screen.1));
                     }
                     // A new picture on the desktop: glass shows what is behind it, so it is drawn anew.
-                    if b.beat % 8 == 0 && b.look.back >= 2 {
-                        let seen = crate::glass::wall_of(match b.look.back { 5 | 7 => crate::glass::CLEAR, DROP => crate::glass::SOFT, _ => crate::glass::FAR }).0;
+                    if b.beat % 8 == 0 && b.look.glass && b.look.shape != Shape::Clear {
+                        let seen = crate::glass::wall_of(match b.look.back { 3 => crate::glass::CLEAR, DROP => crate::glass::SOFT, _ => crate::glass::FAR }).0;
                         if seen != b.wall_seen {
                             b.wall_seen = seen;
                             b.redraw();
                             crate::dock::read();
-                        }
-                    }
-                    // A new picture on the desktop gives the two looks that follow it another colour.
-                    if b.beat % 20 == 0 && LOOKS[b.settings.look].0.starts_with("Wall") {
-                        let colour = crate::settings::wallpaper();
-                        if colour != b.wall {
-                            b.wall = colour;
-                            b.read_look();
                         }
                     }
                     if b.beat % 7200 == 0 && std::env::var("DOCKT_QUIET").is_err() {
@@ -2949,7 +2926,6 @@ pub fn run() {
             peek_rested: 0,
             warm: 0,
             cold: None,
-            wall: crate::settings::wallpaper(),
             screen: screen_read(),
             aside: false,
             note: None,

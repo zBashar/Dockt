@@ -177,7 +177,7 @@ impl Stack {
     fn show(&mut self, about: About) {
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         self.turn += 1;
         (self.folder, self.name, self.hot) = (about.folder.clone(), about.name, None);

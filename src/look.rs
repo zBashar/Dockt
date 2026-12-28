@@ -1,6 +1,7 @@
 //! The look: colours, sizes, fonts and drawing. Shared with Kept, so a look means the same in both.
 use crate::base::*;
 
+use crate::kit::Shape;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use windows::Win32::Foundation::*;
@@ -65,11 +66,7 @@ pub fn fade(c: Color, a: f32) -> Color {
 /// The solid ground of a window that is no pane of glass (the settings, the wallpapers): never see-through, and
 /// always the opposite of the words on it.
 pub fn ground(look: &Look) -> Color {
-    if look.back >= 7 || look.card.a < 0.9 {
-        rgb(if look.dark { 0x1E1F23 } else { 0xF3F3F6 }, 1.)
-    } else {
-        alpha(look.card, 1.)
-    }
+    if look.contrast { look.base } else { rgb(look.kit.ground, 1.) }
 }
 
 /// How well text reads on its ground in every look, light and dark, as the rule for the web counts it
@@ -87,10 +84,7 @@ pub fn contrast_report() -> String {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
     let mut out = String::new();
-    for (i, (name, ..)) in crate::settings::LOOKS.iter().enumerate() {
-        if crate::settings::MERGED.iter().any(|m| m.0 == *name) {
-            continue;
-        }
+    for (i, crate::kit::Style { name, .. }) in crate::kit::STYLES.iter().enumerate() {
         for dark in [false, true] {
             let mut settings = crate::settings::Settings::default();
             settings.look = i;
@@ -139,10 +133,10 @@ struct Seen {
 }
 static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
 
-/// The colours of the kit's liquid glass, dark and light: always the same two, whatever else is chosen.
-fn water(dark: bool) -> crate::kit::Tints {
+/// The numbers of the kit's liquid glass, dark and light: always the same two, whatever else is chosen.
+fn water(dark: bool) -> &'static crate::kit::Tints {
     static MADE: std::sync::OnceLock<[crate::kit::Tints; 2]> = std::sync::OnceLock::new();
-    MADE.get_or_init(|| [false, true].map(|dark| crate::kit::tints(&crate::kit::Own { look: "Liquid".into(), dark: Some(dark), ..Default::default() }, dark, (0x005FB8, 0x60CDFF), true, None)))[dark as usize].clone()
+    &MADE.get_or_init(|| [false, true].map(|dark| crate::kit::tints(&crate::kit::Own { look: "Liquid Glass".into(), dark: Some(dark), ..Default::default() }, dark, (0x005FB8, 0x60CDFF), true)))[dark as usize]
 }
 
 /// A pane that was made: how big, how round, light or dark, where on the ground and which ground.
@@ -157,35 +151,19 @@ struct Knob {
     seen: u64,
 }
 
-fn mix(a: Color, b: Color, much: f32) -> Color {
+pub fn tint(t: crate::kit::Tint) -> Color {
+    rgb(t.rgb, t.a)
+}
+
+pub fn mix(a: Color, b: Color, much: f32) -> Color {
     let m = |x: f32, y: f32| x + (y - x) * much;
     Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum Style {
-    #[default]
-    Windows,
-    Mac,
-    /// The house style of Kashkool: square corners and plain lines.
-    Kashkool,
-    /// Glass and a shine on the bars, as Windows 7 and Vista had, with today's shapes.
-    Aero,
-}
-
-/// What someone chose. The default is Windows as it is.
+/// What someone chose: the style in the words of the kit, and what is Dockt's own beside it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Theme {
-    pub style: Style,
-    /// None: as Windows is set.
-    pub dark: Option<bool>,
-    /// 0: the colours of Windows, else a place in PALETTES.
-    pub palette: usize,
-    pub accent: Option<u32>,
-    /// What is behind the window: 0 as the colours say, 1 plain, 2 Mica (the wallpaper, blurred far), 3 glass (what is behind, blurred), 4 frosted glass with one thin line, 5 the same but clearer, 6 dark glass whatever Windows is set to.
-    pub back: usize,
-    /// Which folder Kept draws: 0 soft, 1 flat, 2 line, 3 glass, 4 the one of Windows.
-    pub folder: usize,
+    pub own: crate::kit::Own,
     /// Empty: the font of Windows.
     pub font: String,
     /// 1 is the size Windows uses.
@@ -195,85 +173,52 @@ pub struct Theme {
 }
 impl Default for Theme {
     fn default() -> Self {
-        Theme { style: Style::Windows, dark: None, palette: 0, accent: None, back: 0, folder: 0, font: String::new(), text: 1., room: 1 }
+        Theme { own: Default::default(), font: String::new(), text: 1., room: 1 }
+    }
+}
+impl Theme {
+    pub fn shape(&self) -> Shape {
+        self.own.style().shape
+    }
+    /// The two styles without any round corner.
+    pub fn square(&self) -> bool {
+        matches!(self.shape(), Shape::Linux | Shape::Kashkool)
     }
 }
 
-/// Name, then the window and the panel in light, then in dark, then the accent in light and dark.
-pub const PALETTES: [(&str, [u32; 6]); 36] = [
-    ("Windows", [0xF3F3F3, 0xFBFBFB, 0x202020, 0x272727, 0, 0]),
-    ("Graphite", [0xE9EAEC, 0xF6F7F8, 0x1A1B1E, 0x222327, 0x4B5563, 0xA9B1BD]),
-    ("Sand", [0xF1EADF, 0xFAF6EF, 0x25201A, 0x2E2820, 0xA8672A, 0xE0A66A]),
-    ("Rose", [0xF7E9EC, 0xFDF6F7, 0x27191D, 0x312025, 0xBE3A5F, 0xF58CA8]),
-    ("Forest", [0xE6EEE7, 0xF5F9F5, 0x16201A, 0x1D2A22, 0x2E7D4F, 0x7CCB98]),
-    ("Ocean", [0xE3EDF3, 0xF4F9FC, 0x121E27, 0x182833, 0x0E6E96, 0x6CC4E8]),
-    ("Lavender", [0xECE9F6, 0xF8F6FD, 0x1E1A2B, 0x272238, 0x6B4FC8, 0xB5A0F5]),
-    ("Midnight", [0xDFE4F0, 0xF2F5FB, 0x0B0F1C, 0x121829, 0x3457D5, 0x86A3FF]),
-    ("Black", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x0B0B0B, 0x1F1F1F, 0xE6E6E6]),
-    ("Kashkool", [0xD8D8D3, 0xE6E6E1, 0x070707, 0x141414, 0xD97757, 0x6EE81C]),
-    ("Aero", [0xD6E6F5, 0xF4F9FE, 0x13212F, 0x1B2C3D, 0x1F74D1, 0x7FBDF7]),
-    ("Vista", [0xD3DEE2, 0xF2F6F7, 0x0C1316, 0x152024, 0x12898A, 0x5FD8CC]),
-    ("Sunset", [0xF8E7DC, 0xFFF6F0, 0x2A1820, 0x36202A, 0xD9542B, 0xFF9E6B]),
-    ("Mint", [0xDFF3EA, 0xF4FCF8, 0x0F211B, 0x152C24, 0x0E8F66, 0x6FE3B8]),
-    ("Coffee", [0xEBE1D6, 0xF8F2EA, 0x1E1712, 0x2A2019, 0x7A4B24, 0xD6A66E]),
-    ("Neon", [0xECE4F7, 0xF8F3FE, 0x120A1F, 0x1B102E, 0xB31F8E, 0xFF5CD0]),
-    // True black, for screens whose black pixels are off, and the whites to go with it.
-    ("Pure black", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x000000, 0x111111, 0xFFFFFF]),
-    ("Black ice", [0xF4F8FB, 0xFFFFFF, 0x000000, 0x000000, 0x0067C0, 0x4CC2FF]),
-    ("Black gold", [0xFBF8F0, 0xFFFFFF, 0x000000, 0x000000, 0x9A6B00, 0xE8C36A]),
-    ("Black rose", [0xFCF5F7, 0xFFFFFF, 0x000000, 0x000000, 0xC2255C, 0xFF7AA8]),
-    ("Black mint", [0xF2FAF8, 0xFFFFFF, 0x000000, 0x000000, 0x0F766E, 0x5EEAD4]),
-    ("Pure white", [0xFFFFFF, 0xFFFFFF, 0x000000, 0x000000, 0x111111, 0xFFFFFF]),
-    ("Paper", [0xF7F3EA, 0xFFFDF7, 0x1B1916, 0x23201C, 0xB4552D, 0xE39A78]),
-    ("Snow", [0xF5F8FC, 0xFFFFFF, 0x0D1117, 0x161B22, 0x2F6FED, 0x79A8FF]),
-    // The colours of other desktops, and colour sets many people know.
-    ("Sequoia", [0xECECEC, 0xF6F6F6, 0x1E1E1E, 0x2A2A2A, 0x007AFF, 0x0A84FF]),
-    ("Adwaita", [0xFAFAFA, 0xFFFFFF, 0x242424, 0x303030, 0x3584E4, 0x78AEED]),
-    ("Breeze", [0xEFF0F1, 0xFCFCFC, 0x1B1E20, 0x2A2E32, 0x3DAEE9, 0x3DAEE9]),
-    ("Yaru", [0xF7F7F7, 0xFFFFFF, 0x2C2C2C, 0x3B3B3B, 0xE95420, 0xE95420]),
-    ("Nord", [0xECEFF4, 0xF8F9FB, 0x2E3440, 0x3B4252, 0x5E81AC, 0x88C0D0]),
-    ("Dracula", [0xF8F8F2, 0xFFFFFF, 0x282A36, 0x343746, 0x7C3AED, 0xBD93F9]),
-    ("Catppuccin", [0xEFF1F5, 0xFFFFFF, 0x1E1E2E, 0x313244, 0x8839EF, 0xCBA6F7]),
-    ("Gruvbox", [0xFBF1C7, 0xF9F5D7, 0x282828, 0x3C3836, 0xD65D0E, 0xFE8019]),
-    ("Tokyo Night", [0xE1E2E7, 0xF0F1F5, 0x1A1B26, 0x24283B, 0x2E7DE9, 0x7AA2F7]),
-    ("Solarized", [0xFDF6E3, 0xFFFBEF, 0x002B36, 0x073642, 0x268BD2, 0x2AA198]),
-    ("Rose Pine", [0xFAF4ED, 0xFFFAF3, 0x191724, 0x26233A, 0xD7827E, 0xEBBCBA]),
-    // Neutral, for frosted glass: nearly black or nearly white, with one soft blue.
-    ("Smoke", [0xF1F2F4, 0xFFFFFF, 0x111214, 0x17181B, 0x0A6CFF, 0x1A84FF]),
-];
-
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Look {
     pub dark: bool,
     pub contrast: bool,
-    /// Windows draws its Mica material behind the window.
+    /// The grounds show what is behind them.
     pub glass: bool,
-    /// The glass shows what is behind the window, not only the wallpaper.
-    pub near: bool,
-    /// Glass like a drop of water: panels one sees through, with a bright rim and a shine on top.
-    pub liquid: bool,
     /// What the window is cleared with before anything is drawn. See-through on glass.
     pub clear: Color,
-    /// How strong the shine on the bars is. 0: none.
-    pub gloss: f32,
+    pub shape: Shape,
     pub mac: bool,
-    /// What the grounds are made of: 0 and 1 plain, 2 frosted, 3 glass. And the house style: square, with lines.
+    /// What the grounds are made of, as the kit counts it: 1 solid, 3 the glass of Windows 7, 4 frosted, 5 clear, 8 liquid.
     pub back: usize,
+    /// No round corners.
     pub square: bool,
     pub base: Color,
-    pub bar: Color,
-    pub side: Color,
-    pub panel: Color,
     pub panel_line: Color,
     pub text: Color,
     pub dim: Color,
     pub faint: Color,
     pub hover: Color,
     pub press: Color,
+    /// A light on what is pointed at or pulled: the words on it stay as they are.
     pub selected: Color,
     pub selected_hover: Color,
+    /// The one line that is chosen in a list, and the words on it.
+    pub chosen: Color,
+    pub on_chosen: Color,
+    /// The style's colour for buttons and switches, the words on it, the line that holds it where it would vanish, and
+    /// the same colour for words and thin signs.
     pub accent: Color,
     pub on_accent: Color,
+    pub accent_edge: Color,
+    pub accent_text: Color,
     pub field: Color,
     pub field_line: Color,
     pub line: Color,
@@ -287,6 +232,8 @@ pub struct Look {
     pub place: f32,
     pub radius: f32,
     pub panel_radius: f32,
+    /// Every number of the kit for this style, for whoever draws its material.
+    pub kit: crate::kit::Tints,
 }
 
 pub const TITLE: f32 = 42.;
@@ -310,155 +257,85 @@ fn system(index: SYS_COLOR_INDEX) -> Color {
     rgb((c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255), 1.)
 }
 
-fn windows_accent(dark: bool) -> Color {
+fn windows_accent(dark: bool) -> u32 {
     // Windows keeps the accent colour in eight shades. Its own apps use a lighter one on dark and a darker one on light.
     let mut shades = [0u8; 32];
     let mut size = 32u32;
     let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
     let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("AccentPalette"), RRF_RT_REG_BINARY, None, Some(shades.as_mut_ptr() as *mut _), Some(&mut size)) };
     if got != ERROR_SUCCESS || size != 32 {
-        return if dark { rgb(0x60CDFF, 1.) } else { rgb(0x005FB8, 1.) };
+        return if dark { 0x60CDFF } else { 0x005FB8 };
     }
     let c = &shades[if dark { 4 } else { 16 }..];
-    rgb((c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32, 1.)
+    (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32
+}
+
+/// How far Kashkool's hard shadow lies off its sheet.
+fn hard(r: Rect) -> f32 {
+    if r.h() < 64. { 3. } else { 5. }
 }
 
 impl Look {
+    /// The line around a ground, for the styles that are held together by one.
+    pub fn outline(&self) -> Color {
+        if self.shape == Shape::Linux { self.accent_edge } else { self.panel_line }
+    }
+    pub fn edge(&self) -> f32 {
+        if self.square { 2. } else { 1. }
+    }
+
     pub fn read(theme: &Theme) -> Look {
         let themes = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
         let mut high = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
         let asked = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, high.cbSize, Some(&mut high as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok();
         let contrast = asked && high.dwFlags.contains(HCF_HIGHCONTRASTON);
         let windows_dark = registry(themes, w!("AppsUseLightTheme"), 1) == 0;
-        // Dark glass is dark, whatever was chosen for the other looks.
-        let dark = theme.back == 6 || theme.dark.unwrap_or(windows_dark);
         let transparent = registry(themes, w!("EnableTransparency"), 1) != 0;
-        // Mica takes its colour from the wallpaper, so a palette of one's own is painted instead.
-        let glass = transparent && !contrast && match theme.back { 0 => theme.palette == 0, 1 => false, _ => true };
-        let near = glass && theme.back == 3;
-        let (kashkool, aero) = (theme.style == Style::Kashkool, theme.style == Style::Aero);
-        let mac = theme.style == Style::Mac;
-        let (_, p) = PALETTES[theme.palette.min(PALETTES.len() - 1)];
-
-        let accent = match (theme.accent, theme.palette) {
-            (Some(c), _) => rgb(c, 1.),
-            (None, 0) => windows_accent(dark),
-            _ => rgb(p[if dark { 5 } else { 4 }], 1.),
-        };
-        let bright = accent.r * 0.299 + accent.g * 0.587 + accent.b * 0.114;
-        let ink = if dark { 0xFFFFFF } else { 0x000000 };
-        let i = |a: f32| rgb(ink, a);
-        let (base, panel) = if dark { (rgb(p[2], 1.), rgb(p[3], 1.)) } else { (rgb(p[0], 1.), rgb(p[1], 1.)) };
+        let kit = crate::kit::tints(&theme.own, windows_dark, (windows_accent(false), windows_accent(true)), transparent && !contrast);
+        let (dark, glass, shape) = (kit.dark, kit.glass, kit.shape);
+        let accent = rgb(kit.accent, 1.);
+        // Where what is chosen is one solid colour, a hovered thing gets only a breath of it.
+        let light = |t: crate::kit::Tint, much: f32| if t.a > 0.9 { alpha(accent, much) } else { tint(t) };
         let mut look = Look {
             dark,
             contrast,
             glass,
-            near,
-            liquid: near && !kashkool,
-            // The colours of Windows leave the material as it is. Colours of one's own tint it.
-            clear: if !glass { base } else if theme.palette == 0 { rgb(0, 0.) } else { alpha(base, if near { 0.1 } else { 0.3 }) },
-            gloss: if !aero { 0. } else if dark { 0.07 } else { 0.5 },
-            mac,
-            back: if contrast { 1 } else { theme.back },
-            square: kashkool,
-            base,
-            bar: if dark { rgb(0xFFFFFF, 0.055) } else { rgb(0xFFFFFF, if mac { 0.45 } else { 0.7 }) },
-            side: if dark { rgb(0xFFFFFF, 0.04) } else { rgb(0xFFFFFF, 0.5) },
-            panel: match (glass, dark) {
-                (true, _) if theme.palette != 0 => alpha(panel, if near { 0.22 } else { 0.42 }),
-                (true, true) if near => rgb(0xFFFFFF, 0.06),
-                (true, false) if near => rgb(0xFFFFFF, 0.28),
-                (true, true) => rgb(0x3A3A3A, 0.3),
-                (true, false) => rgb(0xFFFFFF, 0.5),
-                _ => panel,
-            },
-            panel_line: rgb(0, if dark { 0.1 } else { 0.058 }),
-            text: i(if dark { 1. } else { 0.894 }),
-            dim: i(if dark { 0.786 } else { 0.606 }),
-            faint: i(if dark { 0.5 } else { 0.446 }),
-            hover: i(if dark { 0.06 } else { 0.04 }),
-            press: i(if dark { 0.035 } else { 0.025 }),
-            line: i(if dark { 0.084 } else { 0.08 }),
-            field: rgb(0xFFFFFF, if dark { 0.06 } else { 0.7 }),
-            field_line: i(if dark { 0.09 } else { 0.08 }),
-            scrim: rgb(0, if dark { 0.55 } else { 0.35 }),
-            card: if dark && p[3] == 0 { rgb(0, 1.) } else if dark { mix(panel, rgb(0xFFFFFF, 1.), 0.03) } else { rgb(0xFFFFFF, 1.) },
-            danger: rgb(if dark { 0xFF99A4 } else { 0xC42B1C }, 1.),
-            warn: rgb(if dark { 0xFCE100 } else { 0x9D5D00 }, 1.),
+            clear: if glass { rgb(0, 0.) } else { rgb(kit.base, 1.) },
+            shape,
+            mac: shape == Shape::Mac,
+            back: if glass { kit.back } else { 1 },
+            square: theme.square(),
+            base: rgb(kit.base, 1.),
+            panel_line: tint(kit.panel_line),
+            text: tint(kit.text),
+            dim: tint(kit.dim),
+            faint: tint(kit.faint),
+            hover: tint(kit.hover),
+            press: tint(kit.press),
+            line: tint(kit.line),
+            field: tint(kit.field),
+            field_line: tint(kit.field_line),
+            scrim: tint(kit.scrim),
+            card: tint(kit.card),
+            danger: rgb(kit.danger, 1.),
+            warn: rgb(kit.warn, 1.),
             accent,
-            on_accent: rgb(if bright > 0.55 { 0 } else { 0xFFFFFF }, 1.),
-            selected: alpha(accent, if dark { 0.2 } else { 0.14 }),
-            selected_hover: alpha(accent, if dark { 0.28 } else { 0.2 }),
+            on_accent: rgb(kit.on_accent, 1.),
+            accent_edge: rgb(kit.accent_edge, 1.),
+            accent_text: rgb(kit.accent_text, 1.),
+            selected: light(kit.selected, if dark { 0.26 } else { 0.2 }),
+            selected_hover: light(kit.selected_hover, if dark { 0.34 } else { 0.28 }),
+            chosen: tint(kit.selected),
+            on_chosen: rgb(kit.on_selected, 1.),
             row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
-            radius: if kashkool { 0. } else if mac { 7. } else if aero { 5. } else { 4. },
-            panel_radius: if kashkool { 0. } else if mac { 12. } else { 8. },
+            radius: kit.radius,
+            panel_radius: kit.panel_radius,
+            kit,
         };
-        if kashkool {
-            // One strong line around everything, and the accent where the mouse is.
-            look.line = i(0.55);
-            look.panel_line = i(0.85);
-            look.field_line = i(0.85);
-            look.hover = alpha(accent, 0.22);
-            look.press = alpha(accent, 0.34);
-            look.selected = alpha(accent, if dark { 0.3 } else { 0.4 });
-            look.selected_hover = alpha(accent, if dark { 0.4 } else { 0.5 });
-        }
-        if look.liquid {
-            look.bar = rgb(0xFFFFFF, if dark { 0.04 } else { 0.22 });
-            look.side = rgb(0xFFFFFF, if dark { 0.05 } else { 0.24 });
-            look.field = rgb(0xFFFFFF, if dark { 0.07 } else { 0.4 });
-            look.panel_line = rgb(0xFFFFFF, if dark { 0.2 } else { 0.75 });
-            look.radius = look.radius.max(9.);
-            look.panel_radius = look.panel_radius.max(18.);
-            look.gloss = look.gloss.max(if dark { 0.05 } else { 0.3 });
-        }
-        if look.back >= 4 {
-            // Frosted glass: everything on it is a faint lighter fill, and one thin bright line holds it together.
-            look.hover = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.09 } else { 0.06 });
-            look.press = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.06 } else { 0.04 });
-            look.field = rgb(0xFFFFFF, if dark { 0.08 } else { 0.5 });
-            look.panel_line = rgb(0xFFFFFF, if dark { 0.14 } else { 0.7 });
-            // What is chosen is a bright pane, not a coloured one.
-            look.selected = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.2 } else { 0.1 });
-            look.selected_hover = rgb(if dark { 0xFFFFFF } else { 0 }, if dark { 0.26 } else { 0.14 });
-            look.radius = look.radius.max(8.);
-            look.panel_radius = look.panel_radius.max(14.);
-        }
-        if look.back >= 7 {
-            // On liquid glass each control is a lighter piece of its own, and what is chosen is solid and bright.
-            look.card = rgb(0xFFFFFF, if dark { 0.1 } else { 0.3 });
-            look.hover = rgb(0xFFFFFF, if dark { 0.14 } else { 0.4 });
-            look.selected = rgb(0xFFFFFF, if dark { 0.24 } else { 0.55 });
-            look.selected_hover = rgb(0xFFFFFF, if dark { 0.3 } else { 0.65 });
-            look.panel_line = rgb(0xFFFFFF, if dark { 0.22 } else { 0.8 });
-            look.radius = look.radius.max(12.);
-            look.panel_radius = crate::rules::PANEL;
-            look.gloss = 0.;
-        }
-        if look.back == DROP && !contrast {
-            // One sheet of glass: what is pointed at or chosen is a light laid on it. The kit says how much.
-            let t = water(dark);
-            let c = |t: crate::kit::Tint| rgb(t.rgb, t.a);
-            (look.text, look.dim, look.card, look.field) = (c(t.text), c(t.dim), c(t.card), c(t.field));
-            (look.hover, look.press, look.selected, look.selected_hover) = (c(t.hover), c(t.press), c(t.selected), c(t.selected_hover));
-            (look.line, look.field_line, look.panel_line) = (c(t.line), c(t.field_line), c(t.panel_line));
-        }
-        if look.back == 6 {
-            look.panel_line = rgb(0xFFFFFF, 0.1);
-            look.selected = rgb(0xFFFFFF, 0.16);
-            look.selected_hover = rgb(0xFFFFFF, 0.22);
-            look.radius = crate::rules::ROW;
-            look.panel_radius = crate::rules::PANEL;
-        }
-        if aero {
-            look.panel_line = alpha(accent, 0.35);
-            look.selected = alpha(accent, if dark { 0.3 } else { 0.22 });
-            look.selected_hover = alpha(accent, if dark { 0.38 } else { 0.3 });
-        }
         if contrast {
             let (back, front) = (system(COLOR_WINDOW), system(COLOR_WINDOWTEXT));
-            for c in [&mut look.base, &mut look.bar, &mut look.side, &mut look.panel, &mut look.field, &mut look.card] {
+            for c in [&mut look.base, &mut look.field, &mut look.card] {
                 *c = back;
             }
             for c in [&mut look.text, &mut look.dim, &mut look.panel_line, &mut look.field_line, &mut look.line, &mut look.danger, &mut look.warn] {
@@ -467,6 +344,7 @@ impl Look {
             look.faint = system(COLOR_GRAYTEXT);
             look.accent = system(COLOR_HIGHLIGHT);
             look.on_accent = system(COLOR_HIGHLIGHTTEXT);
+            (look.accent_edge, look.accent_text, look.chosen, look.on_chosen) = (front, front, look.accent, look.on_accent);
             look.hover = alpha(look.accent, 0.25);
             look.press = alpha(look.accent, 0.4);
             look.selected = alpha(look.accent, 0.45);
@@ -477,24 +355,29 @@ impl Look {
 
     /// Whether a window with this ground shows what is really behind it, and so takes a picture of that first.
     pub fn sees(&self) -> bool {
-        matches!(self.back, 7 | DROP)
+        matches!(self.back, 3 | 4 | DROP)
     }
 
     /// The quiet ground under a group of things. Liquid glass has none: what belongs together lies on the one sheet of
     /// glass and is told apart by the room around it, as on a printed page.
     pub fn plate(&self) -> Color {
-        alpha(self.text, if self.back == DROP { 0. } else { self.text.a * 0.06 })
+        match self.shape {
+            Shape::Liquid | Shape::Linux | Shape::Kashkool => alpha(self.text, 0.),
+            Shape::Clear => alpha(self.text, 0.08),
+            _ => alpha(self.text, self.text.a * 0.06),
+        }
     }
 
-    /// Without Mica the panels have to stand out by themselves.
+    /// Where nothing behind the window can be seen, the same style stands on its solid ground.
     pub fn solid(&mut self) {
         if self.glass {
-            self.glass = false;
-            self.near = false;
-            self.liquid = false;
-            self.clear = self.base;
-            self.panel = rgb(PALETTES[0].1[if self.dark { 3 } else { 1 }], 1.);
+            (self.glass, self.back, self.clear) = (false, 1, self.base);
         }
+    }
+
+    /// The corner a panel, a bar or a piece has in this style, where the kit's own panel would have `round`.
+    pub fn corner(&self, round: f32, high: f32) -> f32 {
+        if self.square { 0. } else { (round * self.panel_radius / crate::rules::PANEL).min(high / 2.) }
     }
 }
 
@@ -614,6 +497,9 @@ pub struct Canvas {
     behind_along: RefCell<Vec<f32>>,
     /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
     pub drops: Cell<bool>,
+    /// The style this canvas draws in: it says how round things are.
+    shape_now: Cell<Shape>,
+    grain: RefCell<Option<ID2D1Bitmap>>,
     seen: RefCell<Option<Seen>>,
     panes: RefCell<Vec<(Made, ID2D1Bitmap)>>,
     shapes: RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>,
@@ -687,6 +573,8 @@ impl Canvas {
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
+                shape_now: Cell::new(Shape::Windows),
+                grain: RefCell::default(),
                 seen: RefCell::default(),
                 panes: RefCell::default(),
                 shapes: RefCell::default(),
@@ -714,15 +602,16 @@ impl Canvas {
         self.widths.borrow_mut().clear();
         // The same letters as last time: nothing to make. A panel opens at once, not a quarter of a second later.
         // On liquid glass the words and the signs are a step heavier.
-        let drops = self.drops.get();
-        let wanted = Some((format!("{} {drops}", theme.font), theme.text.to_bits()));
+        self.shape_now.set(theme.shape());
+        let wanted = Some((format!("{} {}", theme.font, theme.own.look), theme.text.to_bits()));
         if *self.fonts_for.borrow() == wanted {
             return Ok(());
         }
         *self.fonts_for.borrow_mut() = wanted;
         self.icons.borrow_mut().clear();
         let own = theme.font.as_str();
-        let plain = DWRITE_FONT_WEIGHT(if drops { 500 } else { 400 });
+        let style = theme.own.style();
+        let [plain, strong] = style.weights.map(|w| DWRITE_FONT_WEIGHT(w as i32));
         let make = |names: &[&str], size: f32, weight| unsafe {
             let family = installed(&self.write, names);
             let f = self.write.CreateTextFormat(&h(&family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * theme.text, w!(""))?;
@@ -732,11 +621,13 @@ impl Canvas {
             f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
             Result::Ok(f)
         };
+        // Monospace letters are wide: a step smaller they take the room of the others.
+        let (body, title) = if style.mono { (12.5, 18.) } else { (13.5, 20.) };
         *self.fonts.borrow_mut() = vec![
-            make(&[own, "Segoe UI Variable Text"], 13.5, plain)?,
-            make(&[own, "Segoe UI Variable Text"], 13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            make(&[own, "Segoe UI Variable Text"], body, plain)?,
+            make(&[own, "Segoe UI Variable Text"], body, strong)?,
             make(&[own, "Segoe UI Variable Small"], 12., plain)?,
-            make(&[own, "Segoe UI Variable Display"], 20., DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            make(&[own, "Segoe UI Variable Display"], title, strong)?,
         ];
         self.widths.borrow_mut().clear();
         Ok(())
@@ -821,6 +712,7 @@ impl Canvas {
             on.SetRoot(&visual)?;
             device.Commit()?;
             self.moons.borrow_mut().clear();
+        *self.grain.borrow_mut() = None;
             *self.target.borrow_mut() = Some(context.cast()?);
             let c = Composed { swap, context, _keep: (device, on, visual) };
             self.back_buffer(&c)?;
@@ -853,6 +745,7 @@ impl Canvas {
         *self.wall.borrow_mut() = None;
         self.panes.borrow_mut().clear();
         self.moons.borrow_mut().clear();
+        *self.grain.borrow_mut() = None;
         *self.target.borrow_mut() = None;
         *self.surface.borrow_mut() = Surface::None;
         self.lost.set(true);
@@ -907,6 +800,7 @@ impl Canvas {
         let on = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: self.window, pixelSize: D2D_SIZE_U { width, height }, presentOptions: D2D1_PRESENT_OPTIONS_NONE };
         let p = unsafe { self.factory.CreateHwndRenderTarget(&about, &on)? };
         self.moons.borrow_mut().clear();
+        *self.grain.borrow_mut() = None;
         *self.target.borrow_mut() = Some(p.cast()?);
         *self.surface.borrow_mut() = Surface::Plain(p);
         Ok(())
@@ -1133,7 +1027,34 @@ impl Canvas {
         if self.rtl.get() { self.wide.get() - x } else { x }
     }
 
+    /// How round a row, a button or a card is in this style. What is a circle or a capsule on purpose stays one.
+    fn own_corner(&self, r: Rect, radius: f32) -> f32 {
+        let half = r.h().min(r.w()) / 2.;
+        if radius < 3.5 || radius > half - 0.75 {
+            return radius;
+        }
+        let much = match self.shape_now.get() {
+            Shape::Windows => 0.5,
+            Shape::Mac => 0.75,
+            Shape::Liquid => 1.,
+            Shape::Aero => 0.4,
+            Shape::Clear => 1.3,
+            Shape::Linux | Shape::Kashkool => 0.,
+            Shape::Frosted => 1.6,
+        };
+        (radius * much).min(half)
+    }
+
     pub fn fill(&self, r: Rect, color: Color, radius: f32) {
+        self.filled_box(r, color, self.own_corner(r, radius));
+    }
+
+    pub fn stroke(&self, r: Rect, color: Color, radius: f32, width: f32) {
+        self.outlined(r, color, self.own_corner(r, radius), width);
+    }
+
+    /// The same with exactly this corner.
+    fn filled_box(&self, r: Rect, color: Color, radius: f32) {
         let r = self.flip(r);
         let t = self.t();
         let b = self.brush(&t, color);
@@ -1148,7 +1069,7 @@ impl Canvas {
         }
     }
 
-    pub fn stroke(&self, r: Rect, color: Color, radius: f32, width: f32) {
+    fn outlined(&self, r: Rect, color: Color, radius: f32, width: f32) {
         let r = self.flip(r);
         let t = self.t();
         let b = self.brush(&t, color);
@@ -1242,7 +1163,7 @@ impl Canvas {
                     soft: Ground { pixels: &soft.pixels, wide: soft.width as usize, tall: soft.height as usize, by: soft_by },
                     at: (place.0 as f32, place.1 as f32),
                 };
-                let pixels = pane(&under, w, h, radius * scale, scale, &water(dark));
+                let pixels = pane(&under, w, h, radius * scale, scale, water(dark));
                 let made = self.bitmap(&Picture { key: String::new(), width: w as i32, height: h as i32, pixels });
                 if let Some(b) = &made {
                     if panes.len() > 24 {
@@ -1565,64 +1486,6 @@ impl Canvas {
         }
     }
 
-    /// Glass bends what is behind it where it curves away, at its rim: there the picture behind is drawn a little
-    /// larger, so that it does not line up with the middle.
-    fn lens(&self, r: Rect, radius: f32, clear: bool) {
-        if self.behind(r, radius, (r.h() * 0.16).clamp(3., 7.)) {
-            return;
-        }
-        let wall = self.wall.borrow();
-        let Some((_, bitmap)) = wall.as_ref() else { return };
-        let _ = clear;
-        let r = self.flip(r);
-        let t = self.t();
-        let band = (r.h() * 0.16).clamp(3., 7.);
-        unsafe {
-            let mut at = RECT::default();
-            _ = GetWindowRect(self.window, &mut at);
-            let scale = self.scale();
-            let size = bitmap.GetSize();
-            let (sx, sy) = (GetSystemMetrics(SM_CXSCREEN) as f32 / scale / size.width, GetSystemMetrics(SM_CYSCREEN) as f32 / scale / size.height);
-            // Larger by a part of the pane's own height, about the pane's middle.
-            let (cx, cy) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
-            let (kx, ky) = (1. + (2.4 * band / r.w().max(1.)).min(0.2), 1. + (2.4 * band / r.h().max(1.)).min(0.5));
-            let lay = D2D1_BRUSH_PROPERTIES { opacity: 0.9, transform: Matrix3x2 { m11: sx * kx, m12: 0., m21: 0., m22: sy * ky, m31: -at.left as f32 / scale * kx + cx * (1. - kx), m32: -at.top as f32 / scale * ky + cy * (1. - ky) } };
-            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
-            let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
-            let rim = r.inset(band / 2., band / 2.);
-            t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rim.d2d(), radiusX: (radius - band / 2.).max(0.), radiusY: (radius - band / 2.).max(0.) }, &brush, band, None);
-        }
-    }
-
-    /// The light on a pane of glass, as Apple draws it: light falls in from above and fades, the foot is a little
-    /// darker, and the rim catches the light where it comes from and, fainter, on the far side. A hair of dark outside
-    /// sets the pane off from what is behind.
-    fn lit(&self, r: Rect, radius: f32, dark: bool) {
-        self.stroke(rect(r.l - 0.5, r.t - 0.5, r.r + 0.5, r.b + 0.5), rgb(0, if dark { 0.3 } else { 0.1 }), radius + 0.5, 1.);
-        let r = self.flip(r);
-        let t = self.t();
-        let shape = D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius };
-        let white = |a: f32| rgb(0xFFFFFF, a);
-        unsafe {
-            let high = (r.h() * 0.55).min(90.);
-            if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.t + high), &[(0., white(if dark { 0.09 } else { 0.3 })), (1., white(0.))]) {
-                t.FillRoundedRectangle(&shape, &b);
-            }
-            let low = (r.h() * 0.4).min(60.);
-            if let Some(b) = self.run(dot(r.l, r.b - low), dot(r.l, r.b), &[(0., rgb(0, 0.)), (1., rgb(0, if dark { 0.2 } else { 0.06 }))]) {
-                t.FillRoundedRectangle(&shape, &b);
-            }
-            // The rim: bright where the light comes in, at the top and a little from the left; nearly gone at the
-            // sides; and a second, fainter light at the foot.
-            let lean = r.h() * 0.5;
-            let stops = if dark { [(0., white(0.46)), (0.3, white(0.1)), (0.72, white(0.05)), (1., white(0.24))] } else { [(0., white(0.95)), (0.3, white(0.4)), (0.72, white(0.25)), (1., white(0.7))] };
-            if let Some(b) = self.run(dot(r.l, r.t), dot(r.l + lean, r.b), &stops) {
-                let rim = r.inset(0.5, 0.5);
-                t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rim.d2d(), radiusX: (radius - 0.5).max(0.), radiusY: (radius - 0.5).max(0.) }, &b, 1., None);
-            }
-        }
-    }
-
     /// How light it is behind a part of this window: by the picture that was taken of it, else by the desktop's.
     fn light_behind(&self, r: Rect) -> f32 {
         if let Some(behind) = self.behind.borrow().as_ref() {
@@ -1643,32 +1506,26 @@ impl Canvas {
         crate::glass::light(part(r.l, at.left, w), part(r.t, at.top, h), part(r.r, at.left, w), part(r.b, at.top, h))
     }
 
-    /// How much of a pane's colour lies over what is behind it: at least `much`, and more where the quiet words would
-    /// not read (light glass over a dark picture, dark glass over a white page). The picture is never one even tone,
-    /// so it is asked for a little more than the rule for the web.
-    fn pane(&self, r: Rect, pane: Color, much: f32, look: &Look) -> f32 {
-        let behind = self.light_behind(r);
-        let level = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-        let grey = |v: f32| { let v = (v.clamp(0., 1.) * 255.) as u32; v << 16 | v << 8 | v };
-        let (pane, dim) = (level(pane), look.dim);
-        let mut much = much;
-        while much < 0.94 {
-            let under = pane * much + behind * (1. - much);
-            let words = level(dim) * dim.a + under * (1. - dim.a);
-            if crate::kit::contrast(grey(words), grey(under)) >= if look.dark { 6. } else { 5.2 } {
-                break;
-            }
-            much += 0.03;
-        }
-        much.min(0.94)
+    /// How much of a pane's colour lies over what is behind it, by the kit's own rule. The picture is never one even
+    /// tone, so it gets a little more than the rule asks for.
+    fn pane(&self, r: Rect, look: &Look) -> f32 {
+        let v = (self.light_behind(r).clamp(0., 1.) * 255.) as u32;
+        let least = look.kit.veil(v << 16 | v << 8 | v);
+        if least > look.kit.pane.a { (least + 0.08).min(0.94) } else { least }
     }
 
     /// The ground of two shapes that run into each other, `neck` apart: one sheet with one rim, in the way of the look.
     /// Once they have parted, each has its own. Only what lies in `part` is drawn. `down`: one stands under the other.
     pub fn joined(&self, a: crate::pour::Blob, b: crate::pour::Blob, neck: f32, down: bool, part: Rect, look: &Look) {
         let box_of = |s: &crate::pour::Blob| rect(s.l, s.t, s.r, s.b);
-        let made = if look.square { Default::default() } else { crate::pour::outline(&a, &b, neck, down) };
+        let shaped = |s: &crate::pour::Blob| crate::pour::Blob { round: look.corner(s.round, s.b - s.t), ..*s };
+        let made = if look.square { Default::default() } else { crate::pour::outline(&shaped(&a), &shaped(&b), neck, down) };
         self.push(part);
+        if look.square && neck >= 0.5 {
+            self.bridge(box_of(&a), box_of(&b), neck, down, look);
+            self.pop();
+            return;
+        }
         if made.shapes.len() != 1 || made.necks.is_empty() && neck < 0.5 {
             // Apart, or a look with corners, where the two only slide.
             self.surface(box_of(&a), a.round, look);
@@ -1712,15 +1569,13 @@ impl Canvas {
         // The outer ends keep the corners, and so the rim, that each has by itself.
         self.surface(whole, if down { 0. } else { a.round.max(b.round) }, look);
         self.whole_again(begun);
-        // The light runs on along the neck, and around the body that hangs from it.
-        let bright = look.back >= 4;
-        let ink = |at: f32| match (bright, look.dark) {
-            (true, true) => rgb(0xFFFFFF, at),
-            (true, false) => rgb(0xFFFFFF, at * 2.4),
-            (false, true) => rgb(0xFFFFFF, 0.1),
-            (false, false) => rgb(0, 0.12),
+        // The rim runs on along the neck, and around the body that hangs from it: light on glass, the style's own line on
+        // what is solid. Frosted has none.
+        let ink = |at: f32| match look.back {
+            3 | DROP => rgb(0xFFFFFF, if look.dark { at } else { at * 2.4 }),
+            _ => look.panel_line,
         };
-        if let Some(brush) = self.run(dot(whole.l, whole.t), dot(whole.l, whole.b), &[(0., ink(0.3)), (0.4, ink(0.12)), (1., ink(0.24))]) {
+        if look.panel_line.a > 0. && let Some(brush) = self.run(dot(whole.l, whole.t), dot(whole.l, whole.b), &[(0., ink(0.3)), (0.4, ink(0.12)), (1., ink(0.24))]) {
             let lines = if down { &made.shapes } else { &made.necks };
             for shape in lines.iter().filter_map(|n| line(n, down)) {
                 unsafe { t.DrawGeometry(&shape, &brush, 1., None) }
@@ -1748,91 +1603,162 @@ impl Canvas {
         at
     }
 
-    /// The ground of a card, a bar or a shelf, in the way of the look: plain, frosted, or glass like a drop of water.
-    pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
-        if look.square {
-            self.fill(r, look.base, 0.);
-            // The line lies wholly inside the shape: at the rim of a window the outer half would be cut away.
-            self.stroke(r.inset(0.75, 0.75), look.text, 0., 1.5);
+    /// Two square boxes that part: a bar between them that thins from both sides and breaks, in the style's own line.
+    fn bridge(&self, a: Rect, b: Rect, neck: f32, down: bool, look: &Look) {
+        self.surface(a, 0., look);
+        self.surface(b, 0., look);
+        let edge = look.edge();
+        let (a, b) = (self.body(a, look), self.body(b, look));
+        let (gap, room) = if down { (b.t - a.b, a.w().min(b.w())) } else { ((b.l - a.r).max(a.l - b.r), a.h().min(b.h())) };
+        let much = (1. - gap.max(0.) / neck.max(1.)).clamp(0., 1.);
+        let half = room / 2. * much * much;
+        if gap <= 0. || half < edge {
             return;
         }
-        match look.back {
-            // Windows' "Transparency effects" are off: the same shape, solid.
-            DROP if !look.glass => {
-                self.fill(r, ground(look), radius);
-                self.stroke(r, look.panel_line, radius, 1.);
-            }
-            DROP if self.sheet(r, radius, look.dark) => return,
-            6 => {
-                // Dark glass: the desktop far blurred, nearly black over it, and one thin line of light.
-                self.backdrop(r, radius);
-                self.lens(r, radius, false);
-                self.fill(r, rgb(0, 0.6), radius);
-                self.lit(r, radius, true);
-            }
-            7 | DROP => {
-                // Liquid glass: what is behind stays vivid and nearly sharp, bent along the rim, with only a breath
-                // of tint so that words read, and a hairline of light around it.
-                self.backdrop_of(r, radius, true);
-                self.lens(r, radius, true);
-                // Over something bright the glass darkens (or, in a light look, whitens) more, as much as words need.
-                // The glass has a body of its own: lighter than a black window behind it, darker than a white one, so it
-                // is seen as a pane on both and words read on it. More of it the brighter the things behind are.
-                let more = if self.behind.borrow().is_some() { self.behind_light.get() } else { 0.5 };
-                self.fill(r, if look.dark { rgb(0x2B2D33, 0.56 + 0.28 * more) } else { rgb(0xFAFAFC, 0.74 + 0.2 * (1. - more)) }, radius);
-                self.lit(r, radius, look.dark);
-            }
-            4 | 5 => {
-                // Frosted glass evens out what is behind it, so that words read on it; clear glass lets more through.
-                self.backdrop_of(r, radius, look.back == 5);
-                self.lens(r, radius, look.back == 5);
-                let tint = match (look.back, look.dark) {
-                    (4, true) => 0.44,
-                    (4, false) => 0.48,
-                    (_, true) => 0.24,
-                    _ => 0.22,
-                };
-                self.fill(r, alpha(look.base, self.pane(r, look.base, tint, look)), radius);
-                self.lit(r, radius, look.dark);
-            }
-            2 | 3 => {
-                self.backdrop(r, radius);
-                let tint = match (look.back, look.dark) {
-                    (3, true) => 0.34,
-                    (3, false) => 0.26,
-                    (_, true) => 0.74,
-                    _ => 0.7,
-                };
-                self.fill(r, alpha(look.card, self.pane(r, look.card, tint, look)), radius);
-                if look.back == 3 {
-                    self.lens(r, radius, false);
-                    self.lit(r, radius, look.dark);
-                } else {
-                    self.stroke(r, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.1 } else { 0.12 }), radius, 1.);
-                }
-            }
-            _ => {
-                self.fill(r, alpha(look.card, 1.), radius);
-                self.stroke(r, rgb(if look.dark { 0xFFFFFF } else { 0 }, if look.dark { 0.1 } else { 0.12 }), radius, 1.);
-            }
-        }
-        if look.gloss > 0. {
-            self.push(rect(r.l, r.t, r.r, r.t + r.h() / 2.));
-            self.fill(r, rgb(0xFFFFFF, look.gloss * 0.5), radius);
-            self.pop();
+        let bar = if down {
+            let x = ((a.l + a.r) / 2.).clamp(b.l + half, (b.r - half).max(b.l + half));
+            rect(x - half, a.b - edge, x + half, b.t + edge)
+        } else {
+            let y = (a.t.max(b.t) + a.b.min(b.b)) / 2.;
+            let (l, r) = if a.r < b.l { (a.r, b.l) } else { (b.r, a.l) };
+            rect(l - edge, y - half, r + edge, y + half)
+        };
+        let ink = look.outline();
+        self.filled_box(bar, rgb(look.kit.under(), 1.), 0.);
+        if down {
+            self.filled_box(rect(bar.l, bar.t, bar.l + edge, bar.b), ink, 0.);
+            self.filled_box(rect(bar.r - edge, bar.t, bar.r, bar.b), ink, 0.);
+        } else {
+            self.filled_box(rect(bar.l, bar.t, bar.r, bar.t + edge), ink, 0.);
+            self.filled_box(rect(bar.l, bar.b - edge, bar.r, bar.b), ink, 0.);
         }
     }
 
-    pub fn sheen(&self, r: Rect, radius: f32, dark: bool) {
-        let high = (r.h() * 0.3).min(70.);
-        let part = if dark { 0.014 } else { 0.05 };
-        for k in 0..5 {
-            self.push(rect(r.l, r.t, r.r, r.t + high * (5 - k) as f32 / 5.));
-            self.fill(r, rgb(0xFFFFFF, part), radius);
-            self.pop();
+    /// What of a ground is the sheet itself: Kashkool's leaves room for its hard shadow at the foot and to the right.
+    fn body(&self, r: Rect, look: &Look) -> Rect {
+        let off = if look.shape == Shape::Kashkool && !look.contrast { hard(r) } else { 0. };
+        if self.rtl.get() { rect(r.l + off, r.t, r.r, r.b - off) } else { rect(r.l, r.t, r.r - off, r.b - off) }
+    }
+
+    /// The ground of a card, a bar or a shelf, in the material of the style.
+    pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
+        let radius = look.corner(radius, r.h());
+        let solid = rgb(look.kit.ground, 1.);
+        if look.contrast {
+            self.filled_box(r, look.base, radius);
+            return self.outlined(r, look.text, radius, 1.);
         }
-        self.stroke(r, rgb(0, if dark { 0.35 } else { 0.1 }), radius, 1.);
-        self.stroke(r.inset(1., 1.), rgb(0xFFFFFF, if dark { 0.16 } else { 0.7 }), (radius - 1.).max(0.), 1.);
+        // How much this is a panel and no longer a bar: a growing shape goes over from one to the other.
+        let tall = crate::rules::ease(((r.h() - 64.) / 80.).clamp(0., 1.));
+        match look.shape {
+            Shape::Windows | Shape::Mac => {
+                self.filled_box(r, solid, radius);
+                self.outlined(r, look.panel_line, radius, 1.);
+                if look.dark {
+                    // One hair of light inside the line, as both systems have it on dark panels.
+                    self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.mac { 0.09 } else { 0.04 }), (radius - 1.).max(0.), 1.);
+                }
+            }
+            Shape::Linux => {
+                self.filled_box(r, solid, 0.);
+                self.outlined(r, look.outline(), 0., look.edge());
+            }
+            Shape::Kashkool => {
+                let (body, ink, edge) = (self.body(r, look), look.outline(), look.edge());
+                let off = hard(r);
+                let side = if self.rtl.get() { -off } else { off };
+                self.filled_box(rect(body.l + side, body.t + off, body.r + side, body.b + off), ink, 0.);
+                self.filled_box(body, tint(look.kit.page), 0.);
+                if tall > 0. {
+                    // The grid stands still on the paper while the sheet grows.
+                    self.push(body.inset(edge, edge));
+                    let line = fade(tint(look.kit.grid), tall);
+                    let (mut x, mut y) = ((body.l / 16.).ceil() * 16., (body.t / 16.).ceil() * 16.);
+                    while x < body.r {
+                        self.filled_box(rect(x, body.t, x + 1., body.b), line, 0.);
+                        x += 16.;
+                    }
+                    while y < body.b {
+                        self.filled_box(rect(body.l, y, body.r, y + 1.), line, 0.);
+                        y += 16.;
+                    }
+                    self.pop();
+                }
+                self.outlined(body, ink, 0., edge);
+            }
+            Shape::Liquid => {
+                // Windows' "Transparency effects" are off, or the picture is not there: the same shape, solid.
+                if !look.glass || !self.sheet(r, radius, look.dark) {
+                    self.filled_box(r, solid, radius);
+                    self.outlined(r, look.panel_line, radius, 1.);
+                }
+            }
+            Shape::Aero => {
+                let pane = tint(look.kit.pane);
+                if look.glass {
+                    self.backdrop_of(r, radius, true);
+                }
+                self.filled_box(r, alpha(pane, if look.glass { self.pane(r, look) } else { 1. }), radius);
+                // The shine ends at a sharp line in the middle, as it did.
+                let (gloss, high) = (look.kit.gloss, (r.h() / 2.).min(44.));
+                self.push(rect(r.l, r.t, r.r, r.t + high));
+                self.shaded(r, high, rgb(0xFFFFFF, gloss), rgb(0xFFFFFF, gloss * 0.35), radius);
+                self.pop();
+                if tall > 0. {
+                    let page = r.inset(7., 7.);
+                    self.filled_box(page, fade(tint(look.kit.page), tall), (radius - 4.).max(2.));
+                    self.outlined(page, fade(look.panel_line, tall * 0.7), (radius - 4.).max(2.), 1.);
+                }
+                self.outlined(r, look.panel_line, radius, 1.);
+                self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.dark { 0.3 } else { 0.7 }), (radius - 1.).max(0.), 1.);
+            }
+            Shape::Clear => {
+                // Nothing of a pane: what is behind stays sharp, and only a thin film lies under the words.
+                self.filled_box(r, if look.glass { tint(look.kit.film) } else { solid }, radius);
+                self.outlined(r, look.panel_line, radius, 1.);
+            }
+            Shape::Frosted => {
+                if look.glass {
+                    self.backdrop_of(r, radius, false);
+                }
+                self.filled_box(r, alpha(tint(look.kit.pane), if look.glass { self.pane(r, look) } else { 1. }), radius);
+                self.grain(r, radius);
+            }
+        }
+    }
+
+    /// The milk of frosted glass is never quite even: a fine grain that stays where it is on the screen.
+    fn grain(&self, r: Rect, radius: f32) {
+        const SIDE: usize = 256;
+        if self.grain.borrow().is_none() {
+            let much = crate::kit::STYLES.iter().fold(0., |m, s| s.grain.max(m));
+            let mut pixels = vec![0u8; SIDE * SIDE * 4];
+            for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+                let g = crate::kit::grain((i % SIDE) as u32, (i / SIDE) as u32, much);
+                let a = g.unsigned_abs().min(255) as u8;
+                p.copy_from_slice(&if g > 0 { [a, a, a, a] } else { [0, 0, 0, a] });
+            }
+            *self.grain.borrow_mut() = self.bitmap(&Picture { width: SIDE as _, height: SIDE as _, pixels, ..Default::default() });
+        }
+        let grain = self.grain.borrow();
+        let Some(bitmap) = grain.as_ref() else { return };
+        let (t, r, scale) = (self.t(), self.flip(r), self.scale());
+        unsafe {
+            let mut at = RECT::default();
+            _ = GetWindowRect(self.window, &mut at);
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: self.arriving.get().0, transform: Matrix3x2 { m11: 1. / scale, m12: 0., m21: 0., m22: 1. / scale, m31: -at.left as f32 / scale, m32: -at.top as f32 / scale } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_WRAP, extendModeY: D2D1_EXTEND_MODE_WRAP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR };
+            let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
+            t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &brush);
+        }
+    }
+
+    /// A box whose upper part goes from one colour to another, `high` deep.
+    fn shaded(&self, r: Rect, high: f32, from: Color, to: Color, radius: f32) {
+        let r = self.flip(r);
+        if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.t + high), &[(0., from), (1., to)]) {
+            unsafe { self.t().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b) }
+        }
     }
 
     /// A soft light: the colour in the middle, fading to nothing at the edge.
@@ -1864,8 +1790,15 @@ impl Canvas {
         }
     }
 
+    /// The same corner as `Look::corner` gives the ground.
+    fn panel_corner(&self, r: Rect, radius: f32) -> f32 {
+        let own = crate::kit::STYLES.iter().find(|s| s.shape == self.shape_now.get()).map_or(crate::rules::PANEL, |s| s.corners[0]);
+        (radius * own / crate::rules::PANEL).min(r.h() / 2.)
+    }
+
     /// Only what lies in this rounded box is drawn from now until `whole_again`.
     pub fn within(&self, r: Rect, radius: f32) -> bool {
+        let radius = self.panel_corner(r, radius);
         let t = self.t();
         let r = self.flip(rect(r.l, r.t, r.r.max(r.l), r.b.max(r.t)));
         unsafe {

@@ -63,6 +63,57 @@ fn note(line: String) {
     }
 }
 
+/// What is typed between the Windows key and the moment the search has the keyboard: held here, in the order it came, and
+/// typed into the search as soon as it listens, so that no letter is lost or lands in the program before. Until when
+/// (0: nothing is held), and each key with its scan code and whether it went up. It is never written down anywhere.
+static HOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static HELD: std::sync::Mutex<Vec<(u16, u16, bool, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// Holds a key back. False: it goes its way.
+fn hold(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    let until = HOLD.load(Ordering::SeqCst);
+    if until == 0 {
+        return false;
+    }
+    let go = matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU);
+    if go || ticks() > until {
+        hand_on();
+        return false;
+    }
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    // A key that went down before belongs to the program that saw it go down.
+    if !down && !held.iter().any(|h| h.0 == k.vkCode as u16) {
+        return false;
+    }
+    held.push((k.vkCode as u16, k.scanCode as u16, k.flags.contains(LLKHF_EXTENDED), !down));
+    true
+}
+
+/// The keys held back are typed now, into whatever has the keyboard.
+pub fn hand_on() {
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if HOLD.swap(0, Ordering::SeqCst) == 0 {
+        return;
+    }
+    let keys: Vec<INPUT> = held
+        .drain(..)
+        .map(|(key, scan, far, up)| {
+            let mut flags = KEYBD_EVENT_FLAGS(0);
+            if up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            if far {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), wScan: scan, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
+        })
+        .collect();
+    drop(held);
+    if !keys.is_empty() {
+        unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
+    }
+}
+
 /// Whether the cards of Alt+Tab are up.
 pub fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -173,6 +224,12 @@ fn nothing() {
 
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if code == HC_ACTION as i32 {
+            let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            if k.dwExtraInfo != OURS && k.vkCode != 0xE8 && hold(k, matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)) {
+                return LRESULT(1);
+            }
+        }
         if code == HC_ACTION as i32 && crate::pop::own() {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS && pops(k, matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN)) {
@@ -213,6 +270,9 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // The search opens a moment later, once it is sure that no other key went with it.
                         note("alone".into());
                         if same_front() {
+                            if !crate::find::shown() {
+                                HOLD.store(ticks() + 900, Ordering::SeqCst);
+                            }
                             tell(WM_ALONE, 0);
                         }
                         return LRESULT(1);
@@ -378,7 +438,7 @@ impl Switch {
         self.look = Look::read(&theme);
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.icons.clear();
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         self.top = settings.top;
         (self.born, self.gone, self.hot) = (ticks(), 0, None);
         _ = self.canvas.set_fonts(&theme);
@@ -615,7 +675,7 @@ impl Switch {
             let (frame, much) = (rect(at[0], at[1], at[2], at[3]), rules::ease(since as f32 / 70.));
             // A clear ring in the accent, with a little air between it and the card.
             let ring = frame.inset(-RING, -RING);
-            self.canvas.stroke(ring, alpha(look.accent, much), round(rules::CARD + RING), 2.5);
+            self.canvas.stroke(ring, alpha(look.accent_edge, much), round(rules::CARD + RING), 2.5);
         }
         let passed = now.saturating_sub(self.bright_at).min(100) as f32;
         self.bright_at = now;
@@ -722,6 +782,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::find::toggle();
                 }
                 _ = SetTimer(Some(hwnd), 61, 30, None);
+                // Should the search not come, nothing that was typed stays held.
+                _ = SetTimer(Some(hwnd), 62, 950, None);
             }
             WM_TIMER if w.0 == 61 => {
                 _ = KillTimer(Some(hwnd), 61);
@@ -729,7 +791,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Alone means: no key was heard since the Windows key went down, and no window came to the front.
                 if !WIN_USED.load(Ordering::Relaxed) && same_front() {
                     crate::find::toggle();
+                } else {
+                    hand_on();
                 }
+            }
+            WM_TIMER if w.0 == 62 => {
+                _ = KillTimer(Some(hwnd), 62);
+                hand_on();
             }
             WM_TIMER if w.0 == 9 => {
                 if IsWindowVisible(hwnd).as_bool() {

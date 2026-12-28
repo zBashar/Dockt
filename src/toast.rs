@@ -168,7 +168,7 @@ impl Toast {
             let settings = Settings::load();
             let theme = settings.theme();
             self.look = Look::read(&theme);
-            self.square = theme.style == Style::Kashkool;
+            self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.signs.clear();
             self.stepped = now;
@@ -421,7 +421,7 @@ impl Toast {
             let line = rect(l, y, e, y + KEY);
             self.canvas.fill(line, quiet, small);
             if self.writes == Some(id) {
-                self.canvas.stroke(line.inset(0.5, 0.5), look.accent, small, 1.5);
+                self.canvas.stroke(line.inset(0.5, 0.5), look.accent_edge, small, 1.5);
             }
             let said = crate::words::said("Reply");
             let hint = if reply.hint.is_empty() { &*said } else { &reply.hint };

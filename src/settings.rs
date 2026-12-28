@@ -1,6 +1,7 @@
 //! Settings: one small text file. Unknown lines are ignored, so an older version can read a newer file.
 use crate::base::*;
-use crate::look::{Style, Theme};
+use crate::kit::{Own, STYLES, Shape};
+use crate::look::Theme;
 use std::sync::OnceLock;
 use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
 
@@ -16,164 +17,12 @@ pub fn folder() -> String {
     .clone()
 }
 
-/// Whole looks: a name, the shapes, the colours, dark or as Windows, and how much one sees through the islands.
-pub const LOOKS: [(&str, Style, usize, Option<bool>, usize); 66] = [
-    ("Windows", Style::Windows, 0, None, 0),
-    ("Mac", Style::Mac, 0, Some(true), 7),
-    ("Liquid", Style::Windows, 7, Some(true), 8),
-    ("Aero", Style::Aero, 10, None, 3),
-    ("Vista", Style::Aero, 11, Some(true), 3),
-    ("Sand", Style::Windows, 2, None, 1),
-    ("Rose", Style::Mac, 3, None, 1),
-    ("Forest", Style::Windows, 4, None, 1),
-    ("Ocean", Style::Mac, 5, None, 1),
-    ("Lavender", Style::Mac, 6, None, 1),
-    ("Graphite", Style::Windows, 1, None, 1),
-    ("Midnight", Style::Mac, 7, Some(true), 2),
-    ("Black", Style::Windows, 8, Some(true), 1),
-    ("Sunset", Style::Mac, 12, None, 1),
-    ("Mint", Style::Windows, 13, None, 1),
-    ("Coffee", Style::Windows, 14, Some(true), 1),
-    ("Neon", Style::Mac, 15, Some(true), 2),
-    ("Glass", Style::Windows, 0, None, 3),
-    ("Terminal", Style::Kashkool, 8, Some(true), 1),
-    ("Kashkool", Style::Kashkool, 9, None, 1),
-    // These two take their colour from the picture on the desktop.
-    ("Wallpaper", Style::Mac, 0, None, 1),
-    ("Wall glass", Style::Windows, 0, None, 3),
-    // Black: true black, so those pixels of an OLED screen are off.
-    ("Pure black", Style::Windows, 16, Some(true), 1),
-    ("Black glass", Style::Mac, 16, Some(true), 3),
-    ("Charcoal", Style::Mac, 16, Some(true), 1),
-    ("Black ice", Style::Windows, 17, Some(true), 1),
-    ("Black gold", Style::Mac, 18, Some(true), 1),
-    ("Black rose", Style::Mac, 19, Some(true), 1),
-    ("Black mint", Style::Windows, 20, Some(true), 1),
-    ("Black lines", Style::Kashkool, 16, Some(true), 1),
-    // White.
-    ("Pure white", Style::Windows, 21, Some(false), 1),
-    ("White glass", Style::Mac, 21, Some(false), 3),
-    ("Milk", Style::Mac, 21, Some(false), 1),
-    ("Paper", Style::Windows, 22, Some(false), 1),
-    ("Snow", Style::Mac, 23, Some(false), 1),
-    ("Frost", Style::Windows, 23, Some(false), 2),
-    ("White lines", Style::Kashkool, 21, Some(false), 1),
-    // In the way of other desktops, and colour sets many people know.
-    ("Sequoia", Style::Mac, 24, None, 3),
-    ("GNOME", Style::Mac, 25, None, 1),
-    ("Plasma", Style::Windows, 26, None, 1),
-    ("Ubuntu", Style::Mac, 27, Some(true), 1),
-    ("Nord", Style::Windows, 28, Some(true), 1),
-    ("Dracula", Style::Mac, 29, Some(true), 1),
-    ("Catppuccin", Style::Mac, 30, Some(true), 1),
-    ("Gruvbox", Style::Windows, 31, Some(true), 1),
-    ("Tokyo Night", Style::Mac, 32, Some(true), 2),
-    ("Solarized", Style::Windows, 33, None, 1),
-    ("Rose Pine", Style::Mac, 34, Some(true), 1),
-    // Frosted glass: the desktop far blurred behind a dark or light pane with one thin bright line. Clear lets more through.
-    ("Frosted", Style::Mac, 35, None, 4),
-    ("Clear", Style::Mac, 35, None, 5),
-    ("Smoke", Style::Mac, 35, Some(true), 4),
-    ("Clear smoke", Style::Mac, 35, Some(true), 5),
-    ("Milk glass", Style::Mac, 35, Some(false), 4),
-    ("Clear milk", Style::Mac, 35, Some(false), 5),
-    ("Wall frost", Style::Mac, 35, None, 4),
-    ("Ocean glass", Style::Mac, 5, None, 4),
-    ("Rose glass", Style::Mac, 3, None, 4),
-    ("Forest glass", Style::Mac, 4, None, 4),
-    ("Lavender glass", Style::Mac, 6, None, 4),
-    ("Sunset glass", Style::Mac, 12, None, 4),
-    ("Mint glass", Style::Mac, 13, None, 4),
-    ("Midnight glass", Style::Mac, 7, Some(true), 4),
-    ("Neon glass", Style::Mac, 15, Some(true), 5),
-    ("Gold glass", Style::Mac, 18, Some(true), 4),
-    // As the desktops of Linux that lay windows out like tiles.
-    ("Tiling", Style::Windows, 32, Some(true), 1),
-    // The look Dockt starts with: dark glass capsules, whatever Windows is set to.
-    ("Island", Style::Mac, 35, Some(true), 6),
-];
-
-/// How the bar and the dock are built: as islands; as one clear strip from edge to edge; as a black strip over a
-/// round dash; as panels that float a little off the edge; or as flat tiles with a line of colour around them.
+/// How the bar and the dock are built: as islands, as one strip from edge to edge, or as flat tiles that fill the edge.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way {
     Islands,
     Mac,
-    Gnome,
-    Plasma,
     Tiling,
-}
-
-/// Looks that differed from another only in their colour. They are no longer offered: the colour is a choice of its
-/// own now. Each names the look that stands in for it and the colour (a place in the palettes) it brings along.
-pub const MERGED: [(&str, &str, usize); 52] = [
-    ("Vista", "Aero", 11), ("Sand", "Windows", 2), ("Rose", "Windows", 3), ("Forest", "Windows", 4),
-    ("Ocean", "Windows", 5), ("Lavender", "Windows", 6), ("Graphite", "Windows", 1), ("Black", "Pure black", 8),
-    ("Sunset", "Windows", 12), ("Mint", "Windows", 13), ("Coffee", "Midnight", 14), ("Neon", "Midnight", 15),
-    ("Glass", "Liquid", 0), ("Wall glass", "Liquid", 0), ("Black glass", "Pure black", 0), ("Charcoal", "Pure black", 0),
-    ("Black ice", "Pure black", 17), ("Black gold", "Pure black", 18), ("Black rose", "Pure black", 19), ("Black mint", "Pure black", 20),
-    ("Black lines", "Terminal", 16), ("White glass", "Pure white", 0), ("Milk", "Pure white", 0), ("Paper", "Pure white", 22),
-    ("Snow", "Pure white", 23), ("Frost", "Pure white", 23), ("White lines", "Kashkool", 21), ("Sequoia", "Mac", 24),
-    ("KDE", "Plasma", 0), ("Ubuntu", "Midnight", 27), ("Nord", "Midnight", 28),
-    ("Dracula", "Midnight", 29), ("Catppuccin", "Midnight", 30), ("Gruvbox", "Midnight", 31), ("Tokyo Night", "Midnight", 32),
-    ("Solarized", "Windows", 33), ("Rose Pine", "Midnight", 34), ("Clear", "Frosted", 0), ("Smoke", "Frosted", 0),
-    ("Clear smoke", "Frosted", 0), ("Milk glass", "Frosted", 0), ("Clear milk", "Frosted", 0), ("Wall frost", "Frosted", 0),
-    ("Ocean glass", "Frosted", 5), ("Rose glass", "Frosted", 3), ("Forest glass", "Frosted", 4), ("Lavender glass", "Frosted", 6),
-    ("Sunset glass", "Frosted", 12), ("Mint glass", "Frosted", 13), ("Midnight glass", "Frosted", 7), ("Neon glass", "Frosted", 15),
-    ("Gold glass", "Frosted", 18),
-];
-
-/// The colours offered beside the looks: places in the palettes. 0 is the look's own.
-pub const TONES: [usize; 11] = [0, 5, 3, 4, 6, 12, 13, 2, 14, 15, 18];
-
-/// Where the look Dockt starts with stands in `LOOKS`.
-pub const ISLAND: usize = LOOKS.len() - 1;
-
-/// The strongest colour of the picture on the desktop. None: there is no picture, or it is all grey.
-/// Looked at again only when the picture is another one, or was changed.
-pub fn wallpaper() -> Option<u32> {
-    use std::sync::Mutex;
-    static LAST: Mutex<(String, Option<std::time::SystemTime>, Option<u32>)> = Mutex::new((String::new(), None, None));
-    let file = reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
-    // What is really seen on the desktop counts, also when a moving wallpaper lies over the picture.
-    let shown = crate::glass::shown();
-    if file.is_empty() && shown.is_none() {
-        return None;
-    }
-    let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-    let path = format!("{file}|{}", shown.as_ref().map_or(0, |s| s.0));
-    let mut last = LAST.lock().ok()?;
-    if last.0 == path && last.1 == changed {
-        return last.2;
-    }
-    let picture = match &shown {
-        Some((_, p)) => {
-            let by = (p.width as usize / 64).max(1);
-            Picture { pixels: crate::glass::smaller(&p.pixels, p.width as usize, p.height as usize, by), ..Default::default() }
-        }
-        None => crate::tasks::small(&file, 64),
-    };
-    // Colours are sorted by their place on the colour wheel; the fullest slice wins, counting strong colours for more.
-    let mut slices = [(0f32, 0f32, 0f32, 0f32); 18];
-    for p in picture.pixels.chunks_exact(4) {
-        let (b, g, r) = (p[0] as f32 / 255., p[1] as f32 / 255., p[2] as f32 / 255.);
-        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
-        let spread = most - least;
-        if spread < 0.12 || most < 0.2 {
-            continue;
-        }
-        let turn = if most == r { ((g - b) / spread).rem_euclid(6.) } else if most == g { (b - r) / spread + 2. } else { (r - g) / spread + 4. };
-        let weight = spread * spread * most;
-        let slice = &mut slices[((turn * 3.) as usize).min(17)];
-        *slice = (slice.0 + weight, slice.1 + r * weight, slice.2 + g * weight, slice.3 + b * weight);
-    }
-    let best = slices.iter().copied().fold((0., 0., 0., 0.), |a, b| if b.0 > a.0 { b } else { a });
-    let found = (best.0 > 2.).then(|| {
-        let part = |v: f32| ((v / best.0).clamp(0., 1.) * 255.) as u32;
-        part(best.1) << 16 | part(best.2) << 8 | part(best.3)
-    });
-    *last = (path, changed, found);
-    found
 }
 
 /// What the bar always shows unless it is taken off: its name in the settings, its words, its sign.
@@ -195,10 +44,8 @@ pub struct Settings {
     pub top: bool,
     /// Windows' own taskbar is put away while this program runs.
     pub replace: bool,
-    /// Which of `LOOKS`.
+    /// Which of `kit::STYLES`.
     pub look: usize,
-    /// The look this copy had before it was moved to the starting look, once. Empty: none to go back to.
-    pub before: String,
     /// None: as Windows is set.
     pub dark: Option<bool>,
     /// Test versions too.
@@ -226,8 +73,8 @@ pub struct Settings {
     pub dock_sign: String,
     /// The two sides of the bar change places: the clock's side comes first.
     pub bar_flip: bool,
-    /// The colour chosen beside the look: a place in the palettes, 0 for the look's own.
-    pub tone: usize,
+    /// The colour chosen on the wheel, 0xRRGGBB; None: the style's own.
+    pub colour: Option<u32>,
     /// What the bar always shows, taken off by hand: clock, date, network, sound, battery, arrow, song.
     pub hide: Vec<String>,
     /// After how many seconds the song in the bar goes small: 0 keeps it whole.
@@ -337,7 +184,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: ISLAND, before: String::new(), dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, tone: 0, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, minutes: 10, ring: 0, cursors: false, tiling: false, layout: 0, rate: String::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, minutes: 10, ring: 0, cursors: false, tiling: false, layout: 0, rate: String::new() }
     }
 }
 
@@ -363,9 +210,10 @@ impl Settings {
             s.offer();
             return s;
         };
-        // A file from before there was the starting look names the look in the old way: none meant the first.
-        let (mut moved, mut named) = (false, false);
-        let mut fused: Option<(usize, Option<bool>)> = None;
+        // The style in the words of the kit, which also knows every old name and every old number of a colour. A colour
+        // chosen by hand counts more than the one an old name brings along, wherever its line stands.
+        let mut own = Own::default();
+        let (mut tone, mut dark, mut moved) = (String::new(), None, false);
         for line in String::from_utf8_lossy(&bytes).lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
             let on = value == "1";
@@ -379,22 +227,12 @@ impl Settings {
                 "live" => s.live = value.trim().into(),
                 "dock_size" => s.dock_size = value.trim().parse().unwrap_or(46),
                 "look" => {
-                    // A look that was given another name keeps being chosen.
-                    let name = match value.trim() { "Onyx" => "Charcoal", other => other };
-                    // A look that only was another colour of a look becomes that look with its colour.
-                    let name = match MERGED.iter().find(|m| m.0 == name) {
-                        Some((_, stands, tone)) => {
-                            fused = Some((*tone, LOOKS.iter().find(|l| l.0 == name).and_then(|l| l.3)));
-                            *stands
-                        }
-                        None => name,
-                    };
-                    s.look = LOOKS.iter().position(|l| l.0 == name).unwrap_or(0);
-                    named = true;
+                    own.line("kit_style", value);
+                    moved = !STYLES.iter().any(|k| k.name == value.trim());
                 }
-                "island" => moved = true,
-                "before" => s.before = value.trim().into(),
-                "dark" => s.dark = match value { "1" => Some(true), "0" => Some(false), _ => None },
+                "colour" => tone = format!("kit_style_colour={value}"),
+                "tone" if tone.is_empty() && value.trim() != "0" => tone = format!("kit_style_tone={value}"),
+                "dark" => dark = match value.trim() { "1" => Some(true), "0" => Some(false), _ => None },
                 "tests" => s.tests = on,
                 "meters" => s.meters = on,
                 "seconds" => s.seconds = on,
@@ -405,7 +243,6 @@ impl Settings {
                 "pill_all" => s.pill_all = on,
                 "title" => s.title = on,
                 "bar_flip" => s.bar_flip = on,
-                "tone" => s.tone = value.trim().parse().unwrap_or(0),
                 "hide" => s.hide = value.split(',').map(|v| v.trim().to_string()).filter(|v| FIXED.iter().any(|f| f.0 == v)).collect(),
                 "pill_small" => s.pill_small = value.trim().parse().unwrap_or(5).min(600),
                 "pill_colour" => s.pill_colour = on,
@@ -453,24 +290,12 @@ impl Settings {
             }
         }
         s.more.extend(old);
-        if let Some((tone, dark)) = fused {
-            if tone > 0 {
-                s.tone = tone;
-            }
-            if LOOKS[s.look].3.is_none() && s.dark.is_none() {
-                s.dark = dark;
-            }
+        if let Some((key, value)) = tone.split_once('=') {
+            own.line(key, value);
         }
+        (s.look, s.colour, s.dark) = (crate::kit::find(&own.look).map_or(0, |f| f.0), own.colour, dark.or(own.dark));
         s.settle();
-        if !moved {
-            // Once: a copy from before moves to the starting look and remembers the one it had. All else stays.
-            if !named {
-                s.look = 0;
-            }
-            if s.look != ISLAND {
-                s.before = LOOKS[s.look].0.into();
-                s.look = ISLAND;
-            }
+        if moved {
             s.save();
         }
         if s.offer() {
@@ -497,9 +322,12 @@ impl Settings {
     }
 
     /// The style in the words that all the programs know.
-    fn own(&self) -> crate::kit::Own {
-        let (at, tone) = crate::kit::find(LOOKS[self.look.min(LOOKS.len() - 1)].0).unwrap_or((0, 0));
-        crate::kit::Own { look: crate::kit::STYLES[at].name.into(), tone: if self.tone > 0 { self.tone } else { tone }, dark: self.dark, follow: true, seen: self.kit_seen }
+    fn own(&self) -> Own {
+        Own { look: self.style().name.into(), colour: self.colour, dark: self.dark, follow: true, seen: self.kit_seen }
+    }
+
+    pub fn style(&self) -> &'static crate::kit::Style {
+        &STYLES[self.look.min(STYLES.len() - 1)]
     }
 
     /// Dockt is the standard: the style chosen here is told to the others. One that was made universal elsewhere and
@@ -510,10 +338,10 @@ impl Settings {
         }
         let mut own = self.own();
         match crate::kit::Shared::read() {
-            Some(s) if s.stamp != self.kit_seen || (s.look == own.look && s.tone == own.tone && s.dark == own.dark) => {}
+            Some(s) if s.stamp != self.kit_seen || (s.look == own.look && s.colour == own.colour && s.dark == own.dark) => {}
             _ => {
-                let (look, tone, dark) = (own.look.clone(), own.tone, own.dark);
-                own.chose(&look, tone, dark, true);
+                let (look, colour, dark) = (own.look.clone(), own.colour, own.dark);
+                own.chose(&look, colour, dark, true);
             }
         }
     }
@@ -524,15 +352,10 @@ impl Settings {
             return false;
         }
         let Some(shared) = crate::kit::Shared::read().filter(|s| s.stamp != self.kit_seen) else { return false };
-        let (old, mut own) = (self.own(), self.own());
+        let mut own = self.own();
         own.take();
         self.kit_seen = shared.stamp;
-        if (&own.look, own.tone, own.dark) != (&old.look, old.tone, old.dark) {
-            if let Some(at) = LOOKS.iter().position(|l| l.0 == own.look) {
-                self.look = at;
-            }
-            (self.tone, self.dark) = (own.tone, own.dark);
-        }
+        (self.look, self.colour, self.dark) = (crate::kit::find(&own.look).map_or(self.look, |f| f.0), own.colour, own.dark);
         self.save();
         true
     }
@@ -543,7 +366,7 @@ impl Settings {
             return;
         }
         let mut own = self.own();
-        own.universal("Dockt", if own.look == "Wallpaper" { wallpaper() } else { None });
+        own.universal("Dockt");
         self.kit_seen = own.seen;
         self.save();
     }
@@ -585,9 +408,9 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "island=1\r\nbefore={}\r\nlive={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ntone={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\n",
-            self.before, self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), LOOKS[self.look].0, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
-        , self.tone, b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring);
+            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\n",
+            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), self.style().name, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
+            , self.colour.map(|c| format!("{c:06X}")).unwrap_or_default(), b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring);
         _ = std::fs::write(file(), text);
         self.tell();
     }
@@ -596,27 +419,21 @@ impl Settings {
         self.more.iter().any(|m| m == more) || self.tiles.iter().any(|m| m == more)
     }
 
-    /// How the bar and the dock of this look are built, beyond their colours.
+    /// How the bar and the dock of this style are built, beyond their colours.
     pub fn way(&self) -> Way {
-        match LOOKS[self.look.min(LOOKS.len() - 1)].0 {
-            "Mac" => Way::Mac,
-            "GNOME" => Way::Gnome,
-            "Plasma" => Way::Plasma,
-            "Tiling" => Way::Tiling,
+        match self.style().shape {
+            Shape::Mac => Way::Mac,
+            Shape::Linux => Way::Tiling,
             _ => Way::Islands,
         }
     }
 
-    /// The look that is the whole Mac feeling: one bar across the screen, panels like its control centre.
+    /// The whole Mac feeling: one bar across the screen, panels like its control centre.
     pub fn mac(&self) -> bool {
-        LOOKS[self.look.min(LOOKS.len() - 1)].0 == "Mac"
+        self.style().shape == Shape::Mac
     }
 
     pub fn theme(&self) -> Theme {
-        let (_, style, palette, dark, back) = LOOKS[self.look.min(LOOKS.len() - 1)];
-        let palette = if self.tone > 0 { self.tone } else { palette };
-        let name = LOOKS[self.look.min(LOOKS.len() - 1)].0;
-        let accent = if name.starts_with("Wall") { wallpaper() } else { None };
-        Theme { style, palette, dark: self.dark.or(dark), back, accent, font: if name == "Tiling" { "Consolas".into() } else { String::new() }, ..Default::default() }
+        Theme { own: self.own(), font: if self.style().mono { "Cascadia Mono".into() } else { String::new() }, ..Default::default() }
     }
 }

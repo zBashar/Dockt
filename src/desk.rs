@@ -535,7 +535,7 @@ pub fn read() {
     with(|d| {
         let theme = Settings::load().theme();
         d.look = Look::read(&theme);
-        d.square = theme.style == Style::Kashkool;
+        d.square = theme.square();
         for x in &d.widgets {
             _ = x.canvas.set_fonts(&theme);
             x.redraw();
@@ -790,7 +790,7 @@ pub fn start() {
         RegisterClassW(&class);
     }
     let theme = Settings::load().theme();
-    let desk = Desk { look: Look::read(&theme), square: theme.style == Style::Kashkool, widgets: Vec::new() };
+    let desk = Desk { look: Look::read(&theme), square: theme.square(), widgets: Vec::new() };
     THE.with(|s| *s.borrow_mut() = Some(desk));
     let kept = std::fs::read_to_string(file()).unwrap_or_default();
     with(|d| {

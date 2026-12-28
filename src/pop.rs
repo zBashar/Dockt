@@ -282,7 +282,7 @@ impl Pop {
             let settings = Settings::load();
             let theme = settings.theme();
             self.look = Look::read(&theme);
-            self.square = theme.style == Style::Kashkool;
+            self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.cover = None;
         }
@@ -490,7 +490,7 @@ impl Pop {
                 self.canvas.fill(rect(l, y, r, b), look.hover, round);
             }
             let ink = if n == self.chosen { look.text } else { look.dim };
-            self.canvas.text_in(&self.languages[n].0, rect(l + 8., y, l + 36., b), Font::Strong, if n == self.chosen { look.accent } else { look.dim }, Align::Center, false);
+            self.canvas.text_in(&self.languages[n].0, rect(l + 8., y, l + 36., b), Font::Strong, if n == self.chosen { look.accent_text } else { look.dim }, Align::Center, false);
             self.canvas.text(&self.languages[n].1, rect(l + 40., y, r - 6., b), Font::Body, ink);
             self.zones.push((rect(l, y, r, b), Hit::Pick(n)));
         }

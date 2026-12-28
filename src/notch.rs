@@ -232,7 +232,7 @@ impl Notch {
         self.settings = Settings::load();
         let theme = self.settings.theme();
         self.look = Look::read(&theme);
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         unsafe {
             if !self.settings.notched() {
@@ -851,7 +851,7 @@ impl Notch {
     fn timer(&self, r: Rect) {
         let there = pour::soft(self.side.at, 0.4, 0.95);
         let look = self.look;
-        self.canvas.icon(if self.given.code.is_empty() { 0xE916 } else { 0xE8D7 }, rect(r.l + 8., r.t, r.l + 28., r.b), 13., alpha(look.accent, there));
+        self.canvas.icon(if self.given.code.is_empty() { 0xE916 } else { 0xE8D7 }, rect(r.l + 8., r.t, r.l + 28., r.b), 13., alpha(look.accent_text, there));
         self.canvas.text(&self.aside, rect(r.l + 32., r.t, r.r, r.b), Font::Strong, alpha(look.text, look.text.a * there));
     }
 

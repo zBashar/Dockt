@@ -692,7 +692,7 @@ impl Sheet {
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.icons.clear();
         self.steps[5] = asked.elapsed().as_millis();
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         self.mac = settings.mac();
         _ = self.canvas.set_fonts(&theme);
         self.steps[6] = asked.elapsed().as_millis();
@@ -788,7 +788,7 @@ impl Sheet {
     fn inside(&mut self, page: usize, from: RECT, at: RECT) {
         let settings = Settings::load();
         let theme = settings.theme();
-        (self.look, self.square, self.mac) = (Look::read(&theme), theme.style == Style::Kashkool, false);
+        (self.look, self.square, self.mac) = (Look::read(&theme), theme.square(), false);
         _ = self.canvas.set_fonts(&theme);
         self.icons.clear();
         self.canvas.unsnap();
@@ -1887,10 +1887,10 @@ impl Sheet {
                         let row = rect(l, y, r, y + 32.);
                         let hit = if capture { Hit::In(i) } else { Hit::Out(i) };
                         self.plate(row.inset(0., 1.), Some(hit), crate::rules::ROW, false);
-                        self.canvas.icon(if capture { 0xE720 } else { 0xE7F5 }, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if *used { look.accent } else { second });
+                        self.canvas.icon(if capture { 0xE720 } else { 0xE7F5 }, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if *used { look.accent_text } else { second });
                         self.canvas.text(name, rect(row.l + 36., row.t, row.r - 34., row.b), if *used { Font::Strong } else { Font::Body }, look.text);
                         if *used {
-                            self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                            self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent_text);
                         }
                         self.zones.push((row, hit));
                         y += 32.;
@@ -1991,7 +1991,7 @@ impl Sheet {
                     (Some(list), _) => {
                         for (i, device) in list.iter().enumerate() {
                             let row = rect(l, y, r, y + 36.);
-                            self.canvas.icon(0xE702, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if device.connected { look.accent } else { second });
+                            self.canvas.icon(0xE702, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if device.connected { look.accent_text } else { second });
                             self.canvas.text(&device.name, rect(row.l + 36., row.t, row.r - 150., row.b), if device.connected { Font::Strong } else { Font::Body }, look.text);
                             let remove = rect(row.r - 76., row.t + 5., row.r, row.b - 5.);
                             let asked = self.sure == Some(i);
@@ -2036,7 +2036,7 @@ impl Sheet {
                     };
                     self.canvas.text(&says, rect(row.l + 12., row.t, row.r - 100., row.b), if used { Font::Strong } else { Font::Body }, look.text);
                     if used {
-                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent_text);
                         if let Some(at) = till.filter(|t| *t > 0) {
                             let left = at.saturating_sub(ticks()).div_ceil(60_000);
                             self.canvas.text_in(&crate::words::with("{} min", &[&left.to_string()]), rect(row.r - 110., row.t, row.r - 36., row.b), Font::Small, second, Align::Right, false);
@@ -2092,7 +2092,7 @@ impl Sheet {
                     let row = rect(l, y, r, y + 34.);
                     let asked = self.asking.as_deref() == Some(net.name.as_str());
                     self.plate(row.inset(0., 1.), Some(Hit::Net(n)), crate::rules::ROW, false);
-                    self.canvas.icon(0xE701, rect(l + 2., y, l + 30., y + 34.), 14., if net.connected { look.accent } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
+                    self.canvas.icon(0xE701, rect(l + 2., y, l + 30., y + 34.), 14., if net.connected { look.accent_text } else { alpha(look.text, 0.3 + 0.7 * net.strength as f32 / 100.) });
                     self.canvas.text(&net.name, rect(l + 36., y, r - 120., y + 34.), if net.connected { Font::Strong } else { Font::Body }, look.text);
                     // A network Windows knows can be left or forgotten right here, under the mouse.
                     let over = self.hot == Some(Hit::Net(n)) || self.hot == Some(Hit::Drop(n));
@@ -2111,7 +2111,7 @@ impl Sheet {
                         // The password is typed right under the network: no other window.
                         let field = rect(l + 36., y + 2., r - 76., y + 32.);
                         self.canvas.fill(field, look.card, crate::rules::ROW);
-                        self.canvas.stroke(field, look.accent, 1., crate::rules::ROW);
+                        self.canvas.stroke(field, look.accent_edge, 1., crate::rules::ROW);
                         let dots: String = "\u{2022}".repeat(self.secret.chars().count());
                         self.field.draw(&self.canvas, &dots, "Password", field.inset(10., 0.), Font::Body, &look);
                         self.zones.push((field, Hit::Secret));
@@ -2129,10 +2129,10 @@ impl Sheet {
                     let row = rect(l, y, r, y + 36.);
                     let used = self.power == Some(m);
                     self.plate(row.inset(0., 1.), Some(Hit::Mode(m)), crate::rules::ROW, false);
-                    self.canvas.icon(sign, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if used { look.accent } else { second });
+                    self.canvas.icon(sign, rect(row.l + 4., row.t, row.l + 32., row.b), 13., if used { look.accent_text } else { second });
                     self.canvas.text(name, rect(row.l + 36., row.t, row.r - 34., row.b), if used { Font::Strong } else { Font::Body }, look.text);
                     if used {
-                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent);
+                        self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., look.accent_text);
                     }
                     self.zones.push((row, Hit::Mode(m)));
                     y += 36.;

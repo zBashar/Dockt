@@ -90,7 +90,7 @@ impl Menu {
     fn show(&mut self, owner: HWND, answer: u32, lines: Vec<Line>, up: bool) {
         let theme = Settings::load().theme();
         self.look = Look::read(&theme);
-        self.square = theme.style == Style::Kashkool;
+        self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         (self.owner, self.answer, self.lines, self.up, self.hot) = (owner, answer, lines, up, None);
         (self.born, self.gone) = (ticks(), 0);
@@ -175,7 +175,7 @@ impl Menu {
             }
             self.canvas.text(&l.words, rect(row.l + 40., row.t, row.r - 30., row.b), Font::Body, alpha(look.text, come));
             if l.on {
-                self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., alpha(look.accent, come));
+                self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., alpha(look.accent_text, come));
             }
         }
         self.canvas.end();

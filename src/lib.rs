@@ -6,6 +6,7 @@ pub mod lens;
 pub mod liquid;
 pub mod arrows;
 pub mod away;
+pub mod colour;
 pub mod cursor;
 pub mod bar;
 pub mod beat;
