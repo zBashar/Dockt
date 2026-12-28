@@ -1550,6 +1550,13 @@ impl Canvas {
         }
     }
 
+    /// What is drawn from now on is this much of its size, around this point. 1 is as it was.
+    pub fn sized(&self, x: f32, y: f32, much: f32) {
+        let x = self.flip_x(x);
+        let small = Matrix3x2 { m11: much, m12: 0., m21: 0., m22: much, m31: x * (1. - much), m32: y * (1. - much) };
+        unsafe { self.t().SetTransform(&(small * self.home())) }
+    }
+
     pub fn push(&self, clip: Rect) {
         // Turned inside out it would show what lies between its edges; it is to show nothing.
         let clip = self.flip(rect(clip.l, clip.t, clip.r.max(clip.l), clip.b.max(clip.t)));

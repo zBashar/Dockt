@@ -1481,7 +1481,6 @@ impl Bar {
         let pill_right = ((wide + pill_wide) / 2.).min(right);
         let place = rect(pill_right - pill_wide, top, pill_right, bottom);
         let mid = (place.l + place.r) / 2.;
-        let pill = rect(mid - place.w() / 2. * out, top, mid + place.w() / 2. * out, bottom);
 
         // ---- the programs, from the other edge up to the pill, or to what stands on the right when there is none
         let free = if out > 0. { place.l } else { right - 240. };
@@ -1581,6 +1580,9 @@ impl Bar {
         }
 
         let mut sign: Option<Rect> = None;
+        // As a whole: the pill comes and goes in its own shape, never squeezed.
+        let pill = place;
+        self.canvas.sized(mid, (top + bottom) / 2., out.max(0.01));
         // ---- what the pill shows: a notification, the timer, or the song
         if out > 0.02 {
             if self.settings.way() == Way::Gnome {
@@ -1609,8 +1611,7 @@ impl Bar {
             self.under(pill, Act::Pill);
         }
         let inner = place.inset(12., 0.);
-        let pill = place;
-        self.canvas.push(rect(mid - place.w() / 2. * out + 2., top, mid + place.w() / 2. * out - 2., bottom));
+        self.canvas.push(rect(place.l + 2., top, place.r - 2., bottom));
         let all = self.settings.pill_all;
         // Nothing of it is drawn when it is gone.
         if out <= 0.02 {
@@ -1712,6 +1713,7 @@ impl Bar {
             sign = Some(rect(end - 6., pill.t, pill.r, pill.b));
         }
         self.canvas.pop();
+        self.canvas.sized(0., 0., 1.);
         if busy {
             // The sign's own place lies over the pill's, so it is found first.
             if let Some(sign) = sign {
