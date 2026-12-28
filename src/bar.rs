@@ -438,6 +438,12 @@ pub fn hijri() -> String {
     format!("{} {} \u{200E}{}", date_in(w!("ar-SA"), w!("d")), date_in(w!("ar-SA"), w!("MMMM")), date_in(w!("ar-SA"), w!("yyyy")))
 }
 
+/// Whether today lies in Ramadan by Saudi Arabia's own calendar.
+pub fn ramadan() -> bool {
+    let month: String = date_in(w!("ar-SA"), w!("M")).chars().filter_map(|c| if ('\u{660}'..='\u{669}').contains(&c) { Some(char::from(b'0' + (c as u32 - 0x660) as u8)) } else if c.is_ascii_digit() { Some(c) } else { None }).collect();
+    month == "9"
+}
+
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
     let mut date = [0u16; 96];
     unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, shape, Some(&mut date), None) };

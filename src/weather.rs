@@ -44,8 +44,8 @@ fn prayers(town: &str) -> Vec<(String, String)> {
 
 /// The times of prayer worked out from the sun's place alone, for when nobody answers: the town's own clock,
 /// morning and night by the angles of the Muslim World League (18 and 17 degrees), in Saudi Arabia by Umm al-Qura
-/// (18.5 degrees, night an hour and a half after sunset), afternoon when a shadow is as long as its thing.
-fn own(lat: f64, lon: f64, ahead: f64, year: i32, month: u32, day: u32, saudi: bool) -> Vec<(String, String)> {
+/// (18.5 degrees, night an hour and a half after sunset, two hours in Ramadan), afternoon when a shadow is as long as its thing.
+fn own(lat: f64, lon: f64, ahead: f64, year: i32, month: u32, day: u32, saudi: bool, ramadan: bool) -> Vec<(String, String)> {
     let (y, m) = if month <= 2 { (year - 1, month + 12) } else { (year, month) };
     let century = (y as f64 / 100.).floor();
     let days = (365.25 * (y as f64 + 4716.)).floor() + (30.6001 * (m as f64 + 1.)).floor() + day as f64 + 2. - century + (century / 4.).floor() - 1524.5 - 2451545. - lon / 360.;
@@ -62,7 +62,7 @@ fn own(lat: f64, lon: f64, ahead: f64, year: i32, month: u32, day: u32, saudi: b
     let under = |angle: f64| { let c = (-angle.to_radians().sin() - lat.sin() * lean.sin()) / (lat.cos() * lean.cos()); (c.abs() <= 1.).then(|| c.acos().to_degrees() / 15.) };
     let shadow = { let high = (1. / (1. + (lat - lean).abs().tan())).atan(); let c = (high.sin() - lat.sin() * lean.sin()) / (lat.cos() * lean.cos()); (c.abs() <= 1.).then(|| c.acos().to_degrees() / 15.) };
     let (Some(dawn), Some(set), Some(shadow)) = (under(if saudi { 18.5 } else { 18. }), under(0.833), shadow) else { return Vec::new() };
-    let night = if saudi { set + 1.5 } else { match under(17.) { Some(n) => n, None => return Vec::new() } };
+    let night = if saudi { set + if ramadan { 2. } else { 1.5 } } else { match under(17.) { Some(n) => n, None => return Vec::new() } };
     [("Fajr", noon - dawn), ("Dhuhr", noon + 1. / 60.), ("Asr", noon + shadow), ("Maghrib", noon + set), ("Isha", noon + night)].iter().map(|(name, at)| {
         let minutes = ((at.rem_euclid(24.)) * 60.).round() as u32 % 1440;
         (name.to_string(), format!("{:02}:{:02}", minutes / 60, minutes % 60))
@@ -111,7 +111,7 @@ pub fn read(town: &str) -> Option<Weather> {
             let day = now.find("\"time\":\"").and_then(|at| now.get(at + 8..at + 18)).unwrap_or("");
             let part = |from: usize, to: usize| day.get(from..to).and_then(|n| n.parse::<u32>().ok());
             if let (Some(year), Some(month), Some(date)) = (part(0, 4), part(5, 7), part(8, 10)) {
-                found = own(lat as f64, lon as f64, number(&sky, "utc_offset_seconds").unwrap_or(0.) as f64 / 3600., year as i32, month, date, place.contains("\"country_code\":\"SA\""));
+                found = own(lat as f64, lon as f64, number(&sky, "utc_offset_seconds").unwrap_or(0.) as f64 / 3600., year as i32, month, date, place.contains("\"country_code\":\"SA\""), crate::bar::ramadan());
             }
         }
         found
