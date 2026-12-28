@@ -16,6 +16,7 @@ public static class L {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, byte[] m);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, uint f);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
   public static int Size(int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsW(m, 0); }
 }
 "@
@@ -40,6 +41,7 @@ function Start-Window { [L]::FindWindowW("DocktFind", [NullString]::Value) }
 function Toggle { [L]::PostMessageW((Start-Window), 0x801E, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 400 }
 function Key($k) { [L]::keybd_event($k, 0, 0, [UIntPtr]::Zero); [L]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
 function Notch { [L]::FindWindowW("DocktNotch", [NullString]::Value) }
+function Get-Bounds { [L]::GetSystemMetrics(0); [L]::GetSystemMetrics(1) }
 function Start-Dockt($look, $more) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`ncursors=0`r`n$more"); Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Notch) -ne [IntPtr]::Zero) { break } }; Start-Sleep 5 }
 function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 300; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; if (Test-Path "$env:DOCKT_FOLDER\crash.txt") { "FAIL crash: $(Get-Content "$env:DOCKT_FOLDER\crash.txt")"; Remove-Item "$env:DOCKT_FOLDER\crash.txt" } }
 function State { $f = "$env:DOCKT_FOLDER\notch.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW((Notch), 0x8069, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 60; if (Test-Path $f) { break } }; Get-Content $f -ErrorAction SilentlyContinue }
@@ -163,3 +165,19 @@ Click "Set(0)"; Start-Sleep 2; Check ((Test-Path "$env:DOCKT_FOLDER\cursors.txt"
 Click "Wide(3)"; Start-Sleep 2; Say "cursors-large" 170; Click "Switch(25)"; Start-Sleep 1; Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and (Get-ItemProperty "HKCU:\Control Panel\Cursors").Arrow -eq $was) "one press gives the own cursor back"
 foreach ($n in 1..3) { [L]::mouse_event(0x800, 0, 0, -120 * 4, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 900; Say "cursors-down-$n" 170 }
 Stop-Dockt
+# In Arabic everything stands the other way round, and the board still opens under the clock.
+function Over { [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1700 }
+function Off { [L]::SetCursorPos(200, ($screen.Height - 200)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500 }
+Start-Dockt "Liquid Glass" "dark=1`r`nlanguage=ar`r`n"; Made 1; Start-Sleep 1; Say "arabic-small"; Over; Say "arabic-open"; Press "Arrow(4)"; Say "arabic-timer"; Key 0x1B; Gone; Press "Arrow(7)"; Say "arabic-display"; Key 0x1B; Gone; Press "Sky"; Say "arabic-sky"; Key 0x1B; Gone; Press "Foot(1)"; Say "arabic-arrange"; Press "Done"; Off
+Tell 10 60; Start-Sleep -Milliseconds 900; Say "arabic-pop"; Tell 11 0; Start-Sleep 1; Say "arabic-note"; Key 0x5B; Start-Sleep -Milliseconds 1300; Say "arabic-start"; Key 0x1B; Start-Sleep 1; Stop-Dockt
+# Another screen: its clock stands in the middle too, and the notch comes to it. (Here the one screen plays the other one.)
+$env:DOCKT_SECOND_TEST = "1"; Start-Dockt "Mac" "dark=0`r`nsecond=1`r`n"; Say "second" ($screen.Height - 700)
+[L]::SetCursorPos($middle, ($screen.Height - 20)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700; $s = State; Check ($s -match "^wants 1") "the clock of another screen calls the notch"; Say "second-open"
+Start-Sleep -Milliseconds 1500; Check ((State) -match "^visits 0") "and it goes home again"; Stop-Dockt; Remove-Item Env:DOCKT_SECOND_TEST
+# Small screens: what has no room steps aside, nothing is cut.
+foreach ($size in @(1280, 720), @(1024, 768)) {
+  "size $size`: $([L]::Size($size[0], $size[1]))"; Start-Sleep 2; $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $r = Get-Bounds; $W = [Math]::Min(1280, $r[0]); $H = [Math]::Min(700, $r[1]); $X = 0; $middle = [int]($r[0] / 2)
+  $b = New-Object Drawing.Bitmap $W, $H; $g = [Drawing.Graphics]::FromImage($b); "now $($r[0]) x $($r[1])"
+  Start-Dockt "Liquid Glass" "dark=1`r`n"; Made 1; Over; Say "small-$($size[0])"; $s = State; $s | Select-String "^shape|^board"
+  Key 0x5B; Start-Sleep -Milliseconds 1300; Say "small-$($size[0])-start"; Key 0x1B; Start-Sleep 1; Stop-Dockt
+}

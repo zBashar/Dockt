@@ -17,7 +17,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -42,7 +42,7 @@ pub const WM_FILM: u32 = WM_APP + 106;
 
 /// The small notch: how far under the edge of the screen, and how tall.
 pub const TOP: f32 = 5.;
-const SMALL: f32 = 32.;
+pub const SMALL: f32 = 32.;
 /// Room beside and under the board, for its shadow of light and for swinging a little over.
 pub const ROOM: f32 = 24.;
 /// How round the board is.
@@ -183,6 +183,8 @@ struct Notch {
     asked: usize,
     /// It was opened with a key and is used with the keys: the arrows go from thing to thing.
     keyed: bool,
+    /// Another screen than the first one, while the board is open there.
+    visits: Option<RECT>,
     /// Since when the mouse is on the small notch or on the droplet, and since when it is away.
     rests: u64,
     away: u64,
@@ -226,6 +228,8 @@ struct Notch {
 }
 
 thread_local! {
+    /// The corner of the other screen the notch is on for now.
+    static VISITS: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
     static THE: RefCell<Option<Notch>> = const { RefCell::new(None) };
 }
 
@@ -288,17 +292,26 @@ impl Notch {
                 _ = ShowWindow(self.hwnd, SW_HIDE);
                 return;
             }
-            let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
-            let screen = GetSystemMetrics(SM_CXSCREEN);
+            // On the first screen, or on another one for as long as it is used there.
+            let on = self.visits.unwrap_or(RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) });
+            let (mut dpi, mut same) = (96, 96);
+            _ = GetDpiForMonitor(MonitorFromPoint(POINT { x: (on.left + on.right) / 2, y: on.top + 1 }, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+            let scale = dpi as f32 / 96.;
+            if GetDpiForWindow(self.hwnd) != dpi {
+                // Letters and lines are as large as they are on the screen it goes to.
+                _ = SetWindowPos(self.hwnd, None, on.left + 1, on.top, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+                _ = self.canvas.set_fonts(&theme);
+            }
+            let screen = on.right - on.left;
             self.most = (screen as f32 / scale - 64.).clamp(MIDDLE, MOST).floor();
             if self.pulled.is_none() {
                 self.board = Board::read(&self.settings.board);
             }
-            let tall = (TOP + TALL + SHELF + ROOM).min(GetSystemMetrics(SM_CYSCREEN) as f32 / scale);
+            let tall = (TOP + TALL + SHELF + ROOM).min((on.bottom - on.top) as f32 / scale);
             let (w, h) = (((self.most + 2. * ROOM) * scale).round() as i32, (tall * scale).round() as i32);
             // An odd leftover would put it half a pixel beside the middle.
             let w = w + (screen - w).rem_euclid(2);
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), (screen - w) / 2, 0, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), on.left + (screen - w) / 2, on.top, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
             self.canvas.own_rows.set((42. * scale) as usize);
             self.canvas.aside.set(1);
         }
@@ -327,9 +340,7 @@ impl Notch {
 
     /// The words of the small clock and how wide the notch is for them. The width does not change with the figures.
     fn small(&self) -> (String, f32) {
-        let (time, _) = crate::bar::clock_now(self.settings.seconds);
-        let wide: String = time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-        (time, (self.canvas.figures_wide(&wide) * 15. + 34.).max(84.).ceil())
+        clock_of(&self.canvas, self.settings.seconds)
     }
 
     fn pill(&self) -> Rect {
@@ -543,9 +554,21 @@ impl Notch {
         if was != self.over || self.tunes != tuned {
             self.wake();
         }
+        if self.visits.is_some() && !self.wants && self.open.at < 0.01 {
+            // Small again: it goes back to the first screen, and the clock of the other one stands there again.
+            self.go_to(None);
+        }
         if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 {
             unsafe { _ = KillTimer(Some(self.hwnd), 5) };
         }
+    }
+
+    fn go_to(&mut self, screen: Option<RECT>) {
+        self.visits = screen;
+        VISITS.set(screen.map(|r| (r.left, r.top)));
+        self.canvas.unsnap();
+        self.place();
+        crate::second::redraw();
     }
 
     /// Opens the board. `stays`: until something else is pressed.
@@ -1960,6 +1983,7 @@ impl Notch {
         let on = |r: Rect| format!("{} {} {} {}", at.left + (r.l * s) as i32, at.top + (r.t * s) as i32, at.left + (r.r * s) as i32, at.top + (r.b * s) as i32);
         let (shape, _) = self.shape();
         let mut out = format!("open {:.3}\r\nwants {}\r\npinned {}\r\nthrough {}\r\nshape {}\r\nsmall {}\r\nboard {}\r\n", self.open.at, self.wants as u8, self.pinned as u8, self.through as u8, on(shape), on(self.pill()), on(self.board()));
+        out += &format!("visits {}\r\nhot {:?}\r\n", self.visits.is_some() as u8, self.hot);
         out += &format!("arranges {}\r\nboard is {}\r\n", self.arranges as u8, self.board.text());
         out += &format!("song {:.3}\r\ndroplet {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, self.drop(shape, false).map_or(String::new(), on), self.tune.at, self.side.at, self.aside);
         for (r, hit) in &self.zones {
@@ -2137,6 +2161,7 @@ pub fn start() {
             later: None,
             asked: 0,
             keyed: false,
+            visits: None,
             rests: 0,
             away: 0,
             last: None,
@@ -2218,6 +2243,12 @@ pub fn lend() -> Option<(RECT, f32, f32)> {
         if !n.settings.notched() {
             return None;
         }
+        if n.visits.is_some() {
+            // Start opens on the first screen: the notch is there at once.
+            n.shut();
+            (n.open, n.full) = (Way::default(), Way::default());
+            n.go_to(None);
+        }
         let (shape, round) = n.shape();
         let open = n.open.at;
         n.lent = true;
@@ -2286,6 +2317,32 @@ pub fn escape() {
             if n.arranges { n.press(Hit::Done) } else { n.shut() }
         }
     });
+}
+
+fn clock_of(canvas: &Canvas, seconds: bool) -> (String, f32) {
+    let (time, _) = crate::bar::clock_now(seconds);
+    let wide: String = time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    (time, (canvas.figures_wide(&wide) * 15. + 34.).max(84.).ceil())
+}
+
+/// The time as the small notch says it, and how wide that is, for the other screens.
+pub fn small_clock(canvas: &Canvas) -> (String, f32) {
+    clock_of(canvas, with(|n| n.settings.seconds) == Some(true))
+}
+
+/// The clock on another screen was reached: the notch comes there and opens.
+pub fn visit(screen: RECT, stays: bool) {
+    with(|n| {
+        if n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.01 {
+            n.go_to(Some(screen));
+            n.reveal(stays);
+        }
+    });
+}
+
+/// Whether the notch is at the top of this screen now, instead of the clock that stands there.
+pub fn visits(screen: &RECT) -> bool {
+    VISITS.get() == Some((screen.left, screen.top))
 }
 
 /// Where the small notch is, when something can pour out of it: it is there, small, and not lent to Start.

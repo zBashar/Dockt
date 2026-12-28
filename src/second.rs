@@ -44,6 +44,8 @@ struct Strip {
     hot: Option<Hit>,
     icons: HashMap<String, ID2D1Bitmap>,
     born: u64,
+    /// The first screen has the notch: here its clock stands in the middle too.
+    notch: bool,
 }
 
 struct Second {
@@ -82,7 +84,7 @@ impl Strip {
     fn place(&mut self, top: bool) {
         unsafe {
             let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
-            let high = (SLIM * scale).round() as i32;
+            let high = (if self.notch { crate::notch::TOP + crate::notch::SMALL + 3. } else { SLIM } * scale).round() as i32;
             // In a test it lies on the first screen, at the edge the bar does not use.
             let top = if std::env::var("DOCKT_SECOND_TEST").is_ok() { !top } else { top };
             let a = self.area;
@@ -154,7 +156,7 @@ impl Strip {
         let wide = client.right as f32 / self.canvas.scale();
         self.canvas.mirror(crate::words::arabic(), wide);
         self.canvas.veil(crate::peek::ease((ticks() - self.born) as f32 / 300.));
-        let (top, bottom) = (3., SLIM - 3.);
+        let (top, bottom) = if self.notch { (crate::notch::TOP, crate::notch::TOP + crate::notch::SMALL) } else { (3., SLIM - 3.) };
         let round = if square { 0. } else { (bottom - top) / 2. };
         let mut zones = Vec::new();
         let glance = crate::bar::glance().unwrap_or_default();
@@ -163,9 +165,21 @@ impl Strip {
         let (time, date) = crate::bar::clock_now(false);
         let says = format!("{time}  ·  {date}");
         let w = self.canvas.measure(&says, Font::Small) + 26.;
-        let clock = rect(wide - EDGE - w, top, wide - EDGE, bottom);
-        self.canvas.surface(clock, round, look);
-        self.canvas.text_in(&says, clock, Font::Small, look.text, Align::Center, false);
+        let clock = if self.notch {
+            // The same small notch as on the first screen, in the same place. Reached with the mouse, the real one comes.
+            let (time, w) = crate::notch::small_clock(&self.canvas);
+            let clock = rect((wide - w) / 2., crate::notch::TOP, (wide + w) / 2., crate::notch::TOP + crate::notch::SMALL);
+            if !crate::notch::visits(&self.area) {
+                self.canvas.surface(clock, if square { 0. } else { clock.h() / 2. }, look);
+                self.canvas.figures(&time, dot(wide / 2., (clock.t + clock.b) / 2.), 15., look.text);
+            }
+            clock
+        } else {
+            let clock = rect(wide - EDGE - w, top, wide - EDGE, bottom);
+            self.canvas.surface(clock, round, look);
+            self.canvas.text_in(&says, clock, Font::Small, look.text, Align::Center, false);
+            clock
+        };
         zones.push((clock, Hit::Clock));
 
         // ---- at the start: the programs with a window on this screen
@@ -209,7 +223,8 @@ impl Strip {
             let says = if song.artist.is_empty() { song.title.clone() } else { format!("{}  ·  {}", song.title, song.artist) };
             let w = (self.canvas.measure(&says, Font::Small) + 48.).min(420.).min(clock.l - left - 2. * EDGE);
             if w > 90. {
-                let pill = rect((wide / 2. - w / 2.).max(left), top, (wide / 2. - w / 2.).max(left) + w, bottom);
+                let l = if self.notch { clock.l - EDGE - w } else { (wide / 2. - w / 2.).max(left) };
+                let pill = rect(l, top, l + w, bottom);
                 self.canvas.surface(pill, round, look);
                 if self.hot == Some(Hit::Song) {
                     self.canvas.fill(pill, look.hover, round);
@@ -249,7 +264,7 @@ impl Second {
         }
         for (screen, area) in wanted {
             if let Some(strip) = self.strips.iter_mut().find(|s| s.screen == screen) {
-                strip.area = area;
+                (strip.area, strip.notch) = (area, settings.notched());
                 _ = strip.canvas.set_fonts(&theme);
                 strip.place(self.top);
                 continue;
@@ -259,7 +274,7 @@ impl Second {
                 let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
                 let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, area.left, area.top, 100, 32, None, None, Some(instance.into()), None) else { continue };
                 let Ok(canvas) = Canvas::new(hwnd, &theme) else { continue };
-                let mut strip = Strip { hwnd, screen, area, canvas, registered: false, zones: Vec::new(), hot: None, icons: HashMap::new(), born: ticks() };
+                let mut strip = Strip { hwnd, screen, area, canvas, registered: false, zones: Vec::new(), hot: None, icons: HashMap::new(), born: ticks(), notch: settings.notched() };
                 strip.place(self.top);
                 SetTimer(Some(hwnd), 2, 1000, None);
                 crate::beat::on(hwnd, 1);
@@ -284,6 +299,11 @@ pub fn full() {
             }
         }
     });
+}
+
+/// The notch has come to one of these screens, or gone from it.
+pub fn redraw() {
+    with(|s| s.strips.iter().for_each(|x| x.redraw()));
 }
 
 pub fn read() {
@@ -334,6 +354,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_TIMER if w.0 == 3 => {
+                _ = KillTimer(Some(hwnd), 3);
+                // Still there after a moment, not only on the way over it.
+                if let Some(area) = with(|s| s.strips.iter().find(|x| x.hwnd == hwnd && x.hot == Some(Hit::Clock)).map(|x| x.area)).flatten() {
+                    crate::notch::visit(area, false);
+                }
+            }
             // It comes softly; after that it is drawn once a second, for the time and the windows.
             WM_TIMER if w.0 == 1 => {
                 with(|s| {
@@ -354,6 +381,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if let Some(x) = s.strips.iter_mut().find(|x| x.hwnd == hwnd) {
                         let hot = x.at(l);
                         if hot != x.hot {
+                            if x.notch && hot == Some(Hit::Clock) {
+                                SetTimer(Some(hwnd), 3, 90, None);
+                            }
                             x.hot = hot;
                             x.redraw();
                         }
@@ -372,6 +402,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 let hit = with(|s| s.strips.iter().find(|x| x.hwnd == hwnd).and_then(|x| x.at(l))).flatten();
+                if hit == Some(Hit::Clock)
+                    && let Some(area) = with(|s| s.strips.iter().find(|x| x.hwnd == hwnd && x.notch).map(|x| x.area)).flatten()
+                {
+                    crate::notch::visit(area, true);
+                }
                 match hit {
                     Some(Hit::Window(window)) => crate::tasks::show(window),
                     Some(Hit::Song) => crate::bar::play_pause(),
