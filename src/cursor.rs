@@ -51,6 +51,24 @@ struct Wish {
     dark: bool,
     accent: u32,
     motion: bool,
+    /// How large, in percent of what Windows would show.
+    size: u32,
+    /// For the person's own files: when they last changed.
+    stamp: u64,
+}
+
+/// The name in the settings for the person's own files.
+pub const OWN: &str = "own";
+
+/// Which set the settings ask for.
+pub fn chosen(s: &crate::settings::Settings) -> &str {
+    if s.cursor.is_empty() { s.style().name } else { &s.cursor }
+}
+
+/// The colour of the sets that take one.
+pub fn colour(s: &crate::settings::Settings, look: &crate::look::Look) -> u32 {
+    let c = look.accent;
+    s.cursor_colour.unwrap_or([c.r, c.g, c.b].iter().fold(0, |all, part| all << 8 | (part.clamp(0., 1.) * 255.).round() as u32))
 }
 
 static LINE: Mutex<Option<Sender<Option<Wish>>>> = Mutex::new(None);
@@ -58,7 +76,7 @@ static LINE: Mutex<Option<Sender<Option<Wish>>>> = Mutex::new(None);
 static OVER: AtomicBool = AtomicBool::new(false);
 
 /// Which cursors there are to be. Called whenever the look may have changed; the same again costs nothing.
-pub fn set(on: bool, style: &str, dark: bool, accent: u32, motion: bool) {
+pub fn set(on: bool, style: &str, dark: bool, accent: u32, motion: bool, size: u32) {
     let mut line = LINE.lock().unwrap();
     if line.is_none() {
         if !on {
@@ -69,7 +87,7 @@ pub fn set(on: bool, style: &str, dark: bool, accent: u32, motion: bool) {
         *line = Some(tell);
     }
     if let Some(line) = &*line {
-        _ = line.send(Some(Wish { on, style: style.into(), dark, accent, motion }));
+        _ = line.send(Some(Wish { on, style: style.into(), dark: dark && style == "Kashkool", accent, motion, size, stamp: if style == OWN { stamp() } else { 0 } }));
     }
 }
 
@@ -163,11 +181,48 @@ fn put_on(files: &str) {
         return;
     }
     for (_, kind, _) in KINDS {
-        let path: Vec<u16> = join(files, &file_of(kind)).encode_utf16().chain([0]).collect();
+        // Of the person's own there may be only some; for the others Windows keeps what it had.
+        let Some(path) = there(files, kind) else { continue };
+        let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
         unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, &h(KEY), &h(name_of(kind)), 1, Some(path.as_ptr() as *const _), path.len() as u32 * 2) };
     }
     read_anew();
     give_back(&kept);
+}
+
+/// The file of a cursor in a folder of ours, if there is one.
+fn there(files: &str, kind: Kind) -> Option<String> {
+    ["cur", "ani"].iter().map(|e| join(files, &format!("{}.{e}", name_of(kind)))).find(|p| std::path::Path::new(p).exists())
+}
+
+/// Larger than Windows would show them: each is given to Windows by itself in that size. Lost again as soon as Windows
+/// reads its cursors anew, like everything here.
+fn enlarge(files: &str, percent: u32, dpi: u32) {
+    if percent == 100 || OVER.load(Ordering::SeqCst) {
+        return;
+    }
+    let side = (base_size() * dpi / 96 * percent / 100).min(256) as i32;
+    for (id, kind, _) in KINDS {
+        let Some(path) = there(files, kind) else { continue };
+        unsafe {
+            if let Ok(c) = LoadImageW(None, &h(&path), IMAGE_CURSOR, side, side, LR_LOADFROMFILE) {
+                _ = SetSystemCursor(HCURSOR(c.0), SYSTEM_CURSOR_ID(id));
+            }
+        }
+    }
+}
+
+fn base_size() -> u32 {
+    crate::base::reg_number(KEY, "CursorBaseSize").unwrap_or(32).clamp(32, 256)
+}
+
+/// The scale of the screen the mouse is on.
+fn here() -> u32 {
+    let mut at = POINT::default();
+    unsafe {
+        _ = GetCursorPos(&mut at);
+        dpi(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST))
+    }
 }
 
 fn file_of(kind: Kind) -> String {
@@ -175,7 +230,7 @@ fn file_of(kind: Kind) -> String {
 }
 
 /// One cursor as pixels (B, G, R, A; the colours not multiplied), top row first.
-fn paint(set: &Set, kind: Kind, at: f32, press: f32, hot: (f32, f32), size: u32) -> Option<Vec<u8>> {
+pub fn paint(set: &Set, kind: Kind, at: f32, press: f32, hot: (f32, f32), size: u32) -> Option<Vec<u8>> {
     let tree = usvg::Tree::from_data(set.draw(kind, at, press, hot).as_bytes(), &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let mut map = tiny_skia::Pixmap::new(size, size)?;
     let k = size as f32 / 32.;
@@ -205,7 +260,11 @@ fn body(pixels: &[u8], size: u32) -> Vec<u8> {
 
 /// A whole cursor file with one picture for every size.
 fn file(set: &Set, kind: Kind, at: f32, hot: (f32, f32), sizes: &[u32]) -> Option<Vec<u8>> {
-    let all: Vec<(u32, Vec<u8>)> = sizes.iter().map(|s| Some((*s, body(&paint(set, kind, at, 0., hot, *s)?, *s)))).collect::<Option<_>>()?;
+    Some(bundle(sizes.iter().map(|s| Some((*s, body(&paint(set, kind, at, 0., hot, *s)?, *s)))).collect::<Option<_>>()?, hot))
+}
+
+/// Pictures of several sizes as one cursor file.
+fn bundle(all: Vec<(u32, Vec<u8>)>, hot: (f32, f32)) -> Vec<u8> {
     let mut out = Vec::new();
     for n in [0u16, 2, all.len() as u16] {
         out.extend(n.to_le_bytes());
@@ -221,7 +280,138 @@ fn file(set: &Set, kind: Kind, at: f32, hot: (f32, f32), sizes: &[u32]) -> Optio
         at += body.len() as u32;
     }
     all.into_iter().for_each(|(_, body)| out.extend(body));
+    out
+}
+
+/// A picture as a cursor file, whole in its field.
+fn from_picture(bytes: &[u8], hot: (f32, f32), sizes: &[u32]) -> Option<Vec<u8>> {
+    let all = sizes.iter().map(|s| Some((*s, body(&loose(squared(bytes, *s)?), *s)))).collect::<Option<_>>()?;
+    Some(bundle(all, hot))
+}
+
+/// A picture in the middle of a square field, its colours multiplied.
+fn squared(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
+    let p = crate::media::decode_fit(bytes, side, side, true)?;
+    let (w, t, side) = (p.width as usize, p.height as usize, side as usize);
+    let (w, t) = (w.min(side), t.min(side));
+    let (x, y) = ((side - w) / 2, (side - t) / 2);
+    let mut out = vec![0u8; side * side * 4];
+    for row in 0..t {
+        let (to, from) = (((row + y) * side + x) * 4, row * p.width as usize * 4);
+        out[to..to + w * 4].copy_from_slice(&p.pixels[from..from + w * 4]);
+    }
     Some(out)
+}
+
+/// Colours that are not multiplied, as cursor files want them.
+fn loose(mut pixels: Vec<u8>) -> Vec<u8> {
+    for p in pixels.chunks_exact_mut(4).filter(|p| p[3] > 0 && p[3] < 255) {
+        for n in 0..3 {
+            p[n] = (p[n] as u32 * 255 / p[3] as u32).min(255) as u8;
+        }
+    }
+    pixels
+}
+
+// ---- the person's own files: one for each cursor, each a copy, so that nothing breaks when the original goes
+
+fn own_folder() -> String {
+    join(&crate::settings::folder(), "own-cursors")
+}
+
+/// The person's file for this cursor.
+pub fn own(kind: Kind) -> Option<String> {
+    ["cur", "ani", "png"].iter().map(|e| join(&own_folder(), &format!("{}.{e}", name_of(kind)))).find(|p| std::path::Path::new(p).exists())
+}
+
+/// Where the point is that points, for a picture, on a field of 32: where the person pressed.
+pub fn own_spot(kind: Kind) -> (f32, f32) {
+    let said = std::fs::read_to_string(join(&own_folder(), &format!("{}.spot", name_of(kind)))).unwrap_or_default();
+    let mut parts = said.split(' ').filter_map(|p| p.trim().parse::<f32>().ok());
+    (parts.next().unwrap_or(0.5).clamp(0., 31.9), parts.next().unwrap_or(0.5).clamp(0., 31.9))
+}
+
+pub fn own_point(kind: Kind, at: (f32, f32)) {
+    _ = std::fs::write(join(&own_folder(), &format!("{}.spot", name_of(kind))), format!("{:.2} {:.2}", at.0, at.1));
+}
+
+/// Takes a file for this cursor. Gives back whether it is a picture, which has to be told where it points.
+pub fn own_take(kind: Kind, path: &str) -> Option<bool> {
+    let bytes = std::fs::read(path).ok()?;
+    let end = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    let end = match end.as_str() {
+        "cur" | "ani" => {
+            // Only what Windows can really read is taken.
+            let c = unsafe { LoadImageW(None, &h(path), IMAGE_CURSOR, 32, 32, LR_LOADFROMFILE) }.ok()?;
+            unsafe { _ = DestroyCursor(HCURSOR(c.0)) };
+            end.as_str()
+        }
+        _ => {
+            squared(&bytes, 32)?;
+            "png"
+        }
+    };
+    _ = std::fs::create_dir_all(own_folder());
+    own_drop(kind);
+    std::fs::write(join(&own_folder(), &format!("{}.{end}", name_of(kind))), bytes).ok()?;
+    Some(end == "png")
+}
+
+pub fn own_drop(kind: Kind) {
+    for end in ["cur", "ani", "png", "spot"] {
+        _ = std::fs::remove_file(join(&own_folder(), &format!("{}.{end}", name_of(kind))));
+    }
+}
+
+/// Another number whenever one of them has changed.
+fn stamp() -> u64 {
+    let mut all = 1u64;
+    for (_, kind, _) in KINDS {
+        for path in own(kind).into_iter().chain([join(&own_folder(), &format!("{}.spot", name_of(kind)))]) {
+            let when = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+            all = all.wrapping_mul(1_000_003).wrapping_add(when);
+        }
+    }
+    all & 0xFFFF_FFFF
+}
+
+/// What the person's file looks like, for the settings.
+pub fn own_picture(kind: Kind, side: u32) -> Option<crate::base::Picture> {
+    let path = own(kind)?;
+    let pixels = if path.ends_with("png") { squared(&std::fs::read(&path).ok()?, side)? } else { of_file(&path, side)? };
+    Some(crate::base::Picture { width: side as i32, height: side as i32, pixels, ..Default::default() })
+}
+
+/// The pixels of a cursor file, drawn by Windows.
+fn of_file(path: &str, side: u32) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let c = LoadImageW(None, &h(path), IMAGE_CURSOR, side as i32, side as i32, LR_LOADFROMFILE).ok()?;
+        let dc = CreateCompatibleDC(None);
+        let head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: side as i32, biHeight: -(side as i32), biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        // Drawn over black and over white: what differs between the two is how much shows through.
+        let mut over = [0u8, 255].into_iter().filter_map(|ground| {
+            let mut at = std::ptr::null_mut();
+            let map = CreateDIBSection(Some(dc), &head, DIB_RGB_COLORS, &mut at, None, 0).ok()?;
+            let bits = std::slice::from_raw_parts_mut(at as *mut u8, (side * side * 4) as usize);
+            bits.fill(ground);
+            let old = SelectObject(dc, map.into());
+            _ = DrawIconEx(dc, 0, 0, HICON(c.0), side as i32, side as i32, 0, None, DI_NORMAL);
+            _ = GdiFlush();
+            let got = bits.to_vec();
+            SelectObject(dc, old);
+            _ = DeleteObject(map.into());
+            Some(got)
+        });
+        let both = over.next().zip(over.next());
+        _ = DeleteDC(dc);
+        _ = DestroyCursor(HCURSOR(c.0));
+        let (black, white) = both?;
+        Some(black.chunks_exact(4).zip(white.chunks_exact(4)).flat_map(|(b, w)| {
+            let through = (0..3).map(|n| w[n].saturating_sub(b[n])).max().unwrap_or(0);
+            [b[0], b[1], b[2], 255 - through]
+        }).collect())
+    }
 }
 
 fn spot(at: f32, size: u32) -> u16 {
@@ -251,16 +441,16 @@ fn moving(frames: Vec<Vec<u8>>) -> Vec<u8> {
 
 /// The sizes the screens of this PC ask for, by their scale and by the size chosen in Windows, so that no cursor is
 /// ever stretched; and the usual ones.
-fn sizes() -> Vec<u32> {
+fn sizes(percent: u32) -> Vec<u32> {
     unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut windows::Win32::Foundation::RECT, l: windows::Win32::Foundation::LPARAM) -> BOOL {
         unsafe { (*(l.0 as *mut Vec<u32>)).push(dpi(m)) };
         true.into()
     }
     let mut scales: Vec<u32> = Vec::new();
     unsafe { _ = EnumDisplayMonitors(None, None, Some(one), windows::Win32::Foundation::LPARAM(&mut scales as *mut _ as isize)) };
-    let base = crate::base::reg_number(KEY, "CursorBaseSize").unwrap_or(32).clamp(32, 256);
+    let base = base_size();
     let mut all = vec![32, 48, 64, base];
-    all.extend(scales.iter().map(|d| (base * d / 96).clamp(32, 256)));
+    all.extend(scales.iter().flat_map(|d| [base * d / 96, base * d / 96 * percent / 100]).map(|s| s.clamp(32, 256)));
     all.sort();
     all.dedup();
     all
@@ -276,7 +466,7 @@ fn dpi(m: HMONITOR) -> u32 {
 fn files(wish: &Wish, set: &Set, sizes: &[u32], lively: bool) -> Option<String> {
     let home = join(&crate::settings::folder(), "cursors");
     let sign: String = sizes.iter().map(|s| format!("-{s}")).collect();
-    let name = format!("{}-{}-{:06x}{sign}{}-{}", wish.style.replace(' ', "_"), wish.dark as u8, wish.accent, if lively { "" } else { "-calm" }, env!("CARGO_PKG_VERSION"));
+    let name = format!("{}-{}-{:06x}-{:x}{sign}{}-{}", wish.style.replace(' ', "_"), wish.dark as u8, wish.accent, wish.stamp, if lively { "" } else { "-calm" }, env!("CARGO_PKG_VERSION"));
     let folder = join(&home, &name);
     let done = join(&folder, "done");
     if std::path::Path::new(&done).exists() {
@@ -285,7 +475,22 @@ fn files(wish: &Wish, set: &Set, sizes: &[u32], lively: bool) -> Option<String> 
     // Only one is kept.
     _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&folder).ok()?;
+    if wish.style == OWN {
+        for (_, kind, _) in KINDS {
+            let Some(path) = own(kind) else { continue };
+            let bytes = std::fs::read(&path).ok()?;
+            let (end, data) = match path.rsplit('.').next() {
+                Some("png") => ("cur", from_picture(&bytes, own_spot(kind), sizes)?),
+                Some(end) => (if end == "ani" { "ani" } else { "cur" }, bytes),
+                None => continue,
+            };
+            std::fs::write(join(&folder, &format!("{}.{end}", name_of(kind))), data).ok()?;
+        }
+        std::fs::write(done, "").ok()?;
+        return Some(folder);
+    }
     for (_, kind, hot) in KINDS {
+        let hot = set.hot(kind, hot);
         let data = if matches!(kind, Kind::Wait | Kind::Busy) {
             let count = if lively { FRAMES } else { 1 };
             moving((0..count).map(|n| file(set, kind, if lively { n as f32 / count as f32 } else { 0.25 }, hot, sizes)).collect::<Option<_>>()?)
@@ -359,7 +564,7 @@ struct Presses {
 impl Presses {
     fn new(set: &Set, size: u32) -> Presses {
         let steps = || IN.iter().chain(&OUT);
-        Presses { size, all: KINDS[..2].iter().map(|(id, kind, hot)| (*id, steps().filter_map(|p| make(set, *kind, *p, *hot, size)).collect())).collect() }
+        Presses { size, all: KINDS[..2].iter().map(|(id, kind, hot)| (*id, steps().filter_map(|p| make(set, *kind, *p, set.hot(*kind, *hot), size)).collect())).collect() }
     }
 
     fn show(&self, id: u32, step: usize) {
@@ -437,7 +642,7 @@ fn run(hear: Receiver<Option<Wish>>) {
                     }
                     continue;
                 }
-                let sizes = sizes();
+                let sizes = sizes(w.size);
                 lively = w.motion && animated();
                 let now = (w.clone(), sizes.clone(), lively);
                 if !anew && worn.as_ref() == Some(&now) {
@@ -446,6 +651,8 @@ fn run(hear: Receiver<Option<Wish>>) {
                 set = set_of(&w.style, w.dark, w.accent);
                 let Some(folder) = files(&w, &set, &sizes, lively) else { continue };
                 put_on(&folder);
+                screen = here();
+                enlarge(&folder, w.size, screen);
                 presses = None;
                 worn = Some(now);
                 (ours, looked, lost) = (sign(), ticks(), 0);
@@ -459,9 +666,10 @@ fn run(hear: Receiver<Option<Wish>>) {
             } else if lost < 5 {
                 // Another program that keeps changing them has its way after a few rounds.
                 lost += 1;
-                let now = self::sizes();
+                let now = self::sizes(w.size);
                 if let Some(folder) = files(w, &set, &now, lively) {
                     put_on(&folder);
+                    enlarge(&folder, w.size, here());
                     (*sizes, presses, ours) = (now, None, sign());
                 }
             }
@@ -478,13 +686,15 @@ fn run(hear: Receiver<Option<Wish>>) {
         // On a screen with another scale Windows is asked again, so that the cursor is sharp there too.
         if still == 0 && !down {
             let there = dpi(unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) });
-            if screen != 0 && there != screen && presses.take().is_some() && let Some((w, sizes, lively)) = &worn && let Some(folder) = files(w, &set, sizes, *lively) {
+            if screen != 0 && there != screen && let Some((w, sizes, lively)) = &worn && (presses.take().is_some() || w.size != 100) && let Some(folder) = files(w, &set, sizes, *lively) {
                 put_on(&folder);
+                enlarge(&folder, w.size, there);
                 ours = sign();
             }
             screen = there;
         }
-        if down == held || OVER.load(Ordering::SeqCst) {
+        // The person's own files have no press of ours.
+        if down == held || worn.as_ref().is_some_and(|w| w.0.style == OWN) || OVER.load(Ordering::SeqCst) {
             continue;
         }
         held = down;

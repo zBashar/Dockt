@@ -14,6 +14,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+#[path = "cursors_page.rs"]
+mod cursors_page;
+
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
 const WM_BROUGHT: u32 = WM_APP + 62;
@@ -31,7 +34,15 @@ const ROW: f32 = 36.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 8] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946)];
+const PAGES: [(&str, u16); 9] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0)];
+/// The order they stand in on the left.
+const ORDER: [usize; 9] = [0, 8, 1, 2, 3, 4, 5, 6, 7];
+
+/// Whether a section is one column that scrolls.
+fn scrolls(page: usize) -> bool {
+    matches!(page, 1 | 2 | 3 | 5 | 8)
+}
+
 /// After how many seconds the song goes small.
 /// Currency pairs offered as chips.
 const PAIRS: [&str; 6] = ["usd sar", "eur sar", "gbp sar", "eur usd", "btc usd", "usd egp"];
@@ -45,9 +56,11 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 49] = [
+const FIND: [(&str, usize); 51] = [
     ("One notch at the top", 1),
-    ("Mouse cursors of the style", 5),
+    ("Cursors", 8),
+    ("Your own cursor", 8),
+    ("Your files", 8),
     ("Own volume, notifications and popups", 5),
     ("Window tiling", 5),
     ("Make it universal", 0),
@@ -85,6 +98,14 @@ enum Hit {
     Language(usize),
     /// A widget on the bar: pressed and pulled, it moves in the order.
     Row(usize),
+    /// The cursors: a set of the library, how large, a file of one's own for one of them, that one taken off, all of
+    /// one's own put on, and the point of a picture.
+    Set(usize),
+    Wide(usize),
+    Own(usize),
+    Bare(usize),
+    OwnOn,
+    Point,
     /// Which side of the bar it keeps to.
     Side(usize),
     Off(usize),
@@ -170,6 +191,8 @@ struct Edit {
     focus: usize,
     other: [String; 2],
     other_line: [crate::field::Field; 2],
+    /// The pictures of the page of cursors.
+    shown: cursors_page::Shown,
 }
 
 thread_local! {
@@ -234,7 +257,7 @@ impl Edit {
 
     fn open(&mut self) {
         self.read();
-        if let Some(c) = self.settings.colour {
+        if let Some(c) = *self.hue() {
             self.light = crate::colour::place(c).2;
         }
         unsafe {
@@ -322,8 +345,9 @@ impl Edit {
                     s.left.push("desktops".into());
                 }
             }
-            Hit::Wheel | Hit::Light => return,
-            Hit::Plain => s.colour = None,
+            Hit::Wheel | Hit::Light | Hit::Point => return,
+            Hit::Plain => *self.hue() = None,
+            Hit::Set(_) | Hit::Wide(_) | Hit::Own(_) | Hit::Bare(_) | Hit::OwnOn => self.cursor_press(hit),
             Hit::Universal => {
                 s.universal();
                 self.shared = ticks();
@@ -606,7 +630,7 @@ impl Edit {
             return;
         }
         // The places are kept as they are seen; on a page that scrolls the things are drawn further down.
-        let slid = if matches!(self.page, 1 | 2 | 3 | 5) { self.slid } else { 0. };
+        let slid = if scrolls(self.page) { self.slid } else { 0. };
         self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| if z.0.l >= LEFT { rect(z.0.l, z.0.t + slid, z.0.r, z.0.b + slid) } else { z.0 })));
         self.zones.clear();
         self.canvas.mirror(crate::words::arabic(), WIDE);
@@ -650,8 +674,9 @@ impl Edit {
         if !typed.trim().is_empty() && found.is_empty() {
             self.canvas.text("No results", rect(22., HEAD + 40., SECTIONS - 12., HEAD + 70.), Font::Body, look.dim);
         }
-        for (n, (words, sign)) in PAGES.iter().enumerate().filter(|_| typed.trim().is_empty()) {
-            let r = rect(12., HEAD + 36. + n as f32 * 40., SECTIONS - 12., HEAD + 36. + n as f32 * 40. + ROW);
+        for (place, n) in ORDER.into_iter().enumerate().filter(|_| typed.trim().is_empty()) {
+            let (words, sign) = &PAGES[n];
+            let r = rect(12., HEAD + 36. + place as f32 * 40., SECTIONS - 12., HEAD + 36. + place as f32 * 40. + ROW);
             let on = self.page == n;
             let hot = self.hot == Some(Hit::Section(n));
             if on || hot {
@@ -683,13 +708,13 @@ impl Edit {
         self.canvas.part(turn, 6.);
         self.canvas.text(PAGES[self.page].0, rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
         // A section with more than fits is one column that scrolls, softly, under its heading.
-        let scrolls = matches!(self.page, 1 | 2 | 3 | 5);
+        let long = scrolls(self.page);
         let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 10.);
         let from = self.zones.len();
         if self.slid_page != self.page {
             (self.slid_page, self.slid, self.slide_to) = (self.page, 0., 0.);
         }
-        if scrolls {
+        if long {
             let now = ticks();
             if (self.slid - self.slide_to).abs() > 0.5 {
                 self.slid = rules::follow(self.slid, self.slide_to, now.saturating_sub(self.slid_at).min(50) as f32);
@@ -708,11 +733,12 @@ impl Edit {
             2 => self.dock_page(),
             3 => self.song_page(),
             4 => self.widgets_page(),
+            cursors_page::PAGE => self.cursors_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (23, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
-                let y = self.switches(&[(25, 0), (11, 0), (7, 0)], y + 32.);
+                let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);
                 let r = rect(LEFT, y + 32., RIGHT, y + 32. + 56.);
                 let hot = self.hot == Some(Hit::Bring);
@@ -769,7 +795,7 @@ impl Edit {
                 self.zones.push((r, Hit::Tell));
             }
         }
-        if scrolls {
+        if long {
             self.canvas.nudge(0., 0.);
             self.canvas.part(turn, 6.);
             self.canvas.pop();
@@ -803,6 +829,9 @@ impl Edit {
             self.led_fresh = false;
         }
         self.canvas.part(1., 0.);
+        if self.page == cursors_page::PAGE {
+            self.point_out();
+        }
         self.canvas.end();
     }
 
@@ -864,7 +893,11 @@ impl Edit {
         self.wheel_at = at;
         let pixels = (size * self.canvas.scale()).round() as u32;
         let step = (self.light * 60.).round() as u32;
-        if self.canvas.lost.replace(false) || self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (step, pixels)) {
+        if self.canvas.lost.replace(false) {
+            self.wheel = None;
+            self.shown.lost();
+        }
+        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (step, pixels)) {
             self.wheel = self.canvas.bitmap(&wheel(pixels, step as f32 / 60.)).map(|b| (step, pixels, b));
         }
         if let Some((_, _, picture)) = &self.wheel {
@@ -947,10 +980,15 @@ impl Edit {
     /// The point on the wheel, or the light, follows the mouse. The settings are written when it is let go.
     fn turn_wheel(&mut self, l: LPARAM) {
         let Some(what) = self.turning else { return };
-        let p = self.spot(l);
-        let (turn, out, _) = self.settings.colour.map_or((0., 0., 0.), crate::colour::place);
-        self.settings.colour = Some(if what == Hit::Light {
-            self.light = ((p.x - self.light_at.l) / self.light_at.w()).clamp(0., 1.);
+        let mut p = self.spot(l);
+        if scrolls(self.page) {
+            p.y += self.slid;
+        }
+        let of_cursors = self.page == cursors_page::PAGE;
+        let (turn, out, _) = self.hue().map_or((0., 0., 0.), crate::colour::place);
+        let picked = Some(if what == Hit::Light {
+            let at = self.light_at;
+            self.light = if of_cursors { (at.b - p.y) / at.h() } else { (p.x - at.l) / at.w() }.clamp(0., 1.);
             crate::colour::wheel(turn, out, self.light)
         } else {
             let at = self.wheel_at;
@@ -960,6 +998,10 @@ impl Edit {
             }
             crate::colour::wheel(y.atan2(x) / std::f32::consts::TAU, x.hypot(y).min(1.), self.light)
         });
+        *self.hue() = picked;
+        if of_cursors {
+            return self.redraw();
+        }
         self.look = Look::read(&self.settings.theme());
         self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
         self.redraw();
@@ -1412,7 +1454,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
                     e.redraw();
-                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5 || matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _))) && IsWindowVisible(e.hwnd).as_bool()
+                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5 || e.page == cursors_page::PAGE && e.shown.plays() || matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _))) && IsWindowVisible(e.hwnd).as_bool()
                 });
                 if still != Some(true) {
                     crate::beat::off(hwnd, 5);
@@ -1462,6 +1504,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_KEYDOWN => {
                 with(|e| match windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(w.0 as u16) {
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE if e.shown.pointing.is_some() => {
+                        e.shown.pointing = None;
+                        e.redraw();
+                    }
                     windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE if !e.typed.is_empty() => {
                         e.typed.clear();
                         e.line.end();
@@ -1503,6 +1549,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let typed = e.typed.clone();
                         e.line.press(&e.canvas, &typed, x);
                         return e.redraw();
+                    }
+                    if e.at(l) == Some(Hit::Point) {
+                        let p = e.spot(l);
+                        return e.point_at(p);
                     }
                     if let Some(hit @ (Hit::Wheel | Hit::Light)) = e.at(l) {
                         e.turning = Some(hit);
@@ -1550,7 +1600,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|e| {
                     let up = (w.0 >> 16) as i16 > 0;
-                    if matches!(e.page, 1 | 2 | 3 | 5) {
+                    if scrolls(e.page) {
                         e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
                         e.slid_at = ticks();
                         // The beat carries the scrolling until it has arrived.
@@ -1579,7 +1629,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), shown: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
@@ -1626,12 +1676,16 @@ fn sample_sign() -> Picture {
 }
 
 fn pick_image(owner: HWND) -> Option<String> {
+    pick_file(owner, w!("Pictures"), w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"))
+}
+
+fn pick_file(owner: HWND, words: PCWSTR, ends: PCWSTR) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
     unsafe {
         let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        _ = ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp") }]);
+        _ = ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: words, pszSpec: ends }]);
         ask.Show(Some(owner)).ok()?;
         let name = ask.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let path = name.to_string().ok();

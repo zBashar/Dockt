@@ -68,7 +68,7 @@ function Wait-Other($than) { foreach ($n in 1..60) { if ((Marks) -ne $than) { re
 "own on the screen: $([C]::OnScreen([C]::Load(32512)))"
 foreach ($id in 32512, 32514) { "own ${id}: $([C]::Alpha([C]::Load($id)))" }
 $own = Marks; $reg = Registry; "own: $([C]::Size(32512)); shown $([C]::Shown())"; $reg
-$looks = "Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool", "GNOME", "Plasma", "Tiling"
+$looks = "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted"
 $sheet = New-Object Drawing.Bitmap 1024, 960, ([Drawing.Imaging.PixelFormat]::Format24bppRgb); $g = [Drawing.Graphics]::FromImage($sheet); $row = 0; $seen = @{}
 foreach ($look in $looks) {
   Start-Dockt $look; $took = Wait-Other $own; Start-Sleep -Milliseconds 600; $now = Marks
@@ -96,7 +96,7 @@ function Wait-Dockt { foreach ($n in 1..80) { Start-Sleep -Milliseconds 250; if 
 function Change($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", $text); [C]::PostMessageW([C]::FindWindowW("Dockt", [NullString]::Value), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 4 }
 Remove-Item "$env:DOCKT_FOLDER\*" -Recurse -Force; $script:p = Start-Process $Exe -PassThru; Wait-Dockt; Check ((Marks) -eq $own -and (Registry) -eq $reg) "a new copy leaves the cursor alone"; Stop-Dockt
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Mac`r`ndock=1`r`n"); $script:p = Start-Process $Exe -PassThru; Wait-Dockt; Check ((Marks) -eq $own -and (Registry) -eq $reg) "an update from a version before leaves the cursor alone"
-foreach ($look in "Liquid", "Kashkool", "Island") { Change "island=1`r`nlook=$look`r`ndock=1`r`n"; Check ((Marks) -eq $own -and (Registry) -eq $reg) "another style ($look) leaves the cursor alone" }
+foreach ($look in "Liquid Glass", "Kashkool", "Windows") { Change "island=1`r`nlook=$look`r`ndock=1`r`n"; Check ((Marks) -eq $own -and (Registry) -eq $reg) "another style ($look) leaves the cursor alone" }
 Change "island=1`r`nlook=Mac`r`ndock=1`r`ncursors=1`r`n"; Check ((Marks) -ne $own) "turned on by the person, they come"
 Change "island=1`r`nlook=Mac`r`ndock=1`r`ncursors=0`r`n"; Check ((Marks) -eq $own -and (Registry) -eq $reg) "turned off, the person's own are back at once"; Stop-Dockt
 # Another size chosen in Windows.

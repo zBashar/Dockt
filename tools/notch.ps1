@@ -60,10 +60,18 @@ $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 
   # Half way in and out again, and once more in: nothing may jump.
   820 = { [L]::SetCursorPos($middle, 18) }; 844 = { [L]::SetCursorPos($middle, 900) }; 878 = { [L]::SetCursorPos($middle, 18) }; 900 = { [L]::SetCursorPos($middle, 900) }
   # Start: out of the small notch and back, then out of the open board and back.
-  1000 = { Toggle }; 1080 = { Toggle }; 1150 = { [L]::SetCursorPos($middle, 18) }; 1240 = { Toggle; [L]::SetCursorPos(300, 800) }; 1340 = { Toggle } }
+  1000 = { Toggle }; 1080 = { Toggle }; 1150 = { [L]::SetCursorPos($middle, 18) }; 1240 = { Toggle; [L]::SetCursorPos(300, 800) }; 1340 = { Toggle }
+  # A part pulled across the board and back again: its neighbours make room. Then a page behind an arrow, and back.
+  1430 = { [L]::SetCursorPos($middle, 18) }; 1520 = { Hold "Whole(4)" "Whole(7)" 1524 54 }; 1600 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+  1660 = { Hold "Whole(4)" "Whole(5)" 1664 50 }; 1740 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+  1800 = { $a = Zone "Arrow(4)"; [L]::SetCursorPos($a[0], $a[1]) }; 1816 = { [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+  1910 = { Key 0x1B }; 1980 = { [L]::SetCursorPos($middle, 1000) } }
+$script:way = $null
+function Hold($from, $to, $first, $long) { $a = Zone $from; $z = Zone $to; if ($a -and $z) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; $script:way = @($a[0], $a[1], $z[0], ($z[1] - 40), $first, $long); [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) } }
 $start = Start-Window
-foreach ($f in 0..1420) {
+foreach ($f in 0..2060) {
   if ($plan[$f]) { & $plan[$f] | Out-Null }
+  if ($way -and $f -gt $way[4] -and $f -le $way[4] + $way[5]) { $k = (1 - [Math]::Cos([Math]::PI * ($f - $way[4]) / $way[5])) / 2; [L]::SetCursorPos([int]($way[0] + ($way[2] - $way[0]) * $k), [int]($way[1] + ($way[3] - $way[1]) * $k)) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero) }
   $w = 16 + [int](($f % 3) -gt 0); $t = [Diagnostics.Stopwatch]::StartNew()
   [L]::SendMessageTimeoutW($n, 0x806A, [IntPtr]$w, $none, 0, 4000, [ref]$none) | Out-Null; $spent += $t.Elapsed.TotalMilliseconds; $none = [IntPtr]::Zero
   [L]::SendMessageTimeoutW($start, 0x8024, [IntPtr]::Zero, $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
@@ -126,4 +134,14 @@ foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "K
 # The page of the styles, with the wheel.
 Start-Dockt "Windows" "dark=1`r`n"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1500; Say "styles"
 function Page($n) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$n, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1200 }
-Page 2; Say "settings-bar"; Page 8; Say "settings-about"; Stop-Dockt
+Page 2; Say "settings-bar"; Page 8; Say "settings-about"
+# The library of cursors: looked at, one put on with a press, the own one back.
+$was = (Get-ItemProperty "HKCU:\Control Panel\Cursors").Arrow; $edit = [L]::FindWindowW("DocktEdit", [NullString]::Value)
+function Place($hit) { $f = "$env:DOCKT_FOLDER\edit.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW($edit, 0x803D, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 400; $z = (Get-Content $f -ErrorAction SilentlyContinue) -match "$([regex]::Escape($hit))$" | Select-Object -First 1; if ($z) { $n = $z -split " "; [int]$n[1]; [int]$n[2] } else { "FAIL no $hit" | Out-Host } }
+function Click($hit) { $a = Place $hit; if ($a) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 } }
+Page 9; Start-Sleep 1; Say "cursors-page"; $a = Place "Set(2)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); foreach ($n in 1..5) { Start-Sleep -Milliseconds 700; Say "cursors-mood-$n" }
+Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt")) "looking changes no cursor"
+Click "Set(0)"; Start-Sleep 2; Check ((Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and ((Get-Content "$env:DOCKT_FOLDER\settings.txt") -contains "cursor=mac-black")) "a press puts a set on"; Say "cursors-on"
+Click "Wide(3)"; Start-Sleep 2; Say "cursors-large"; Click "Switch(25)"; Start-Sleep 1; Check (-not (Test-Path "$env:DOCKT_FOLDER\cursors.txt") -and (Get-ItemProperty "HKCU:\Control Panel\Cursors").Arrow -eq $was) "one press gives the own cursor back"
+foreach ($n in 1..3) { [L]::mouse_event(0x800, 0, 0, -120 * 4, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 900; Say "cursors-down-$n" }
+Stop-Dockt

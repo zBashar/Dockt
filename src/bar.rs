@@ -759,10 +759,8 @@ impl Bar {
 
     /// The mouse cursors that go with the look.
     fn cursors(&self) {
-        let style = self.settings.style().name;
-        let c = self.look.accent;
-        let accent = [c.r, c.g, c.b].iter().fold(0, |all, part| all << 8 | (part.clamp(0., 1.) * 255.).round() as u32);
-        crate::cursor::set(self.settings.cursors, style, style == "Kashkool" && self.look.dark, accent, self.settings.motion);
+        let s = &self.settings;
+        crate::cursor::set(s.cursors, crate::cursor::chosen(s), self.look.dark, crate::cursor::colour(s, &self.look), s.motion, s.cursor_size);
     }
 
     /// Does what the settings say about Windows' own taskbar.
