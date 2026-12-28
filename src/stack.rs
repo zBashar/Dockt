@@ -358,6 +358,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" && !CARRIED.load(std::sync::atomic::Ordering::Relaxed) {
                     with(|s| s.hide());
                 }
+                if w.0 & 0xFFFF != 0 {
+                    // The keys, Escape among them, come here from now on.
+                    _ = SetFocus(Some(hwnd));
+                }
             }
             WM_KEYDOWN => {
                 if VIRTUAL_KEY(w.0 as u16) == VK_ESCAPE {
