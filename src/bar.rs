@@ -1695,6 +1695,10 @@ impl Bar {
         self.panel_cover = true;
         let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty() && self.shows_player()).cloned();
         crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top, source, site: self.site.clone() });
+        if !self.panel_open {
+            // The press that opens it never counts as a press elsewhere.
+            self.rested = ticks();
+        }
         self.panel_open = true;
         self.peek_hide();
     }

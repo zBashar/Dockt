@@ -1041,7 +1041,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     Snap "pill-dropped"
   } else { Check $false "the date and the moon stand on the bar to be carried" }
 }
-if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+if ($fails -le 3 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   $shell = New-Object -ComObject Shell.Application; $shell.MinimizeAll(); Start-Sleep 2
   foreach ($ground in "busy", "dark", "white") {
     $form = $null
