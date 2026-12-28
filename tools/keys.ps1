@@ -24,6 +24,16 @@ function Finder { [K]::IsWindowVisible([K]::FindWindowW("DocktFind", [NullString
 # Whether the search shows, looked at ten times a second for two seconds: 1 shows, 0 does not.
 function Seen { $out = ""; foreach ($n in 1..20) { $out += [int](Finder); Start-Sleep -Milliseconds 100 }; $out }
 function Front { [K]::Name() }
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# The whole screen at half size into the log, as text: SHOT <name> <base64 jpeg>.
+function Picture($name) {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $s.Width, $s.Height
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose()
+  $h = New-Object Drawing.Bitmap $b, ([int]($s.Width / 2)), ([int]($s.Height / 2))
+  $m = New-Object IO.MemoryStream; $h.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+  "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+}
 function Others { Get-Process Kept, Typt -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { "$($_.Name)" } }
 function Running { Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(Kept|Typt|Dockt)" } | ForEach-Object { "runs: $($_.Name) $(($_.CommandLine -replace '^"[^"]*"\s*', '') -replace '^\S+\.exe\s*', '')" } }
 function Away {
@@ -76,6 +86,7 @@ foreach ($round in 1..4) {
   Check (Finder) "the Windows key alone opens Dockt's search"
   Tap 0x5B; $seen = Seen
   "after the key again: $seen, in front $(Front)"
+  if ($round -le 2) { Picture "again-$round" }
   Check (-not (Finder)) "and pressed again closes it"
   Check ((Front) -notmatch "SearchHost|StartMenuExperienceHost|SearchApp") "and Windows' own Start or search did not come: in front $(Front)"
   if ((Front) -match "SearchHost|StartMenuExperienceHost|SearchApp") { Tap 0x1B; Start-Sleep 1 }
