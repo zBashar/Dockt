@@ -2813,6 +2813,8 @@ pub fn run() {
         let tests = bar.settings.tests;
         // The glass is made ready before anything shows, so that the first picture does not wait for it.
         _ = crate::glass::wall();
+        // The bar's own ground decides about its words (a clear Mac strip, GNOME's black one), from the first picture on.
+        bar.read_look();
         crate::find::start();
         crate::dock::start();
         crate::sheet::start();
