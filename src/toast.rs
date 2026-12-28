@@ -20,6 +20,8 @@ pub const CLASS: PCWSTR = w!("DocktToast");
 const WM_SIGN: u32 = WM_APP + 64;
 /// Writes what shows into `toast.txt`, for the tests.
 const WM_STATE: u32 = WM_APP + 66;
+/// A panel has opened where the cards were.
+const WM_ASIDE: u32 = WM_APP + 67;
 
 const WIDE: f32 = 372.;
 const PAD: f32 = rules::PAD;
@@ -60,6 +62,8 @@ struct Toast {
     signs: HashMap<String, Option<ID2D1Bitmap>>,
     pictures: HashMap<String, Picture>,
     place: RECT,
+    /// Where a panel has just opened over the cards: they come again beside it.
+    avoid: Option<RECT>,
     zones: Vec<(Rect, u32, Hit)>,
     hot: Option<(u32, Hit)>,
     over: bool,
@@ -75,6 +79,22 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut Toast) -> R) -> Option<R> {
     THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+/// A panel opens here: cards that are in its way go before it takes its picture of the screen, and come again beside it.
+pub fn aside(panel: RECT) {
+    with(|t| unsafe {
+        if IsWindowVisible(t.hwnd).as_bool() && meet(&t.place, &panel) {
+            t.avoid = Some(panel);
+            _ = ShowWindow(t.hwnd, SW_HIDE);
+            _ = windows::Win32::Graphics::Dwm::DwmFlush();
+            _ = PostMessageW(Some(t.hwnd), WM_ASIDE, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+fn meet(a: &RECT, b: &RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
 /// A notification came. False: this program does not show it, Windows does.
@@ -205,9 +225,23 @@ impl Toast {
             let scale = self.canvas.scale();
             let (w, h, gap) = ((WIDE * scale).ceil() as i32, (tall * scale).ceil() as i32, (GAP * scale) as i32);
             let area = about.rcWork;
-            let x = if crate::words::arabic() { area.left + gap } else { area.right - gap - w };
-            let r = RECT { left: x, top: area.top + gap, right: x + w, bottom: area.top + gap + h };
             let there = IsWindowVisible(self.hwnd).as_bool();
+            let at = |x: i32| RECT { left: x, top: area.top + gap, right: x + w, bottom: area.top + gap + h };
+            let r = if there && self.place.right - self.place.left == w {
+                // Where they came they stay, also when the panel beside them has closed.
+                at(self.place.left)
+            } else {
+                let arabic = crate::words::arabic();
+                let usual = at(if arabic { area.left + gap } else { area.right - gap - w });
+                let open = self.avoid.take().or_else(|| {
+                    let mut own = RECT::default();
+                    crate::sheet::shown().or_else(crate::panel::shown).filter(|p| GetWindowRect(*p, &mut own).is_ok()).map(|_| own)
+                });
+                match open.filter(|o| meet(o, &usual)) {
+                    Some(o) => at(if arabic { (o.right + gap).min(area.right - gap - w) } else { (o.left - gap - w).max(area.left + gap) }),
+                    None => usual,
+                }
+            };
             if r == self.place && there {
                 return;
             }
@@ -546,6 +580,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
                 redraw();
             }
+            WM_ASIDE => {
+                with(|t| {
+                    if t.cards.is_empty() || IsWindowVisible(hwnd).as_bool() {
+                        return;
+                    }
+                    let now = ticks();
+                    t.cards.iter_mut().filter(|c| c.gone == 0).for_each(|c| c.born = now);
+                    t.stepped = now;
+                    t.put();
+                    crate::beat::on(hwnd, 1);
+                });
+            }
             // Only for the tests: what is said in a notification is written nowhere else.
             WM_STATE if std::env::var("DOCKT_FOLDER").is_ok() => {
                 if let Some(told) = with(|t| t.told()) {
@@ -642,7 +688,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, WIDE as i32, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
+        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), avoid: None, zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(toast));
     }
 }

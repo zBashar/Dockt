@@ -213,6 +213,10 @@ foreach ($look in $looks) {
   Send $plain; Send $code; Send $talk "Dockt.Test" "sara"; Start-Sleep -Milliseconds 1200
   $all = Cards; Check ($all -match "^cards [23]" -and ($all -match "Messages \| Sara")) "${look}: what arrives shows as cards: $(@($all | Where-Object { $_ -match '^card' }) -join '; ')"
   $r = [L]::Seen((Toast)); $shot = Grab; $area = New-Object Drawing.Rectangle ([Math]::Max(0, $r[0] - 120)), 0, ([Math]::Min($screen.Width, $r[2] + 40) - [Math]::Max(0, $r[0] - 120)), ([Math]::Min($screen.Height, $r[3] + 40)); Say "toast-$look" $shot.Clone($area, $shot.PixelFormat)
+  # A panel opens where the cards are: they stand beside it.
+  With-Win 0x41; Start-Sleep -Milliseconds 1500; $p = [L]::Seen([L]::FindWindowW("DocktSheet", [NullString]::Value)); $c = [L]::Seen((Toast)); Say "toast-$look-beside" (Grab)
+  Check ($c -and $p -and ((Cards) -match "^cards [123]") -and ($c[2] -le $p[0] -or $p[2] -le $c[0])) "${look}: beside an open panel, not under it: cards $c, panel $p"
+  With-Win 0x41; Start-Sleep -Milliseconds 800; $all = Cards; $area.X = [Math]::Max(0, [L]::Seen((Toast))[0] - 120)
   Press-At (Zone $all "Field"); Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait("yes, four"); Start-Sleep -Milliseconds 400
   $all = Cards; Check (@($all | Where-Object { $_ -match "typed yes, four" }).Count -eq 1) "${look}: the line takes what is written"
   $shot = Grab; Say "toast-$look-written" $shot.Clone($area, $shot.PixelFormat)

@@ -785,6 +785,7 @@ impl Sheet {
             if !self.sliding {
                 self.at_x = x as f32;
             }
+            crate::toast::aside(RECT { left: x, top: self.rest.1, right: x + w, bottom: self.rest.1 + h });
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.at_x.round() as i32, self.rest.1 + self.off.round() as i32, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
         }

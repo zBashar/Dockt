@@ -369,6 +369,7 @@ impl Panel {
             }
             let h = if self.off.0 != 0. { h.max((self.tall * scale) as i32) } else { h };
             let y = if self.about.top { y } else { t - gap - h };
+            crate::toast::aside(RECT { left: x, top: y, right: x + w, bottom: y + h });
             let (x, y) = (x + self.off.0.round() as i32, y + self.off.1.round() as i32);
             // Also when it only got another height: the surface follows it step by step.
             crate::beat::on(self.hwnd, 2);
