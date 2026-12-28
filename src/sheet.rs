@@ -462,7 +462,7 @@ impl Sheet {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW * 1.25)) }
+        if self.gone > 0 { crate::rules::left(ticks() - self.gone) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW * 1.25)) }
     }
 
     /// One step of coming out of the bar or going back into it. False: nothing moves any more.
@@ -588,6 +588,8 @@ impl Sheet {
             self.read_apps();
         }
         unsafe {
+            // The growing starts now, not before the picture of the screen was taken: no part of it is skipped.
+            self.born = ticks();
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             crate::beat::on(self.hwnd, 1);
@@ -697,7 +699,7 @@ impl Sheet {
         self.canvas.mirror(crate::words::arabic(), whole.r);
         let look = self.look;
         let round = if self.square { 0. } else { crate::rules::PANEL };
-        self.canvas.veil(self.risen());
+        self.canvas.veil(crate::rules::shown(self.risen()));
         if !self.pieces() {
             self.canvas.surface(whole, round, &look);
         }
@@ -1074,8 +1076,23 @@ impl Sheet {
         if let Some(song) = &glance.song {
             let card = rect(l, y, r, y + 58.);
             self.plate(card, None, crate::rules::CARD, false);
-            self.canvas.text(&song.title, rect(card.l + 14., card.t + 8., card.r - 126., card.t + 32.), Font::Strong, look.text);
-            self.canvas.text(&song.artist, rect(card.l + 14., card.t + 30., card.r - 126., card.b - 8.), Font::Small, look.dim);
+            // Its cover at the start of the card, rounded with the card.
+            let cover = crate::bar::cover();
+            let size = cover.as_ref().map_or(0, |c| c.pixels.len() + c.width as usize);
+            if self.cover.as_ref().map(|c| c.0) != Some(size) {
+                self.cover = cover.as_ref().and_then(|c| self.canvas.bitmap(c)).map(|b| (size, b));
+            }
+            let sleeve = rect(card.l + 8., card.t + 8., card.l + 50., card.b - 8.);
+            let round = if self.square { 0. } else { crate::rules::inner(crate::rules::CARD, 8.) };
+            match &self.cover {
+                Some((_, bitmap)) => self.canvas.picture(bitmap, sleeve, round, 1.),
+                None => {
+                    self.canvas.fill(sleeve, alpha(look.text, 0.12), round);
+                    self.canvas.icon(0xE8D6, sleeve, 18., look.dim);
+                }
+            }
+            self.canvas.text(&song.title, rect(sleeve.r + 12., card.t + 8., card.r - 126., card.t + 32.), Font::Strong, look.text);
+            self.canvas.text(&song.artist, rect(sleeve.r + 12., card.t + 30., card.r - 126., card.b - 8.), Font::Small, look.dim);
             for (n, sign) in [0xE892u16, if song.playing { 0xE769 } else { 0xE768 }, 0xE893].into_iter().enumerate() {
                 let b = rect(card.r - 118. + n as f32 * 36., card.t + 11., card.r - 82. + n as f32 * 36., card.b - 11.);
                 if self.hot == Some(Hit::Media(n)) {

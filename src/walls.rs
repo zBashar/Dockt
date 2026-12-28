@@ -429,7 +429,7 @@ impl Walls {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
+        if self.gone > 0 { crate::rules::left(ticks() - self.gone) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW + crate::rules::CONTENT)) }
     }
 
     /// One step of everything that moves here. False: all is at rest.

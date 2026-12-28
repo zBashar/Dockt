@@ -647,7 +647,7 @@ impl Find {
 
     /// How far it has come up: 0 not there, 1 at rest.
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::peek::ease((ticks() - self.gone) as f32 / 130.) } else { crate::peek::ease((ticks() - self.born) as f32 / 240.) }
+        if self.gone > 0 { crate::rules::left(ticks() - self.gone) } else { crate::peek::ease((ticks() - self.born) as f32 / 240.) }
     }
 
     /// One step of coming or going. False: nothing moves any more.
@@ -1205,7 +1205,7 @@ impl Find {
         self.panel = whole;
         let o = whole.t;
         let round = if self.square { 0. } else { rules::PANEL };
-        self.canvas.veil(self.risen());
+        self.canvas.veil(crate::rules::shown(self.risen()));
         // In the Mac look the search field is a glass piece of its own, and what it finds another under it.
         let mac = look.mac && !self.square;
         let below = if mac { rect(whole.l, o + MAC_GAP, whole.r, whole.b) } else { whole };

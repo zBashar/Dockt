@@ -427,8 +427,9 @@ pub fn hijri() -> String {
     if !crate::words::arabic() {
         // In English the months carry their usual Latin names.
         const MONTHS: [&str; 12] = ["Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal", "Dhu al-Qadah", "Dhu al-Hijjah"];
-        let plain = date_in(w!("ar-SA"), w!("d M yyyy"));
-        let parts: Vec<u32> = plain.split(' ').filter_map(|p| p.parse().ok()).collect();
+        let plain: String = date_in(w!("ar-SA"), w!("d M yyyy")).chars().map(|c| if ('\u{660}'..='\u{669}').contains(&c) { char::from(b'0' + (c as u32 - 0x660) as u8) } else { c }).collect();
+        // Windows may set marks of direction between the figures: only the figures are read.
+        let parts: Vec<u32> = plain.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect();
         if let [day, month @ 1..=12, year] = parts[..] {
             return format!("{day} {} {year}", MONTHS[month as usize - 1]);
         }
@@ -2495,7 +2496,7 @@ pub fn run() {
         if crate::base::demo() {
             // A made-up song with a drawn cover, for the pictures a test takes.
             _ = key_end;
-            window.send(WM_SONG, 0, Some(Song { title: "Desert Night Drive".into(), artist: "Layla Haddad".into(), playing: true, source: "Brave".into() }));
+            window.send(WM_SONG, 0, Some(Song { title: if std::env::var("DOCKT_DEMO").is_ok_and(|v| v == "2") { "Desert Night Drive Through the Empty Quarter (Extended Live Version)" } else { "Desert Night Drive" }.into(), artist: "Layla Haddad".into(), playing: true, source: "Brave".into() }));
             window.send(WM_COVER, 0, crate::base::demo_cover());
         } else {
             media::watch(window, WM_SONG, WM_COVER, key_end);

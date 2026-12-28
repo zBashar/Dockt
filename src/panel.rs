@@ -329,8 +329,10 @@ impl Panel {
             let (w, h) = ((WIDTH * scale) as i32, (self.height() * scale) as i32);
             let [l, t, r, b] = self.about.pill;
             let x = ((l + r - w) / 2).clamp(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
-            // It lies over the pill and reaches down from it (or up, at the bottom of the screen), as if the pill grew.
-            let y = if self.about.top { t } else { b - h };
+            // It lies under the pill (or above it, at the bottom of the screen) and comes out of it: the pill itself
+            // stays in sight on the bar.
+            let gap = (crate::rules::GAP * scale) as i32;
+            let y = if self.about.top { b + gap } else { t - gap - h };
             self.from = [(l - x) as f32 / scale, (t - y) as f32 / scale, (r - x) as f32 / scale, (b - y) as f32 / scale];
             if !IsWindowVisible(self.hwnd).as_bool() || self.gone > 0 {
                 (self.open, self.turn) = (0, 0);

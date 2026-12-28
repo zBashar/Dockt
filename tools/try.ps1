@@ -927,14 +927,16 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
 }
 # ---- the review: every look over a dark, a white and a busy ground, and how things open, frame by frame.
 # Nothing is checked here: the pictures are looked at by eye.
-function Frames($name, $count = 9, $gap = 0) {
+function Frames($name, $count = 9, $gap = 0, $fx = -1, $fy = 0, $fw = 0, $fh = 0) {
   # As quickly as the screen can be copied: about thirty times a second.
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $w = [int]($s.Width / 2); $h = $s.Height
+  $w = [int]($s.Width / 2); $h = $s.Height; $x0 = [int]($s.Width / 2); $y0 = 0
+  # Only the part of the screen where the thing moves, when that is given.
+  if ($fx -ge 0) { $x0 = $fx; $y0 = $fy; $w = $fw; $h = $fh }
   $all = @(); $clock = [Diagnostics.Stopwatch]::StartNew(); $at = @()
   for ($i = 0; $i -lt $count; $i++) {
     $b = New-Object Drawing.Bitmap $w, $h
-    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen([int]($s.Width / 2), 0, 0, 0, $b.Size)
+    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x0, $y0, 0, 0, $b.Size)
     $all += $b; $at += $clock.ElapsedMilliseconds
     if ($gap) { Start-Sleep -Milliseconds $gap }
   }
@@ -1062,12 +1064,20 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
       # Time passes six times slower for these, so that the copies of the screen can follow what moves.
       [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
       Settings "look=Mac`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`n"
-      $env:DOCKT_SLOW = "6"; Start-Bar; Start-Sleep 3
+      $env:DOCKT_SLOW = "6"; $env:DOCKT_DEMO = "1"; Start-Bar; Start-Sleep 3
+      # Esc without a wait after it, so that the first copy of the screen is the start of the going.
+      function EscNow { [W]::keybd_event(0x1B, 0, 0, 0); [W]::keybd_event(0x1B, 0, 2, 0) }
       # Opened by a press on its pill, so that it is seen growing out of it.
       $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Status" } | Select-Object -First 1) -split " "
       if ($z) { Click $z[1] $z[2] 0 } else { Key 0x5B; Tap 0x41; Key 0x5B $true }
-      Frames "quick-opens" 12 110; Start-Sleep 2; Tap 0x1B; Frames "quick-closes" 9 70; Start-Sleep 2
-      Key 0x5B; Key 0x5B $true; Frames "start-opens" 12 110; Start-Sleep 2; Tap 0x1B; Frames "start-closes" 9 70; Start-Sleep 2
+      Frames "quick-opens" 12 90 512 0 512 440; Start-Sleep 2; EscNow; Frames "quick-closes" 12 70 512 0 512 440; Start-Sleep 2
+      # The song's panel, out of its pill and back into it.
+      $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
+      if ($z) {
+        Click $z[1] $z[2] 0; Frames "song-opens" 12 90 256 0 512 520; Start-Sleep 2
+        EscNow; Frames "song-closes" 12 70 256 0 512 520; Start-Sleep 2
+      }
+      Key 0x5B; Key 0x5B $true; Frames "start-opens" 12 90 152 80 720 640; Start-Sleep 2; EscNow; Frames "start-closes" 12 70 152 80 720 640; Start-Sleep 2
       Key 0x12; Tap 0x09; Frames "alt-tab-opens" 9 70; Start-Sleep 2; Tap 0x1B; Key 0x12 $true; Start-Sleep 2
       Remove-Item Env:DOCKT_SLOW; Start-Bar
     }
@@ -1079,6 +1089,9 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
         [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
         Settings "look=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`npill_small=5`r`n"; Start-Bar; Start-Sleep 3
         Snap "demo-$look-pill"
+        # Under the mouse the pill opens: cover, title, artist.
+        $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
+        if ($z) { [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2; Snap "demo-$look-pill-open"; [W]::SetCursorPos(600, 500) | Out-Null; Start-Sleep 1 }
         $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
         if ($z) { Click $z[1] $z[2] 2500; Snap "demo-$look-song-open"; Tap 0x1B; Start-Sleep 1 }
         [W]::SetCursorPos(600, 500) | Out-Null; Start-Sleep 7; Snap "demo-$look-pill-small"
@@ -1091,6 +1104,24 @@ if ($fails -eq 0 -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
           if (-not [W]::IsWindowVisible($sheet)) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2 }
         }
         if ([W]::IsWindowVisible($sheet)) { Tap 0x1B; Start-Sleep 1 }
+      }
+      # A long title: it travels in the open pill and is cut softly in the panel.
+      $env:DOCKT_DEMO = "2"
+      [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2; Start-Bar; Start-Sleep 3
+      $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
+      if ($z) {
+        [W]::SetCursorPos($z[1], $z[2]) | Out-Null; Start-Sleep 2; Snap "demo-long-pill-open"
+        Click $z[1] $z[2] 2500; Snap "demo-long-song-open"; Tap 0x1B; Start-Sleep 1
+      }
+      # The bar at the bottom: every panel lies above its pill, none over the bar.
+      [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
+      $env:DOCKT_DEMO = "1"
+      Settings "look=Mac`r`ndock=0`r`ntop=0`r`nmore=date,weather`r`ntown=Riyadh`r`n"; Start-Bar; Start-Sleep 3
+      $z = (State | Where-Object { $_ -match "^zone \d+ \d+ Pill" } | Select-Object -First 1) -split " "
+      if ($z) { Click $z[1] $z[2] 2500; Snap "demo-bottom-song-open"; Tap 0x1B; Start-Sleep 1 }
+      foreach ($zone in "Status", "Clock") {
+        $z = (State | Where-Object { $_ -match "^zone \d+ \d+ $zone" } | Select-Object -First 1) -split " "
+        if ($z) { Click $z[1] $z[2] 2000; Snap "demo-bottom-$zone"; Tap 0x1B; Start-Sleep 1 }
       }
       Remove-Item Env:DOCKT_DEMO
       [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2; Start-Bar

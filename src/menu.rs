@@ -76,7 +76,7 @@ impl Menu {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / crate::rules::GROW) }
+        if self.gone > 0 { crate::rules::left(ticks() - self.gone) } else { crate::rules::ease((ticks() - self.born) as f32 / crate::rules::GROW) }
     }
 
     fn top(&self, n: usize) -> f32 {
@@ -145,7 +145,7 @@ impl Menu {
         let look = self.look;
         let (w, h) = (self.wide, self.high());
         self.canvas.mirror(crate::words::arabic(), w);
-        self.canvas.veil(self.risen());
+        self.canvas.veil(crate::rules::shown(self.risen()));
         let round = if self.square { 0. } else { 14. };
         self.canvas.surface(rect(0., 0., w, h), round, &look);
         for n in 0..self.lines.len() {

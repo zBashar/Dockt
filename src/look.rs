@@ -527,6 +527,7 @@ pub struct Canvas {
     behind: RefCell<Option<ID2D1Bitmap>>,
     /// How bright that picture is, 0 to 1: bright things behind call for more tint, so that words stay readable.
     behind_light: std::cell::Cell<f32>,
+    behind_by: std::cell::Cell<f32>,
 }
 
 fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
@@ -585,6 +586,7 @@ impl Canvas {
                 wall: RefCell::new(None),
                 behind: RefCell::new(None),
                 behind_light: std::cell::Cell::new(0.),
+                behind_by: std::cell::Cell::new(1.),
                 wide: Cell::new(0.),
             };
             canvas.set_fonts(theme)?;
@@ -863,10 +865,10 @@ impl Canvas {
     pub fn grow_from(&self, much: f32, top: bool) {
         let (w, h) = self.size();
         let scale = self.scale();
-        // Out of the thing that was pressed, when that is known: from half its size. Else from the middle of its edge,
+        // Out of the thing that was pressed, when that is known: from about its size. Else from the middle of its edge,
         // and from nearer its full size, since nothing marks where it comes from.
         let from = self.from_x.get();
-        let start = if from.is_some() { 0.5 } else { 0.82 };
+        let start = if from.is_some() { 0.16 } else { 0.7 };
         let s = start + (1. - start) * much.clamp(0., 1.);
         self.grown.set((s, from.unwrap_or(w as f32 / scale / 2.).clamp(0., w as f32 / scale), if top { 0. } else { h as f32 / scale }));
     }
@@ -973,11 +975,37 @@ impl Canvas {
                     // A big panel blurs more than a small one, as glass does that lies further from what is behind:
                     // a bright window behind it becomes a soft glow, not a block with edges.
                     let big = h as f32 / self.scale() > 260.;
-                    let reach = ((if big { 16. } else { 7. } * self.scale()) as usize).max(2);
-                    for _ in 0..if big { 3 } else { 2 } {
-                        crate::glass::smear(&mut pixels, w as usize, h as usize, reach, false);
-                        crate::glass::smear(&mut pixels, w as usize, h as usize, reach, true);
+                    // Blurred at a part of its size and stretched again when drawn: the same to the eye, and many
+                    // times quicker, so that the panel is there at once after the press.
+                    let by = if big { 4usize } else { 2 };
+                    let (sw, sh) = ((w as usize / by).max(1), (h as usize / by).max(1));
+                    let mut small = vec![0u8; sw * sh * 4];
+                    for y in 0..sh {
+                        for x in 0..sw {
+                            let mut sum = [0u32; 3];
+                            for dy in 0..by {
+                                let from = ((y * by + dy) * w as usize + x * by) * 4;
+                                for dx in 0..by {
+                                    for c in 0..3 {
+                                        sum[c] += pixels[from + dx * 4 + c] as u32;
+                                    }
+                                }
+                            }
+                            let to = (y * sw + x) * 4;
+                            for c in 0..3 {
+                                small[to + c] = (sum[c] / (by * by) as u32) as u8;
+                            }
+                            small[to + 3] = 255;
+                        }
                     }
+                    let (pixels, w, h) = (&mut small, sw as i32, sh as i32);
+                    self.behind_by.set(by as f32);
+                    let reach = ((if big { 16. } else { 7. } * self.scale()) as usize / by).max(2);
+                    for _ in 0..if big { 3 } else { 2 } {
+                        crate::glass::smear(pixels, w as usize, h as usize, reach, false);
+                        crate::glass::smear(pixels, w as usize, h as usize, reach, true);
+                    }
+                    let pixels = small;
                     let (mut sum, mut n) = (0u64, 0u64);
                     for p in pixels.chunks_exact(4).step_by(23) {
                         (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
@@ -1005,7 +1033,7 @@ impl Canvas {
         let r = self.flip(r);
         let t = self.t();
         unsafe {
-            let k = 1. / self.scale();
+            let k = self.behind_by.get() / self.scale();
             let (cx, cy) = ((r.l + r.r) / 2., (r.t + r.b) / 2.);
             let (kx, ky) = if band > 0. { (1. + (2.4 * band / r.w().max(1.)).min(0.2), 1. + (2.4 * band / r.h().max(1.)).min(0.5)) } else { (1., 1.) };
             let lay = D2D1_BRUSH_PROPERTIES { opacity: if band > 0. { 0.9 } else { 1. }, transform: Matrix3x2 { m11: k * kx, m12: 0., m21: 0., m22: k * ky, m31: cx * (1. - kx), m32: cy * (1. - ky) } };

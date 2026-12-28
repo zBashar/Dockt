@@ -22,7 +22,7 @@ pub const GROW: f32 = 210.;
 pub const CONTENT: f32 = 170.;
 pub const SETTLE: f32 = 250.;
 /// Going away is the same way back, and quicker.
-pub const LEAVE: f32 = 160.;
+pub const LEAVE: f32 = 200.;
 /// Things in a row come one after another, this far apart.
 pub const AFTER: f32 = 28.;
 /// The frame or ground of what is chosen slides to the next in about this time.
@@ -90,4 +90,20 @@ pub fn still() -> bool {
     let still = !crate::settings::Settings::load().motion;
     KNOWN.store(now.max(1) << 1 | still as u64, Ordering::Relaxed);
     still
+}
+
+/// How much of a surface is still there, `since` it began to go: 1 to 0. It starts slowly and then hurries back
+/// into the thing it came from, so that the eye can follow where it goes.
+pub fn left(since: u64) -> f32 {
+    if still() {
+        return 1. - ease(since as f32 / (LEAVE * 0.5));
+    }
+    let part = (since as f32 / LEAVE).clamp(0., 1.);
+    1. - part * part
+}
+
+/// How clearly a surface shows that has grown this far (0 to 1): solid long before it has its full size, so that
+/// its growing is seen and not only a fade.
+pub fn shown(grown: f32) -> f32 {
+    (grown * 3.).clamp(0., 1.)
 }

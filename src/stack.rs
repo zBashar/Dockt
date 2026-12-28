@@ -140,7 +140,7 @@ impl Stack {
     }
 
     fn risen(&self) -> f32 {
-        if self.gone > 0 { 1. - crate::rules::ease((ticks() - self.gone) as f32 / crate::rules::LEAVE) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW * 1.25)) }
+        if self.gone > 0 { crate::rules::left(ticks() - self.gone) } else { crate::rules::ease((ticks() - self.born) as f32 / (crate::rules::GROW * 1.25)) }
     }
 
     fn size(&self) -> (f32, f32) {
@@ -233,7 +233,7 @@ impl Stack {
         let (w, h) = self.size();
         self.canvas.mirror(crate::words::arabic(), w);
         let risen = self.risen();
-        self.canvas.veil(risen);
+        self.canvas.veil(crate::rules::shown(risen));
         let round = if self.square { 0. } else { crate::rules::PANEL };
         let whole = rect(0., 0., w, h);
         self.canvas.surface(whole, round, &look);

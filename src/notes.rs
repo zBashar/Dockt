@@ -14,12 +14,14 @@ static RECENT: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
 pub fn recent() -> Vec<Note> {
     if crate::base::demo() {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-        let one = |app: &str, title: &str, body: &str, ago: i64, id: u32| Note { app: app.into(), title: title.into(), body: body.into(), code: String::new(), id, from: app.into(), when: now - ago };
+        // Programs that every Windows has, by the names Windows knows them by, so that their own signs show.
+        let one = |app: &str, from: &str, title: &str, body: &str, ago: i64, id: u32| Note { app: app.into(), title: title.into(), body: body.into(), code: String::new(), id, from: from.into(), when: now - ago };
+        const EDGE: &str = "MSEdge";
         return vec![
-            one("Mail", "Sara", "The new logo files are ready for a look", 120, 1),
-            one("Mail", "Studio", "Invoice for December", 2400, 2),
-            one("Calendar", "Design review", "Starts in 15 minutes", 600, 3),
-            one("Messages", "Omar", "Are we still on for tonight?", 5400, 4),
+            one("Microsoft Edge", EDGE, "Download finished", "logo-files.zip is ready to open", 120, 1),
+            one("Microsoft Edge", EDGE, "Sara shared a page", "Brand colours, second round", 2400, 2),
+            one("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Update ready", "Restart tonight to finish", 600, 3),
+            one("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Build finished", "No errors, 2 warnings", 5400, 4),
         ];
     }
     RECENT.lock().map(|r| r.clone()).unwrap_or_default()
