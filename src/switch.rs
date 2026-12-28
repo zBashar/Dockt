@@ -83,6 +83,17 @@ fn tell(message: u32, w: usize) {
 /// The window in front when the Windows key went down: if another is in front when it goes up, a shortcut opened it.
 static FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+/// Whether no other window came to the front since then. This program's own search does not count: pressed twice quickly,
+/// the key goes down for the second time just before the search of the first time is there.
+fn same_front() -> bool {
+    unsafe {
+        let now = GetForegroundWindow();
+        let mut owner = 0;
+        GetWindowThreadProcessId(now, Some(&mut owner));
+        FRONT.load(Ordering::Relaxed) == now.0 as isize || owner == windows::Win32::System::Threading::GetCurrentProcessId()
+    }
+}
+
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && WIN_ON.load(Ordering::Relaxed) {
@@ -109,7 +120,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             first();
                             FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
                         }
-                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
+                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && same_front() {
                         // Windows opens its Start when the key goes up with nothing in between. So a key that means
                         // nothing goes in between, and then the Windows key is let go by us.
                         let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
@@ -629,7 +640,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = KillTimer(Some(hwnd), 61);
                 WAITS.store(false, Ordering::Relaxed);
                 // Alone means: no key was heard since the Windows key went down, and no window came to the front.
-                if !WIN_USED.load(Ordering::Relaxed) && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
+                if !WIN_USED.load(Ordering::Relaxed) && same_front() {
                     crate::find::toggle();
                 }
             }
