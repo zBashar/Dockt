@@ -541,9 +541,27 @@ impl Bar {
         }
     }
 
+    /// How light the picture of the desktop is where the bar lies.
+    fn behind(&self) -> f32 {
+        let tall = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1) as f32;
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+        let high = (at.bottom - at.top).clamp(1, 200) as f32 / tall;
+        if self.settings.top { crate::glass::light(0., 0., 1., high) } else { crate::glass::light(0., 1. - high, 1., 1.) }
+    }
+
     fn read_look(&mut self) {
-        let theme = self.settings.theme();
+        let mut theme = self.settings.theme();
+        if self.settings.mac() {
+            // The Mac bar is clear: its words are light over a dark picture of the desktop and dark over a light
+            // one, whatever is chosen for the panels.
+            let light = self.behind();
+            BEHIND.store(light.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            theme.dark = Some(light < 0.5);
+        }
         self.look = Look::read(&theme);
+        // Signs drawn for the other ground (light on dark, dark on light) are made anew.
+        self.icons.clear();
         _ = self.canvas.set_fonts(&theme);
         self.redraw();
     }
@@ -1009,7 +1027,12 @@ impl Bar {
         if self.settings.mac() {
             // One quiet strip from edge to edge. Dense enough that its words stay readable over anything, a white
             // page as well as a black one (4.5 to 1 at the least); the picture behind still shows through.
-            self.canvas.fill(rect(0., 0., wide, high), if look.dark { rgb(0x0A0B0E, 0.6) } else { rgb(0xFFFFFF, 0.64) }, 0.);
+            // As good as nothing over a picture that is clearly dark or clearly light; the nearer the picture is to
+            // the middle, the more of a veil, so that the words keep 4.5 to 1.
+            let light = f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed));
+            let middle = 1. - ((light - 0.5).abs() * 2.6).min(1.);
+            let veil = 0.1 + 0.5 * middle;
+            self.canvas.fill(rect(0., 0., wide, high), if look.dark { rgb(0x0A0B0E, veil) } else { rgb(0xFFFFFF, veil) }, 0.);
         }
 
         // ---- the right side, from the edge inwards
@@ -1741,6 +1764,9 @@ impl Bar {
 
 /// While the panel of the pill is open, and only then, every press of a mouse button is heard: asking four times a
 /// second whether a button is down misses a quick press when another program asked first.
+/// How light the desktop is behind the Mac bar, as the bits of a number between 0 and 1.
+static BEHIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn mouse_heard(on: bool) {
     static HEARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if HEARD.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
@@ -1798,6 +1824,10 @@ impl Bar {
             if !self.panel_open {
                 self.rested = ticks();
                 mouse_heard(false);
+            }
+            // Another picture on the desktop: the clear Mac bar may need its words in the other colour.
+            if self.settings.mac() && (self.behind() - f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed))).abs() > 0.02 {
+                self.read_look();
             }
             if self.panel_open && pressed && !on_pill && !on_panel && ticks() - self.rested > 500 {
                 self.held = false;

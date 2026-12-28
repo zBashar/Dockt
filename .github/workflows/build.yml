@@ -99,6 +99,19 @@ jobs:
           curl.exe -sSL -o Typt-Setup.exe https://github.com/zBashar/Typt/releases/latest/download/Typt-Setup.exe
           ./tools/keys.ps1 -Exe build\Dockt.exe -Order ${{ matrix.order }}
 
+  # Whole-screen pictures of every look on a large screen with a dark and a light desktop picture, to be looked at.
+  looks:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/looks.ps1 build\Dockt.exe
+
   publish:
     needs: [build, test, setup-test]
     if: needs.build.outputs.publish == 'true'

@@ -561,6 +561,8 @@ impl Sheet {
         let theme = settings.theme();
         self.steps[4] = asked.elapsed().as_millis();
         self.look = Look::read(&theme);
+        // Signs drawn for the other ground (light on dark, dark on light) are made anew.
+        self.icons.clear();
         self.steps[5] = asked.elapsed().as_millis();
         self.square = theme.style == Style::Kashkool;
         self.mac = settings.mac();

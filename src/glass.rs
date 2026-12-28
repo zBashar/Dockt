@@ -95,6 +95,27 @@ pub fn wall() -> (u64, Arc<Picture>) {
     wall_of(false)
 }
 
+/// How light the picture of the desktop is in a part of the screen, each side given as a share of the whole: 0 is
+/// black, 1 is white.
+pub fn light(l: f32, t: f32, r: f32, b: f32) -> f32 {
+    let (_, p) = wall();
+    let (w, h) = (p.width.max(1) as usize, p.height.max(1) as usize);
+    if p.pixels.len() < w * h * 4 {
+        return 0.5;
+    }
+    let (x0, x1) = (((l * w as f32) as usize).min(w - 1), ((r * w as f32).ceil() as usize).clamp(1, w));
+    let (y0, y1) = (((t * h as f32) as usize).min(h - 1), ((b * h as f32).ceil() as usize).clamp(1, h));
+    let (mut sum, mut n) = (0u64, 0u64);
+    for y in y0..y1.max(y0 + 1) {
+        for x in x0..x1.max(x0 + 1) {
+            let c = &p.pixels[(y * w + x) * 4..];
+            sum += (c[0] as u64 * 114 + c[1] as u64 * 587 + c[2] as u64 * 299) / 1000;
+            n += 1;
+        }
+    }
+    sum as f32 / n.max(1) as f32 / 255.
+}
+
 /// The same for clear glass when `clear`. Its numbers are odd, the others even, so the two are never taken for one another.
 pub fn wall_of(clear: bool) -> (u64, Arc<Picture>) {
     static LOOKING: [std::sync::atomic::AtomicBool; 2] = [std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)];

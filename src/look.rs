@@ -1189,7 +1189,7 @@ impl Canvas {
                 // The glass has a body of its own: lighter than a black window behind it, darker than a white one, so it
                 // is seen as a pane on both and words read on it. More of it the brighter the things behind are.
                 let more = if self.behind.borrow().is_some() { self.behind_light.get() } else { 0.5 };
-                self.fill(r, if look.dark { rgb(0x2B2D33, 0.56 + 0.28 * more) } else { rgb(0xF6F6F8, 0.6 + 0.26 * (1. - more)) }, radius);
+                self.fill(r, if look.dark { rgb(0x2B2D33, 0.56 + 0.28 * more) } else { rgb(0xFAFAFC, 0.74 + 0.2 * (1. - more)) }, radius);
                 self.lit(r, radius, look.dark);
             }
             4 | 5 => {

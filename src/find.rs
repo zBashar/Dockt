@@ -999,6 +999,8 @@ impl Find {
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
+        // Signs drawn for the other ground (light on dark, dark on light) are made anew.
+        self.icons.clear();
         self.square = theme.style == Style::Kashkool;
         self.tiles = settings.tiles.clone();
         _ = self.canvas.set_fonts(&theme);

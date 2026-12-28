@@ -269,6 +269,8 @@ impl Switch {
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
+        // Signs drawn for the other ground (light on dark, dark on light) are made anew.
+        self.icons.clear();
         self.square = theme.style == Style::Kashkool;
         self.top = settings.top;
         (self.born, self.gone, self.hot) = (ticks(), 0, None);

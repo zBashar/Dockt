@@ -231,6 +231,8 @@ impl Second {
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
+        // Signs drawn for the other ground (light on dark, dark on light) are made anew.
+        self.strips.iter_mut().for_each(|s| s.icons.clear());
         self.square = theme.style == Style::Kashkool;
         self.top = settings.top;
         let wanted = if settings.second { screens() } else { Vec::new() };
