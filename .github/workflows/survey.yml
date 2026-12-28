@@ -3,7 +3,7 @@ name: survey
 on:
   push:
     branches: ["claude/**"]
-    paths: ["tools/survey.txt", "tools/survey.py", "tools/moon.py", ".github/workflows/survey.yml"]
+    paths: ["tools/survey.txt", "tools/survey.py", "tools/moon.py", "tools/look.py", "tools/look.txt", ".github/workflows/survey.yml"]
 permissions:
   contents: read
 jobs:
@@ -13,4 +13,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: pip install --quiet pillow
-      - run: python3 tools/survey.py tools/survey.txt
+      - run: python3 tools/look.py tools/look.txt
