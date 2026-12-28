@@ -780,7 +780,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_ALONE if w.0 == 2 => crate::panel::fold(),
             WM_ALONE if w.0 == 19 => crate::find::toggle(),
-            WM_ALONE if w.0 >= 10 => crate::sheet::toggle(w.0 - 10),
+            WM_ALONE if w.0 >= 10 => {
+                if !crate::notch::called(w.0 - 10) {
+                    crate::sheet::toggle(w.0 - 10)
+                }
+            }
             WM_ALONE => {
                 // A press before this one that still waits for its moment was alone too: it is not forgotten.
                 if WAITS.swap(true, Ordering::Relaxed) {

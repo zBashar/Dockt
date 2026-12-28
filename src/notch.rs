@@ -33,6 +33,8 @@ const WM_BEHIND: u32 = WM_APP + 104;
 /// Writes where everything is into `notch.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 105;
 
+/// A moment after the board was asked for with its list of notifications.
+const LISTS: usize = 7;
 /// For a film of a test: so many thousandths of a second go by, and the picture of that moment is drawn.
 pub const WM_FILM: u32 = WM_APP + 106;
 
@@ -1895,6 +1897,10 @@ impl Notch {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
+            WM_TIMER if w.0 == LISTS => {
+                _ = KillTimer(Some(hwnd), LISTS);
+                with(|n| if n.wants { n.press(Hit::Note) });
+            }
             WM_TIMER if w.0 == crate::look::WARM => {
                 _ = InvalidateRect(Some(hwnd), None, false);
                 _ = UpdateWindow(hwnd);
@@ -2141,6 +2147,27 @@ pub fn over() {
 /// Where the small notch is on the screen: Start goes back to there.
 pub fn home() -> Option<RECT> {
     with(|n| n.on_screen(rect(n.middle() - n.small().1 / 2., TOP, n.middle() + n.small().1 / 2., TOP + SMALL)))
+}
+
+/// Asked for with the keyboard: the board opens and stays (0), or opens on the list of the notifications (1); asked again
+/// it goes. False: there is no notch to open.
+pub fn called(what: usize) -> bool {
+    with(|n| {
+        if !n.settings.notched() || n.hides || n.lent {
+            return false;
+        }
+        if n.wants && (what == 0 || n.paged > 0.) {
+            n.shut();
+            n.wake();
+            return true;
+        }
+        n.reveal(true);
+        if what == 1 {
+            // Its place is known once the board is laid out.
+            unsafe { SetTimer(Some(n.hwnd), LISTS, if n.full.at > 0.9 { 10 } else { 420 }, None) };
+        }
+        true
+    }) == Some(true)
 }
 
 /// Where the small notch is, when something can pour out of it: it is there, small, and not lent to Start.
