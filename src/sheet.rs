@@ -174,6 +174,8 @@ struct Sheet {
     sub: usize,
     /// How long the last opening took from the asking to the first picture, in real milliseconds.
     took: u128,
+    /// The same at its steps: read, placed, the glass taken, drawn.
+    steps: [u128; 4],
     /// What the small pages show: how bright the screen is (None: it does not say), and the power mode.
     bright: Option<u32>,
     power: Option<usize>,
@@ -571,7 +573,9 @@ impl Sheet {
         (self.born, self.gone, self.top) = (ticks(), 0, settings.top);
         self.aim = self.needed();
         self.tall = self.aim;
+        self.steps[0] = asked.elapsed().as_millis();
         self.place();
+        self.steps[1] = asked.elapsed().as_millis();
         // Liquid glass shows what is really behind the panel: taken now, while the panel is not yet there.
         // Also when another panel stood here a moment ago: it goes first, so that it is not in the picture itself.
         if self.look.back == 7 {
@@ -585,6 +589,7 @@ impl Sheet {
         } else {
             self.canvas.unsnap();
         }
+        self.steps[2] = asked.elapsed().as_millis();
         gather(Win::of(self.hwnd));
         if kind == 2 || kind == 3 {
             self.ending.clear();
@@ -598,6 +603,7 @@ impl Sheet {
             crate::beat::on(self.hwnd, 1);
             SetTimer(Some(self.hwnd), 2, 1000, None);
             self.paint();
+            self.steps[3] = asked.elapsed().as_millis();
             if !SetForegroundWindow(self.hwnd).as_bool() || GetForegroundWindow() != self.hwnd {
                 let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
                 let own = GetCurrentThreadId();
@@ -2123,7 +2129,7 @@ impl Sheet {
     }
 
     fn state(&self) {
-        let mut out = format!("took {}\r\n", self.took);
+        let mut out = format!("took {} (read {}, placed {}, glass {}, drawn {})\r\n", self.took, self.steps[0], self.steps[1], self.steps[2], self.steps[3]);
         out += &format!("visible {}\r\nkind {}\r\nwifi {:?}\r\nbluetooth {:?}\r\nnets {}\r\nmonth {}\r\nsub {}\r\n", self.visible() as u8, self.kind, self.facts.wifi, self.facts.bluetooth, self.facts.nets.len(), self.month, self.sub);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
@@ -2412,7 +2418,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { took: 0, hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
+        let sheet = Sheet { took: 0, steps: [0; 4], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
     }
 }
