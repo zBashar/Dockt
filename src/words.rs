@@ -397,6 +397,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Make it universal", "تطبيقه على جميع البرامج"),
     ("Applied to all apps", "طُبِّق على جميع البرامج"),
     ("Window tiling", "ترتيب النوافذ"),
+    ("Mouse cursors of the style", "مؤشرات الفأرة بحسب النمط"),
     ("Own volume, notifications and popups", "لوحات الصوت والإشعارات من Dockt"),
     ("Reply", "ردّ"),
     ("Dismiss", "إغلاق"),

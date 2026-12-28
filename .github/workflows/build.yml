@@ -179,6 +179,19 @@ jobs:
       - shell: pwsh
         run: ./tools/pops.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
 
+  # The mouse cursors of every style, and the person's own back again.
+  cursors:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/cursors.ps1 build\Dockt.exe
+
   # Pulled with a real mouse in every look: the pieces of the bar and the signs of the dock.
   pull:
     needs: build

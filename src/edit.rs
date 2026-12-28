@@ -43,7 +43,8 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 47] = [
+const FIND: [(&str, usize); 48] = [
+    ("Mouse cursors of the style", 5),
     ("Own volume, notifications and popups", 5),
     ("Window tiling", 5),
     ("Make it universal", 0),
@@ -57,7 +58,7 @@ const FIND: [(&str, usize); 47] = [
 ];
 /// The kinds of looks, and the first look of each.
 const GROUPS: [(&str, usize); 6] = [("Colours and glass", 0), ("Black", 22), ("White", 30), ("Other desktops", 37), ("Frosted glass", 48), ("Island", crate::settings::ISLAND)];
-const SWITCHES: [&str; 25] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups"];
+const SWITCHES: [&str; 26] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups", "Mouse cursors of the style"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -258,6 +259,7 @@ impl Edit {
             22 => s.second,
             23 => s.tiling,
             24 => s.pops,
+            25 => s.cursors,
             _ => starts_with_windows(),
         }
     }
@@ -431,6 +433,7 @@ impl Edit {
                 22 => s.second = !s.second,
                 23 => s.tiling = !s.tiling,
                 24 => s.pops = !s.pops,
+                25 => s.cursors = !s.cursors,
                 17 | 18 => {
                     let what = if i == 17 { "clock" } else { "status" };
                     if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
@@ -680,7 +683,7 @@ impl Edit {
                 self.label("Replace in Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (23, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
-                let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
+                let y = self.switches(&[(25, 0), (11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);
                 let r = rect(LEFT, y + 32., RIGHT, y + 32. + 56.);
                 let hot = self.hot == Some(Hit::Bring);

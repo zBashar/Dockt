@@ -631,7 +631,17 @@ impl Bar {
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
         self.icons.clear();
         _ = self.canvas.set_fonts(&theme);
+        self.cursors();
         self.redraw();
+    }
+
+    /// The mouse cursors that go with the look.
+    fn cursors(&self) {
+        let name = LOOKS[self.settings.look.min(LOOKS.len() - 1)].0;
+        let style = crate::kit::find(name).map_or(name, |f| crate::kit::STYLES[f.0].name);
+        let c = self.look.accent;
+        let accent = [c.r, c.g, c.b].iter().fold(0, |all, part| all << 8 | (part.clamp(0., 1.) * 255.).round() as u32);
+        crate::cursor::set(self.settings.cursors, style, style == "Kashkool" && self.look.dark, accent, self.settings.motion);
     }
 
     /// Does what the settings say about Windows' own taskbar.
@@ -2605,8 +2615,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 with(|b| b.place());
+                crate::cursor::again();
             }
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
+                // The person chose other cursors or another size for them, or high contrast came or went.
+                if message == WM_SETTINGCHANGE && matches!(SYSTEM_PARAMETERS_INFO_ACTION(w.0 as u32), SPI_SETCURSORS | SPI_SETHIGHCONTRAST | SPI_SETCLIENTAREAANIMATION) || message == WM_THEMECHANGED {
+                    crate::cursor::again();
+                }
                 with(|b| b.read_look());
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -2619,6 +2634,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_ENDSESSION => {
                 // Windows signs out or shuts down: its taskbar is set back first, so that it is right the next time.
                 if w.0 != 0 {
+                    crate::cursor::restore();
                     taskbar::restore();
                 }
             }
@@ -2634,6 +2650,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.leaving
                 });
                 if leaving != Some(true) {
+                    crate::cursor::restore();
                     taskbar::restore();
                 }
                 PostQuitMessage(0);
@@ -2654,7 +2671,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 pub fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
-        Some("--restore") => return taskbar::restore(),
+        Some("--restore") => {
+            crate::cursor::restore();
+            return taskbar::restore();
+        }
         // The installer's box "Use Dockt in place of the Windows taskbar": saved for this person, and a running bar
         // follows at once. Nothing is shown.
         Some(which @ ("--default-on" | "--default-off")) => {
@@ -2814,9 +2834,9 @@ pub fn run() {
         _ = bar.pairs.send(bar.settings.rate.clone());
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
         taskbar::restore();
-        if bar.settings.replace {
-            taskbar::guard();
-        }
+        crate::cursor::tidy(bar.settings.cursors);
+        // Always, since what it gives back can be switched on later.
+        taskbar::guard();
         bar.taskbar();
         bar.place();
         bar.refresh();
@@ -2843,6 +2863,7 @@ pub fn run() {
         crate::toast::start();
         crate::away::start();
         crate::pop::set(bar.settings.pops);
+        bar.cursors();
         THE.with(|b| *b.borrow_mut() = Some(bar));
 
         let window = Win::of(hwnd);

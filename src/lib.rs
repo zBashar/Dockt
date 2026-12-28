@@ -2,7 +2,9 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod kit;
+pub mod arrows;
 pub mod away;
+pub mod cursor;
 pub mod bar;
 pub mod beat;
 pub mod desk;

@@ -177,6 +177,7 @@ pub fn wait_for(id: u32) {
     // A new run may have started in the meantime (an update restarts the program). Then the taskbar stays away.
     std::thread::sleep(std::time::Duration::from_millis(1500));
     if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() && !running() {
+        crate::cursor::restore();
         restore();
     }
 }
