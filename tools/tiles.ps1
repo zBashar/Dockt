@@ -18,6 +18,9 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
   public static int[] Seen(IntPtr h) { R r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r, r.b }; }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint a, uint b, IntPtr c, uint d);
+  // Windows shown while they are pulled, as on everybody's PC; a server draws only an outline.
+  public static void Whole() { SystemParametersInfoW(37, 1, IntPtr.Zero, 2); }
   // Follows one window for a while: when it first moved, when it last did, in how many steps, the longest pause between two of them.
   public static string Follow(IntPtr h, int time) {
     var w = System.Diagnostics.Stopwatch.StartNew(); R old; GetWindowRect(h, out old); double first = 0, last = 0, pause = 0; int steps = 0;
@@ -84,7 +87,7 @@ function Pull($x, $y, $to, $at = $null) {
 }
 
 Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+[L]::Whole(); (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 # Ordinary windows with a title, each its own program.
 $form = 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type -Name D -Namespace D -MemberDefinition ''[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();''; [D.D]::SetProcessDPIAware() | Out-Null; [Windows.Forms.Application]::EnableVisualStyles(); $f = New-Object Windows.Forms.Form; $f.Text = "Window NAME"; $f.StartPosition = "Manual"; $f.Bounds = New-Object Drawing.Rectangle X, Y, 760, 520; $f.BackColor = [Drawing.Color]::COLOR; $f.TopMost = $false; [void]$f.ShowDialog()'
 function Window($name, $x, $y, $colour) {

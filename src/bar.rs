@@ -1066,7 +1066,7 @@ impl Bar {
 
     /// A film or a game over the whole screen: everything of ours on that screen goes, and comes back with its end.
     fn full(&mut self) {
-        let full = tasks::filled(self.hwnd) || (self.told_full && unsafe { !tasks::desktop_over_window(GetForegroundWindow()) });
+        let full = tasks::filled(self.hwnd) || (self.told_full && unsafe { !tasks::desktop_over_window(GetForegroundWindow()) } && tasks::filled_by_any(self.hwnd));
         crate::second::full();
         if full == self.full_screen {
             // Whatever showed the bar meanwhile, it stays away as long as the screen is filled.

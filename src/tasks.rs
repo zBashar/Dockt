@@ -765,63 +765,80 @@ pub fn want_icons(window: Win, message: u32, paths: Vec<String>, size: i32) {
     });
 }
 
-/// True when the desktop lies over this place of the screen: Windows was told to show the desktop, which puts it above
-/// everything, also above what is meant to stay.
+/// The screen a window lies on.
+fn whole_screen(own: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() }.then_some(info.rcMonitor)
+}
+
+/// Whether this window is one that fills this screen: not the desktop, not one of ours, not a tool's veil.
+fn fills(window: HWND, whole: &RECT) -> bool {
+    unsafe {
+        if window.0.is_null() || !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+            return false;
+        }
+        let class = class_of(window);
+        if class.starts_with("Dockt") || matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow" | "Windows.UI.Core.CoreWindow" | "LockScreenBackstopFrame") {
+            return false;
+        }
+        // A tool's veil over the screen (a screenshot being taken) is no film.
+        let more = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        if more & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        if cloaked != 0 {
+            return false;
+        }
+        // Its inside, without title and frame, must cover the screen: a large window with a title bar in
+        // sight is an ordinary window, however big.
+        let mut r = RECT::default();
+        _ = GetClientRect(window, &mut r);
+        let (mut from, mut to) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
+        _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut from);
+        _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut to);
+        let fills = from.x <= whole.left && from.y <= whole.top && to.x >= whole.right && to.y >= whole.bottom;
+        // For whoever looks into it: what was judged, without any name of a window.
+        if std::env::var("DOCKT_FULL_TEST").is_ok() {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::base::join(&crate::settings::folder(), "full.txt")) {
+                _ = writeln!(file, "{class} {} {} {} {} of {} {} {} {} fills {}", from.x, from.y, to.x, to.y, whole.left, whole.top, whole.right, whole.bottom, fills as u8);
+            }
+        }
+        fills
+    }
+}
+
+/// Windows says that something fills the screen. It also says so for the clear frame a recording tool lays over
+/// everything, so there must be a window that really does.
+pub fn filled_by_any(own: HWND) -> bool {
+    unsafe extern "system" fn each(window: HWND, l: LPARAM) -> windows::core::BOOL {
+        let (whole, found) = unsafe { &mut *(l.0 as *mut (RECT, bool)) };
+        *found = fills(window, whole);
+        (!*found).into()
+    }
+    let Some(whole) = whole_screen(own) else { return false };
+    let mut about = (whole, false);
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut about as *mut _ as isize)) };
+    about.1
+}
+
 /// Whether something fills the whole screen this window of ours lies on: a film, a game, a slideshow.
 /// Judged by the real rectangle of what is in front or in sight there, since not every player tells Windows.
 /// A window made as large as it goes is not that (it leaves the bar's strip), nor is the desktop.
 pub fn filled(own: HWND) -> bool {
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    let Some(whole) = whole_screen(own) else { return false };
     unsafe {
-        let screen = MonitorFromWindow(own, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(screen, &mut info).as_bool() {
-            return false;
-        }
-        let whole = info.rcMonitor;
-        let fills = |window: HWND| -> bool {
-            if window.0.is_null() || !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
-                return false;
-            }
-            let class = class_of(window);
-            if class.starts_with("Dockt") || matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow" | "Windows.UI.Core.CoreWindow" | "LockScreenBackstopFrame") {
-                return false;
-            }
-            // A tool's veil over the screen (a screenshot being taken) is no film.
-            let more = GetWindowLongW(window, GWL_EXSTYLE) as u32;
-            if more & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
-                return false;
-            }
-            let mut cloaked = 0u32;
-            _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
-            if cloaked != 0 {
-                return false;
-            }
-            // Its inside, without title and frame, must cover the screen: a large window with a title bar in
-            // sight is an ordinary window, however big.
-            let mut r = RECT::default();
-            _ = GetClientRect(window, &mut r);
-            let (mut from, mut to) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
-            _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut from);
-            _ = windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut to);
-            let fills = from.x <= whole.left && from.y <= whole.top && to.x >= whole.right && to.y >= whole.bottom;
-            // For whoever looks into it: what was judged, without any name of a window.
-            if std::env::var("DOCKT_FULL_TEST").is_ok() {
-                use std::io::Write;
-                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::base::join(&crate::settings::folder(), "full.txt")) {
-                    _ = writeln!(file, "{class} {} {} {} {} of {} {} {} {} fills {}", from.x, from.y, to.x, to.y, whole.left, whole.top, whole.right, whole.bottom, fills as u8);
-                }
-            }
-            fills
-        };
         let front = GetForegroundWindow();
-        if fills(front) {
+        if fills(front, &whole) {
             return true;
         }
         // Nothing of ours in the way: what lies in the middle of the screen and near its corner.
         for (x, y) in [((whole.left + whole.right) / 2, (whole.top + whole.bottom) / 2), (whole.left + 40, (whole.top + whole.bottom) / 2)] {
             let under = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
-            if fills(under) {
+            if fills(under, &whole) {
                 return true;
             }
         }
@@ -834,6 +851,8 @@ pub fn desktop_over_window(window: HWND) -> bool {
     matches!(class_of(window).as_str(), "Progman" | "WorkerW")
 }
 
+/// True when the desktop lies over this place of the screen: Windows was told to show the desktop, which puts it above
+/// everything, also above what is meant to stay.
 pub fn desktop_over(x: i32, y: i32) -> bool {
     unsafe {
         let under = WindowFromPoint(POINT { x, y });

@@ -589,7 +589,11 @@ if (-not $env:DOCKT_COVERED) {
   Check ($big -ge 60) "a sign grows under the mouse: $big"
   Shot "dock-grown"
   $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -Last 1) -split " "
-  [W]::SetCursorPos([int]$last[1] - 3, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep 2
+  # Twice: the signs beside the mouse make room, so the first move changes where the sign is.
+  foreach ($n in 1..2) {
+    $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -Last 1) -split " "
+    [W]::SetCursorPos([int]$last[1] - 3, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep 2
+  }
   if (-not [W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) { "aimed at: $($last -join ' ')"; DockState; Shot "dock-rest" }
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) "resting on a program in the dock shows its windows"
   Shot "dock-peek"
@@ -1069,6 +1073,15 @@ foreach ($round in 1..4) {
 Check ($gone -eq 4) "something filling the whole screen hides the bar: $gone of 4"
 Get-Content "$env:DOCKT_FOLDER\full.txt" -ErrorAction SilentlyContinue | Sort-Object -Unique | Select-Object -First 40
 Check ($back -eq 4) "and its end brings the bar back: $back of 4"
+# A recording tool's clear frame over the whole screen, on top of everything and never in front, is no film.
+$veil = 'Add-Type -AssemblyName System.Windows.Forms; Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition "public class V : System.Windows.Forms.Form { protected override bool ShowWithoutActivation { get { return true; } } protected override System.Windows.Forms.CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x080800A8; return c; } } }"; $f = New-Object V; $f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.Opacity = 0.02; $f.Text = "a frame"; $t = New-Object Windows.Forms.Timer; $t.Interval = 14000; $t.add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()'
+$p = Start-Process powershell.exe -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($veil))) -PassThru
+$there = $false; foreach ($n in 1..60) { if ([W]::FindWindowW([NullString]::Value, "a frame") -ne 0) { $there = $true; break }; Start-Sleep -Milliseconds 250 }
+Start-Sleep 1; $seen = 0
+foreach ($n in 1..3) { Key 0x5B; Tap 0x41; Key 0x5B $true; foreach ($i in 1..5) { Start-Sleep -Milliseconds 300; $seen += [int][W]::IsWindowVisible((Bar)) } }
+Tap 0x1B; Start-Sleep -Milliseconds 500
+Check ($there -and $seen -eq 15) "while the screen is recorded the bar stays, also with a panel open: $seen of 15"
+Stop-Process $p -Force -ErrorAction SilentlyContinue
 if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   # A widget of the bar is carried past its neighbour: the two change places, and the new order is kept.
   [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
