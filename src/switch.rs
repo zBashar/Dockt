@@ -48,11 +48,6 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static WIN_ON: AtomicBool = AtomicBool::new(false);
 static WIN: AtomicBool = AtomicBool::new(false);
 static WIN_USED: AtomicBool = AtomicBool::new(false);
-/// When the Windows key went down, and when the keyboard itself last told of any other key: by the PC's own count of
-/// milliseconds. Another program may take a key away before this one sees it (Kept takes the E of Windows+E) and let
-/// the Windows key go by itself in the same breath; what the keyboard told then lies only a moment behind.
-static WIN_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static OTHER_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Says to this program's window that the Windows key was let go, as far as is known alone.
 const WM_ALONE: u32 = WM_APP + 61;
 static WAITS: AtomicBool = AtomicBool::new(false);
@@ -109,7 +104,6 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         let was_down = GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
                         if !WIN.swap(true, Ordering::Relaxed) || !was_down {
                             WIN_USED.store(false, Ordering::Relaxed);
-                            WIN_AT.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
                             // This program listens first from here on, so that the next key is heard here even when
                             // another program takes it away from all who listen after it.
                             first();
@@ -617,22 +611,6 @@ impl Switch {
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
-            WM_INPUT => {
-                use windows::Win32::UI::Input::*;
-                let mut raw = RAWINPUT::default();
-                let mut size = size_of::<RAWINPUT>() as u32;
-                if GetRawInputData(HRAWINPUT(l.0 as *mut _), RID_INPUT, Some(&mut raw as *mut _ as *mut _), &mut size, size_of::<RAWINPUTHEADER>() as u32) as i32 > 0 && raw.header.dwType == RIM_TYPEKEYBOARD.0 {
-                    let key = raw.data.keyboard;
-                    let other = ![VK_LWIN.0, VK_RWIN.0, 0xE8, 0xFF].contains(&key.VKey);
-                    if other && key.Flags & 1 == 0 {
-                        OTHER_AT.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
-                        if WIN.load(Ordering::Relaxed) {
-                            WIN_USED.store(true, Ordering::Relaxed);
-                        }
-                    }
-                }
-                return DefWindowProcW(hwnd, message, w, l);
-            }
             WM_PAINT => {
                 with(|s| s.paint());
                 _ = ValidateRect(Some(hwnd), None);
@@ -650,9 +628,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 61 => {
                 _ = KillTimer(Some(hwnd), 61);
                 WAITS.store(false, Ordering::Relaxed);
-                // Alone means: no key was told of since the Windows key went down, and no window came to the front.
-                let other = OTHER_AT.load(Ordering::Relaxed).wrapping_sub(WIN_AT.load(Ordering::Relaxed)) < 0x8000_0000 && OTHER_AT.load(Ordering::Relaxed) != 0;
-                if !WIN_USED.load(Ordering::Relaxed) && !other && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
+                // Alone means: no key was heard since the Windows key went down, and no window came to the front.
+                if !WIN_USED.load(Ordering::Relaxed) && FRONT.load(Ordering::Relaxed) == GetForegroundWindow().0 as isize {
                     crate::find::toggle();
                 }
             }
@@ -747,12 +724,9 @@ pub fn start(on: bool) {
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);
-        // The keys as the keyboard itself reports them, also those another program holds back before this one sees
-        // them (Kept takes the E of Windows + E that way): so the Windows key is known not to have been pressed alone.
-        {
-            use windows::Win32::UI::Input::*;
-            _ = RegisterRawInputDevices(&[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd }], size_of::<RAWINPUTDEVICE>() as u32);
-        }
+        // Never ask for the raw keys (RegisterRawInputDevices) in this program: Windows then keeps the keys from the
+        // listening below while a window of this program is in front, and a second press of the Windows key, made in
+        // the open search, went straight to Windows' own search.
         listen();
         crate::tasks::watch_front();
         crate::bring::first();

@@ -12,12 +12,25 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  // DEVMODEW as plain bytes: its size stands at 68, what is set at 72, width and height at 172 and 176.
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, byte[] m);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, uint f);
+  static byte[] Mode() { var m = new byte[220]; m[68] = 220; return m; }
+  public static int[][] Sizes() {
+    var all = new System.Collections.Generic.List<int[]>();
+    for (int n = 0; ; n++) { var m = Mode(); if (!EnumDisplaySettingsW(null, n, m)) break; int w = BitConverter.ToInt32(m, 172), h = BitConverter.ToInt32(m, 176); if (!all.Exists(s => s[0] == w && s[1] == h)) all.Add(new int[] { w, h }); }
+    return all.ToArray();
+  }
+  public static int Size(int w, int h) { var m = Mode(); BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsW(m, 0); }
 }
 "@
 function Key($k, $up = $false) { [L]::keybd_event($k, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }
 function Tap($k) { Key $k; Key $k $true }
 function Bar { [L]::FindWindowW("Dockt", [NullString]::Value) }
-try { Set-DisplayResolution -Width 2560 -Height 1440 -Force -ErrorAction Stop } catch { "no 2560x1440: $_"; try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "no 1920x1080: $_" } }
+# The largest screen size this machine lets itself be set to, up to 2560x1440.
+$sizes = @([L]::Sizes() | Sort-Object { $_[0] * $_[1] } -Descending)
+"sizes: $(($sizes | ForEach-Object { "$($_[0])x$($_[1])" }) -join ' ')"
+foreach ($size in $sizes) { if ($size[0] -le 2560 -and [L]::Size($size[0], $size[1]) -eq 0) { break } }
 Start-Sleep 3
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 "screen $($screen.Width)x$($screen.Height)"

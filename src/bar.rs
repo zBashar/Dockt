@@ -2669,6 +2669,8 @@ pub fn run() {
         let before = std::fs::read_to_string(&seen).unwrap_or_default();
         if before.trim() != crate::VERSION {
             _ = std::fs::write(&seen, crate::VERSION);
+            // Windows keeps the pictures of programs it has seen; it is told to look at them again, for a new icon.
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
             if !before.trim().is_empty() {
                 // "0.1.0-test.153" reads as "test 153"; a public version as its number.
                 let short = crate::VERSION.split_once('-').map_or(crate::VERSION.to_string(), |v| v.1.replace('.', " "));
@@ -2694,12 +2696,6 @@ pub fn run() {
         SetTimer(Some(hwnd), 1, 250, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
-            // The Windows key never reaches a window of this program: a window that has the keyboard (the search)
-            // and is told of the key going down and up asks Windows for its own Start, as every window does that
-            // leaves the key to Windows. Seen when the key was pressed again to close the search.
-            if matches!(message.message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP) && matches!(message.wParam.0 as u16, 0x5B | 0x5C) {
-                continue;
-            }
             _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
