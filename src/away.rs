@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -187,6 +187,9 @@ unsafe fn bar(window: HWND, event: u32) {
 pub fn start() {
     std::thread::spawn(|| unsafe {
         let _com = Com::start();
+        // What Windows shows has to be gone before the next picture of the screen, also while the PC is busy. This thread
+        // sleeps nearly always and does next to nothing when it wakes.
+        _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
         let hooks = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE), (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED)];
         for (from, to) in hooks {
