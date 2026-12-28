@@ -143,7 +143,7 @@ foreach ($look in $looks) {
   $env:DOCKT_SLOW = "6"; Start-Dockt; Press-At $meters; Start-Sleep 4; Press-At $clock
   $strip = New-Object Drawing.Bitmap 960, 1200; $g = [Drawing.Graphics]::FromImage($strip)
   $shots = foreach ($n in 0..5) { Start-Sleep -Milliseconds 190; Grab }
-  $n = 0; foreach ($b in $shots) { $part = New-Object Drawing.Rectangle ($screen.Width - 960), 0, 960, 600; $g.DrawImage($b, (New-Object Drawing.Rectangle (480 * ($n % 2)), (300 * [Math]::Floor($n / 2)), 480, 300), $part, [Drawing.GraphicsUnit]::Pixel); $b.Dispose(); $n++ }
+  $n = 0; foreach ($b in $shots) { $cut = New-Object Drawing.Rectangle ($screen.Width - 960), 0, 960, 600; $g.DrawImage($b, (New-Object Drawing.Rectangle (480 * ($n % 2)), (300 * [Math]::Floor($n / 2)), 480, 300), $cut, [Drawing.GraphicsUnit]::Pixel); $b.Dispose(); $n++ }
   $g.Dispose(); Say "slide-$look" $strip; $strip.Dispose()
   Stop-Dockt
 }

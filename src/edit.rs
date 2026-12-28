@@ -720,8 +720,8 @@ impl Edit {
                 let hot = self.hot == Some(Hit::Donate);
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xEB51, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
-                self.canvas.text("Donate", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
-                self.canvas.text("Dockt is free, and donations help", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.canvas.text("Buy me a cup of tea", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                self.canvas.text("Dockt is free, and a cup of tea keeps it going", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
                 self.zones.push((r, Hit::Donate));
                 // What Windows says about its players and what is known about the dock's signs: not shown, but one

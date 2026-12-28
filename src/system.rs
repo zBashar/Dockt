@@ -336,6 +336,32 @@ pub fn brightness(set: Option<u32>) -> Option<u32> {
     }
 }
 
+/// How bright the built-in screen of a laptop is, of a hundred; with `set` it is set first. None: there is no such
+/// screen. Other screens answer through `brightness`.
+pub fn own_brightness(set: Option<u32>) -> Option<u32> {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::Storage::FileSystem::*;
+    use windows::Win32::System::IO::DeviceIoControl;
+    const READ: u32 = 0x23_0498;
+    const WRITE: u32 = 0x23_049C;
+    if crate::base::demo() {
+        return Some(set.unwrap_or(70));
+    }
+    unsafe {
+        let screen = CreateFileW(windows::core::w!(r"\\.\LCD"), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None).ok()?;
+        // Which of the two that follow counts (1 on battery, 2 on power, 3 both), and the two.
+        let mut now = [0u8; 3];
+        let mut got = 0u32;
+        if let Some(part) = set {
+            let to = [3u8, part.min(100) as u8, part.min(100) as u8];
+            _ = DeviceIoControl(screen, WRITE, Some(to.as_ptr() as *const _), 3, None, 0, Some(&mut got), None);
+        }
+        let went = DeviceIoControl(screen, READ, None, 0, Some(now.as_mut_ptr() as *mut _), 3, Some(&mut got), None).is_ok();
+        _ = CloseHandle(screen);
+        (went && got == 3).then_some(if now[0] == 1 { now[1] } else { now[2] } as u32)
+    }
+}
+
 /// The screens by the names Windows draws on them with, each with whether HDR is on there.
 fn screens() -> Vec<(Vec<u16>, bool)> {
     use windows::Win32::Devices::Display::*;

@@ -140,6 +140,58 @@ foreach ($look in $looks) {
   Check ((Windows-Own) -eq 0) "${look}: Windows' own Start and search stayed away"
   Stop-Dockt
 }
+
+# ---- notifications: a program of our own sends them, and is called back when they are answered
+$ear = "{6F0D1B1E-5C1A-4B52-9A55-D0C27E57A001}"; $server = "$PWD\own-ear.exe"; $heard = "$env:DOCKT_FOLDER\heard.txt"
+[IO.File]::WriteAllText("$PWD\ear.cs", @'
+using System; using System.IO; using System.Runtime.InteropServices; using System.Threading;
+[StructLayout(LayoutKind.Sequential)] public struct Written { [MarshalAs(UnmanagedType.LPWStr)] public string Key; [MarshalAs(UnmanagedType.LPWStr)] public string Value; }
+[ComImport, Guid("53E31837-6600-4A81-9395-75CFFE746F94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface ICall { void Activate([In, MarshalAs(UnmanagedType.LPWStr)] string id, [In, MarshalAs(UnmanagedType.LPWStr)] string says, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 3)] Written[] data, [In] uint count); }
+[ClassInterface(ClassInterfaceType.None), ComVisible(true), Guid("6F0D1B1E-5C1A-4B52-9A55-D0C27E57A001"), ComSourceInterfaces(typeof(ICall))]
+public class Ear : ICall { public void Activate(string id, string says, Written[] data, uint count) { File.AppendAllText(@"HEARD", id + " | " + says + " | " + (count > 0 ? data[0].Key + "=" + data[0].Value : "") + "\r\n"); } }
+public static class Run { public static void Main() { new RegistrationServices().RegisterTypeForComClients(typeof(Ear), RegistrationClassContext.LocalServer, RegistrationConnectionType.MultipleUse); Thread.Sleep(600000); } }
+'@.Replace("HEARD", $heard))
+& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:$server "$PWD\ear.cs"
+$k = "HKCU:\Software\Classes\AppUserModelId\Dockt.Test"; New-Item -Force $k | Out-Null; Set-ItemProperty $k DisplayName "Messages"; Set-ItemProperty $k CustomActivator $ear
+New-Item -Force "HKCU:\Software\Classes\CLSID\$ear\LocalServer32" | Out-Null; Set-ItemProperty "HKCU:\Software\Classes\CLSID\$ear\LocalServer32" "(default)" "`"$server`""
+# A face for the one who writes.
+$b = New-Object Drawing.Bitmap 96, 96; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(222, 140, 90)); $g.FillEllipse([Drawing.Brushes]::Bisque, 28, 18, 40, 44); $g.FillEllipse([Drawing.Brushes]::SteelBlue, 12, 64, 72, 60); $g.Dispose(); $face = "$env:DOCKT_FOLDER\face.png"; $b.Save($face)
+function Send($xml, $id = "Dockt.Test", $tag = "") {
+  $c = "`$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; `$null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; `$x = New-Object Windows.Data.Xml.Dom.XmlDocument; `$x.LoadXml('$xml'); `$t = [Windows.UI.Notifications.ToastNotification]::new(`$x); if ('$tag') { `$t.Tag = '$tag'; `$t.Group = 'g' }; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('$id').Show(`$t)"
+  powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))) 2>&1 | Select-Object -First 3
+}
+function Toast { [L]::FindWindowW("DocktToast", [NullString]::Value) }
+function Cards { Ask "DocktToast" 0x8042 "toast.txt" }
+function Zone($all, $what) { $z = @($all | Where-Object { $_ -match "^zone -?\d+ -?\d+ \d+ $what" })[0]; if ($z) { $z = $z -split " "; [int]$z[1], [int]$z[2] } }
+function Press-At($p) { if (-not $p) { return }; [L]::SetCursorPos($p[0], $p[1]) | Out-Null; Start-Sleep -Milliseconds 250; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+$talk = '<toast launch="open=1"><visual><binding template="ToastGeneric"><text>Sara</text><text>Are we still on for four? I can bring the first prints of the new cups.</text><image placement="appLogoOverride" hint-crop="circle" src="FACE"/></binding></visual><actions><input id="answer" type="text" placeHolderContent="Reply"/><action content="Send" arguments="send" hint-inputId="answer"/><action content="Like" arguments="like"/><action content="Mute" arguments="mute"/></actions></toast>'.Replace("FACE", $face)
+$code = '<toast launch="open=2"><visual><binding template="ToastGeneric"><text>Your bank</text><text>Your login code is 482913. Do not share it with anybody.</text></binding></visual></toast>'
+$plain = '<toast launch="open=3"><visual><binding template="ToastGeneric"><text>Backup finished</text><text>All your files are safe.</text></binding></visual></toast>'
+foreach ($look in $looks) {
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nnotes=1`r`n"); Remove-Item $heard, "$env:DOCKT_FOLDER\notes-gone.txt" -ErrorAction SilentlyContinue
+  [L]::SetCursorPos(300, 500) | Out-Null; Start-Dockt; Start-Sleep 1
+  Send $plain; Send $code; Send $talk "Dockt.Test" "sara"; Start-Sleep -Milliseconds 1200
+  $all = Cards; Check ($all -match "^cards [23]" -and ($all -match "Messages \| Sara")) "${look}: what arrives shows as cards: $(@($all | Where-Object { $_ -match '^card' }) -join '; ')"
+  $r = [L]::Seen((Toast)); $shot = Grab; $area = New-Object Drawing.Rectangle ([Math]::Max(0, $r[0] - 120)), 0, ([Math]::Min($screen.Width, $r[2] + 40) - [Math]::Max(0, $r[0] - 120)), ([Math]::Min($screen.Height, $r[3] + 40)); Say "toast-$look" $shot.Clone($area, $shot.PixelFormat)
+  Press-At (Zone $all "Field"); Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait("yes, four"); Start-Sleep -Milliseconds 400
+  $all = Cards; Check (@($all | Where-Object { $_ -match "typed yes, four" }).Count -eq 1) "${look}: the line takes what is written"
+  $shot = Grab; Say "toast-$look-written" $shot.Clone($area, $shot.PixelFormat)
+  [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..20) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }
+  $h = "$(Get-Content $heard -ErrorAction SilentlyContinue)"; Check ($h -match "Dockt.Test \| send \| answer=yes, four") "${look}: Enter sends it to the program: $h"
+  Start-Sleep -Milliseconds 500; $all = Cards; Check (-not ($all -match "Messages \| Sara")) "${look}: answered, it is gone"
+  Press-At (Zone $all "Code"); Start-Sleep -Milliseconds 400; Check ((Get-Clipboard) -eq "482913") "${look}: the code is copied: $(Get-Clipboard)"
+  [L]::SetCursorPos(300, 500) | Out-Null; Start-Sleep 9; Check ((Cards) -match "^cards [01]") "${look}: they leave by themselves: $(@(Cards)[0])"
+  Stop-Dockt
+}
+# What this program cannot answer stays with Windows: an alarm, and buttons of a program that does not listen from outside.
+Start-Dockt; $alarm = '<toast scenario="alarm"><visual><binding template="ToastGeneric"><text>Wake up</text></binding></visual><actions><action content="Snooze" arguments="snooze" activationType="system"/></actions></toast>'
+Send $alarm; Start-Sleep 1; Check ((Cards) -match "^cards 0") "an alarm stays with Windows"
+Send ($talk.Replace("Sara", "Omar")) '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'; Start-Sleep 1; Check ((Cards) -match "^cards 0") "buttons that only Windows can hand on stay with Windows"
+# The bar of Windows, brought up by something else than the keys this program takes: it goes and ours comes.
+[L]::keybd_event(0xAF, 0, 0, [UIntPtr]0x446F636B); [L]::keybd_event(0xAF, 0, 2, [UIntPtr]0x446F636B); Start-Sleep -Milliseconds 900; $t = Told; Check ($t.visible -eq "1") "a sound changed elsewhere shows here too: $($t.visible) $($t.kind)"; $shot = Grab; Say "pop-elsewhere" $shot
+Stop-Dockt; Start-Process $Exe "--notes" -Wait; Get-Content "$env:DOCKT_FOLDER\notes.txt"
+Get-Process own-ear -ErrorAction SilentlyContinue | Stop-Process -Force
 # Switched off, the keys are Windows' own again.
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`npops=0`r`n"); Start-Dockt
 Fast 0xAF; Start-Sleep -Milliseconds 500; $t = Told; Check ($t.visible -eq "0") "switched off, Dockt leaves the key to Windows"

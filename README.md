@@ -94,3 +94,5 @@ also keeps as `Logos-NOTICE.txt` in its settings folder.
 The moon is drawn from NASA's map of the whole moon (CGI Moon Kit, NASA's Scientific Visualization Studio, public
 domain). The wallpapers that Dockt opens on are pictures from Wikimedia Commons, each shown with its maker and its
 licence; the "Mac style" ones are drawn by Dockt itself.
+
+🍵 [Buy me a cup of tea](https://github.com/sponsors/zBashar)

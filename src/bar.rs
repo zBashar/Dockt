@@ -2549,6 +2549,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TRAY => taskbar::glimpse(),
             WM_NOTE => {
                 let note = take::<crate::notes::Note>(l);
+                // Shown as a card of its own, by this program or by Windows, it need not stand in the pill too.
+                if !note.from.is_empty() && crate::pop::own() {
+                    crate::toast::show(*note);
+                    return LRESULT(0);
+                }
                 with(|b| {
                     let long = if note.code.is_empty() { 8_000 } else { 20_000 };
                     b.note = Some((*note, ticks() + long, false));
@@ -2832,6 +2837,8 @@ pub fn run() {
         crate::switch::start(bar.settings.alt_tab);
         crate::tile::set(bar.settings.tiling, bar.settings.layout);
         crate::pop::start();
+        crate::toast::start();
+        crate::away::start();
         crate::pop::set(bar.settings.pops);
         THE.with(|b| *b.borrow_mut() = Some(bar));
 

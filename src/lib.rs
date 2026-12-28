@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod kit;
+pub mod away;
 pub mod bar;
 pub mod beat;
 pub mod desk;
@@ -40,6 +41,7 @@ pub mod system;
 pub mod taskbar;
 pub mod tasks;
 pub mod tile;
+pub mod toast;
 pub mod update;
 pub mod usage;
 pub mod walls;

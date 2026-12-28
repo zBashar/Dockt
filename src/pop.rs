@@ -6,7 +6,7 @@ use crate::base::*;
 use crate::look::*;
 use crate::settings::Settings;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
@@ -33,6 +33,8 @@ pub const BACK: usize = 5;
 pub const ON: usize = 6;
 pub const TAKE: usize = 7;
 pub const AWAY: usize = 8;
+/// The sound was changed elsewhere: only shown.
+pub const SAME: usize = 9;
 
 /// Dockt shows these itself; else the keys go to Windows as ever.
 static OWN: AtomicBool = AtomicBool::new(false);
@@ -53,6 +55,33 @@ pub fn chooses() -> bool {
 pub fn press(what: usize) {
     unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as _)), WM_DO, WPARAM(what), LPARAM(0)) }
 }
+/// What the bar of Windows for the sound and the brightness wants to say, when it comes up although this program took
+/// the keys: a headset changed the sound, or a key of the laptop the brightness. True: this program says it itself.
+pub fn heard() -> bool {
+    if crate::base::demo() {
+        press(LOUDER);
+        return true;
+    }
+    let sound = crate::system::volume().map_or(-1, |v| v.0 as i32 * 2 + v.1 as i32);
+    if sound >= 0 && SOUND.swap(sound, Ordering::Relaxed) != sound {
+        press(SAME);
+        return true;
+    }
+    match crate::system::own_brightness(None) {
+        Some(now) if LIGHT.swap(now as i32, Ordering::Relaxed) != now as i32 => {
+            bright(now);
+            true
+        }
+        _ => false,
+    }
+}
+/// The sound and the brightness as they were last seen, to tell which of the two changed.
+static SOUND: AtomicI32 = AtomicI32::new(-1);
+static LIGHT: AtomicI32 = AtomicI32::new(-1);
+fn known(level: u32, off: bool) {
+    SOUND.store(level as i32 * 2 + off as i32, Ordering::Relaxed);
+}
+
 /// How bright the screen is was changed by a key.
 pub fn bright(part: u32) {
     unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as _)), WM_BRIGHT, WPARAM(part as usize), LPARAM(0)) }
@@ -189,8 +218,9 @@ impl Pop {
     fn press(&mut self, what: usize) {
         let now = ticks();
         match what {
-            LOUDER | QUIETER | MUTE => {
-                let Some((level, off)) = crate::system::press_sound(what) else { return };
+            LOUDER | QUIETER | MUTE | SAME => {
+                let Some((level, off)) = (if what == SAME { crate::system::volume() } else { crate::system::press_sound(what) }) else { return };
+                known(level, off);
                 self.aim = level as f32;
                 self.off = off || level == 0;
                 if self.kind != Kind::Sound || !self.there() {
@@ -491,9 +521,11 @@ impl Pop {
         (self.level, self.aim, self.off) = (part * 100., (part * 100.).round(), part == 0.);
         if self.kind == Kind::Sound {
             crate::system::set_volume(part);
+            known((part * 100.).round() as u32, part == 0.);
         } else {
             let part = (part * 100.) as u32;
-            std::thread::spawn(move || crate::system::brightness(Some(part)));
+            LIGHT.store(part as i32, Ordering::Relaxed);
+            std::thread::spawn(move || crate::system::own_brightness(Some(part)));
         }
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) };
     }
@@ -619,5 +651,14 @@ pub fn start() {
         let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
         THE.with(|s| *s.borrow_mut() = Some(pop));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+        std::thread::spawn(|| {
+            let _com = crate::base::Com::start();
+            if let Some((level, off)) = crate::system::volume() {
+                known(level, off);
+            }
+            if let Some(now) = crate::system::own_brightness(None) {
+                LIGHT.store(now as i32, Ordering::Relaxed);
+            }
+        });
     }
 }
