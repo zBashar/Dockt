@@ -591,7 +591,8 @@ if (-not $env:DOCKT_COVERED) {
   $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -Last 1) -split " "
   # Twice: the signs beside the mouse make room, so the first move changes where the sign is.
   foreach ($n in 1..2) {
-    $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -Last 1) -split " "
+    # One that has a window: a pinned program without one shows only its name.
+    $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task.*notepad" } | Select-Object -Last 1) -split " "
     [W]::SetCursorPos([int]$last[1] - 3, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep 2
   }
   if (-not [W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) { "aimed at: $($last -join ' ')"; DockState; Shot "dock-rest" }
@@ -1098,9 +1099,9 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     Snap "pill-carried"
     Start-Sleep -Milliseconds 300; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
     $after = @{}; State | Where-Object { $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)" } | ForEach-Object { $null = $_ -match "^zone (-?\d+) (-?\d+) Widget\((\d+)\)"; $after[$Matches[3]] = [int]$Matches[1] }
-    $kept = Get-Content "$env:DOCKT_FOLDER\settings.txt" | Where-Object { $_ -match "^more=" }
+    $kept = Get-Content "$env:DOCKT_FOLDER\settings.txt" | Where-Object { $_ -match "^order=" }
     "pills: date $($from[0]) moon $($to[0]) kept $kept"
-    Check ($kept -match "^more=moon,date") "a widget carried past its neighbour on the bar takes its place, and the order is kept"
+    Check ([Math]::Sign($after[$names["moon"]] - $after[$names["date"]]) -eq -$way -and [Math]::Sign("$kept".IndexOf("moon") - "$kept".IndexOf("date")) -ne 0 -and "$kept" -match "moon") "a widget carried past its neighbour on the bar takes its place, and the order is kept"
     Snap "pill-dropped"
   } else { Check $false "the date and the moon stand on the bar to be carried" }
 }
