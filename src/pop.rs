@@ -96,6 +96,11 @@ pub fn bright(part: u32) {
     unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as _)), WM_BRIGHT, WPARAM(part as usize), LPARAM(0)) }
 }
 
+/// For the test pictures: the sound as if a key had changed it.
+pub fn loud(part: u32) {
+    unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as _)), WM_BRIGHT, WPARAM(part as usize), LPARAM(1)) }
+}
+
 /// How far below the notch it comes to rest.
 pub const UNDER: f32 = LEAD + 12.;
 /// So much of the notch's foot lies within the window, so that what pours out can run around its corners.
@@ -669,10 +674,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|p| {
                     p.aim = w.0 as f32;
                     p.off = false;
-                    if p.kind != Kind::Bright || !p.there() {
+                    let kind = if l.0 == 1 { Kind::Sound } else { Kind::Bright };
+                    if p.kind != kind || !p.there() {
                         p.level = p.aim;
                     }
-                    p.come(Kind::Bright, STAYS);
+                    p.come(kind, STAYS);
                 });
             }
             WM_STATE => {

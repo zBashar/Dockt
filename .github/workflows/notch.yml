@@ -31,6 +31,8 @@ jobs:
           path: |
             build/Dockt.exe
             tools/notch.ps1
+            tools/takes.ps1
+            tools/takes
   notch:
     needs: build
     runs-on: windows-latest
@@ -44,3 +46,21 @@ jobs:
         env:
           SAID: ${{ github.event.head_commit.message }}
         run: ./tools/notch.ps1 build\Dockt.exe -Said "$env:SAID"
+  # What the launch video shows of Dockt, when a commit asks for it.
+  takes:
+    needs: build
+    if: contains(github.event.head_commit.message, 'takes for the film')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - run: pip install --quiet imageio-ffmpeg
+      - shell: pwsh
+        run: ./tools/takes.ps1 build\Dockt.exe -Pictures tools\takes
+      - uses: actions/upload-artifact@v7
+        with:
+          name: takes
+          path: takes
+          retention-days: 3
