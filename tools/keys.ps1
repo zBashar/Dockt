@@ -33,8 +33,10 @@ function Dockt {
 }
 function Tools {
   foreach ($name in "Kept", "Typt") {
-    $p = Start-Process ".\$name-Setup.exe" -ArgumentList "/quiet", "/default" -Wait -PassThru
-    "setup of ${name}: $($p.ExitCode)"
+    # Not -Wait: that would also wait for the program the setup starts when it is done.
+    $p = Start-Process ".\$name-Setup.exe" -ArgumentList "/quiet", "/default" -PassThru
+    $done = $p.WaitForExit(120000)
+    "setup of ${name}: ended $done code $($p.ExitCode)"
     Start-Sleep 3
     if (-not (Get-Process $name -ErrorAction SilentlyContinue)) {
       $at = "$env:ProgramFiles\$name\$name.exe"
