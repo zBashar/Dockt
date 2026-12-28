@@ -32,9 +32,11 @@ function Say($name, $b) {
   $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q)
   "LOOK $name " + [Convert]::ToBase64String($m.ToArray())
 }
-# Four whole screens at half size on one sheet.
+# Four whole screens on one sheet.
 function Sheet($name, $four) {
-  $w = [int]($screen.Width / 2); $h = [int]($screen.Height / 2)
+  # At full size while the screen is small (the test machine's stays at 1024x768), at half size on a large one.
+  $part = if ($screen.Width -gt 1400) { 2 } else { 1 }
+  $w = [int]($screen.Width / $part); $h = [int]($screen.Height / $part)
   $b = New-Object Drawing.Bitmap ($w * 2), ($h * 2)
   $g = [Drawing.Graphics]::FromImage($b); $g.InterpolationMode = "HighQualityBicubic"
   foreach ($n in 0..3) { if ($four[$n]) { $g.DrawImage($four[$n], ($n % 2) * $w, [Math]::Floor($n / 2) * $h, $w, $h) } }
