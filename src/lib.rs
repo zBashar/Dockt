@@ -15,6 +15,7 @@ pub mod field;
 pub mod find;
 pub mod glass;
 pub mod json;
+pub mod drawn;
 pub mod live;
 pub mod lists;
 pub mod logos;

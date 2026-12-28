@@ -39,7 +39,7 @@ const FOOT: f32 = 34.;
 const GAP: f32 = 10.;
 
 /// The kinds, and the words they are looked for with.
-pub const KINDS: [(&str, &str); 13] = [
+pub const KINDS: [(&str, &str); 14] = [
     ("Nature", "cm:incategory:\"Featured pictures on Wikimedia Commons\" forest fog"),
     ("Mountains", "cm:incategory:\"Featured pictures on Wikimedia Commons\" mountain lake"),
     ("Space", "cm:incategory:\"Featured pictures on Wikimedia Commons\" nebula"),
@@ -53,6 +53,8 @@ pub const KINDS: [(&str, &str); 13] = [
     ("Retro", "cm:incategory:\"Quality images\" neon sign night"),
     ("Aesthetic", "cm:incategory:\"Featured pictures on Wikimedia Commons\" sunset clouds"),
     ("Aurora", "cm:incategory:\"Featured pictures on Wikimedia Commons\" aurora"),
+    // Drawn here, in the spirit of a Mac's desktop; landscapes of that calm kind follow them.
+    ("Mac style", "cm:incategory:\"Featured pictures on Wikimedia Commons\" dunes"),
 ];
 
 /// The ways a picture is made to the size of a screen.
@@ -146,6 +148,10 @@ fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
 
 /// The pictures chosen by hand for a kind: one line each in `picks.txt`, with its maker, licence and pages.
 fn picked(kind: &str) -> Vec<Wall> {
+    if kind == "Mac style" {
+        // These are not fetched: Dockt draws them itself, as large as the screen.
+        return crate::drawn::SCENES.iter().map(|(name, title)| Wall { title: crate::words::said(title).into_owned(), author: "Dockt".into(), licence: "Free to use".into(), licence_page: String::new(), page: String::new(), full: format!("drawn:{name}"), small: format!("drawn:{name}"), wide: 7680, tall: 4320, from: "Drawn by Dockt".into() }).collect();
+    }
     include_str!("picks.txt")
         .lines()
         .filter_map(|line| {
@@ -296,8 +302,14 @@ enum Job {
 /// Does it, and says in a line how it went. The second answer: the file that was written.
 fn work(w: &Wall, job: Job, fit: usize) -> (String, String) {
     let _com = Com::start();
-    let Some(bytes) = crate::update::fetch(&w.full, 160 << 20) else { return ("The picture could not be fetched".into(), String::new()) };
+    let drawn = w.full.strip_prefix("drawn:");
+    let bytes = if drawn.is_some() { Vec::new() } else {
+        let Some(bytes) = crate::update::fetch(&w.full, 160 << 20) else { return ("The picture could not be fetched".into(), String::new()) };
+        bytes
+    };
     let (name, folder) = (file_name(w), pictures_folder());
+    // A drawn picture has no file of its own: its "original" is the picture made for this screen.
+    let job = if drawn.is_some() && job == Job::Original { Job::Screen } else { job };
     if job == Job::Original {
         let ending = w.full.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "tif" | "tiff")).unwrap_or_else(|| "jpg".into());
         let path = join(&folder, &format!("{name}.{ending}"));
@@ -308,7 +320,10 @@ fn work(w: &Wall, job: Job, fit: usize) -> (String, String) {
         Job::FourK => (3840, 2160),
         _ => screen(),
     };
-    let Some(picture) = fitted(&bytes, wide, tall, fit) else { return ("The picture could not be read".into(), String::new()) };
+    let picture = match drawn {
+        Some(name) => crate::drawn::draw(name, wide as usize, tall as usize),
+        None => match fitted(&bytes, wide, tall, fit) { Some(p) => p, None => return ("The picture could not be read".into(), String::new()) },
+    };
     let path = join(&folder, &format!("{name} {wide}x{tall}.jpg"));
     if !crate::media::save_jpeg(&path, &picture) {
         return ("The file could not be written".into(), String::new());
@@ -550,7 +565,11 @@ impl Walls {
             std::thread::spawn(move || {
                 let _com = Com::start();
                 while let Some((index, place)) = list.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Some(picture) = crate::update::fetch(place, 4 << 20).and_then(|bytes| crate::media::decode(&bytes, 640)) {
+                    let picture = match place.strip_prefix("drawn:") {
+                        Some(name) => Some(crate::drawn::draw(name, 640, 360)),
+                        None => crate::update::fetch(place, 4 << 20).and_then(|bytes| crate::media::decode(&bytes, 640)),
+                    };
+                    if let Some(picture) = picture {
                         window.send(WM_THUMB, turn << 16 | index, picture);
                     }
                 }

@@ -688,6 +688,19 @@ if (-not $env:DOCKT_COVERED) {
     Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30 | Out-Null
     WallState | Where-Object { $_ -match "^(asked|found|small|wall) " } | ForEach-Object { "walls $_" }
     Shot "walls"
+    # The kind drawn by Dockt itself: nothing is fetched for it.
+    WallPress "Kind(13)" 1500
+    $macs = Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30
+    Check ($macs -and @(WallState | Where-Object { $_ -match "^wall .*Drawn by Dockt" }).Count -eq 6) "the Mac style kind opens on six pictures drawn here"
+    Shot "walls-mac"
+    WallPress "Tile(1)" 1200
+    Shot "walls-mac-one"
+    WallPress "Do(FullHd)" 500
+    $made = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 60
+    Check $made "a drawn picture is saved as Full HD"
+    WallPress "Back" 800
+    WallPress "Kind(0)" 1500
+    Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30 | Out-Null
     WallPress "Tile(0)" 1200
     Check (@(WallState | Where-Object { $_ -eq "open 0" }).Count -eq 1) "a press on a picture opens it"
     Shot "walls-one"
