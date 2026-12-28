@@ -52,7 +52,7 @@ function See($name) { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$out\$nam
 $shell = New-Object -ComObject WScript.Shell
 foreach ($n in "Kept", "Snipt", "Typt") {
   $d = "$env:ProgramFiles\$n"; New-Item -ItemType Directory -Force $d | Out-Null; $ico = (Resolve-Path "$Pictures\$n.ico").Path
-  powershell -NoProfile -Command "`$c = New-Object Microsoft.CSharp.CSharpCodeProvider; `$p = New-Object System.CodeDom.Compiler.CompilerParameters; `$p.GenerateExecutable = `$true; `$p.OutputAssembly = '$d\$n.exe'; `$p.CompilerOptions = '/target:winexe /win32icon:\`"$ico\`"'; `$r = `$c.CompileAssemblyFromSource(`$p, 'public class P { public static void Main() {} }'); `$r.Errors"
+  powershell -NoProfile -Command "`$c = New-Object Microsoft.CSharp.CSharpCodeProvider; `$p = New-Object System.CodeDom.Compiler.CompilerParameters; `$p.GenerateExecutable = `$true; `$p.OutputAssembly = '$d\$n.exe'; `$p.CompilerOptions = '/target:winexe /win32icon:$ico'; `$r = `$c.CompileAssemblyFromSource(`$p, 'public class P { public static void Main() {} }'); `$r.Errors"
   $l = $shell.CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\$n.lnk"); $l.TargetPath = "$d\$n.exe"; $l.Save(); "$n $(Test-Path "$d\$n.exe")"
 }
 Start-Sleep 4
@@ -98,4 +98,6 @@ Take "2 board" 560 1 @{ 60 = { At 962 20 }; 118 = { foreach ($h in "Part(0)", "M
 "pointer: $(($to.Keys | ForEach-Object { "$_ $($to[$_] -join ',')" }) -join '; ')"
 Take "3 start" 420 0 @{ 60 = { Toggle }; 130 = { Key 0x50 }; 142 = { Key 0x41 }; 230 = { Toggle } }
 Take "4 volume and notification" 640 0 @{ 60 = { Tell 13 80 }; 90 = { Tell 13 72 }; 97 = { Tell 13 64 }; 104 = { Tell 13 56 }; 175 = { Tell 12 } }
+# Everything into the log as well: from there it can be read wherever the store of the pictures cannot.
+foreach ($f in Get-ChildItem $out) { "TAKE $($f.Name -replace ' ', '_') " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) }
 exit 0
