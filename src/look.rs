@@ -503,6 +503,8 @@ pub struct Canvas {
     icon_font: String,
     icons: RefCell<HashMap<i32, IDWriteTextFormat>>,
     widths: RefCell<HashMap<(Font, String), f32>>,
+    /// The letters the fonts were last made for: making them again asks Windows for its whole list of fonts.
+    fonts_for: RefCell<Option<(String, u32)>>,
     surface: RefCell<Surface>,
     target: RefCell<Option<ID2D1RenderTarget>>,
     brush: RefCell<Option<ID2D1SolidColorBrush>>,
@@ -572,6 +574,7 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
+                fonts_for: RefCell::default(),
                 surface: RefCell::new(Surface::None),
                 target: RefCell::default(),
                 brush: RefCell::default(),
@@ -601,6 +604,12 @@ impl Canvas {
     pub fn set_fonts(&self, theme: &Theme) -> Result<()> {
         // What was measured in the old letters, or in another language, no longer holds.
         self.widths.borrow_mut().clear();
+        // The same letters as last time: nothing to make. A panel opens at once, not a quarter of a second later.
+        let wanted = Some((theme.font.clone(), theme.text.to_bits()));
+        if *self.fonts_for.borrow() == wanted {
+            return Ok(());
+        }
+        *self.fonts_for.borrow_mut() = wanted;
         let own = theme.font.as_str();
         let make = |names: &[&str], size: f32, weight| unsafe {
             let family = installed(&self.write, names);
