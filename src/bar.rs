@@ -412,11 +412,13 @@ pub fn moon_picture(side: usize, round: f64) -> Picture {
                     let ground = face(x, y);
                     // The ground's own rise and fall, read from how its brightness changes towards the sun.
                     let rise = (face(x + 0.012, y) - face(x - 0.012, y)) * sun_x.signum() * 1.6;
-                    let towards = x * sun_x + z * sun_z + rise * (1. - (x * sun_x + z * sun_z).abs()).max(0.) * 0.5;
+                    let plain = x * sun_x + z * sun_z;
+                    // The rise only counts near the edge of the shadow, and never lights what the sun cannot reach.
+                    let towards = plain + rise * (1. - plain.abs()).max(0.) * 0.5 * ((plain + 0.03) / 0.08).clamp(0., 1.);
                     // Dust scatters light back the way it came: a full moon is as bright at its rim as in its middle.
                     let lit = if towards > 0. { (2. * towards / (towards + z + 0.02)).min(1.) } else { 0. };
                     let lit = lit * lit * (3. - 2. * lit);
-                    light += (ground.powf(0.85) * 1.5).min(1.) * (0.10 + 0.90 * lit);
+                    light += (ground.powf(0.9) * 1.22).min(1.) * (0.10 + 0.90 * lit);
                     cover += 1.;
                 }
             }
