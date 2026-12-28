@@ -3,6 +3,7 @@
 use crate::base::*;
 use crate::look::*;
 use crate::rules;
+use crate::update::{Stand, What};
 use crate::kit::STYLES;
 use crate::settings::{MORE, Settings, WORLD};
 use std::cell::RefCell;
@@ -44,7 +45,8 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 48] = [
+const FIND: [(&str, usize); 49] = [
+    ("One notch at the top", 1),
     ("Mouse cursors of the style", 5),
     ("Own volume, notifications and popups", 5),
     ("Window tiling", 5),
@@ -58,7 +60,7 @@ const FIND: [(&str, usize); 48] = [
     ("Language", 6), ("Check for updates", 7),
 ];
 /// The kinds of looks, and the first look of each.
-const SWITCHES: [&str; 26] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups", "Mouse cursors of the style"];
+const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups", "Mouse cursors of the style", "One notch at the top"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -102,6 +104,8 @@ enum Hit {
     Step(i32),
     Small(usize),
     Donate,
+    /// Looks for a new version: the line on the page about Dockt (true), or the one under the sections.
+    Newer(bool),
     Bring,
     /// A widget on the desktop itself, there or not.
     Desk(usize),
@@ -284,6 +288,7 @@ impl Edit {
             23 => s.tiling,
             24 => s.pops,
             25 => s.cursors,
+            26 => s.notched(),
             _ => starts_with_windows(),
         }
     }
@@ -378,6 +383,12 @@ impl Edit {
                 self.redraw();
                 return;
             }
+            Hit::Newer(_) => {
+                if !matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _)) {
+                    crate::bar::check();
+                }
+                return;
+            }
             Hit::Donate => {
                 crate::base::open("https://github.com/sponsors/zBashar", "");
                 return;
@@ -443,6 +454,11 @@ impl Edit {
                 23 => s.tiling = !s.tiling,
                 24 => s.pops = !s.pops,
                 25 => s.cursors = !s.cursors,
+                // The notch hangs from the top edge, so it brings the bar there.
+                26 => {
+                    s.notch = !s.notched();
+                    s.top |= s.notch;
+                }
                 17 | 18 => {
                     let what = if i == 17 { "clock" } else { "status" };
                     if s.left.iter().any(|l| l == what) { s.left.retain(|l| l != what) } else { s.left.push(what.into()) }
@@ -660,6 +676,7 @@ impl Edit {
             self.canvas.text(words, rect(r.l + 42., r.t, r.r - 6., r.b), if on { Font::Strong } else { Font::Body }, ink);
             self.zones.push((r, Hit::Section(n)));
         }
+        self.newer(rect(12., TALL - 64., SECTIONS - 12., TALL - 12.), false);
 
         // ---- what the section holds: it arrives a little after a turn, from just below its place
         let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
@@ -730,8 +747,10 @@ impl Edit {
                 self.canvas.fill(card, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
                 self.canvas.text(crate::NAME, rect(card.l + 16., card.t + 12., card.r, card.t + 48.), Font::Title, look.text);
                 self.canvas.text(&crate::words::with("Version {}", &[crate::VERSION]), rect(card.l + 16., card.t + 52., card.r, card.t + 72.), Font::Small, look.dim);
-                // One quiet line, here and nowhere else.
                 let r = rect(LEFT, card.b + 8., RIGHT, card.b + 8. + 56.);
+                self.newer(r, true);
+                // One quiet line, here and nowhere else.
+                let r = rect(LEFT, r.b + 12., RIGHT, r.b + 12. + 56.);
                 let hot = self.hot == Some(Hit::Donate);
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xEB51, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
@@ -891,6 +910,40 @@ impl Edit {
         self.chip(l, card.b - 44., "The style's own colour", Hit::Plain, self.settings.colour.is_none(), false);
     }
 
+    /// The line that looks for a new version: what it does, and what came of it under that.
+    fn newer(&mut self, r: Rect, own: bool) {
+        let hit = Hit::Newer(own);
+        let look = self.look;
+        let stand = crate::update::stand();
+        let version = crate::words::with("Version {}", &[crate::VERSION]);
+        let (sign, words, says, busy) = match &stand {
+            Stand::Quiet => (0xE895u16, "Check for updates", version, false),
+            Stand::Looking => (0xE895, "Checking for updates...", version, true),
+            Stand::Found(What::Latest, _) => (0xE73E, "Up to date", version, false),
+            Stand::Found(What::Ready, v) => (0xE895, "Updating...", if v.is_empty() { version } else { crate::words::with("Version {} is ready", &[v]) }, true),
+            Stand::Found(What::Unreachable, _) => (0xEB55, "No connection", crate::words::said("Press to try again").to_string(), false),
+            Stand::Found(What::Refused, _) => (0xE7BA, "The update file was damaged", crate::words::said("Press to try again").to_string(), false),
+            Stand::Found(What::Blocked, _) => (0xE7BA, "Couldn't install the update", crate::words::said("Press to try again").to_string(), false),
+        };
+        let hot = self.hot == Some(hit);
+        self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
+        let spot = rect(r.l + 8., r.t, r.l + 44., r.b);
+        if busy {
+            // The two arrows go round for as long as it takes.
+            let turn = if rules::still() { 0. } else { (ticks() % 1100) as f32 / 1100. };
+            self.canvas.posed(sign, spot, 15., look.text, Pose { turn, ..crate::look::REST });
+            crate::beat::on(self.hwnd, 5);
+        } else {
+            self.canvas.icon(sign, spot, 15., look.dim);
+        }
+        let middle = (r.t + r.b) / 2.;
+        let room = rect(r.l + 46., middle - 20., r.r - 6., middle + 2.);
+        let font = if self.canvas.measure(&crate::words::said(words), Font::Body) > room.w() - 2. { Font::Small } else { Font::Body };
+        self.canvas.text(words, room, font, look.text);
+        self.canvas.text(&says, rect(room.l, middle, room.r, middle + 20.), Font::Small, look.dim);
+        self.zones.push((r, hit));
+    }
+
     /// The point on the wheel, or the light, follows the mouse. The settings are written when it is let go.
     fn turn_wheel(&mut self, l: LPARAM) {
         let Some(what) = self.turning else { return };
@@ -977,7 +1030,7 @@ impl Edit {
         rows.push((0xE916, SWITCHES[1], s.seconds, Hit::Switch(1)));
         let y = self.group(&rows, card.b + 36.) + 4.;
         self.label("Position", y);
-        self.switches(&[(0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701), (22, 0xE7F4)], y + 24.);
+        self.switches(&[(26, 0xE96D), (0, 0xE74A), (16, 0xE8AB), (17, 0xE823), (18, 0xE701), (22, 0xE7F4)], y + 24.);
     }
 
     /// The dock: a picture of it as it is set, its first sign, its size, and how it behaves.
@@ -1359,7 +1412,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
                     e.redraw();
-                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5) && IsWindowVisible(e.hwnd).as_bool()
+                    (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5 || matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _))) && IsWindowVisible(e.hwnd).as_bool()
                 });
                 if still != Some(true) {
                     crate::beat::off(hwnd, 5);
@@ -1529,6 +1582,11 @@ pub fn start() {
         let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), brought: None };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
+}
+
+/// Something it shows has come from elsewhere.
+pub fn told() {
+    with(|e| e.redraw());
 }
 
 pub fn open() {

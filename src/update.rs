@@ -21,6 +21,27 @@ pub enum What {
     Blocked,
 }
 
+/// How far the search for a new version is: what the settings show, wherever it was asked for.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Stand {
+    /// Nobody has asked yet.
+    Quiet,
+    Looking,
+    Found(What, String),
+}
+
+static STAND: Mutex<Stand> = Mutex::new(Stand::Quiet);
+
+pub fn stand() -> Stand {
+    STAND.lock().unwrap().clone()
+}
+
+/// Notes what came of it, and lets the settings show it.
+pub fn stands(stand: Stand) {
+    *STAND.lock().unwrap() = stand;
+    crate::edit::told();
+}
+
 pub struct Answer {
     pub what: What,
     pub version: String,
@@ -180,6 +201,10 @@ fn look_installed(tests: bool, asked: bool) -> What {
     }
     if !asked {
         return What::Latest;
+    }
+    // The task says nothing about the network, so without one the answer would be a false "up to date".
+    if fetch(&format!("{RELEASES}/latest/download/dockt.json"), 4096).is_none() && fetch(&format!("{RELEASES}/download/test/dockt.json"), 4096).is_none() {
+        return What::Unreachable;
     }
     // An empty file tells the updater to ask now, also for a copy that does not follow test versions.
     _ = std::fs::create_dir_all(&folder);

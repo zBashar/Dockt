@@ -321,6 +321,11 @@ pub fn awake(on: bool) {
     });
 }
 
+/// Looks for a new version now, as the line in the menu does.
+pub fn check() {
+    with(|b| b.choose(216, None));
+}
+
 /// The same for so many minutes.
 pub fn awake_for(minutes: u64) {
     with(|b| {
@@ -1972,6 +1977,7 @@ impl Bar {
             215 => self.settings.tests = !self.settings.tests,
             216 => {
                 self.update = "Checking for updates...".into();
+                update::stands(update::Stand::Looking);
                 crate::menu::change(216, 0xE895, "Checking for updates...", true);
                 update::look(Win::of(self.hwnd), WM_UPDATE, self.settings.tests, true);
             }
@@ -2591,6 +2597,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_UPDATE => {
                 let answer = take::<update::Answer>(l);
+                // What nobody asked for is told only when there is something new.
+                if answer.asked || answer.what == update::What::Ready {
+                    update::stands(update::Stand::Found(answer.what, answer.version.clone()));
+                }
                 let ready = with(|b| {
                     b.update = match answer.what {
                         update::What::Latest => crate::words::with("Dockt is up to date ({})", &[crate::VERSION]),
