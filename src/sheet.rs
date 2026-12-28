@@ -1260,11 +1260,12 @@ impl Sheet {
         let (volume, muted) = (glance.now.volume, glance.now.muted);
         self.piece(rect(l - 8., y - 6., r + 8., y + 42.));
         self.inside.set(true);
-        let spot = rect(l, y, l + 36., y + 36.);
+        let (lead, tail) = self.lines();
+        let spot = rect(l + lead, y, l + lead + 36., y + 36.);
         self.plate(spot, Some(Hit::Mute), crate::rules::ROW, false);
         self.canvas.icon(if muted || volume == Some(0) { 0xE74F } else { 0xE767 }, spot, 16., if volume.is_some() { look.text } else { look.faint });
         self.zones.push((spot, Hit::Mute));
-        let track = rect(spot.r + 14., y + 15., r - 80., y + 21.);
+        let track = rect(l + if lead > 0. { 56. } else { 50. }, y + 15., r - 80., y + 21.);
         self.track = (track.l, track.r);
         let part = volume.unwrap_or(0) as f32 / 100.;
         self.canvas.slider(track, part, &look, muted, self.hot == Some(Hit::Slider), self.held);
@@ -1273,7 +1274,7 @@ impl Sheet {
         }
         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Slider));
         // The arrow at the end opens the page of the sound: where it goes out, and where it comes in.
-        let arrow = rect(r - 34., y + 1., r, y + 35.);
+        let arrow = rect(r - 34. - tail, y + 1., r - tail, y + 35.);
         self.plate(arrow, Some(Hit::Page(0)), crate::rules::ROW, false);
         self.canvas.icon(0xE76C, arrow, 11., look.text);
         self.zones.push((arrow, Hit::Page(0)));
@@ -1297,7 +1298,8 @@ impl Sheet {
             if self.cover.as_ref().map(|c| c.0) != Some(size) {
                 self.cover = cover.as_ref().and_then(|c| self.canvas.bitmap(c)).map(|b| (size, b));
             }
-            let sleeve = rect(card.l + 8., card.t + 8., card.l + 50., card.b - 8.);
+            let start = if self.lines().0 > 0. { 13. } else { 8. };
+            let sleeve = rect(card.l + start, card.t + 8., card.l + start + 42., card.b - 8.);
             let round = if self.square { 0. } else { crate::rules::inner(crate::rules::CARD, 8.) };
             match &self.cover {
                 Some((_, bitmap)) => self.canvas.picture(bitmap, sleeve, round, 1.),
@@ -1468,22 +1470,29 @@ impl Sheet {
         tiles
     }
 
+    /// On one sheet of liquid glass no plate holds a row together, so everything stands on the same lines: the signs of
+    /// the sliders under those of the tiles, the arrows under the arrows. How far they move in, at the start and the end.
+    fn lines(&self) -> (f32, f32) {
+        if self.canvas.drops.get() { (12., 5.) } else { (0., 0.) }
+    }
+
     /// The slider of the brightness: pressed and pulled like the one of the sound. With a page, an arrow at its end
     /// opens that page.
     fn glow(&mut self, l: f32, r: f32, y: f32, now: u32, page: Option<usize>) {
         let look = self.look;
         let second = alpha(look.text, look.text.a * crate::rules::SECOND);
         self.inside.set(true);
-        self.canvas.icon(0xE706, rect(l, y, l + 36., y + 36.), 16., second);
+        let (lead, tail) = if page.is_some() { self.lines() } else { (0., 0.) };
+        self.canvas.icon(0xE706, rect(l + lead, y, l + lead + 36., y + 36.), 16., if lead > 0. { look.text } else { second });
         let end = if page.is_some() { 80. } else { 44. };
-        let track = rect(l + 50., y + 15., r - end, y + 21.);
+        let track = rect(l + if lead > 0. { 56. } else { 50. }, y + 15., r - end, y + 21.);
         self.bright_track = (track.l, track.r);
         let part = now as f32 / 100.;
         self.canvas.slider(track, part, &look, false, self.hot == Some(Hit::Glow), self.bright_held);
         self.canvas.text_in(&now.to_string(), rect(track.r + 4., y, track.r + 40., y + 36.), Font::Strong, look.text, Align::Right, false);
         self.zones.push((rect(track.l - 10., y, track.r + 10., y + 36.), Hit::Glow));
         if let Some(page) = page {
-            let arrow = rect(r - 34., y + 1., r, y + 35.);
+            let arrow = rect(r - 34. - tail, y + 1., r - tail, y + 35.);
             self.plate(arrow, Some(Hit::Page(page)), crate::rules::ROW, false);
             self.canvas.icon(0xE76C, arrow, 11., look.text);
             self.zones.push((arrow, Hit::Page(page)));

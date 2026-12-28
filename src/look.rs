@@ -603,11 +603,11 @@ pub struct Canvas {
     /// How light it is along its width.
     behind_along: RefCell<Vec<f32>>,
     /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
-    drops: Cell<bool>,
+    pub drops: Cell<bool>,
     seen: RefCell<Option<Seen>>,
     panes: RefCell<Vec<(Made, ID2D1Bitmap)>>,
     shapes: RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>,
-    knobs: RefCell<HashMap<(i32, i32), Knob>>,
+    knobs: RefCell<HashMap<(i32, i32, i32), Knob>>,
     /// Something of the canvas itself still moves (the knob of a slider): the window goes on drawing.
     pub moving: Cell<bool>,
     /// What is pressed on liquid glass: its place, how round, where the finger is, since when, and when it was let go.
@@ -1259,7 +1259,9 @@ impl Canvas {
         }
         let now = ticks();
         let mut knobs = self.knobs.borrow_mut();
-        let k = knobs.entry((track.l as i32, track.w() as i32)).or_insert(Knob { tail: at, speed: 0., press: 0., seen: now });
+        // Two sliders above each other each have their own drop.
+        knobs.retain(|_, k| now.saturating_sub(k.seen) < 1000);
+        let k = knobs.entry((track.l as i32, track.t as i32, track.w() as i32)).or_insert(Knob { tail: at, speed: 0., press: 0., seen: now });
         let passed = now.saturating_sub(k.seen);
         k.seen = now;
         if passed > 400 || crate::rules::still() {
@@ -1805,8 +1807,11 @@ impl Canvas {
     /// In the middle of the box.
     pub fn icon(&self, glyph: u16, r: Rect, size: f32, color: Color) {
         let mut icons = self.icons.borrow_mut();
-        let format = icons.entry((size * 4.) as i32).or_insert_with(|| unsafe {
-            let f = self.write.CreateTextFormat(&h(&self.icon_font), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
+        // On liquid glass the signs are drawn with a thicker line, so that they hold over whatever is behind.
+        let thick = self.drops.get();
+        let format = icons.entry((size * 4.) as i32 * if thick { -1 } else { 1 }).or_insert_with(|| unsafe {
+            let weight = if thick { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
+            let f = self.write.CreateTextFormat(&h(&self.icon_font), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
             _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

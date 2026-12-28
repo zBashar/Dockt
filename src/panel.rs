@@ -454,7 +454,11 @@ impl Panel {
 
     fn button(&mut self, r: Rect, id: usize, sign: u16, words: &str, look: &Look) {
         let round = if self.square { 0. } else { crate::rules::ROW };
-        self.canvas.fill(r, if self.hot == Some(id) { look.selected } else { look.hover }, round);
+        // On liquid glass the song's keys lie together on one piece, and only the one under the mouse lights up.
+        let shared = self.canvas.drops.get() && matches!(id, PREVIOUS | PLAY | NEXT);
+        if self.hot == Some(id) || !shared {
+            self.canvas.fill(r, if self.hot == Some(id) { look.selected } else { look.hover }, round);
+        }
         if sign != 0 {
             self.canvas.icon(sign, r, 15., look.text);
         } else {
@@ -501,6 +505,9 @@ impl Panel {
         }
         // The keys at the far end, the names between.
         let keys = card.r - p - 3. * 32. - 2. * 4.;
+        if self.canvas.drops.get() {
+            self.canvas.fill(rect(keys, card.t + p, keys + 104., card.t + p + 30.), look.hover, crate::rules::ROW);
+        }
         for (i, (id, sign)) in [(PREVIOUS, 0xE892u16), (PLAY, if song.playing { 0xE769 } else { 0xE768 }), (NEXT, 0xE893)].into_iter().enumerate() {
             let l = keys + i as f32 * 36.;
             self.button(rect(l, card.t + p, l + 32., card.t + p + 30.), id, sign, "", look);
