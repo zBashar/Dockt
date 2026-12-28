@@ -54,7 +54,7 @@ function State {
   Get-Content "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue
 }
 # Every settings file of the tests says that the move to the starting look has happened, so each keeps the look it names.
-function Settings($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`n" + $text) }
+function Settings($text) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`n" + $text) }
 function Start-Bar { Start-Process $Exe; Wait { (Bar) -ne 0 } | Out-Null; Start-Sleep 3 }
 
 $env:DOCKT_FOLDER = "$PWD\own"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null; $env:DOCKT_FULL_TEST = "1"
@@ -761,7 +761,7 @@ if (-not $env:DOCKT_COVERED) {
   if (-not $env:DOCKT_PICK) { Tap 0x1B; Tap 0x1B; Start-Sleep 1 }
 }
 # ---- a copy from before the starting look moves to it once, remembers the look it had, and keeps all else
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Mac`r`nmore=date,ping`r`ndock=1`r`n"); Start-Bar
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "notch=0`r`nlook=Mac`r`nmore=date,ping`r`ndock=1`r`n"); Start-Bar
 $kept = Get-Content "$env:DOCKT_FOLDER\settings.txt"
 Check ((State | Where-Object { $_ -eq "look Island" }).Count -eq 1) "a copy from before starts in the new look"
 Check (($kept -contains "before=Mac") -and ($kept -contains "island=1") -and ($kept -contains "more=date,ping")) "it remembers the look it had and keeps the widgets"
@@ -795,7 +795,7 @@ if (-not $env:DOCKT_COVERED) {
 $pinsOld = Get-Content "$env:DOCKT_FOLDER\pins.txt" -Raw -ErrorAction SilentlyContinue
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "c:\windows\system32\charmap.exe`tCharacter Map`tC:\Windows\System32\charmap.exe`r`nc:\windows\system32\mspaint.exe`tPaint`tC:\Windows\System32\mspaint.exe`r`n")
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "buy milk`r`n")
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nbefore=`r`ntop=1`r`ndock=1`r`ndock_zoom=1`r`ndock_size=52`r`nreplace=1`r`nlook=Liquid`r`ndark=1`r`nseconds=1`r`nalt_tab=1`r`nwin_key=1`r`npill_small=5`r`ndock_sign=dockt`r`nlanguage=en`r`nmore=moon,date`r`nmotion=1`r`n")
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nbefore=`r`ntop=1`r`ndock=1`r`ndock_zoom=1`r`ndock_size=52`r`nreplace=1`r`nlook=Liquid`r`ndark=1`r`nseconds=1`r`nalt_tab=1`r`nwin_key=1`r`npill_small=5`r`ndock_sign=dockt`r`nlanguage=en`r`nmore=moon,date`r`nmotion=1`r`n")
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\version.txt", "0.0.9-test.1")
 Start-Bar
 Check ((State | Where-Object { $_ -like "note Updated to*" }).Count -eq 1) "after an update a note by the clock says so"

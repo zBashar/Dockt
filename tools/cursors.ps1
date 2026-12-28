@@ -57,7 +57,7 @@ function Say($name, $b) { $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.
 function Registry { (Get-Item "HKCU:\Control Panel\Cursors").GetValueNames() | Sort-Object | ForEach-Object { "$_=" + (Get-Item "HKCU:\Control Panel\Cursors").GetValue($_, "", "DoNotExpandEnvironmentNames") + ":" + (Get-Item "HKCU:\Control Panel\Cursors").GetValueKind($_) } | Out-String }
 $env:DOCKT_FOLDER = Join-Path $env:TEMP "dockt-cursors"; Remove-Item $env:DOCKT_FOLDER -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $env:DOCKT_FOLDER | Out-Null
 function Start-Dockt($look, $more = "") {
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`n$more"); $script:p = Start-Process $Exe -PassThru
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`n$more"); $script:p = Start-Process $Exe -PassThru
   foreach ($n in 1..80) { Start-Sleep -Milliseconds 250; if ([C]::FindWindowW("Dockt", [NullString]::Value) -ne [IntPtr]::Zero) { break } }
 }
 function Stop-Dockt { [C]::PostMessageW([C]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; $script:p.WaitForExit(10000) | Out-Null }

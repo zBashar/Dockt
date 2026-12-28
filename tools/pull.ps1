@@ -86,7 +86,7 @@ $looks = @(0..($looks.Count - 1) | Where-Object { $_ % $Parts -eq $Part } | ForE
 $half = $screen.Width / 2
 foreach ($look in $looks) {
   Remove-Item "$env:DOCKT_FOLDER\*.txt" -ErrorAction SilentlyContinue
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nmore=date,moon`r`n")
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`nmore=date,moon`r`n")
   Start-Dockt
   "---- $look"
   # ---- the bar

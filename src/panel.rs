@@ -162,14 +162,14 @@ fn written(when: &SYSTEMTIME, shape: PCWSTR) -> String {
 }
 
 /// The number of a day, counted from one far back, and the day of such a number: to step over the ends of months.
-fn day_number(y: i64, m: i64, d: i64) -> i64 {
+pub fn day_number(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy
 }
-fn day_of(n: i64) -> (i64, i64, i64) {
+pub fn day_of(n: i64) -> (i64, i64, i64) {
     let era = n.div_euclid(146097);
     let doe = n - era * 146097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
@@ -177,6 +177,14 @@ fn day_of(n: i64) -> (i64, i64, i64) {
     let mp = (5 * doy + 2) / 153;
     let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
     (yoe + era * 400 + (m <= 2) as i64, m, d)
+}
+
+/// The name of the day of the week, as short as it is written.
+pub fn week_letter(y: i64, m: i64, d: i64) -> String {
+    let when = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, ..Default::default() };
+    let name = written(&when, w!("ddd"));
+    // Arabic names of days are not cut to one letter: several begin alike.
+    if crate::words::arabic() { name } else { name.chars().take(1).collect() }
 }
 
 /// The same look with everything on it only this much there: for a part that is still coming or already going.

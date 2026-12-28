@@ -1,0 +1,1498 @@
+//! The notch: one shape in the middle of the top edge. Small, it is the clock. The mouse on it, and it grows into a
+//! board with everything at once: the song and the settings, the clock with the days and what arrived, the sky, and
+//! the PC as living parts. A song that plays pulls a droplet out of its left side, a timer one out of its right.
+//!
+//! All of it is one window that never changes its size, so nothing is ever handed from one window to another. While
+//! the board is shut the window lets the mouse through, and the strip of the bar under it hears the mouse. The bar
+//! stays the one that knows everything; the notch only asks it.
+use crate::base::*;
+use crate::look::*;
+use crate::pour::{self, Blob, Way};
+use crate::settings::Settings;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+pub const CLASS: PCWSTR = w!("DocktNotch");
+const WM_MOUSELEAVE: u32 = 0x02A3;
+/// Something the bar knows changed. With 1: the settings or the look did.
+const WM_CHANGED: u32 = WM_APP + 100;
+const WM_AIR: u32 = WM_APP + 101;
+const WM_LIGHT: u32 = WM_APP + 102;
+const WM_ICON: u32 = WM_APP + 103;
+const WM_BEHIND: u32 = WM_APP + 104;
+/// Writes where everything is into `notch.txt`, for the tests.
+pub const WM_STATE: u32 = WM_APP + 105;
+
+/// For a film of a test: so many thousandths of a second go by, and the picture of that moment is drawn.
+pub const WM_FILM: u32 = WM_APP + 106;
+
+/// The small notch: how far under the edge of the screen, and how tall.
+const TOP: f32 = 5.;
+const SMALL: f32 = 32.;
+/// Room beside and under the board, for its shadow of light and for swinging a little over.
+const ROOM: f32 = 24.;
+/// How round the board is.
+const ROUND: f32 = 30.;
+/// How long the mouse rests on it before it opens, and how long it may be away before it shuts.
+const REST: u64 = 130;
+const AWAY: u64 = 340;
+/// How far beside it the mouse still counts as on it.
+const GRACE: f32 = 14.;
+
+/// What the bar tells when it is asked.
+#[derive(Clone, Default)]
+pub struct Given {
+    pub song: Option<crate::media::Song>,
+    /// It has its droplet: it plays, or was paused a moment ago.
+    pub shown: bool,
+    /// Which cover it is; another number, another picture.
+    pub cover: u64,
+    /// When the timer rings, in `ticks`, and that one has just rung.
+    pub timer: Option<u64>,
+    pub rang: bool,
+    /// A login code that has just arrived.
+    pub code: String,
+    pub now: crate::system::Now,
+    pub weather: crate::weather::Weather,
+    pub town: String,
+    pub screen: u32,
+    pub awake: bool,
+    pub seconds: bool,
+}
+
+/// How big the board is and how its groups stand, by how wide the screen is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Plan {
+    wide: f32,
+    tall: f32,
+    pad: f32,
+    /// The group on the left; the middle one is always `MIDDLE` wide.
+    left: f32,
+    /// Whether the sky has its own group.
+    sky: bool,
+}
+const MIDDLE: f32 = 256.;
+const PC: f32 = 188.;
+
+fn plan(screen: f32) -> Plan {
+    match screen {
+        s if s >= 1264. => Plan { wide: 1200., tall: 456., pad: 32., left: 380., sky: true },
+        s if s >= 1010. => Plan { wide: 976., tall: 456., pad: 28., left: 290., sky: false },
+        _ => Plan { wide: 800., tall: 456., pad: 20., left: 224., sky: false },
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hit {
+    Previous,
+    Play,
+    Next,
+    /// The switches: 0 Wi-Fi, 1 Bluetooth, 2 quiet, 3 awake, 4 timer, 5 tiling; and the arrow in each.
+    Tile(usize),
+    Arrow(usize),
+    Sound,
+    Mute,
+    Light,
+    /// The round signs at the foot: search, settings, power, the programs in the background.
+    Foot(usize),
+    Program(usize),
+    /// A day of the month, and the clock over them.
+    Day(u32),
+    Clock,
+    Note,
+    Sky,
+    Moon,
+    Screen,
+    Part(usize),
+}
+
+struct Notch {
+    hwnd: HWND,
+    canvas: Canvas,
+    look: Look,
+    square: bool,
+    settings: Settings,
+    given: Given,
+    plan: Plan,
+    /// How far the board is open, how much there is of what is on it, how swollen the small notch is, how far the
+    /// droplet of the song and the one of the timer are out, and how far the song's own small board is open.
+    open: Way,
+    full: Way,
+    swell: Way,
+    song: Way,
+    side: Way,
+    tune: Way,
+    /// Where each of them is going.
+    wants: bool,
+    tunes: bool,
+    over: bool,
+    /// It was opened by a press or a key: it stays until something else is pressed.
+    pinned: bool,
+    /// Since when the mouse is on the small notch or on the droplet, and since when it is away.
+    rests: u64,
+    away: u64,
+    /// The song as it was last, so that it leaves as it was; since when it is gone.
+    last: Option<crate::media::Song>,
+    gone: u64,
+    aside: String,
+    /// The film or game over the whole screen: the notch steps aside.
+    hidden: Way,
+    hides: bool,
+    cover: (u64, Option<ID2D1Bitmap>),
+    zones: Vec<(Rect, Hit)>,
+    hot: Option<Hit>,
+    was: Option<Hit>,
+    warm: u64,
+    held: Option<Hit>,
+    tracks: [(f32, f32); 2],
+    /// What the parts show now: they follow what is read, so that nothing jumps.
+    cores: Vec<f32>,
+    levels: [f32; 6],
+    /// How far the fan and the light along the lines have come.
+    turned: [f32; 3],
+    stepped: u64,
+    air: (Option<bool>, Option<bool>, String),
+    bright: Option<u32>,
+    programs: Vec<String>,
+    icons: HashMap<String, (Picture, Option<ID2D1Bitmap>)>,
+    looked: u64,
+    /// The mouse goes through the window right now.
+    through: bool,
+}
+
+thread_local! {
+    static THE: RefCell<Option<Notch>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Notch) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+fn between(a: Rect, b: Rect, t: f32) -> Rect {
+    rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t))
+}
+fn blob(r: Rect, round: f32) -> Blob {
+    Blob { l: r.l, t: r.t, r: r.r, b: r.b, round: round.min(r.w() / 2.).min(r.h() / 2.) }
+}
+
+impl Notch {
+    fn redraw(&self) {
+        unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+    }
+
+    fn middle(&self) -> f32 {
+        self.plan.wide / 2. + ROOM
+    }
+
+    /// Puts the window at the middle of the top edge, as large as the open board, and reads the settings.
+    fn place(&mut self) {
+        self.settings = Settings::load();
+        let theme = self.settings.theme();
+        self.look = Look::read(&theme);
+        self.square = theme.style == Style::Kashkool;
+        _ = self.canvas.set_fonts(&theme);
+        unsafe {
+            if !self.settings.notched() {
+                (self.wants, self.tunes, self.pinned) = (false, false, false);
+                _ = ShowWindow(self.hwnd, SW_HIDE);
+                return;
+            }
+            let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
+            let screen = GetSystemMetrics(SM_CXSCREEN);
+            self.plan = plan(screen as f32 / scale);
+            let (w, h) = (((self.plan.wide + 2. * ROOM) * scale).round() as i32, ((TOP + self.plan.tall + ROOM) * scale).round() as i32);
+            // An odd leftover would put it half a pixel beside the middle.
+            let w = w + (screen - w).rem_euclid(2);
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), (screen - w) / 2, 0, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
+            self.canvas.own_rows.set((42. * scale) as usize);
+        }
+        self.canvas.resize();
+        self.wake();
+    }
+
+    fn wake(&self) {
+        crate::beat::on(self.hwnd, 2);
+        self.redraw();
+    }
+
+    /// The mouse goes through the window, or is heard by it.
+    fn let_through(&mut self, through: bool) {
+        if self.through != through {
+            self.through = through;
+            unsafe {
+                let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32;
+                let style = if through { style | WS_EX_TRANSPARENT.0 } else { style & !WS_EX_TRANSPARENT.0 };
+                SetWindowLongW(self.hwnd, GWL_EXSTYLE, style as i32);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ where things are
+
+    /// The words of the small clock and how wide the notch is for them. The width does not change with the figures.
+    fn small(&self) -> (String, f32) {
+        let (time, _) = crate::bar::clock_now(self.settings.seconds);
+        let wide: String = time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        (time, (self.canvas.figures_wide(&wide) * 15. + 34.).max(84.).ceil())
+    }
+
+    fn pill(&self) -> Rect {
+        let (m, w) = (self.middle(), self.small().1 + 12. * self.swell.at);
+        rect(m - w / 2., TOP, m + w / 2., TOP + SMALL + 3. * self.swell.at)
+    }
+
+    fn board(&self) -> Rect {
+        rect(ROOM, TOP, ROOM + self.plan.wide, TOP + self.plan.tall)
+    }
+
+    /// The one shape as it is right now, and how round.
+    fn shape(&self) -> (Rect, f32) {
+        let (small, board, p) = (self.pill(), self.board(), self.open.at);
+        let r = between(small, board, p);
+        let r = rect(r.l, TOP, r.r, r.b.max(TOP + SMALL));
+        (r, if self.square { 0. } else { mix(small.h() / 2., ROUND, p.clamp(0., 1.)).min(r.h() / 2.) })
+    }
+
+    /// The droplet of the song (or, `right`, of the timer) as it is right now, `None` while it is within the notch.
+    fn drop(&self, shape: Rect, right: bool) -> Option<Rect> {
+        let out = if right { self.side.at } else { self.song.at };
+        if out < 0.01 {
+            return None;
+        }
+        let grown = pour::soft(out, 0., 0.9);
+        let (w, h) = (mix(24., if right { self.side_wide() } else { 78. }, grown), mix(22., SMALL, grown));
+        let gap = mix(-30., 8., out);
+        let top = TOP + (SMALL - h) / 2.;
+        Some(if right { rect(shape.r + gap, top, shape.r + gap + w, top + h) } else { rect(shape.l - gap - w, top, shape.l - gap, top + h) })
+    }
+
+    fn side_wide(&self) -> f32 {
+        46. + self.canvas.measure(&self.aside, Font::Strong)
+    }
+
+    /// The song's own small board, grown out of its droplet: its right end stays where the droplet's is.
+    fn tuned(&self, drop: Rect) -> Rect {
+        between(drop, rect(drop.r - 330., TOP, drop.r, TOP + 116.), self.tune.at)
+    }
+
+    // ------------------------------------------------------------ moving
+
+    /// One step of everything that moves. False: all is at rest.
+    fn step(&mut self) -> bool {
+        let now = ticks();
+        let passed = now.saturating_sub(std::mem::replace(&mut self.stepped, now)).min(100) as f32;
+        let to = |on: bool| if on { 1. } else { 0. };
+        if crate::rules::still() {
+            for (way, aim) in [(&mut self.open, self.wants), (&mut self.full, self.wants), (&mut self.tune, self.tunes), (&mut self.hidden, self.hides)] {
+                (way.at, way.speed) = (to(aim), 0.);
+            }
+        }
+        let mut moves = self.open.step(now, to(self.wants), if self.wants { pour::OPEN } else { pour::SHUT });
+        // What is on the board comes when there is room for it, and is gone before the board is small.
+        let there = self.wants && self.open.at > 0.22;
+        moves |= self.full.step(now, to(there), if there { (0.62, 1.) } else { (0.2, 1.) });
+        moves |= self.swell.step(now, to(self.over && !self.wants), pour::SWELL);
+        // The droplets are part of the one shape while the board is open.
+        let shut = !self.wants && self.open.at < 0.3;
+        let song = shut && self.last.is_some() && (self.given.shown || self.tunes || now.saturating_sub(self.gone) < 1500);
+        moves |= self.song.step(now, to(song), if song { pour::PULL } else { (0.34, 0.95) });
+        let side = shut && !self.beside().is_empty();
+        moves |= self.side.step(now, to(side), if side { pour::PULL } else { (0.34, 0.95) });
+        moves |= self.tune.step(now, to(self.tunes && song), if self.tunes { (0.46, 0.88) } else { (0.38, 1.) });
+        moves |= self.hidden.step(now, to(self.hides), (0.4, 1.));
+        if !self.given.shown && self.last.is_some() && !self.tunes && now.saturating_sub(self.gone) < 1600 {
+            moves = true;
+        }
+        if self.last.is_some() && !self.given.shown && self.song.at < 0.005 && !song {
+            self.last = self.given.song.clone();
+            if self.last.is_none() {
+                self.cover = (0, None);
+            }
+        }
+        if self.hides && self.hidden.rests(1.) {
+            unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+        }
+        if self.open.at > 0.01 {
+            self.live(passed);
+            moves = true;
+        }
+        if now.saturating_sub(self.warm) < 180 {
+            moves = true;
+        }
+        moves
+    }
+
+    /// The parts of the PC follow what is read of them, the fan turns as fast as the card works.
+    fn live(&mut self, passed: f32) {
+        crate::parts::look();
+        let (names, load) = crate::parts::now();
+        let slow = |at: &mut f32, aim: f32| *at += (aim - *at) * (1. - (-passed / 260.).exp());
+        let (across, rows) = crate::parts::fields(load.cores.len().max(1));
+        let aims = crate::parts::spread(&load.cores, across * rows);
+        self.cores.resize(aims.len(), 0.);
+        for (at, aim) in self.cores.iter_mut().zip(aims) {
+            slow(at, aim);
+        }
+        let given = &self.given.now;
+        // What the lines carry is told on a scale that also shows little: each tenfold is as much more.
+        let busy = |bytes: u64| ((bytes.max(1) as f32 / 20_000.).log10() / 4.).clamp(0., 1.);
+        let aims = [load.processor, load.memory, load.graphics.unwrap_or(0.), busy(load.drive.unwrap_or(0)), busy(given.down.max(given.up)), names.sticks.len() as f32];
+        for (at, aim) in self.levels.iter_mut().zip(aims) {
+            slow(at, aim);
+        }
+        let seconds = passed / 1000.;
+        self.turned[0] = (self.turned[0] + seconds * (0.12 + 1.5 * self.levels[2])).fract();
+        for (line, level) in [(1, 3), (2, 4)] {
+            self.turned[line] = (self.turned[line] + seconds * (0.05 + 0.5 * self.levels[level])).fract();
+        }
+    }
+
+    /// What stands in the droplet on the right: the time that is left, or a login code.
+    fn beside(&self) -> String {
+        if !self.given.code.is_empty() {
+            return self.given.code.clone();
+        }
+        if let Some(end) = self.given.timer {
+            let left = end.saturating_sub(ticks()).div_ceil(1000);
+            return if left >= 3600 { format!("{}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60) } else { format!("{:02}:{:02}", left / 60, left % 60) };
+        }
+        if self.given.rang { crate::words::said("Time is up").into() } else { String::new() }
+    }
+
+    // ------------------------------------------------------------ the mouse
+
+    /// The mouse in this window's own measure.
+    fn mouse(&self) -> Dot {
+        let (mut p, mut r) = (POINT::default(), RECT::default());
+        unsafe {
+            _ = GetCursorPos(&mut p);
+            _ = GetWindowRect(self.hwnd, &mut r);
+        }
+        let s = self.canvas.scale();
+        dot((p.x - r.left) as f32 / s, (p.y - r.top) as f32 / s)
+    }
+
+    /// The mouse came onto the strip under the notch: look where it is until it is gone again.
+    fn near(&mut self) {
+        if !self.wants && !self.tunes {
+            let p = self.mouse();
+            let (shape, _) = self.shape();
+            let on = |r: Rect| p.x >= r.l - 4. && p.x < r.r + 4. && p.y < r.b + 2.;
+            if !on(shape) && !self.drop(shape, false).is_some_and(on) {
+                return;
+            }
+        }
+        unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
+        self.watch();
+    }
+
+    /// While the mouse is near, and as long as something is open: what should be open now?
+    fn watch(&mut self) {
+        let (now, p) = (ticks(), self.mouse());
+        let (shape, _) = self.shape();
+        let within = |r: Rect, more: f32| p.x >= r.l - more && p.x < r.r + more && p.y < r.b + more;
+        let drop = self.drop(shape, false);
+        let pressed = unsafe { [VK_LBUTTON, VK_RBUTTON].iter().any(|b| GetAsyncKeyState(b.0 as i32) as u16 & 0x8000 != 0) };
+        let (was, tuned) = (self.over, self.tunes);
+        if self.wants {
+            let on = within(self.board(), GRACE) && (self.open.at > 0.6 || within(shape, 40.));
+            if on || (pressed && self.held.is_some()) {
+                self.away = 0;
+            } else if self.pinned {
+                if pressed {
+                    self.shut();
+                }
+            } else if self.away == 0 {
+                self.away = now;
+            } else if now - self.away > AWAY {
+                self.shut();
+            }
+            self.over = false;
+        } else {
+            let on_small = within(shape, if self.open.at > 0.05 { 0. } else { 4. });
+            let on_song = !on_small && drop.is_some_and(|d| within(if self.tunes { self.tuned(d) } else { d }, if self.tunes { GRACE } else { 2. }));
+            self.over = on_small;
+            if !on_small && !on_song {
+                self.rests = 0;
+            } else if self.rests == 0 {
+                self.rests = now;
+            }
+            if on_small && now - self.rests >= if self.open.at > 0.05 { 0 } else { REST } && !pressed {
+                self.reveal(false);
+            } else if on_song {
+                self.away = 0;
+                self.tunes |= now - self.rests >= REST && !pressed;
+            } else if self.tunes {
+                if self.away == 0 {
+                    self.away = now;
+                } else if now - self.away > AWAY {
+                    self.tunes = false;
+                }
+            }
+        }
+        if self.tunes != tuned {
+            self.let_through(!self.tunes && !self.wants);
+        }
+        if was != self.over || self.tunes != tuned {
+            self.wake();
+        }
+        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 {
+            unsafe { _ = KillTimer(Some(self.hwnd), 5) };
+        }
+    }
+
+    /// Opens the board. `stays`: until something else is pressed.
+    fn reveal(&mut self, stays: bool) {
+        self.pinned |= stays;
+        if self.wants || self.hides {
+            return;
+        }
+        (self.wants, self.tunes, self.away, self.rests) = (true, false, 0, 0);
+        if self.open.at < 0.02 && self.look.sees() {
+            let mut at = RECT::default();
+            unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+            self.canvas.snap_of(at);
+        }
+        self.let_through(false);
+        unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
+        crate::toast::aside(self.on_screen(self.board()));
+        self.ask();
+        self.wake();
+    }
+
+    fn shut(&mut self) {
+        (self.wants, self.pinned, self.held, self.away) = (false, false, None, 0);
+        self.heat(None);
+        self.let_through(true);
+        self.wake();
+    }
+
+    fn on_screen(&self, r: Rect) -> RECT {
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+        let s = self.canvas.scale();
+        RECT { left: at.left + (r.l * s) as i32, top: at.top + (r.t * s) as i32, right: at.left + (r.r * s) as i32, bottom: at.top + (r.b * s) as i32 }
+    }
+
+    /// Asks for what takes a moment to know: the radios, the brightness, the programs in the background.
+    fn ask(&mut self) {
+        let (window, size) = (Win::of(self.hwnd), (32. * self.canvas.scale()).round() as i32);
+        std::thread::spawn(move || {
+            window.send(WM_AIR, 0, crate::sheet::air());
+            window.tell(WM_LIGHT, crate::system::brightness(None).map_or(1000, |b| b as usize));
+        });
+        if self.looked == 0 || ticks() - self.looked > 20_000 {
+            self.looked = ticks();
+            std::thread::spawn(move || {
+                let first = crate::procs::look(&[], 0);
+                let all: Vec<String> = crate::procs::background(&first).into_iter().map(|a| a.path).filter(|p| !p.is_empty()).take(5).collect();
+                window.send(WM_BEHIND, 0, all.clone());
+                crate::tasks::want_icons(window, WM_ICON, all, size);
+            });
+        }
+    }
+
+    fn heat(&mut self, hot: Option<Hit>) {
+        if hot != self.hot {
+            (self.was, self.hot, self.warm) = (self.hot, hot, ticks());
+            self.wake();
+        }
+    }
+
+    /// How much light lies on a thing because the mouse is on it, or was a moment ago.
+    fn lit(&self, hit: Hit) -> f32 {
+        let part = crate::rules::ease(ticks().saturating_sub(self.warm) as f32 / 140.);
+        if self.hot == Some(hit) { part } else if self.was == Some(hit) { 1. - part } else { 0. }
+    }
+
+    fn at(&self, p: Dot) -> Option<Hit> {
+        self.zones.iter().rev().find(|z| z.0.has(p)).map(|z| z.1)
+    }
+
+    fn pull(&mut self, hit: Hit, x: f32) {
+        let (from, to) = self.tracks[(hit == Hit::Light) as usize];
+        let part = ((x - from) / (to - from).max(1.)).clamp(0., 1.);
+        if hit == Hit::Light {
+            let to = (part * 100.).round() as u32;
+            self.bright = Some(to);
+            // The screen takes its time to answer, so only the newest wish is passed on.
+            static WISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+            if WISH.swap(to, std::sync::atomic::Ordering::Relaxed) == u32::MAX {
+                std::thread::spawn(|| loop {
+                    let to = WISH.load(std::sync::atomic::Ordering::Relaxed);
+                    crate::system::brightness(Some(to));
+                    if WISH.compare_exchange(to, u32::MAX, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_ok() {
+                        break;
+                    }
+                });
+            }
+        } else {
+            crate::system::set_volume(part);
+            crate::bar::look_again();
+            self.given.now.volume = Some((part * 100.).round() as u32);
+            self.given.now.muted = false;
+        }
+        self.redraw();
+    }
+
+    /// A panel of the bar takes over: it comes out of the notch as the board goes back into it.
+    fn lead(&mut self, kind: usize) {
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+        self.shut();
+        crate::sheet::toggle_at(kind, ((at.left + at.right) / 2) as isize);
+    }
+
+    fn press(&mut self, hit: Hit) {
+        use crate::media::Key;
+        match hit {
+            Hit::Previous => crate::bar::media_key(Key::Previous),
+            Hit::Play => crate::bar::media_key(Key::PlayPause),
+            Hit::Next => crate::bar::media_key(Key::Next),
+            Hit::Tile(i @ (0 | 1)) => {
+                let now = if i == 0 { &mut self.air.0 } else { &mut self.air.1 };
+                match now {
+                    Some(on) => {
+                        *on = !*on;
+                        crate::sheet::air_turn(i == 0, *on);
+                    }
+                    None => self.lead(0),
+                }
+            }
+            Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
+            Hit::Tile(3) => crate::bar::awake(!self.given.awake),
+            Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(10) }),
+            Hit::Tile(_) => crate::sheet::tiling(|s| s.tiling = !s.tiling),
+            Hit::Arrow(_) | Hit::Foot(3) => self.lead(if matches!(hit, Hit::Foot(_)) { 2 } else { 0 }),
+            Hit::Mute => {
+                crate::system::toggle_mute();
+                crate::bar::look_again();
+            }
+            Hit::Sound | Hit::Light => {}
+            Hit::Foot(0) | Hit::Foot(2) => {
+                self.shut();
+                crate::find::toggle();
+            }
+            Hit::Foot(_) => {
+                self.shut();
+                crate::edit::open();
+            }
+            Hit::Program(i) => {
+                if let Some(path) = self.programs.get(i) {
+                    crate::tasks::start(path);
+                    self.shut();
+                }
+            }
+            Hit::Day(_) | Hit::Clock => self.lead(1),
+            Hit::Note => match crate::notes::recent().first() {
+                Some(note) => {
+                    note.answer(note.by, note.launch.clone(), None);
+                    self.shut();
+                }
+                None => self.lead(1),
+            },
+            Hit::Sky | Hit::Moon => self.lead(5),
+            Hit::Screen => self.lead(4),
+            Hit::Part(_) => self.lead(3),
+        }
+        self.redraw();
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    fn paint(&mut self) {
+        let given = crate::bar::given().unwrap_or_else(|| self.given.clone());
+        if self.given.shown && !given.shown {
+            self.gone = ticks();
+            crate::beat::on(self.hwnd, 2);
+        } else if !self.given.shown && given.shown {
+            crate::beat::on(self.hwnd, 2);
+        }
+        if given.song.is_some() && given.shown {
+            self.last = given.song.clone();
+        }
+        self.given = given;
+        let aside = self.beside();
+        if aside.is_empty() != (self.side.at < 0.5) {
+            crate::beat::on(self.hwnd, 2);
+        }
+        if !aside.is_empty() {
+            self.aside = aside;
+        }
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if self.canvas.lost.replace(false) {
+            self.cover = (0, None);
+            self.icons.values_mut().for_each(|i| i.1 = None);
+        }
+        if self.cover.0 != self.given.cover
+            && self.given.cover != 0
+            && let Some(cover) = crate::bar::cover()
+        {
+            self.cover = (self.given.cover, self.canvas.bitmap(&cover));
+        }
+        self.canvas.veil(1. - self.hidden.at);
+        self.canvas.mirror(false, self.plan.wide + 2. * ROOM);
+        self.zones.clear();
+        let look = self.look;
+        let (shape, round) = self.shape();
+        let song = self.drop(shape, false).map(|d| (self.tuned(d), d));
+        let side = self.drop(shape, true);
+        let all = rect(-100., -100., 4000., 4000.);
+        // ---- the ground: one shape, and the droplets that hang from it or have come off.
+        let neck = |out: f32| pour::NECK * (1. - pour::soft(out, 0.78, 1.));
+        let mut drawn = false;
+        for (r, out) in [(song.map(|s| s.0), self.song.at), (side, self.side.at)] {
+            let Some(r) = r else { continue };
+            let k = if self.tune.at > 0.02 && out >= 1. { 0. } else { neck(out) };
+            let own = if self.square { 0. } else { mix(r.h() / 2., 24., self.tune.at.clamp(0., 1.)).min(r.h() / 2.) };
+            if k > 0.5 && self.open.at < 0.35 && !drawn {
+                self.canvas.joined(blob(shape, round), blob(r, own), k, false, all, &look);
+                drawn = true;
+            } else if r.r < shape.l || r.l > shape.r {
+                self.canvas.surface(r, own, &look);
+            }
+        }
+        if !drawn {
+            self.canvas.through(shape, round, self.board(), ROUND, &look);
+        }
+        // ---- what stands on it
+        if self.full.at > 0.01 {
+            let begun = self.canvas.within(shape, round);
+            self.things();
+            self.canvas.whole_again(begun);
+        }
+        self.clock(shape);
+        self.cover_and_song(song);
+        if let Some(r) = side {
+            self.timer(r);
+        }
+        self.canvas.end();
+    }
+
+    /// The clock: the same figures, small in the notch and large on the board, and all sizes on the way.
+    fn clock(&self, shape: Rect) {
+        let p = self.open.at;
+        let (time, _) = self.small();
+        let (m, small) = (self.middle(), (shape.b.min(TOP + SMALL + 3.) + TOP) / 2.);
+        self.canvas.figures(&time, dot(m, mix(small, TOP + 30. + 28., p)), mix(15., 72., p), self.look.text);
+    }
+
+    /// The cover travels from the droplet to its place on the board; the rest of the song comes after it.
+    fn cover_and_song(&mut self, song: Option<(Rect, Rect)>) {
+        let look = self.look;
+        let Some(playing) = self.last.clone().filter(|_| self.song.at > 0.01 || self.open.at > 0.01) else { return };
+        let from = song.map_or_else(|| { let r = self.shape().0; rect(r.l + 4., TOP + 4., r.l + 28., TOP + 28.) }, |(r, _)| rect(r.l + 4., TOP + (SMALL - 24.) / 2., r.l + 28., TOP + (SMALL + 24.) / 2.));
+        let (out, tune, open) = (pour::soft(self.song.at, 0.35, 0.95), self.tune.at.clamp(0., 1.), self.open.at.clamp(0., 1.));
+        let tuned = song.map_or(from, |(r, _)| rect(r.l + 14., TOP + 14., r.l + 78., TOP + 78.));
+        let spot = between(between(from, tuned, tune), self.canvas_flip(self.cover_place()), open);
+        let round = if self.square { 0. } else { mix(mix(8., 14., tune), 14., open) };
+        let much = out.max(tune).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
+        match (&self.cover.1, much > 0.01) {
+            (Some(bitmap), true) => self.canvas.picture(bitmap, spot, round, much),
+            (None, true) => {
+                self.canvas.fill(spot, alpha(look.accent, much), round);
+                self.canvas.icon(0xE8D6, spot, spot.h() * 0.42, alpha(look.on_accent, much));
+            }
+            _ => {}
+        }
+        // The bars that move with the song, in the droplet alone.
+        if let Some((r, _)) = song {
+            let there = out * (1. - tune * 2.).max(0.) * (1. - open * 4.).max(0.);
+            if there > 0.01 {
+                let (t, y) = (ticks() as f32 / 1000., TOP + SMALL / 2.);
+                for i in 0..4 {
+                    let high = if playing.playing { 3. + 5. * (0.5 + 0.5 * (t * (5.1 + 1.3 * i as f32) + i as f32 * 1.9).sin()) } else { 2. };
+                    let x = r.r - 31. + i as f32 * 5.5;
+                    self.canvas.fill(rect(x, y - high, x + 3., y + high), alpha(look.text, look.text.a * there), 1.5);
+                }
+            }
+            if tune > 0.05 {
+                let begun = self.canvas.within(r, 24.);
+                let whole = rect(r.r - 330., TOP, r.r, TOP + 116.);
+                self.canvas.part(pour::soft(tune, 0.35, 0.9), 6.);
+                let (l, right) = (whole.l + 94., whole.r - 18.);
+                self.canvas.text(&playing.title, rect(l, TOP + 14., right, TOP + 34.), Font::Strong, look.text);
+                self.canvas.text(&playing.artist, rect(l, TOP + 33., right, TOP + 51.), Font::Small, look.dim);
+                self.keys(rect(l - 6., TOP + 52., l + 114., TOP + 84.), playing.playing);
+                self.run(rect(whole.l + 16., TOP + 92., whole.r - 18., TOP + 106.));
+                self.canvas.part(1., 0.);
+                self.canvas.whole_again(begun);
+            }
+        }
+    }
+
+    fn canvas_flip(&self, r: Rect) -> Rect {
+        if crate::words::arabic() { rect(2. * self.middle() - r.r, r.t, 2. * self.middle() - r.l, r.b) } else { r }
+    }
+
+    fn cover_place(&self) -> Rect {
+        let l = ROOM + self.plan.pad;
+        rect(l, TOP + 30., l + 68., TOP + 98.)
+    }
+
+    fn timer(&self, r: Rect) {
+        let there = pour::soft(self.side.at, 0.4, 0.95);
+        let look = self.look;
+        self.canvas.icon(if self.given.code.is_empty() { 0xE916 } else { 0xE8D7 }, rect(r.l + 8., r.t, r.l + 28., r.b), 13., alpha(look.accent, there));
+        self.canvas.text(&self.aside, rect(r.l + 32., r.t, r.r, r.b), Font::Strong, alpha(look.text, look.text.a * there));
+    }
+
+    /// Back, play or pause, and on.
+    fn keys(&mut self, r: Rect, playing: bool) {
+        let each = r.w() / 3.;
+        for (i, (hit, sign, size)) in [(Hit::Previous, 0xE892, 15.), (Hit::Play, if playing { 0xE769 } else { 0xE768 }, 20.), (Hit::Next, 0xE893, 15.)].into_iter().enumerate() {
+            let spot = rect(r.l + i as f32 * each, r.t, r.l + (i + 1) as f32 * each, r.b);
+            let (cx, cy) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
+            let light = self.lit(hit);
+            if light > 0. {
+                self.canvas.fill(rect(cx - 16., cy - 16., cx + 16., cy + 16.), alpha(self.look.hover, self.look.hover.a * light), if self.square { 0. } else { 16. });
+            }
+            self.canvas.icon(sign, spot, size, self.look.text);
+            self.zones.push((spot, hit));
+        }
+    }
+
+    /// How far the song has come, with its time.
+    fn run(&self, r: Rect) {
+        let (at, whole) = (crate::media::place(), crate::media::length());
+        let look = self.look;
+        let y = (r.t + r.b) / 2.;
+        let says = format!("{}:{:02}", at / 60_000, at / 1000 % 60);
+        let w = self.canvas.measure(&says, Font::Small) + 10.;
+        let line = rect(r.l, y - 2., r.r - w, y + 2.);
+        let round = if self.square { 0. } else { 2. };
+        self.canvas.fill(line, alpha(look.text, 0.14), round);
+        if whole > 0 {
+            self.canvas.fill(rect(line.l, line.t, line.l + line.w() * (at as f32 / whole as f32).clamp(0., 1.), line.b), look.text, round);
+        }
+        self.canvas.text_in(&says, rect(r.r - w, r.t, r.r, r.b), Font::Small, look.dim, Align::Right, false);
+    }
+
+    /// What is pressed: a ground with light under the mouse.
+    fn plate(&mut self, r: Rect, hit: Hit, on: bool, round: f32) {
+        let look = self.look;
+        let round = if self.square { 0. } else { round };
+        let light = self.lit(hit);
+        if on {
+            self.canvas.fill(r, look.text, round);
+        } else {
+            self.canvas.fill(r, look.plate(), round);
+        }
+        if light > 0. {
+            self.canvas.fill(r, alpha(if on { self.ink() } else { look.text }, 0.07 * light), round);
+        }
+        if self.square && !on {
+            self.canvas.stroke(r, look.line, 0., 1.);
+        }
+        self.zones.push((r, hit));
+    }
+
+    /// The colour of words on something that is switched on.
+    fn ink(&self) -> Color {
+        if self.look.text.r + self.look.text.g + self.look.text.b > 1.5 { rgb(0x141416, 1.) } else { rgb(0xFFFFFF, 1.) }
+    }
+
+    /// Everything on the board but the clock and the cover. Each group is there a moment after the one before it, the
+    /// middle first, each rising a little into its place.
+    fn things(&mut self) {
+        self.canvas.mirror(crate::words::arabic(), self.plan.wide + 2. * ROOM);
+        let (b, plan, full) = (self.board(), self.plan, self.full.at);
+        let come = |place: usize| pour::soft(full, 0.07 * place as f32, 0.07 * place as f32 + 0.6);
+        let (top, foot) = (b.t + 30., b.b - 30.);
+        let l = b.l + plan.pad;
+        let m = self.middle() - MIDDLE / 2.;
+        self.canvas.part(come(0), 10.);
+        self.days(rect(m, top, m + MIDDLE, foot), come(1), come(3));
+        self.canvas.part(come(2), 10.);
+        self.music(rect(l, top, l + plan.left, top + 68.));
+        self.canvas.part(come(3), 10.);
+        self.switches(rect(l, top + 94., l + plan.left, foot));
+        let pc = b.r - plan.pad - PC;
+        if plan.sky {
+            let from = m + MIDDLE + 60.;
+            self.canvas.part(come(2), 10.);
+            self.sky(rect(from, top, from + 140., foot));
+        }
+        self.canvas.part(come(4), 10.);
+        self.pc(rect(pc, top, pc + PC, foot), come(4));
+        self.canvas.part(1., 0.);
+        self.canvas.mirror(false, self.plan.wide + 2. * ROOM);
+    }
+
+    fn music(&mut self, r: Rect) {
+        let look = self.look;
+        let Some(song) = self.last.clone().or(self.given.song.clone()) else {
+            // Nothing plays: the greeting, and what comes next today.
+            let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
+            let hello = match hour {
+                5..12 => "Good morning",
+                12..18 => "Good afternoon",
+                18..22 => "Good evening",
+                _ => "Good night",
+            };
+            self.canvas.large(&crate::words::said(hello), rect(r.l, r.t + 6., r.r, r.t + 38.), 24., true, look.text, Align::Left);
+            return self.canvas.text(&crate::bar::next_today(), rect(r.l, r.t + 42., r.r, r.t + 62.), Font::Small, look.dim);
+        };
+        let l = r.l + 84.;
+        let wide = r.w() >= 300.;
+        let keys = if wide { rect(r.r - 118., r.t, r.r + 6., r.t + 40.) } else { rect(l - 8., r.t + 36., l + 112., r.b) };
+        self.canvas.text(&song.title, rect(l, r.t, if wide { keys.l - 4. } else { r.r }, r.t + 21.), Font::Strong, look.text);
+        self.canvas.text(&song.artist, rect(l, r.t + 19., if wide { keys.l - 4. } else { r.r }, r.t + 38.), Font::Small, look.dim);
+        self.keys(keys, song.playing);
+        if wide {
+            self.run(rect(l, r.b - 18., r.r, r.b));
+        }
+    }
+
+    fn switches(&mut self, r: Rect) {
+        let look = self.look;
+        let on = |on: bool| crate::words::said(if on { "On" } else { "Off" }).to_string();
+        let quiet = crate::toast::is_quiet();
+        let wired = self.air.0.is_none();
+        let net = if wired { crate::words::said(if self.given.now.online { "Cable" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
+        let layout = if self.settings.tiling { crate::words::said(crate::tile::LAYOUTS[self.settings.layout]).to_string() } else { on(false) };
+        let tiles: [(u16, &str, String, bool); 6] = [
+            (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
+            (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
+            (if quiet { 0xE7ED } else { 0xEA8F }, "Quiet", on(quiet), quiet),
+            (0xE708, "Awake", on(self.given.awake), self.given.awake),
+            (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &["10"]), |_| self.beside()), self.given.timer.is_some()),
+            (0xF0E2, "Tiling", layout, self.settings.tiling),
+        ];
+        let (gap, tall) = (10., 56.);
+        let wide = (r.w() - gap) / 2.;
+        let slim = wide < 130.;
+        for (i, (sign, name, says, is)) in tiles.into_iter().enumerate() {
+            let (x, y) = (r.l + (i % 2) as f32 * (wide + gap), r.t + (i / 2) as f32 * (tall + gap));
+            let t = rect(x, y, x + wide, y + tall);
+            self.plate(t, Hit::Tile(i), is, 18.);
+            let (ink, dim) = if is { (self.ink(), alpha(self.ink(), 0.66)) } else { (look.text, look.dim) };
+            let from = if slim { t.l + 12. } else { t.l + 16. };
+            self.canvas.icon(sign, rect(from, t.t, from + 22., t.b), 17., ink);
+            let words = from + if slim { 28. } else { 36. };
+            let end = t.r - if slim { 6. } else { 34. };
+            self.canvas.text(name, rect(words, t.t + 10., end, t.t + 29.), Font::Strong, ink);
+            self.canvas.text(&says, rect(words, t.t + 28., end, t.t + 46.), Font::Small, dim);
+            if !slim {
+                let arrow = rect(t.r - 34., t.t, t.r, t.b);
+                let light = self.lit(Hit::Arrow(i));
+                if light > 0. {
+                    self.canvas.circle(dot(t.r - 19., (t.t + t.b) / 2.), 13., alpha(ink, 0.12 * light));
+                }
+                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 32., t.t, t.r - 6., t.b), 10., alpha(ink, 0.5 + 0.5 * light));
+                self.zones.push((arrow, Hit::Arrow(i)));
+            }
+        }
+        // ---- the sound and the light of the screen
+        let y = r.t + 3. * (tall + gap) + 8.;
+        let (v, off) = (self.given.now.volume, self.given.now.muted);
+        for (i, (hit, sign, part)) in [(Hit::Sound, if off { 0xE74F } else { 0xE767 }, v.map(|v| if off { 0. } else { v as f32 / 100. })), (Hit::Light, 0xE706, self.bright.map(|b| b as f32 / 100.))].into_iter().enumerate() {
+            let t = rect(r.l + i as f32 * (wide + gap), y, r.l + i as f32 * (wide + gap) + wide, y + 36.);
+            let ends = (self.canvas.flip_x(t.l), self.canvas.flip_x(t.r));
+            self.tracks[i] = (ends.0 + if ends.1 > ends.0 { 18. } else { -18. }, ends.1 + if ends.1 > ends.0 { -18. } else { 18. });
+            let round = if self.square { 0. } else { 18. };
+            self.plate(t, hit, false, 18.);
+            let Some(part) = part else {
+                self.canvas.icon(sign, rect(t.l + 8., t.t, t.l + 32., t.b), 15., look.dim);
+                continue;
+            };
+            let begun = self.canvas.within(t, round);
+            let x = t.l + 36. + (t.w() - 36.) * part;
+            self.canvas.fill(rect(t.l, t.t, x, t.b), look.text, if self.square { 0. } else { 18. });
+            self.canvas.whole_again(begun);
+            self.canvas.icon(sign, rect(t.l + 7., t.t, t.l + 31., t.b), 15., self.ink());
+            if i == 0 {
+                self.zones.push((rect(t.l, t.t, t.l + 34., t.b), Hit::Mute));
+            }
+        }
+        // ---- the foot: search, settings, power, the programs in the background, and the battery
+        let y = r.b - 36.;
+        let step = if slim { 42. } else { 46. };
+        for (i, sign) in [0xE721u16, 0xE713, 0xE7E8, 0xE70D].into_iter().enumerate() {
+            let t = rect(r.l + i as f32 * step, y, r.l + i as f32 * step + 36., y + 36.);
+            self.plate(t, Hit::Foot(i), false, 18.);
+            self.canvas.icon(sign, t, 14., look.text);
+        }
+        let mut end = r.r;
+        if let Some(part) = self.given.now.battery {
+            let says = format!("{part}%");
+            let w = self.canvas.measure(&says, Font::Strong);
+            self.canvas.text_in(&says, rect(end - w - 2., y, end, y + 36.), Font::Strong, look.text, Align::Right, false);
+            self.canvas.icon(if self.given.now.charging { 0xE85A } else { 0xE850 } + (part / 10).min(9) as u16, rect(end - w - 32., y, end - w - 6., y + 36.), 17., look.text);
+            end -= w + 44.;
+        }
+        let from = r.l + 4. * step + 8.;
+        let room = ((end - from) / 30.).max(0.) as usize;
+        for i in 0..self.programs.len().min(room) {
+            let spot = rect(from + i as f32 * 30., y + 3., from + i as f32 * 30. + 30., y + 33.);
+            let light = self.lit(Hit::Program(i));
+            if light > 0. {
+                self.canvas.fill(spot, alpha(look.hover, look.hover.a * light), if self.square { 0. } else { 8. });
+            }
+            if let Some((picture, bitmap)) = self.icons.get_mut(&self.programs[i]) {
+                if bitmap.is_none() {
+                    *bitmap = self.canvas.bitmap(&crate::tasks::adapted(picture, look.dark));
+                }
+                if let Some(bitmap) = bitmap {
+                    self.canvas.picture(bitmap, spot.inset(6., 6.), 0., 1.);
+                }
+            }
+            self.zones.push((spot, Hit::Program(i)));
+        }
+    }
+
+    /// The date under the clock, the month, and what arrived last.
+    fn days(&mut self, r: Rect, days: f32, note: f32) {
+        let look = self.look;
+        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let (y, month) = (now.wYear as i64, now.wMonth as i64);
+        let first = crate::panel::day_number(y, month, 1);
+        let next = if month == 12 { crate::panel::day_number(y + 1, 1, 1) } else { crate::panel::day_number(y, month + 1, 1) };
+        let today = crate::panel::day_number(y, month, now.wDay as i64);
+        self.zones.push((rect(r.l, r.t, r.r, r.t + 90.), Hit::Clock));
+        self.canvas.text_in(&crate::bar::long_date(), rect(r.l, r.t + 68., r.r, r.t + 90.), Font::Body, look.dim, Align::Center, false);
+        if !self.plan.sky && !self.given.weather.town.is_empty() {
+            // The sky has no group of its own here: it is told in one line.
+            let says = format!("{:.0}°  {}", self.given.weather.degrees, crate::words::said(crate::weather::sky(self.given.weather.code).0));
+            self.canvas.text_in(&says, rect(r.l, r.t + 88., r.r, r.t + 106.), Font::Small, look.dim, Align::Center, false);
+        }
+        self.canvas.part(days, 10.);
+        // The week begins with Sunday; the names are those of this week's days.
+        let each = r.w() / 7.;
+        let head = r.t + 110.;
+        let lead = (now.wDayOfWeek as i64 + first - today).rem_euclid(7);
+        for i in 0..7 {
+            let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + i);
+            let name = crate::panel::week_letter(yy, mm, dd);
+            self.canvas.text_in(&name, rect(r.l + i as f32 * each, head, r.l + (i + 1) as f32 * each, head + 18.), Font::Small, look.dim, Align::Center, false);
+        }
+        let weeks = (lead + next - first + 6) / 7;
+        let pitch = if weeks > 5 { 24. } else { 28. };
+        for n in 0..next - first {
+            let (cell, day) = (lead + n, n as u32 + 1);
+            let (cx, cy) = (r.l + (cell % 7) as f32 * each + each / 2., head + 34. + (cell / 7) as f32 * pitch);
+            let is = first + n == today;
+            let light = self.lit(Hit::Day(day));
+            let round = pitch / 2. - 0.5;
+            if is {
+                self.canvas.circle(dot(cx, cy), round, look.accent);
+            } else if light > 0. {
+                self.canvas.circle(dot(cx, cy), round, alpha(look.hover, look.hover.a * light));
+            }
+            let ink = if is { look.on_accent } else if first + n < today { look.dim } else { look.text };
+            self.canvas.text_in(&day.to_string(), rect(cx - 16., cy - 11., cx + 16., cy + 11.), if is { Font::Strong } else { Font::Body }, ink, Align::Center, false);
+            self.zones.push((rect(cx - each / 2., cy - pitch / 2., cx + each / 2., cy + pitch / 2.), Hit::Day(day)));
+        }
+        // ---- what arrived last; else what there is to do; else a quiet word, never a hole
+        self.canvas.part(note, 10.);
+        let card = rect(r.l - 10., r.b - 68., r.r + 10., r.b);
+        self.plate(card, Hit::Note, false, 20.);
+        let notes = if crate::notes::ON.load(std::sync::atomic::Ordering::Relaxed) && crate::notes::allowed() { crate::notes::recent() } else { Vec::new() };
+        let todo = crate::lists::read(crate::lists::TODO);
+        let (sign, head, line, right) = match notes.first() {
+            Some(n) => {
+                let title = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
+                (0xEA8F, title, n.body.lines().next().unwrap_or_default().to_string(), if notes.len() > 1 { format!("+{}", notes.len() - 1) } else { crate::notes::ago(n.when) })
+            }
+            None if !todo.is_empty() => (0xE73A, crate::words::said("To do").to_string(), todo[0].clone(), if todo.len() > 1 { format!("+{}", todo.len() - 1) } else { String::new() }),
+            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("You are all caught up").to_string(), String::new()),
+        };
+        let spot = rect(card.l + 14., card.t + 14., card.l + 54., card.b - 14.);
+        self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });
+        self.canvas.icon(sign, spot, 17., look.text);
+        let w = if right.is_empty() { 0. } else { self.canvas.measure(&right, Font::Small) + 10. };
+        self.canvas.text(&head, rect(card.l + 66., card.t + 14., card.r - 16. - w, card.t + 34.), Font::Strong, look.text);
+        self.canvas.text(&line, rect(card.l + 66., card.t + 34., card.r - 16., card.t + 53.), Font::Small, look.dim);
+        self.canvas.text_in(&right, rect(card.r - 16. - w, card.t + 14., card.r - 16., card.t + 34.), Font::Small, look.dim, Align::Right, false);
+    }
+
+    fn sky(&mut self, r: Rect) {
+        let look = self.look;
+        let w = self.given.weather.clone();
+        self.warmth(rect(r.l - 10., r.t - 8., r.r + 10., r.t + 98.), Hit::Sky);
+        if w.town.is_empty() {
+            self.canvas.icon(0xE706, rect(r.l, r.t, r.l + 40., r.t + 44.), 26., look.text);
+            self.canvas.text("Weather", rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
+            self.canvas.text("Choose a city", rect(r.l, r.t + 71., r.r, r.t + 90.), Font::Small, look.dim);
+        } else {
+            let (says, _) = crate::weather::sky(w.code);
+            self.weather_sign(dot(r.l + 24., r.t + 21.), w.code);
+            self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
+            self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
+            let day = w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1));
+            self.canvas.text(&format!("{}{day}", w.town), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
+        }
+        // ---- the moon as it stands in the sky tonight
+        let y = r.t + 122.;
+        self.warmth(rect(r.l - 10., y - 8., r.r + 10., y + 136.), Hit::Moon);
+        let round = crate::bar::moon_round();
+        let (name, lit) = crate::bar::moon();
+        self.canvas.moon(dot(r.l + 38., y + 40.), 39., round);
+        self.canvas.large(&format!("{lit}%"), rect(r.l + 88., y + 16., r.r + 12., y + 44.), 20., true, look.text, Align::Left);
+        self.canvas.text("lit", rect(r.l + 88., y + 42., r.r + 12., y + 60.), Font::Small, look.dim);
+        self.canvas.text(name, rect(r.l, y + 92., r.r + 8., y + 112.), Font::Strong, look.text);
+        let (what, days) = if round < 0.5 { ("Full moon in {} days", (0.5 - round) * 29.530588) } else { ("New moon in {} days", (1. - round) * 29.530588) };
+        self.canvas.text(&crate::words::with(what, &[&format!("{days:.0}")]), rect(r.l, y + 111., r.r + 8., y + 130.), Font::Small, look.dim);
+        // ---- the time at the screen today, hour by hour
+        let y = r.b - 66.;
+        self.warmth(rect(r.l - 10., y - 8., r.r + 10., r.b + 8.), Hit::Screen);
+        self.canvas.text("Screen time", rect(r.l, y, r.r, y + 18.), Font::Small, look.dim);
+        self.canvas.text_in(&crate::usage::spoken(self.given.screen), rect(r.l, y, r.r, y + 18.), Font::Strong, look.text, Align::Right, false);
+        let hours = if demo() { [0, 0, 0, 0, 0, 0, 0, 5, 30, 54, 48, 57, 24, 12, 42, 54, 60, 51, 30, 18, 36, 27, 12, 0] } else { crate::usage::hours() };
+        let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize;
+        let each = r.w() / 18.;
+        for (i, h) in hours[6..].iter().enumerate() {
+            let (x, part) = (r.l + i as f32 * each, *h as f32 / 60.);
+            let tall = (part * 36.).max(3.);
+            let ink = if i + 6 == hour { look.accent } else { alpha(look.text, if *h == 0 { 0.13 } else { 0.35 + 0.5 * part }) };
+            self.canvas.fill(rect(x + 1., r.b - tall, x + each - 1.4, r.b), ink, if self.square { 0. } else { 2.2 });
+        }
+    }
+
+    /// Light under the mouse for a group that has no ground of its own.
+    fn warmth(&mut self, r: Rect, hit: Hit) {
+        let light = self.lit(hit);
+        if light > 0. {
+            self.canvas.fill(r, alpha(self.look.hover, self.look.hover.a * light), if self.square { 0. } else { 16. });
+        }
+        self.zones.push((r, hit));
+    }
+
+    /// The sky in colour: a sun, clouds, rain, snow or lightning.
+    fn weather_sign(&self, at: Dot, code: u32) {
+        let c = &self.canvas;
+        let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
+        let night = !(6..18).contains(&hour);
+        let clouded = code >= 2;
+        let sun = if clouded { dot(at.x - 8., at.y - 6.) } else { at };
+        if code <= 2 {
+            if night {
+                c.moon(sun, if clouded { 13. } else { 18. }, crate::bar::moon_round());
+            } else {
+                c.sky(sun, if clouded { 21. } else { 28. }, 0);
+            }
+        }
+        if clouded {
+            let (x, y) = (at.x + 2., at.y + 6.);
+            let (top, low) = if code >= 51 { (rgb(0xE3E7EF, 1.), rgb(0x9AA3B5, 1.)) } else { (rgb(0xFFFFFF, 1.), rgb(0xC3CAD8, 1.)) };
+            // One outline, so that no edges show inside the cloud.
+            let (mut line, puffs) = (vec![(x - 17., y + 11.)], [(x - 11., y + 3., 8.), (x + 1., y - 4., 11.), (x + 13., y + 3., 8.)]);
+            for i in 0..=34 {
+                let px = x - 19. + i as f32 * 40. / 34.;
+                let up = puffs.iter().filter_map(|p| { let d: f32 = p.2 * p.2 - (px - p.0).powi(2); (d > 0.).then(|| p.1 - d.sqrt()) }).fold(y + 11., f32::min);
+                line.push((px, up.min(y + 11.)));
+            }
+            line.push((x + 19., y + 11.));
+            c.filled(&line, top, low);
+            let wet = rgb(0x5AA9F5, 1.);
+            for i in 0..3 {
+                let (px, py) = (x - 10. + i as f32 * 9., y + 15.);
+                match code {
+                    71..=77 | 85 | 86 => c.circle(dot(px, py + 2.), 1.8, rgb(0xFFFFFF, 1.)),
+                    51..=99 => c.line(dot(px + 1.5, py), dot(px - 1., py + 6.), wet, 2.),
+                    _ => {}
+                }
+            }
+            if code >= 95 {
+                c.filled(&[(x + 1., y + 8.), (x - 5., y + 18.), (x, y + 18.), (x - 2., y + 26.), (x + 6., y + 15.), (x + 1., y + 15.), (x + 5., y + 8.)], rgb(0xFFE07A, 1.), rgb(0xFFB52E, 1.));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ the PC as living parts
+
+    fn pc(&mut self, r: Rect, there: f32) {
+        let look = self.look;
+        let (names, load) = crate::parts::now();
+        const SIDE: f32 = 72.;
+        let step = 98.;
+        let gb = |bytes: u64| (bytes as f64 / (1u64 << 30) as f64).round();
+        let memory = names.sticks.iter().sum::<u64>().max(names.memory);
+        let mut parts = vec![
+            (0, format!("{:.0}%", load.processor * 100.), names.processor.clone()),
+            (1, crate::words::with("{} GB", &[&gb(load.used).to_string()]), format!("{} {}", crate::words::with("of {}", &[&gb(memory).to_string()]), names.kind)),
+        ];
+        if let Some(part) = load.graphics.filter(|_| !names.graphics.is_empty()) {
+            parts.push((2, format!("{:.0}%", part * 100.), names.graphics.clone()));
+        }
+        for (i, (which, number, name)) in parts.into_iter().enumerate() {
+            let y = r.t + i as f32 * step;
+            let spot = rect(r.l, y, r.l + SIDE, y + SIDE);
+            self.warmth(rect(r.l - 10., y - 10., r.r + 10., y + SIDE + 10.), Hit::Part(which));
+            match which {
+                0 => self.chip(spot, there),
+                1 => self.sticks(spot, names.sticks.len().clamp(1, 4)),
+                _ if names.card => self.fan(spot, there),
+                _ => self.screen_part(spot),
+            }
+            let l = spot.r + 18.;
+            self.canvas.large(&number, rect(l, y + 12., r.r + 14., y + 40.), 22., true, look.text, Align::Left);
+            self.canvas.text(&name, rect(l, y + 40., r.r + 12., y + 58.), Font::Small, look.dim);
+        }
+        let speed = |bytes: u64| match bytes {
+            b if b >= 1 << 20 => format!("{:.0} MB/s", b as f64 / (1u64 << 20) as f64),
+            b => format!("{} KB/s", b >> 10),
+        };
+        let net = &self.given.now;
+        let lines = [("Disk", load.drive.map(speed)), ("Network", Some(format!("{} {}", if net.down >= net.up { "↓" } else { "↑" }, speed(net.down.max(net.up)))))];
+        for (i, (name, says)) in lines.into_iter().enumerate() {
+            let Some(says) = says else { continue };
+            let y = r.b - 72. + i as f32 * 42.;
+            self.canvas.text(name, rect(r.l, y, r.r, y + 18.), Font::Small, look.dim);
+            self.canvas.text_in(&says, rect(r.l, y, r.r, y + 18.), Font::Strong, look.text, Align::Right, false);
+            self.flow(rect(r.l, y + 23., r.r, y + 28.), self.turned[1 + i], self.levels[3 + i], i == 1);
+        }
+    }
+
+    fn body(&self) -> (Color, Color) {
+        if self.look.dark { (rgb(0x33363D, 1.), rgb(0x17181C, 1.)) } else { (rgb(0xFFFFFF, 1.), rgb(0xDFE1E7, 1.)) }
+    }
+
+    /// The accent, and the same with more light in it.
+    fn liquid(&self) -> (Color, Color) {
+        let a = Color { a: 1., ..self.look.accent };
+        (a, Color { r: mix(a.r, 1., 0.45), g: mix(a.g, 1., 0.45), b: mix(a.b, 1., 0.45), a: 1. })
+    }
+
+    /// The processor: a chip whose fields light up with what the threads under them do.
+    fn chip(&self, r: Rect, there: f32) {
+        let (c, look) = (&self.canvas, self.look);
+        let (accent, bright) = self.liquid();
+        let die = r.inset(4., 4.);
+        let pin = alpha(look.text, 0.28);
+        for i in 0..6 {
+            let at = 11. + i as f32 * (die.w() - 22.) / 5.;
+            for p in [rect(die.l + at - 1.4, r.t, die.l + at + 1.4, die.t + 1.), rect(die.l + at - 1.4, die.b - 1., die.l + at + 1.4, r.b), rect(r.l, die.t + at - 1.4, die.l + 1., die.t + at + 1.4), rect(die.r - 1., die.t + at - 1.4, r.r, die.t + at + 1.4)] {
+                c.fill(p, pin, 1.);
+            }
+        }
+        let k = if self.square { 0. } else { 1. };
+        let (top, low) = self.body();
+        c.shade(die, top, low, 14. * k);
+        c.stroke(die.inset(0.5, 0.5), alpha(look.text, 0.16), 13.5 * k, 1.);
+        let inside = die.inset(7., 7.);
+        let (across, rows) = crate::parts::fields(crate::parts::now().1.cores.len().max(1));
+        let gap = if across > 6 { 2. } else { 3.5 };
+        let (w, h) = ((inside.w() + gap) / across as f32 - gap, (inside.h() + gap) / rows as f32 - gap);
+        for (i, load) in self.cores.iter().enumerate().take(across * rows) {
+            let (x, y) = (inside.l + (i % across) as f32 * (w + gap), inside.t + (i / across) as f32 * (h + gap));
+            let f = rect(x, y, x + w, y + h);
+            let round = (w.min(h) * 0.3).min(4.) * k;
+            c.fill(f, alpha(look.text, 0.08), round);
+            let much = 0.12 + 0.88 * load.clamp(0., 1.);
+            if *load > 0.45 {
+                c.glow(dot(c.flip_x((f.l + f.r) / 2.), (f.t + f.b) / 2.), w.max(h) * 1.25, alpha(accent, 0.42 * (load - 0.45) / 0.55 * there));
+            }
+            c.shade(f, alpha(bright, much), alpha(accent, much), round);
+        }
+    }
+
+    /// The memory: its sticks, filled as far as they are in use. What fills them moves a little, as liquid does.
+    fn sticks(&self, r: Rect, count: usize) {
+        let (c, look) = (&self.canvas, self.look);
+        let (accent, bright) = self.liquid();
+        let gap = 5.;
+        let w = ((r.w() + gap) / count as f32 - gap).min(22.);
+        let left = r.l + (r.w() - (w + gap) * count as f32 + gap) / 2.;
+        let t = ticks() as f32 / 1000.;
+        for i in 0..count {
+            let s = rect(left + i as f32 * (w + gap), r.t, left + i as f32 * (w + gap) + w, r.b);
+            let round = if self.square { 0. } else { 6. };
+            c.fill(s, alpha(look.text, 0.08), round);
+            let well = s.inset(2.5, 2.5);
+            let begun = c.within(well, (round - 2.).max(0.));
+            for (ahead, much, high) in [(1.7, 0.35, 2.4), (0., 1., 1.7)] {
+                let top = well.b - well.h() * self.levels[1].clamp(0.02, 1.);
+                let mut line = vec![(well.l - 1., well.b + 1.)];
+                for n in 0..=16 {
+                    let part = n as f32 / 16.;
+                    line.push((well.l - 1. + (well.w() + 2.) * part, top + (part * 5.6 + t * 1.7 + ahead + i as f32 * 1.3).sin() * high - if much < 1. { 1.5 } else { 0. }));
+                }
+                line.push((well.r + 1., well.b + 1.));
+                c.filled(&line, alpha(bright, much), alpha(accent, much));
+            }
+            c.whole_again(begun);
+            c.stroke(s.inset(0.5, 0.5), alpha(look.text, 0.18), (round - 0.5).max(0.), 1.);
+            c.fill(rect(s.l + 4.5, s.t + 6., s.l + 6., s.b - 7.), rgb(0xFFFFFF, 0.24), 0.7);
+        }
+    }
+
+    /// The graphics card: its fan turns as fast as it works, a ring says how much.
+    fn fan(&self, r: Rect, there: f32) {
+        let (c, look) = (&self.canvas, self.look);
+        let (m, radius) = (dot((r.l + r.r) / 2., (r.t + r.b) / 2.), r.w() / 2. - 1.);
+        let (accent, _) = self.liquid();
+        let (top, low) = self.body();
+        c.shade(rect(m.x - radius, m.y - radius, m.x + radius, m.y + radius), top, low, radius);
+        c.blades(m, radius - 6.5, self.turned[0], alpha(look.text, 0.1), alpha(look.text, 0.32));
+        c.circle(m, 8.5, if look.dark { rgb(0x2A2C32, 1.) } else { rgb(0xFFFFFF, 1.) });
+        c.arc(m, radius - 1.5, 1., alpha(look.text, 0.13), 3.);
+        let load = self.levels[2];
+        if load > 0.3 {
+            c.glow(dot(c.flip_x(m.x), m.y), radius * 1.3, alpha(accent, 0.16 * load * there));
+        }
+        c.arc(m, radius - 1.5, load, accent, 3.);
+    }
+
+    /// Graphics that are part of the processor have no fan: a small screen that fills with light instead.
+    fn screen_part(&self, r: Rect) {
+        let (c, look) = (&self.canvas, self.look);
+        let (accent, bright) = self.liquid();
+        let (top, low) = self.body();
+        let k = if self.square { 0. } else { 1. };
+        let s = rect(r.l, r.t + 8., r.r, r.b - 16.);
+        c.shade(s, top, low, 9. * k);
+        c.stroke(s.inset(0.5, 0.5), alpha(look.text, 0.18), 8.5 * k, 1.);
+        let glass = s.inset(5., 5.);
+        c.fill(glass, alpha(look.text, 0.08), 5. * k);
+        let w = glass.w() / 7.;
+        for i in 0..7 {
+            let t = ticks() as f32 / 1000. * 2.2 + i as f32 * 1.7;
+            let high = glass.h() * (self.levels[2] * (0.75 + 0.25 * t.sin())).clamp(0.05, 1.);
+            c.shade(rect(glass.l + i as f32 * w + 1.2, glass.b - high, glass.l + (i + 1) as f32 * w - 1.2, glass.b), bright, accent, 2. * k);
+        }
+        c.fill(rect((r.l + r.r) / 2. - 14., r.b - 10., (r.l + r.r) / 2. + 14., r.b - 7.), alpha(look.text, 0.3), 1.5 * k);
+    }
+
+    /// Light that runs along a line, faster and longer the more goes through. `back`: towards the start.
+    fn flow(&self, r: Rect, turned: f32, much: f32, back: bool) {
+        let (c, look) = (&self.canvas, self.look);
+        let (accent, bright) = self.liquid();
+        let round = if self.square { 0. } else { r.h() / 2. };
+        c.fill(r, alpha(look.text, 0.13), round);
+        let begun = c.within(r, round);
+        let long = 18. + 54. * much;
+        for i in 0..4 {
+            let at = (i as f32 / 4. + turned + (i * i) as f32 * 0.031).fract() * (r.w() + 2. * long) - long;
+            let (head, tail) = if back { (r.r - at, r.r - at + long) } else { (r.l + at, r.l + at - long) };
+            c.streak(r, head, tail, accent, bright);
+        }
+        c.whole_again(begun);
+    }
+
+    fn state(&self) {
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+        let s = self.canvas.scale();
+        let on = |r: Rect| format!("{} {} {} {}", at.left + (r.l * s) as i32, at.top + (r.t * s) as i32, at.left + (r.r * s) as i32, at.top + (r.b * s) as i32);
+        let (shape, _) = self.shape();
+        let mut out = format!("open {:.3}\r\nwants {}\r\npinned {}\r\nthrough {}\r\nshape {}\r\nsmall {}\r\nboard {}\r\n", self.open.at, self.wants as u8, self.pinned as u8, self.through as u8, on(shape), on(self.pill()), on(self.board()));
+        out += &format!("song {:.3}\r\ndroplet {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, self.drop(shape, false).map_or(String::new(), on), self.tune.at, self.side.at, self.aside);
+        for (r, hit) in &self.zones {
+            out += &format!("zone {} {hit:?}\r\n", on(if self.full.at > 0.01 { self.canvas_flip(*r) } else { *r }));
+        }
+        let (names, load) = crate::parts::now();
+        out += &format!("parts {names:?}\r\nload {load:?}\r\n");
+        _ = std::fs::write(join(&crate::settings::folder(), "notch.txt"), out);
+    }
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_PAINT => {
+                with(|n| n.paint());
+                _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_TIMER if w.0 == 2 => {
+                with(|n| {
+                    if !n.step() {
+                        crate::beat::off(hwnd, 2);
+                    }
+                    n.redraw();
+                });
+            }
+            WM_TIMER if w.0 == 5 => _ = with(|n| n.watch()),
+            WM_CHANGED => {
+                with(|n| if w.0 == 1 { n.place() } else { n.redraw() });
+            }
+            WM_AIR => {
+                let air = take::<(Option<bool>, Option<bool>, String)>(l);
+                with(|n| n.air = *air);
+            }
+            WM_LIGHT => _ = with(|n| if n.held != Some(Hit::Light) { n.bright = (w.0 <= 100).then_some(w.0 as u32) }),
+            WM_BEHIND => {
+                let all = take::<Vec<String>>(l);
+                with(|n| n.programs = *all);
+            }
+            WM_ICON => {
+                let picture = take::<Picture>(l);
+                with(|n| n.icons.insert(picture.key.clone(), (*picture, None)));
+            }
+            WM_STATE => _ = with(|n| n.state()),
+            WM_FILM => {
+                crate::base::FILM.fetch_add(w.0 as u64, std::sync::atomic::Ordering::Relaxed);
+                with(|n| {
+                    if n.wants || n.tunes || n.over || n.rests > 0 {
+                        n.watch();
+                    }
+                    n.step();
+                    n.paint();
+                });
+                _ = windows::Win32::Graphics::Dwm::DwmFlush();
+            }
+            WM_MOUSEMOVE => {
+                with(|n| {
+                    let p = n.mouse();
+                    match n.held {
+                        Some(hit @ (Hit::Sound | Hit::Light)) => n.pull(hit, p.x),
+                        _ => {
+                            let on = n.at(if n.full.at > 0.01 { dot(n.flip_back(p.x), p.y) } else { p });
+                            n.heat(on);
+                            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                            _ = TrackMouseEvent(&mut track);
+                        }
+                    }
+                });
+            }
+            WM_MOUSELEAVE => _ = with(|n| n.heat(None)),
+            WM_LBUTTONDOWN => {
+                with(|n| {
+                    n.held = n.hot;
+                    if let Some(hit @ (Hit::Sound | Hit::Light)) = n.hot {
+                        SetCapture(hwnd);
+                        let x = n.mouse().x;
+                        n.pull(hit, x);
+                    }
+                });
+            }
+            WM_LBUTTONUP => {
+                _ = ReleaseCapture();
+                with(|n| {
+                    let held = n.held.take();
+                    if let Some(hit) = held.filter(|h| n.hot == Some(*h)) {
+                        n.press(hit);
+                    }
+                });
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            _ => return DefWindowProcW(hwnd, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
+impl Notch {
+    /// A place as the mouse gives it, on a board that is drawn the other way round for Arabic.
+    fn flip_back(&self, x: f32) -> f32 {
+        if crate::words::arabic() { 2. * self.middle() - x } else { x }
+    }
+}
+
+pub fn start() {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+        RegisterClassW(&class);
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        let settings = Settings::load();
+        let theme = settings.theme();
+        let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
+        let mut notch = Notch {
+            hwnd,
+            canvas,
+            look: Look::read(&theme),
+            square: false,
+            settings,
+            given: Given::default(),
+            plan: plan(1920.),
+            open: Way::default(),
+            full: Way::default(),
+            swell: Way::default(),
+            song: Way::default(),
+            side: Way::default(),
+            tune: Way::default(),
+            wants: false,
+            tunes: false,
+            over: false,
+            pinned: false,
+            rests: 0,
+            away: 0,
+            last: None,
+            gone: 0,
+            aside: String::new(),
+            hidden: Way::default(),
+            hides: false,
+            cover: (0, None),
+            zones: Vec::new(),
+            hot: None,
+            was: None,
+            warm: 0,
+            held: None,
+            tracks: [(0., 1.); 2],
+            cores: Vec::new(),
+            levels: [0.; 6],
+            turned: [0.; 3],
+            stepped: 0,
+            air: (None, None, String::new()),
+            bright: None,
+            programs: Vec::new(),
+            icons: HashMap::new(),
+            looked: 0,
+            through: true,
+        };
+        notch.place();
+        THE.with(|n| *n.borrow_mut() = Some(notch));
+    }
+}
+
+/// Something the bar knows changed. `all`: the settings or the look did.
+pub fn changed(all: bool) {
+    unsafe {
+        if let Some(window) = with(|n| n.hwnd) {
+            if all {
+                _ = PostMessageW(Some(window), WM_CHANGED, WPARAM(1), LPARAM(0));
+            } else {
+                _ = InvalidateRect(Some(window), None, false);
+            }
+        }
+    }
+}
+
+/// The mouse moves over the strip under the notch.
+pub fn near() {
+    with(|n| n.near());
+}
+
+/// A press on the strip: on the small notch it opens the board, which then stays.
+pub fn pressed() {
+    with(|n| {
+        let p = n.mouse();
+        let (shape, _) = n.shape();
+        if p.x >= shape.l - 4. && p.x < shape.r + 4. {
+            n.reveal(true);
+        } else if n.drop(shape, false).is_some_and(|d| p.x >= d.l && p.x < d.r) {
+            crate::bar::media_key(crate::media::Key::PlayPause);
+        }
+    });
+}
+
+/// Something fills the whole screen, or no longer does.
+pub fn give_way(full: bool) {
+    with(|n| {
+        if n.hides != full && n.settings.notched() {
+            n.hides = full;
+            if full {
+                n.shut();
+            } else {
+                unsafe { _ = SetWindowPos(n.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+            }
+            n.wake();
+        }
+    });
+}

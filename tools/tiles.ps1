@@ -109,7 +109,7 @@ function Set-Tiling($on, $layout) {
   $f = "$env:DOCKT_FOLDER\settings.txt"; $s = @(Get-Content $f | Where-Object { $_ -notmatch "^(tiling|layout)=" }) + "tiling=$on", "layout=$layout"
   [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`n")
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=Island`r`ndock=1`r`n")
 Start-Dockt
 $names = "One", "Two", "Three", "Four"
 Window "Four" 900 420 "DarkOliveGreen"; Wait-Window "Four"; Window "Three" 700 90 "SaddleBrown"; Wait-Window "Three"; Window "Two" 150 380 "SteelBlue"; Wait-Window "Two"; Window "One" 420 200 "DarkSlateGray"; Wait-Window "One"; Start-Sleep 2

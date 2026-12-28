@@ -73,12 +73,20 @@ pub fn care() -> ((f32, f32), f32) {
     (RING[(minutes / 4 % 8) as usize], 1. - 0.6 * ((idle - 120.) / 3.).clamp(0., 1.))
 }
 
+/// How far the clock of a filmed test has come.
+pub static FILM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Thousandths of a second, from the exact clock: the clock of `GetTickCount` only moves every 16, which shows as
 /// jumps in whatever is moving.
 pub fn ticks() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     // For looking at what moves, a test can let time pass more slowly (DOCKT_SLOW=6: six times slower).
     static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    // Filmed picture by picture: time stands still, and goes on only when the test says so.
+    static FILMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *FILMED.get_or_init(|| std::env::var("DOCKT_FILM").is_ok() && std::env::var("DOCKT_FOLDER").is_ok()) {
+        return 1_000_000 + FILM.load(std::sync::atomic::Ordering::Relaxed);
+    }
     let slow = *SLOW.get_or_init(|| std::env::var("DOCKT_SLOW").ok().and_then(|v| v.parse().ok()).filter(|v| (1..=20).contains(v)).unwrap_or(1));
     1_000_000 + START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 / slow
 }

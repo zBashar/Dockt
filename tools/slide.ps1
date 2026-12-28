@@ -109,7 +109,7 @@ $all = "Island", "Mac", "Liquid", "Frosted", "Aero", "Kashkool", "Terminal", "GN
 $looks = for ($i = 0; $i -lt $all.Count; $i++) { if ($i % $Parts -eq $Part) { $all[$i] } }
 foreach ($look in $looks) {
   $env:DOCKT_SLOW = $null
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nmore=date,moon,screen`r`n")
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`nmore=date,moon,screen`r`n")
   Start-Dockt
   $clock = Spot "Clock"; $status = Spot "Status"; $meters = Spot "Meters"; $tray = Spot "Tray"
   "$look pills: clock $clock, status $status, meters $meters, tray $tray"

@@ -27,7 +27,7 @@ function Say($name, $b) { $q = New-Object Drawing.Imaging.EncoderParameters 1; $
 $looks = "Island", "Windows", "Mac", "Liquid", "Frosted", "Aero", "Midnight", "Pure black", "Pure white", "Wallpaper", "Terminal", "Kashkool", "GNOME", "Plasma", "Tiling"
 $sheet = New-Object Drawing.Bitmap ($wide * 3), (46 * $looks.Count); $g = [Drawing.Graphics]::FromImage($sheet); $row = 0
 foreach ($look in $looks) {
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`ncursors=0`r`npill_rest=1`r`n")
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`ncursors=0`r`npill_rest=1`r`n")
   $p = Start-Process $Exe -PassThru; foreach ($n in 1..40) { Start-Sleep -Milliseconds 300; if ((Bar) -ne [IntPtr]::Zero) { break } }; Start-Sleep 4
   $with = Middle; $there = Pill; Song 0; Start-Sleep 1; $none = Middle
   Check ($there -gt 0 -and (Apart $with $none) -gt 100 -and (Pill) -eq 0) "${look}: with a song the pill is there ($there wide), without one it is gone"

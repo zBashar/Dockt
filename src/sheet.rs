@@ -445,6 +445,21 @@ fn wifi(what: Wifi) -> bool {
 
 /// Does something with the Wi-Fi away from the window, then reads the networks anew: at once, and again when a
 /// joining had its time. `which` tells the window what was tried: 1 a joining.
+/// Whether Wi-Fi and Bluetooth are on, and the network in use. Asked of Windows; takes a moment.
+pub fn air() -> (Option<bool>, Option<bool>, String) {
+    if crate::base::demo() {
+        return (Some(true), Some(true), "Home 5G".into());
+    }
+    let _com = Com::start();
+    let (wifi, bluetooth) = radios();
+    let name = if wifi == Some(true) { networks(None).into_iter().find(|n| n.connected).map(|n| n.name) } else { None };
+    (wifi, bluetooth, name.unwrap_or_default())
+}
+
+pub fn air_turn(wifi: bool, on: bool) {
+    radio_turn(if wifi { RadioKind::WiFi } else { RadioKind::Bluetooth }, on);
+}
+
 fn wifi_then(window: Win, what: Wifi) {
     std::thread::spawn(move || {
         let joining = matches!(what, Wifi::Join(..));
@@ -2745,7 +2760,7 @@ pub fn toggle(kind: usize) {
 
 /// Asks the screen how bright it is, or sets it, away from the drawing, and tells the panel what came of it.
 /// Changes the tiling in the settings and tells the bar, which sends the windows on their way.
-fn tiling(change: impl FnOnce(&mut crate::settings::Settings)) {
+pub fn tiling(change: impl FnOnce(&mut crate::settings::Settings)) {
     let mut settings = crate::settings::Settings::load();
     change(&mut settings);
     settings.save();

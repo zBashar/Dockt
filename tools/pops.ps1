@@ -119,7 +119,7 @@ $env:DOCKT_DEMO = "1"
 $all = "Island", "Mac", "Liquid", "Frosted", "Aero", "Kashkool", "Terminal", "GNOME", "Plasma", "Tiling", "Windows", "Midnight", "Pure white", "Wallpaper", "Pure black"
 $looks = for ($i = 0; $i -lt $all.Count; $i++) { if ($i % $Parts -eq $Part) { $all[$i] } }
 foreach ($look in $looks) {
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`n")
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`n")
   Start-Dockt
   $front = [L]::GetForegroundWindow()
   foreach ($n in 1..3) { Fast 0xAF }; Start-Sleep -Milliseconds 700; $t = Told
@@ -175,7 +175,7 @@ $talk = '<toast launch="open=1"><visual><binding template="ToastGeneric"><text>S
 $code = '<toast launch="open=2"><visual><binding template="ToastGeneric"><text>Your bank</text><text>Your login code is 482913. Do not share it with anybody.</text></binding></visual></toast>'
 $plain = '<toast launch="open=3"><visual><binding template="ToastGeneric"><text>Backup finished</text><text>All your files are safe.</text></binding></visual></toast>'
 # With Do Not Disturb on nothing shows; off again, it does.
-"do not disturb on: $([L]::Disturb(1))"; [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`nnotes=1`r`n"); Start-Dockt
+"do not disturb on: $([L]::Disturb(1))"; [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=Island`r`ndock=1`r`nnotes=1`r`n"); Start-Dockt
 Send $plain; Start-Sleep 1; Check ((Cards) -match "^cards 0") "Do Not Disturb keeps the cards away"; Stop-Dockt
 "do not disturb off: $([L]::Disturb(0))"
 # Do Not Disturb is on in the first hour of a new Windows: switched off where a person does it, in the notification panel.
@@ -208,7 +208,7 @@ if ($Part -eq 0) {
   Stop-Dockt
 }
 foreach ($look in $looks) {
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nnotes=1`r`n"); Remove-Item $heard, "$env:DOCKT_FOLDER\notes-gone.txt" -ErrorAction SilentlyContinue
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndock=1`r`nnotes=1`r`n"); Remove-Item $heard, "$env:DOCKT_FOLDER\notes-gone.txt" -ErrorAction SilentlyContinue
   [L]::SetCursorPos(300, 500) | Out-Null; Start-Dockt; Start-Sleep 1
   Send $plain; Send $code; Send $talk "Dockt.Test" "sara"; Start-Sleep -Milliseconds 1200
   $all = Cards; Check ($all -match "^cards [23]" -and ($all -match "Messages \| Sara")) "${look}: what arrives shows as cards: $(@($all | Where-Object { $_ -match '^card' }) -join '; ')"
@@ -236,7 +236,7 @@ Send ($talk.Replace("Sara", "Omar")) '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\Win
 Stop-Dockt; Start-Process $Exe "--notes" -Wait; Get-Content "$env:DOCKT_FOLDER\notes.txt"
 Get-Process own-ear -ErrorAction SilentlyContinue | Stop-Process -Force
 # Switched off, the keys are Windows' own again.
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=Island`r`ndock=1`r`npops=0`r`n"); Start-Dockt
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=Island`r`ndock=1`r`npops=0`r`n"); Start-Dockt
 Fast 0xAF; Start-Sleep -Milliseconds 500; $t = Told; Check ($t.visible -eq "0") "switched off, Dockt leaves the key to Windows"
 Stop-Dockt
 "$fails failed"

@@ -116,6 +116,8 @@ struct Bar {
     ping_past: Vec<f32>,
     song: Option<Song>,
     cover: Picture,
+    /// Counts the covers, so that the notch knows a new one.
+    cover_turn: u64,
     cover_bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, Act)>,
     /// A piece of the bar that is held down: which one, where the press began, and how far into the piece that was.
@@ -284,6 +286,69 @@ pub fn look_full() {
 
 pub fn calm() {
     with(|b| b.peek_hide());
+}
+
+/// What the notch shows of what the bar knows.
+pub fn given() -> Option<crate::notch::Given> {
+    with(|b| {
+        if b.note.as_ref().is_some_and(|n| ticks() >= n.1) {
+            b.note = None;
+        }
+        crate::notch::Given {
+            song: b.song.clone(),
+            shown: b.song_shown(),
+            cover: if b.cover.pixels.is_empty() { 0 } else { b.cover_turn },
+            timer: b.timer,
+            rang: ticks() < b.rang,
+            code: b.note.as_ref().map_or(String::new(), |n| n.0.code.clone()),
+            now: b.now,
+            weather: b.weather.clone(),
+            town: b.settings.town.clone(),
+            screen: b.screen.1,
+            awake: b.awake,
+            seconds: b.settings.seconds,
+        }
+    })
+}
+
+/// Keeps the PC awake, or lets it sleep again.
+pub fn awake(on: bool) {
+    with(|b| {
+        b.keep_awake(on);
+        b.redraw();
+    });
+}
+
+/// A timer of so many minutes, or none.
+pub fn timer(minutes: Option<u64>) {
+    with(|b| {
+        b.timer = minutes.map(|m| ticks() + m * 60_000);
+        b.redraw();
+    });
+}
+
+/// The next thing the day brings, in one line: a prayer, the sun, else the date by the other calendar.
+pub fn next_today() -> String {
+    with(|b| {
+        let clock = local_clock();
+        let w = &b.weather;
+        if b.settings.has("prayer")
+            && let Some((name, time)) = w.prayers.iter().find(|p| p.1 > clock)
+        {
+            return format!("{}  {time}", crate::words::said(name));
+        }
+        for (name, time) in [("Sunrise", &w.sunrise), ("Sunset", &w.sunset)] {
+            if !time.is_empty() && *time > clock {
+                return format!("{}  {time}", crate::words::said(name));
+            }
+        }
+        hijri()
+    })
+    .unwrap_or_default()
+}
+
+pub fn long_date() -> String {
+    date_in(crate::words::locale(), w!("dddd d MMMM"))
 }
 
 /// The cover of the song that plays, when there is one.
@@ -485,7 +550,8 @@ pub fn moon_picture(side: usize, round: f64) -> Picture {
                     let towards = plain + rise * (1. - plain.abs()).max(0.) * 0.5 * ((plain + 0.03) / 0.08).clamp(0., 1.);
                     // Dust scatters light back the way it came: a full moon is as bright at its rim as in its middle.
                     let lit = if towards > 0. { (2. * towards / (towards + z + 0.02)).min(1.) } else { 0. };
-                    let lit = lit * lit * (3. - 2. * lit);
+                    // The eye takes the lit side for lit up to the edge of the shadow, as the number beside it says.
+                    let lit = lit.powf(0.42);
                     // A faint edge all round, as the dark moon shows against the sky, so that a new moon is seen at all.
                     let edge = 0.2 * (1. - (z / 0.35).min(1.));
                     light += (ground.powf(0.9) * 1.22).min(1.) * (0.10 + 0.90 * lit) + edge;
@@ -573,6 +639,9 @@ fn clock(seconds: bool) -> (String, String) {
 
 impl Bar {
     fn redraw(&self) {
+        if self.settings.notched() {
+            crate::notch::changed(false);
+        }
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
     }
 
@@ -600,6 +669,7 @@ impl Bar {
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         self.canvas.resize();
+        crate::notch::changed(true);
         self.redraw();
     }
 
@@ -622,7 +692,9 @@ impl Bar {
 
     fn read_look(&mut self) {
         let mut theme = self.settings.theme();
-        if self.settings.mac() {
+        if self.settings.notched() {
+            // Only the notch stands there, in the look's own way.
+        } else if self.settings.mac() {
             // The Mac bar is clear: its words are light over a dark picture of the desktop and dark over a light
             // one, whatever is chosen for the panels.
             let light = self.behind();
@@ -637,6 +709,7 @@ impl Bar {
         self.icons.clear();
         _ = self.canvas.set_fonts(&theme);
         self.cursors();
+        crate::notch::changed(true);
         self.redraw();
     }
 
@@ -1093,6 +1166,7 @@ impl Bar {
         self.full_screen = full;
         crate::live::rest(full);
         crate::dock::give_way(full, self.aside);
+        crate::notch::give_way(full);
         if full {
             self.peek_hide();
         }
@@ -1236,6 +1310,14 @@ impl Bar {
         self.canvas.mirror(crate::words::arabic() != self.settings.bar_flip, wide);
         let (top, bottom) = ((high - ISLAND) / 2., (high + ISLAND) / 2.);
         let look = self.look;
+        if self.settings.notched() {
+            // The strip is only kept free, and hears the mouse for the notch.
+            self.zones.clear();
+            self.spots.clear();
+            self.busy = false;
+            self.canvas.end();
+            return;
+        }
         let mut zones = Vec::new();
         if self.settings.mac() {
             // One quiet strip from edge to edge. Dense enough that its words stay readable over anything, a white
@@ -2345,6 +2427,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_MOUSEMOVE if with(|b| b.settings.notched()) == Some(true) => crate::notch::near(),
+            WM_LBUTTONUP if with(|b| b.settings.notched()) == Some(true) => crate::notch::pressed(),
             WM_MOUSEMOVE => {
                 with(|b| {
                     let hot = b.at(l);
@@ -2475,6 +2559,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_COVER => {
                 let cover = take::<Picture>(l);
                 with(|b| {
+                    b.cover_turn += 1;
                     // The colour of the cover: the mean of its points, a little deeper so that it reads as a colour.
                     let (mut r, mut g, mut bl, mut n) = (0u64, 0u64, 0u64, 0u64);
                     for p in cover.pixels.chunks_exact(4).step_by(7) {
@@ -2792,6 +2877,7 @@ pub fn run() {
             ping_past: Vec::new(),
             song: None,
             cover: Picture::default(),
+            cover_turn: 1,
             cover_bitmap: None,
             zones: Vec::new(),
             grab: None,
@@ -2895,6 +2981,7 @@ pub fn run() {
         crate::toast::start();
         crate::away::start();
         crate::pop::set(bar.settings.pops);
+        crate::notch::start();
         bar.cursors();
         THE.with(|b| *b.borrow_mut() = Some(bar));
 

@@ -29,8 +29,25 @@ fn read() -> Vec<(String, String, u32)> {
     }).collect()
 }
 
+/// The minutes at the screen in each hour of today, in `hours.txt`: the day, then 24 numbers.
+pub fn hours() -> [u32; 24] {
+    let mut out = [0; 24];
+    let text = std::fs::read_to_string(join(&crate::settings::folder(), "hours.txt")).unwrap_or_default();
+    let mut words = text.split_whitespace();
+    if words.next() == Some(day(0).as_str()) {
+        for (slot, word) in out.iter_mut().zip(words) {
+            *slot = word.parse::<u32>().unwrap_or(0).min(60);
+        }
+    }
+    out
+}
+
 /// One more minute for the program in front.
 pub fn note() {
+    let mut hours = hours();
+    let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize % 24;
+    hours[hour] = (hours[hour] + 1).min(60);
+    _ = std::fs::write(join(&crate::settings::folder(), "hours.txt"), format!("{} {}", day(0), hours.map(|h| h.to_string()).join(" ")));
     let path = crate::tasks::program_of(unsafe { GetForegroundWindow() });
     if path.is_empty() {
         return;

@@ -93,7 +93,7 @@ foreach ($paper in 1, 0) {
     # On the light picture only the looks that let it through are looked at again.
     if (-not $paper -and $look -notin "Mac", "Liquid", "Island", "Frosted", "Windows", "Aero", "Midnight") { continue }
     foreach ($dark in 1, 0) {
-      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`nmore=date,weather,moon$(if ($look -in "GNOME", "Plasma", "Tiling") { ",desktops`r`nleft=desktops" })`r`ntown=Riyadh`r`n")
+      [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`nmore=date,weather,moon$(if ($look -in "GNOME", "Plasma", "Tiling") { ",desktops`r`nleft=desktops" })`r`ntown=Riyadh`r`n")
       Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 500; if ((Bar) -ne [IntPtr]::Zero) { break } }; Start-Sleep 4
       [L]::SetCursorPos([int]($screen.Width * 0.3), [int]($screen.Height * 0.7)) | Out-Null
       $four = @($null, $null, $null, $null)

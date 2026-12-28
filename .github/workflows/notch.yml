@@ -1,0 +1,43 @@
+# The notch alone, on a real Windows desktop: a film of it, picture by picture, and what it must do.
+name: notch
+on:
+  push:
+    branches-ignore: [main, test]
+permissions:
+  contents: read
+concurrency:
+  group: notch-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: rust-
+      - run: rustc --edition 2024 -A dead_code --test src/pour.rs -o /tmp/pour && /tmp/pour
+      - run: ./build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notch
+          path: |
+            build/Dockt.exe
+            tools/notch.ps1
+  notch:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - run: pip install --quiet imageio-ffmpeg
+      - shell: pwsh
+        run: ./tools/notch.ps1 build\Dockt.exe

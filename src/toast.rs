@@ -98,7 +98,20 @@ fn meet(a: &RECT, b: &RECT) -> bool {
 }
 
 /// A notification came. False: this program does not show it, Windows does.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Quiet: what arrives makes no show. It waits in the list, where nothing is lost.
+pub fn quiet(on: bool) {
+    QUIET.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn is_quiet() -> bool {
+    QUIET.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn show(note: Note) -> bool {
+    if is_quiet() {
+        return true;
+    }
     if crate::notes::undisturbed() {
         return true;
     }

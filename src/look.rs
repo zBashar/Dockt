@@ -600,6 +600,8 @@ pub struct Canvas {
     behind_by: std::cell::Cell<f32>,
     /// Where on the screen that picture was taken, when it is of more than the window's own place.
     behind_at: std::cell::Cell<Option<(i32, i32)>>,
+    /// So many rows at the top of such a picture hold this program's own notch: what lies under them stands in.
+    pub own_rows: Cell<usize>,
     /// How light it is along its width.
     behind_along: RefCell<Vec<f32>>,
     /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
@@ -673,7 +675,7 @@ impl Canvas {
                 behind: RefCell::new(None),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
-                behind_at: std::cell::Cell::new(None),
+                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0),
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
@@ -1344,6 +1346,12 @@ impl Canvas {
                     for p in pixels.chunks_exact_mut(4) {
                         p[3] = 255;
                     }
+                    let (row, own) = (w as usize * 4, self.own_rows.get());
+                    if own > 0 && own * 2 <= h as usize {
+                        for y in 0..own {
+                            pixels.copy_within((2 * own - 1 - y) * row..(2 * own - y) * row, y * row);
+                        }
+                    }
                     if self.drops.get() {
                         self.see(&pixels, w as usize, h as usize);
                     }
@@ -1636,6 +1644,91 @@ impl Canvas {
         much.min(0.94)
     }
 
+    /// The ground of two shapes that run into each other, `neck` apart: one sheet with one rim, in the way of the look.
+    /// Once they have parted, each has its own. Only what lies in `part` is drawn. `down`: one stands under the other.
+    pub fn joined(&self, a: crate::pour::Blob, b: crate::pour::Blob, neck: f32, down: bool, part: Rect, look: &Look) {
+        let box_of = |s: &crate::pour::Blob| rect(s.l, s.t, s.r, s.b);
+        let made = if look.square { Default::default() } else { crate::pour::outline(&a, &b, neck, down) };
+        self.push(part);
+        if made.shapes.len() != 1 || made.necks.is_empty() && neck < 0.5 {
+            // Apart, or a look with corners, where the two only slide.
+            self.surface(box_of(&a), a.round, look);
+            self.surface(box_of(&b), b.round, look);
+            self.pop();
+            return;
+        }
+        let whole = rect(a.l.min(b.l), if down { part.t.max(a.t.min(b.t)) } else { a.t.min(b.t) }, a.r.max(b.r), a.b.max(b.b));
+        let line = |points: &[(f32, f32)], closed: bool| -> Option<ID2D1PathGeometry> {
+            let at = |p: &(f32, f32)| dot(self.flip_x(p.0), p.1);
+            unsafe {
+                let shape: ID2D1PathGeometry = self.factory.cast::<ID2D1Factory>().ok()?.CreatePathGeometry().ok()?;
+                let pen = shape.Open().ok()?;
+                pen.BeginFigure(at(points.first()?), if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+                pen.AddLines(&points[1..].iter().map(at).collect::<Vec<_>>());
+                pen.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+                pen.Close().ok()?;
+                Some(shape)
+            }
+        };
+        let t = self.t();
+        let mut begun = false;
+        unsafe {
+            if let Some(shape) = line(&made.shapes[0], true).and_then(|s| s.cast::<ID2D1Geometry>().ok())
+                && let Ok(layer) = t.CreateLayer(None)
+            {
+                let mut about = D2D1_LAYER_PARAMETERS {
+                    contentBounds: D2D_RECT_F { left: -1.0e6, top: -1.0e6, right: 1.0e6, bottom: 1.0e6 },
+                    geometricMask: std::mem::ManuallyDrop::new(Some(shape)),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: 1.,
+                    opacityBrush: std::mem::ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                };
+                t.PushLayer(&about, &layer);
+                std::mem::ManuallyDrop::drop(&mut about.geometricMask);
+                begun = true;
+            }
+        }
+        // The outer ends keep the corners, and so the rim, that each has by itself.
+        self.surface(whole, if down { 0. } else { a.round.max(b.round) }, look);
+        self.whole_again(begun);
+        // The light runs on along the neck, and around the body that hangs from it.
+        let bright = look.back >= 4;
+        let ink = |at: f32| match (bright, look.dark) {
+            (true, true) => rgb(0xFFFFFF, at),
+            (true, false) => rgb(0xFFFFFF, at * 2.4),
+            (false, true) => rgb(0xFFFFFF, 0.1),
+            (false, false) => rgb(0, 0.12),
+        };
+        if let Some(brush) = self.run(dot(whole.l, whole.t), dot(whole.l, whole.b), &[(0., ink(0.3)), (0.4, ink(0.12)), (1., ink(0.24))]) {
+            let lines = if down { &made.shapes } else { &made.necks };
+            for shape in lines.iter().filter_map(|n| line(n, down)) {
+                unsafe { t.DrawGeometry(&shape, &brush, 1., None) }
+            }
+        }
+        self.pop();
+    }
+
+    /// The ground of something that pours down out of the notch, `way` of it out. Gives the body as it is now.
+    pub fn poured(&self, from: Rect, whole: Rect, round: f32, way: f32, look: &Look) -> Rect {
+        use crate::pour::*;
+        let blob = |r: Rect, round: f32| Blob { l: r.l, t: r.t, r: r.r, b: r.b, round };
+        let (body, neck) = body(&blob(from, if look.square { 0. } else { from.h() / 2. }), &blob(whole, round), way);
+        let body = if look.square { Blob { round: 0., ..body } } else { body };
+        let at = rect(body.l, body.t, body.r, body.b);
+        // The notch itself is the bar's: here only what has come out of it.
+        let under = rect(-4000., from.b - 1., 8000., 8000.);
+        if neck < 0.5 {
+            self.push(under);
+            self.surface(at, body.round, look);
+            self.pop();
+        } else {
+            self.joined(blob(from, from.h() / 2.), body, neck, true, under, look);
+        }
+        at
+    }
+
     /// The ground of a card, a bar or a shelf, in the way of the look: plain, frosted, or glass like a drop of water.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
         if look.square {
@@ -1733,6 +1826,172 @@ impl Canvas {
             let Ok(brush) = t.CreateRadialGradientBrush(&about, None, &stops) else { return };
             t.FillRectangle(&D2D_RECT_F { left: at.x - radius, top: at.y - radius, right: at.x + radius, bottom: at.y + radius }, &brush);
         }
+    }
+
+    /// A shape on its way to `whole`. Liquid glass is made once, for the whole, and seen through the shape: making it
+    /// anew for every size on the way would cost far more time than a picture of the screen has.
+    pub fn through(&self, r: Rect, radius: f32, whole: Rect, round: f32, look: &Look) {
+        if !self.drops.get() || look.square || !look.glass {
+            return self.surface(r, radius, look);
+        }
+        let t = self.t();
+        let begun = self.within(r, radius);
+        self.surface(whole, round, look);
+        self.whole_again(begun);
+        let r = self.flip(r).inset(0.5, 0.5);
+        let ink = |a: f32| rgb(0xFFFFFF, if look.dark { a } else { a * 2.2 });
+        if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.b), &[(0., ink(0.34)), (0.4, ink(0.08)), (1., ink(0.2))]) {
+            unsafe { t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius - 0.5, radiusY: radius - 0.5 }, &b, 1., None) }
+        }
+    }
+
+    /// Only what lies in this rounded box is drawn from now until `whole_again`.
+    pub fn within(&self, r: Rect, radius: f32) -> bool {
+        let t = self.t();
+        let r = self.flip(rect(r.l, r.t, r.r.max(r.l), r.b.max(r.t)));
+        unsafe {
+            let Ok(shape) = self.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }) else { return false };
+            let (Ok(shape), Ok(layer)) = (shape.cast::<ID2D1Geometry>(), t.CreateLayer(None)) else { return false };
+            let mut about = D2D1_LAYER_PARAMETERS {
+                contentBounds: r.d2d(),
+                geometricMask: std::mem::ManuallyDrop::new(Some(shape)),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.,
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            t.PushLayer(&about, &layer);
+            std::mem::ManuallyDrop::drop(&mut about.geometricMask);
+        }
+        true
+    }
+
+    /// A rounded box that goes from one colour at its top to another at its foot.
+    pub fn shade(&self, r: Rect, from: Color, to: Color, radius: f32) {
+        let r = self.flip(r);
+        let there = self.arriving.get().0;
+        let ink = |c: Color| Color { a: c.a * there, ..c };
+        if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.b), &[(0., ink(from)), (1., ink(to))]) {
+            unsafe { self.t().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, &b) }
+        }
+    }
+
+    /// Light that runs along a line: at `at` (0 to 1 of the box) its head, behind it a tail that fades.
+    pub fn streak(&self, r: Rect, head: f32, tail: f32, color: Color, bright: Color) {
+        let there = self.arriving.get().0;
+        let ink = |c: Color, a: f32| Color { a: c.a * a * there, ..c };
+        let (from, to) = (self.flip_x(tail), self.flip_x(head));
+        if let Some(b) = self.run(dot(from, r.t), dot(to, r.t), &[(0., ink(color, 0.)), (0.85, ink(color, 1.)), (1., ink(bright, 1.))]) {
+            let spot = rect(from.min(to), r.t, from.max(to), r.b);
+            unsafe { self.t().FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: spot.d2d(), radiusX: r.h() / 2., radiusY: r.h() / 2. }, &b) }
+        }
+    }
+
+    /// The outline that these points make, filled from `top` to `foot`.
+    pub fn filled(&self, points: &[(f32, f32)], from: Color, to: Color) {
+        let (Some(first), there) = (points.first(), self.arriving.get().0) else { return };
+        let at = |p: &(f32, f32)| dot(self.flip_x(p.0), p.1);
+        let (top, foot) = points.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
+        unsafe {
+            let Ok(shape) = self.factory.cast::<ID2D1Factory>().and_then(|f| f.CreatePathGeometry()) else { return };
+            let Ok(pen) = shape.Open() else { return };
+            pen.BeginFigure(at(first), D2D1_FIGURE_BEGIN_FILLED);
+            pen.AddLines(&points[1..].iter().map(at).collect::<Vec<_>>());
+            pen.EndFigure(D2D1_FIGURE_END_CLOSED);
+            _ = pen.Close();
+            if let Some(b) = self.run(dot(0., top), dot(0., foot), &[(0., Color { a: from.a * there, ..from }), (1., Color { a: to.a * there, ..to })]) {
+                self.t().FillGeometry(&shape, &b, None);
+            }
+        }
+    }
+
+    /// A part of a ring: from the top on, `part` of the way round.
+    pub fn arc(&self, middle: Dot, radius: f32, part: f32, color: Color, width: f32) {
+        let part = part.clamp(0., 1.);
+        let middle = dot(self.flip_x(middle.x), middle.y);
+        let t = self.t();
+        let b = self.brush(&t, color);
+        unsafe {
+            if part > 0.999 {
+                return t.DrawEllipse(&D2D1_ELLIPSE { point: middle, radiusX: radius, radiusY: radius }, &b, width, None);
+            }
+            if part < 0.002 {
+                return;
+            }
+            let round = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 1., ..Default::default() };
+            let Ok(factory) = self.factory.cast::<ID2D1Factory>() else { return };
+            let (Ok(shape), Ok(style)) = (factory.CreatePathGeometry(), factory.CreateStrokeStyle(&round, None)) else { return };
+            let Ok(pen) = shape.Open() else { return };
+            let end = part * std::f32::consts::TAU;
+            pen.BeginFigure(dot(middle.x, middle.y - radius), D2D1_FIGURE_BEGIN_HOLLOW);
+            pen.AddArc(&D2D1_ARC_SEGMENT { point: dot(middle.x + radius * end.sin(), middle.y - radius * end.cos()), size: D2D_SIZE_F { width: radius, height: radius }, rotationAngle: 0., sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSize: if part > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL } });
+            pen.EndFigure(D2D1_FIGURE_END_OPEN);
+            _ = pen.Close();
+            t.DrawGeometry(&shape, &b, width, &style);
+        }
+    }
+
+    /// The blades of a fan about this place, turned so far (in rounds).
+    pub fn blades(&self, middle: Dot, radius: f32, turned: f32, near: Color, far: Color) {
+        const BLADES: usize = 9;
+        let middle = dot(self.flip_x(middle.x), middle.y);
+        let there = self.arriving.get().0;
+        let t = self.t();
+        unsafe {
+            let Ok(shape) = self.factory.cast::<ID2D1Factory>().and_then(|f| f.CreatePathGeometry()) else { return };
+            let Ok(pen) = shape.Open() else { return };
+            let k = radius / 36.;
+            let p = |x: f32, y: f32| dot(x * k, y * k);
+            pen.BeginFigure(p(7., -3.), D2D1_FIGURE_BEGIN_FILLED);
+            for (a, b) in [(p(22., -15.), p(35., -8.)), (p(39., 2.), p(33.5, 7.)), (p(20., -3.), p(8., 4.))] {
+                pen.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: a, point2: b });
+            }
+            pen.EndFigure(D2D1_FIGURE_END_CLOSED);
+            _ = pen.Close();
+            let Some(b) = self.run(p(8., 0.), p(36., 0.), &[(0., Color { a: near.a * there, ..near }), (1., Color { a: far.a * there, ..far })]) else { return };
+            for i in 0..BLADES {
+                let (s, c) = ((turned + i as f32 / BLADES as f32) * std::f32::consts::TAU).sin_cos();
+                t.SetTransform(&(Matrix3x2 { m11: c, m12: s, m21: -s, m22: c, m31: middle.x, m32: middle.y } * self.home()));
+                t.FillGeometry(&shape, &b, None);
+            }
+            t.SetTransform(&self.home());
+        }
+    }
+
+    /// Figures that grow and shrink smoothly: always drawn from one size, and never set onto whole pixels on the way.
+    pub fn figures(&self, text: &str, middle: Dot, size: f32, color: Color) {
+        const FULL: f32 = 72.;
+        // The format is made by `large`, which keeps it.
+        let nothing = rect(-9000., -9000., -8999., -8999.);
+        self.large("0", nothing, FULL, true, color, Align::Center);
+        let formats = self.icons.borrow();
+        let Some(format) = formats.get(&(-((FULL * 4.) as i32) * 2 - 2)) else { return };
+        let t = self.t();
+        let b = self.brush(&t, color);
+        let middle = dot(self.flip_x(middle.x), middle.y);
+        let k = size / FULL;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            t.SetTransform(&(Matrix3x2 { m11: k, m12: 0., m21: 0., m22: k, m31: middle.x, m32: middle.y } * self.home()));
+            t.DrawText(&wide, format, &D2D_RECT_F { left: -400., top: -100., right: 400., bottom: 100. }, &b, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, DWRITE_MEASURING_MODE_NATURAL);
+            t.SetTransform(&self.home());
+        }
+    }
+
+    /// How wide words are at the size of `figures`, for each unit of that size.
+    pub fn figures_wide(&self, text: &str) -> f32 {
+        let formats = self.icons.borrow();
+        let Some(format) = formats.get(&(-288 * 2 - 2)) else { return text.chars().count() as f32 * 0.56 };
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            if let Ok(layout) = self.write.CreateTextLayout(&wide, format, 10000., 200.) {
+                _ = layout.GetMetrics(&mut m);
+            }
+        }
+        m.widthIncludingTrailingWhitespace / 72.
     }
 
     pub fn line(&self, from: Dot, to: Dot, color: Color, width: f32) {
