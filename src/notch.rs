@@ -41,14 +41,14 @@ const LISTS: usize = 7;
 pub const WM_FILM: u32 = WM_APP + 106;
 
 /// The small notch: how far under the edge of the screen, and how tall.
-pub const TOP: f32 = 7.;
-pub const SMALL: f32 = 32.;
+pub const TOP: f32 = crate::kit::NOTCH_GAP;
+pub const SMALL: f32 = crate::kit::NOTCH_HIGH;
 /// The strip that is kept free for it: as much air under the pill as over it.
 pub const STRIP: f32 = SMALL + 2. * TOP;
 /// Room beside and under the board, for its shadow of light and for swinging a little over.
 pub const ROOM: f32 = 24.;
 /// How round the board is.
-pub const ROUND: f32 = 30.;
+pub const ROUND: f32 = crate::kit::NOTCH_ROUND;
 /// How long the mouse rests on it before it opens, and how long it may be away before it shuts.
 const REST: u64 = 130;
 const AWAY: u64 = 340;
