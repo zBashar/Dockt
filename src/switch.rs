@@ -33,14 +33,12 @@ const HEAD: f32 = 34.;
 /// The room round a card's picture, and round a card for the ring of the chosen one.
 const EDGE: f32 = 6.;
 const RING: f32 = 4.;
-/// The line at the foot: what is typed, and what the keys do.
+/// The line at the foot: what is typed to find a window. It is there only while something is typed.
 const FOOT: f32 = 36.;
 const PAD: f32 = rules::PAD;
 const GAP: f32 = rules::GAP;
 /// How much of a card that is not the chosen one is there.
 const DIM: f32 = 0.88;
-/// What the keys do, as the foot says it.
-const HINTS: [(&str, &str); 3] = [("Tab", "next"), ("Del", "close"), ("Esc", "cancel")];
 
 static ON: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
@@ -299,7 +297,8 @@ impl Switch {
             // Like the switcher of Windows: every card as tall as the others and as wide as its window is,
             // its sign and name on top, in one row while that fits and in more rows after.
             let between = GAP + 2. * RING + 6.;
-            let (room_w, room_h) = (wide * 0.94 - 2. * PAD, tall * 0.86 - 2. * PAD - FOOT);
+            let foot = if self.typed.is_empty() { 0. } else { FOOT };
+            let (room_w, room_h) = (wide * 0.94 - 2. * PAD, tall * 0.86 - 2. * PAD - foot);
             let shapes: Vec<f32> = self.shown.iter().map(|&i| shape(HWND(self.all[i].window as *mut _))).collect();
             let wrap = |shot: f32| -> Vec<Vec<f32>> {
                 let mut rows: Vec<Vec<f32>> = vec![Vec::new()];
@@ -333,7 +332,7 @@ impl Switch {
             self.shot = shot;
             let widest = rows.iter().map(|r| r.iter().sum::<f32>() + between * (r.len().max(1) - 1) as f32).fold(0., f32::max);
             let w = (2. * PAD + 2. * RING + widest).max(360.);
-            let h = PAD + RING + rows.len() as f32 * (high(shot) + between) - between + RING + FOOT + PAD / 2.;
+            let h = PAD + RING + rows.len() as f32 * (high(shot) + between) - between + RING + if foot > 0. { foot + PAD / 2. } else { PAD };
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let away = (GAP * scale) as i32;
             let x = area.left + (area.right - area.left - pw) / 2;
@@ -473,7 +472,7 @@ impl Switch {
         self.canvas.surface(whole, round(rules::PANEL), &look);
         let mut moving = self.gone > 0 || there < 1.;
         if self.shown.is_empty() {
-            self.canvas.text_in("No matching windows", rect(0., 0., whole.r, whole.b - FOOT), Font::Body, look.dim, Align::Center, false);
+            self.canvas.text_in("No matching windows", rect(0., 0., whole.r, whole.b - if self.typed.is_empty() { 0. } else { FOOT }), Font::Body, look.dim, Align::Center, false);
         }
         // The frame of the chosen card glides from the one before: quick at first, soft at the end.
         let passed = now.saturating_sub(self.glide_at).min(100) as f32;
@@ -559,7 +558,9 @@ impl Switch {
                 }
             }
         }
-        self.foot(rect(PAD, whole.b - FOOT - PAD / 4., whole.r - PAD, whole.b - PAD / 4.), rules::ease(since as f32 / 70.));
+        if !self.typed.is_empty() {
+            self.foot(rect(PAD, whole.b - FOOT - PAD / 4., whole.r - PAD, whole.b - PAD / 4.), rules::ease(since as f32 / 70.));
+        }
         self.canvas.end();
         if moving {
             crate::beat::on(self.hwnd, 9);
@@ -568,31 +569,11 @@ impl Switch {
         }
     }
 
-    /// The line at the foot: what is typed to find a window, and at the other end what the keys do.
+    /// The line at the foot: what is typed to find a window.
     fn foot(&self, r: Rect, much: f32) {
         let (look, c) = (self.look, &self.canvas);
-        let round = if self.square { 0. } else { rules::CHIP };
-        let middle = (r.t + r.b) / 2.;
-        // The hints, from the far end inwards. They give way when the line is too short for them.
-        let mut right = r.r;
-        let needed: f32 = HINTS.iter().map(|(key, word)| c.measure(key, Font::Small) + c.measure(word, Font::Small) + 30.).sum();
-        if needed + 190. < r.w() {
-            for (key, word) in HINTS.iter().rev() {
-                let (key_w, word_w) = (c.measure(key, Font::Small) + 12., c.measure(word, Font::Small));
-                c.text_in(word, rect(right - word_w - 2., r.t, right, r.b), Font::Small, alpha(look.text, rules::LABEL * much), Align::Right, false);
-                let chip = rect(right - word_w - 8. - key_w, middle - 10., right - word_w - 8., middle + 10.);
-                c.fill(chip, alpha(look.text, 0.1 * much), round);
-                c.text_in(key, chip, Font::Small, alpha(look.text, rules::SECOND * much), Align::Center, false);
-                right = chip.l - 12.;
-            }
-        }
         c.icon(glyph::SEARCH, rect(r.l, r.t, r.l + 20., r.b), 12., alpha(look.text, rules::LABEL * much));
-        let words = rect(r.l + 26., r.t, right - 8., r.b);
-        if self.typed.is_empty() {
-            c.text("Type to search windows", words, Font::Small, alpha(look.text, rules::LABEL * much));
-        } else {
-            c.text(&self.typed, words, Font::Strong, alpha(look.text, much));
-        }
+        c.text(&self.typed, rect(r.l + 26., r.t, r.r - 8., r.b), Font::Strong, alpha(look.text, much));
     }
 
     /// The card at this place of the window, and whether it is its cross that lies there.
