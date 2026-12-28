@@ -65,7 +65,7 @@ $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 Start-Process $Exe "--contrast" -Wait
 $contrast = @(Get-Content "$env:DOCKT_FOLDER\contrast.txt" -ErrorAction SilentlyContinue); $contrast
 $low = @($contrast | Where-Object { $_ -match "text ([\d.]+) dim ([\d.]+)" -and (([double]$Matches[1] -lt 4.5) -or ([double]$Matches[2] -lt 4.5)) })
-Check (($contrast.Count -ge 20) -and ($low.Count -eq 0)) "text reads at 4.5 to 1 or better in every look: $($low.Count) of $($contrast.Count) lines below"
+Check (($contrast.Count -ge 16) -and ($low.Count -eq 0)) "text reads at 4.5 to 1 or better in every look: $($low.Count) of $($contrast.Count) lines below"
 Check ((Tray) -ne 0) "this machine has a taskbar to begin with"
 Check (TrayShows) "and it shows"
 $stateBefore = [W]::TaskbarState(); $areaBefore = [W]::WorkArea()

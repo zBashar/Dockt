@@ -187,7 +187,7 @@ jobs:
     needs: build
     if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test' && contains(github.event.head_commit.message, 'pictures for the video')
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7

@@ -9,6 +9,7 @@ public static class L {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string k, uint f);
@@ -96,12 +97,17 @@ $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 function Page($title, $body) { $f = "$PWD\$title.html"; [IO.File]::WriteAllText($f, "<!doctype html><meta charset=utf-8><title>$title</title><style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0d0e11;color:#f3f3f5;font:15px 'Segoe UI Variable Text','Segoe UI'}</style>$body"); "file:///$($f -replace '\\', '/' -replace ' ', '%20')" }
 function Photo($name) { "file:///$("$photos\$name.jpg" -replace '\\', '/' -replace ' ', '%20')" }
 function Open-Page($title, $body, $x, $y) { Start-Process $edge "--app=$(Page $title $body)", "--no-first-run", "--no-default-browser-check", "--user-data-dir=$env:TEMP\film-$($title -replace ' ', '')", "--force-dark-mode", "--window-size=1000,680", "--window-position=$x,$y"; Start-Sleep 5 }
-$cells = ("Old Quebec", "Hong Kong", "Night road", "Flaming Star", "Glass towers", "Arabia at night" | ForEach-Object { "<div style=`"background:url('$(Photo $_)') center/cover;border-radius:10px`"></div>" }) -join ""
-Open-Page "Diriyah" "<div style=`"height:100%;background:linear-gradient(transparent 55%,#000a),url('$(Photo "At-Turaif")') center/cover;display:flex;align-items:end;padding:36px`"><div><div style='font-size:34px;font-weight:600'>At-Turaif, Diriyah</div><div style='opacity:.8;margin-top:6px'>Mud-brick walls at the edge of Riyadh</div></div></div>" 120 120
-Open-Page "Gallery" "<div style='height:100%;padding:22px;display:flex;flex-direction:column;gap:16px'><div style='font-size:22px;font-weight:600'>Gallery</div><div style='flex:1;display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:1fr;gap:12px'>$cells</div></div>" 640 200
-Open-Page "Sky" "<div style=`"height:100%;background:url('$(Photo "Tarantula")') center/cover`"></div>" 380 300
+# The made-up coffee house DUNE: its pictures lie beside this script.
+$dune = "$PWD\DUNE"; New-Item -ItemType Directory -Force $dune | Out-Null
+$names = @{ wide = "Products"; cups = "Cups"; bag = "No. 07"; box = "Box"; poster = "Poster"; house = "House"; slow = "Slow mornings" }
+foreach ($n in $names.Keys) { Copy-Item "$PSScriptRoot\film\$n.jpg" "$dune\$($names[$n]).jpg" }
+function Dune($name) { "file:///$("$dune\$name.jpg" -replace '\\', '/' -replace ' ', '%20')" }
+$cells = ("House", "No. 07", "Slow mornings", "Cups", "Box", "Poster" | ForEach-Object { "<div style=`"background:url('$(Dune $_)') center/cover;border-radius:10px`"></div>" }) -join ""
+Open-Page "DUNE shop" "<div style=`"height:100%;background:linear-gradient(transparent 60%,#0009),url('$(Dune "Products")') center/cover;display:flex;align-items:end;padding:36px`"><div><div style='font-size:34px;font-weight:600'>Roasted in Riyadh</div><div style='opacity:.85;margin-top:6px'>Three new coffees from DUNE</div></div></div>" 120 120
+Open-Page "DUNE pictures" "<div style='height:100%;padding:22px;display:flex;flex-direction:column;gap:16px'><div style='font-size:22px;font-weight:600'>Pictures</div><div style='flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));grid-auto-rows:1fr;gap:12px'>$cells</div></div>" 640 200
+Open-Page "DUNE poster" "<div style=`"height:100%;background:url('$(Dune "Poster")') center/cover`"></div>" 380 300
 function With-Win($k) { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [L]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [L]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
-function Set-Up($look, $more = "") { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=$look`r`ndark=1`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`ncursors=0`r`n$more") }
+function Set-Up($look, $more = "") { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=1`r`nlook=$look`r`ndark=1`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`ncursors=0`r`n$more") }
 function Start-Dockt { Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Bar) -ne [IntPtr]::Zero) { break } }; Start-Sleep 5 }
 function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 300; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500 }
 function Tile($on, $layout) { $f = "$env:DOCKT_FOLDER\settings.txt"; $s = @(Get-Content $f | Where-Object { $_ -notmatch "^(tiling|layout)=" }) + "tiling=$on", "layout=$layout"; [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 2 }
@@ -114,21 +120,41 @@ function Send($xml, $id = "Dockt.Test", $tag = "") {
 Set-Up "Liquid Glass"; Start-Dockt
 Shot "windows-before"
 foreach ($l in @(0, "desk"), @(1, "rails"), @(2, "rows")) { Tile 1 $l[0]; Shot "tiling-$($l[1])-three" }
-Start-Process explorer $photos; Start-Sleep 4
+Start-Process explorer $dune; Start-Sleep 4
 foreach ($l in @(2, "rows"), @(1, "rails"), @(0, "desk")) { Tile 1 $l[0]; Shot "tiling-$($l[1])-four" }
 foreach ($n in 1..3) { [L]::keybd_event(0xAF, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0xAF, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 350; Say "volume" (Grab)
 Tile 0 0; Stop-Dockt
-$k = "HKCU:\Software\Classes\AppUserModelId\Dockt.Film"; New-Item -Force $k | Out-Null; Set-ItemProperty $k DisplayName "Messages"
-$b = New-Object Drawing.Bitmap "$photos\At-Turaif.jpg"; $f = New-Object Drawing.Bitmap 96, 96; $g = [Drawing.Graphics]::FromImage($f); $g.InterpolationMode = "HighQualityBicubic"; $g.DrawImage($b, (New-Object Drawing.Rectangle 0, 0, 96, 96), (New-Object Drawing.Rectangle ([int]($b.Width / 3)), 0, $b.Height, $b.Height), [Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $f.Save("$photos\..\face.png")
-$note = '<toast launch="open=1"><visual><binding template="ToastGeneric"><text>Layla</text><text>The light in Diriyah was perfect tonight. Sending you the photos now.</text><image placement="appLogoOverride" hint-crop="circle" src="FACE"/></binding></visual></toast>'.Replace("FACE", "$PWD\face.png")
+# The notch, still by still: small, with its drop of music, open, a page, Start, the brightness, a notification.
+function Notch { [L]::FindWindowW("DocktNotch", [NullString]::Value) }
+function Start-Window { [L]::FindWindowW("DocktFind", [NullString]::Value) }
+function Toggle { [L]::PostMessageW((Start-Window), 0x801E, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 400 }
+function Tell($what, $with = 0) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$what, [IntPtr]$with) | Out-Null; Start-Sleep -Milliseconds 60 }
+$middle = [int]($screen.Width / 2)
+function Over { [L]::SetCursorPos($middle, 16) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1700 }
+function Off { [L]::SetCursorPos(($screen.Width - 1), 700) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500 }
+function See($name) { $b = Grab; Say $name $b; $b.Dispose() }
+Set-Up "Liquid Glass"; Start-Dockt; Off; Tell 0; Start-Sleep 1; See "notch-small"; Tell 1; Start-Sleep -Milliseconds 1800; See "notch-music"
+Over; See "notch-open"; Off; Toggle; Start-Sleep 1; See "notch-start"; Toggle; Start-Sleep 1; Tell 10 60; Start-Sleep -Milliseconds 800; See "notch-brightness"; Start-Sleep 3; Tell 11; Start-Sleep 1; See "notch-notification"; Stop-Dockt
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") {
-  Set-Up $look; Start-Dockt; Shot "desktop-$($look -replace ' ', '-')"
-  if ($look -in "Mac", "Liquid Glass", "Frosted") {
-    foreach ($n in 1..3) { [L]::keybd_event(0xAE, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0xAE, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 350; Say "volume-$($look -replace ' ', '-')" (Grab); Start-Sleep 3
-    Send $note "Dockt.Film"; Start-Sleep 1; Say "notification-$($look -replace ' ', '-')" (Grab)
-    With-Win 0x41; Start-Sleep 2; Say "panel-$($look -replace ' ', '-')" (Grab)
-  }
-  Stop-Dockt
+  $name = $look -replace ' ', '-'; Set-Up $look; Start-Dockt; Tell 1; Start-Sleep 1; Shot "desktop-$name"; Over; See "open-$name"; Off; Stop-Dockt
 }
+# The same as a film, picture by picture on Dockt's own film clock: 60 a second, nothing left out.
+$env:DOCKT_FILM = "1"; New-Item -ItemType Directory -Force "$PWD\film" | Out-Null
+[L]::SetCursorPos(300, 900) | Out-Null; Set-Up "Liquid Glass"; Start-Dockt; Tell 0; $n = Notch; $start = Start-Window; $none = [IntPtr]::Zero
+$plan = @{ 40 = { Tell 1 }; 170 = { [L]::SetCursorPos($middle + 150, 70) }; 174 = { [L]::SetCursorPos($middle + 20, 18) }; 380 = { [L]::SetCursorPos($middle, 1000) }; 500 = { Toggle }; 640 = { Toggle }
+  740 = { [L]::SetCursorPos($middle, 18) }; 860 = { Toggle; [L]::SetCursorPos(300, 900) }; 1000 = { Toggle }; 1100 = { Tell 10 40 }; 1130 = { Tell 10 60 }; 1330 = { Tell 11 } }
+$q = New-Object Drawing.Imaging.EncoderParameters 1; $q.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 92L
+$fb = New-Object Drawing.Bitmap $screen.Width, $screen.Height; $fg = [Drawing.Graphics]::FromImage($fb)
+foreach ($f in 0..1600) {
+  if ($plan[$f]) { & $plan[$f] | Out-Null }
+  [L]::SendMessageTimeoutW($n, 0x806A, [IntPtr](16 + [int](($f % 3) -gt 0)), $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
+  [L]::SendMessageTimeoutW($start, 0x8024, [IntPtr]::Zero, $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
+  $fg.CopyFromScreen(0, 0, 0, 0, $fb.Size); $fb.Save("$PWD\film\$('{0:d4}' -f $f).jpg", $jpeg, $q)
+}
+Stop-Dockt; Remove-Item Env:\DOCKT_FILM
+python -m pip install --quiet imageio-ffmpeg 2>&1 | Select-Object -Last 1
+$ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+& $ffmpeg -loglevel error -y -framerate 60 -i "$PWD\film\%04d.jpg" -c:v libx264 -preset medium -crf 15 -pix_fmt yuv420p "$PWD\film.mp4"
+"FILM notch " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\film.mp4"))
 exit 0
