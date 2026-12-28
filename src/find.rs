@@ -1679,6 +1679,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_ACTIVATE => {
                 if w.0 & 0xFFFF == 0 {
                     with(|s| s.hide());
+                } else {
+                    // Coming to the front can arrive after it was asked for: without this the keys, Escape among them,
+                    // would go nowhere.
+                    _ = SetFocus(Some(hwnd));
                 }
             }
             WM_CHAR => {

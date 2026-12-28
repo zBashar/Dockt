@@ -88,7 +88,7 @@ Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction S
 # Ordinary windows with a title, each its own program.
 $form = 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type -Name D -Namespace D -MemberDefinition ''[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();''; [D.D]::SetProcessDPIAware() | Out-Null; [Windows.Forms.Application]::EnableVisualStyles(); $f = New-Object Windows.Forms.Form; $f.Text = "Window NAME"; $f.StartPosition = "Manual"; $f.Bounds = New-Object Drawing.Rectangle X, Y, 760, 520; $f.BackColor = [Drawing.Color]::COLOR; $f.TopMost = $false; [void]$f.ShowDialog()'
 function Window($name, $x, $y, $colour) {
-  $code = $form -replace "NAME", $name -replace "\bX\b", $x -replace "\bY\b", $y -replace "COLOR", $colour
+  $code = $form -creplace "NAME", $name -creplace "\bX\b", $x -creplace "\bY\b", $y -creplace "COLOR", $colour
   Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
 }
 function Find($name) { [L]::FindWindowW([NullString]::Value, "Window $name") }
@@ -110,7 +110,7 @@ function Set-Tiling($on, $layout) {
 Start-Dockt
 $names = "One", "Two", "Three", "Four"
 Window "Four" 900 420 "DarkOliveGreen"; Wait-Window "Four"; Window "Three" 700 90 "SaddleBrown"; Wait-Window "Three"; Window "Two" 150 380 "SteelBlue"; Wait-Window "Two"; Window "One" 420 200 "DarkSlateGray"; Wait-Window "One"; Start-Sleep 2
-$before = Rects; "before: $(Text $before)"; Picture "tiles-before"
+$before = Rects; Check (@($names | Where-Object { (Find $_) -eq [IntPtr]::Zero }).Count -eq 0) "the four windows are there"; "before: $(Text $before)"; Picture "tiles-before"
 # ---- on, by the tile in the quick panel
 Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2; Picture "tiles-panel"
 $sheet = [L]::FindWindowW("DocktSheet", [NullString]::Value)

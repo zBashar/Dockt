@@ -590,6 +590,7 @@ if (-not $env:DOCKT_COVERED) {
   Shot "dock-grown"
   $last = (DockState | Where-Object { $_ -match "^item \d+ \d+ Task" } | Select-Object -Last 1) -split " "
   [W]::SetCursorPos([int]$last[1] - 3, [int]$last[2]) | Out-Null; Start-Sleep -Milliseconds 300; [W]::SetCursorPos($last[1], $last[2]) | Out-Null; Start-Sleep 2
+  if (-not [W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) { "aimed at: $($last -join ' ')"; DockState; Shot "dock-rest" }
   Check ([W]::IsWindowVisible([W]::FindWindowW("DocktPeek", [NullString]::Value))) "resting on a program in the dock shows its windows"
   Shot "dock-peek"
   # a folder on the dock opens as a stack of its newest things
