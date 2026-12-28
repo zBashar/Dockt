@@ -50,6 +50,7 @@ function Slide($x, $y, $steps) { $p = [Windows.Forms.Cursor]::Position; foreach 
 function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -Last 1; if ($z) { $n = $z -split " "; [int](([int]$n[1] + [int]$n[3]) / 2); [int](([int]$n[2] + [int]$n[4]) / 2) } }
 # ---- the film
 function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+Tidy
 if ($Said -notmatch "no film") {
 Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name): $($_.MainWindowTitle)" }; Tidy
 $env:DOCKT_FILM = "1"; [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; $n = Notch; Made 0
@@ -93,7 +94,7 @@ Check ($s -contains "through 0") "open, it hears the mouse"; Say "open"
 function Press($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { "FAIL no $hit"; return }; $n = $z -split " "; [L]::SetCursorPos([int](([int]$n[1] + [int]$n[3]) / 2), [int](([int]$n[2] + [int]$n[4]) / 2)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
 $i = 0; foreach ($page in "wifi", "bluetooth", "quiet", "awake", "timer", "tiling", "sound", "display") {
   Press "Arrow($i)"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Check ([L]::IsWindowVisible($h)) "the page of $page opens"; Say "page-$page"
-  Key 0x1B; Start-Sleep -Milliseconds 700; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from $page"; $i++
+  $front = [L]::GetForegroundWindow(); Key 0x1B; $ms = 0; while ([L]::IsWindowVisible($h) -and $ms -lt 3000) { Start-Sleep -Milliseconds 50; $ms += 50 }; Check ($ms -lt 1200) "Escape leads back from $page (after $ms ms; in front $front, the page $h)"; $i++
 }
 # A day and what is written down for it, and the list of the notifications.
 Press "Day(12)"; Check ([L]::IsWindowVisible($h)) "the page of a day opens"

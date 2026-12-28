@@ -1968,11 +1968,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_LBUTTONUP => {
+                // First the part is let down: the mouse given back means to a part that it is lost.
+                let down = with(|n| {
+                    n.pressed_at = None;
+                    n.let_down()
+                });
                 _ = ReleaseCapture();
                 with(|n| {
                     let held = n.held.take();
-                    n.pressed_at = None;
-                    if n.let_down() {
+                    if down == Some(true) {
                         return;
                     }
                     if let Some(hit) = held.filter(|h| n.hot == Some(*h)) {
