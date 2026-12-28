@@ -90,3 +90,7 @@ Open-Meteo.
 The sharp logos of well-known programs on the dock come from [theSVG](https://github.com/glincker/thesvg). Logos and
 trademarks belong to their owners; the licence of each is listed in [NOTICE.txt](src/logos/NOTICE.txt), which Dockt
 also keeps as `Logos-NOTICE.txt` in its settings folder.
+
+The moon is drawn from NASA's map of the whole moon (CGI Moon Kit, NASA's Scientific Visualization Studio, public
+domain). The wallpapers that Dockt opens on are pictures from Wikimedia Commons, each shown with its maker and its
+licence; the "Mac style" ones are drawn by Dockt itself.
