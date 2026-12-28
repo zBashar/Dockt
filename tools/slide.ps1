@@ -104,6 +104,7 @@ function Sheet { [L]::FindWindowW("DocktSheet", [NullString]::Value) }
 function Spot($what) { $z = @(State | Where-Object { $_ -match "^zone -?\d+ -?\d+ $what" })[0]; if ($z) { $z = $z -split " "; [int]$z[1], [int]$z[2] } }
 function Press-At($p) { [L]::SetCursorPos($p[0], $p[1]) | Out-Null; Start-Sleep -Milliseconds 60; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Kind { $k = @(Ask "DocktSheet" 0x8052 "sheet.txt" | Where-Object { $_ -match "^kind " })[0]; "$k" }
+$env:DOCKT_DEMO = "1" # a song, so that there is a pill in the middle
 $all = "Island", "Mac", "Liquid", "Frosted", "Aero", "Kashkool", "Terminal", "GNOME", "Plasma", "Tiling", "Windows", "Midnight"
 $looks = for ($i = 0; $i -lt $all.Count; $i++) { if ($i % $Parts -eq $Part) { $all[$i] } }
 foreach ($look in $looks) {
