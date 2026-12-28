@@ -1016,9 +1016,14 @@ impl Edit {
         self.canvas.fill(spot.inset(2. * unit, 2. * unit), alpha(look.text, 0.09), if self.square { 0. } else { spot.w() * 0.26 });
         match which {
             "dockt" => {
-                let round = if self.square { 0. } else { 3.2 * unit };
-                self.canvas.fill(rect(mx - 12. * unit, my - 6. * unit, mx - 4. * unit, my + 6. * unit), look.accent, round);
-                self.canvas.fill(rect(mx - 1.5 * unit, my - 6. * unit, mx + 12. * unit, my + 6. * unit), look.text, round);
+                // Dockt's own mark: a window above, and under it a small square and a long pill (the dock).
+                let f = 26. * unit / 272.;
+                let p = |x: f32, y: f32, w: f32, h: f32| rect(mx + (x - 256.) * f, my + (y - 250.) * f, mx + (x + w - 256.) * f, my + (y + h - 250.) * f);
+                let round = if self.square { 0. } else { 14. * f };
+                self.canvas.stroke(p(132., 132., 248., 136.), look.text, round, (24. * f).max(1.2));
+                let low = look.accent;
+                self.canvas.fill(p(120., 308., 72., 72.), low, round);
+                self.canvas.fill(p(216., 308., 176., 72.), low, round);
             }
             "search" => self.canvas.icon(0xE721, spot, 19. * unit, look.text),
             _ => {
