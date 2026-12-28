@@ -449,7 +449,7 @@ Settings "look=Ocean`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,screen`r
 $sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset) \d\d:\d\d" }).Count -eq 1 } 40
 Check $sun "sunrise and sunset come with the weather"
 $state = State; $state | Where-Object { $_ -match "^widget" }
-Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha) \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
+Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha)( . Calculated)? \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
 Check (($state | Where-Object { $_ -match "^widget \d+ moon  \S+" }).Count -eq 1) "the moon"
 Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen \d+h \d\dm" }).Count -eq 1) "time at the screen"
 Shot "widgets-sky"

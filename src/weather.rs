@@ -15,6 +15,8 @@ pub struct Weather {
     pub sunset: String,
     /// The five prayers of the day there, each with its time as "05:10". Empty: they could not be read.
     pub prayers: Vec<(String, String)>,
+    /// The times were worked out here, because the place that knows them gave no answer.
+    pub worked: bool,
     /// How damp the air is, in hundredths, and the wind in kilometres an hour.
     pub humidity: f32,
     pub wind: f32,
@@ -104,9 +106,11 @@ pub fn read(town: &str) -> Option<Weather> {
     let daily = &sky[sky.rfind("\"daily\":").unwrap_or(0)..];
     let (most, least, kinds) = (numbers(daily, "temperature_2m_max"), numbers(daily, "temperature_2m_min"), numbers(daily, "weather_code"));
     let days = most.iter().zip(&least).zip(&kinds).map(|((a, b), c)| (*a, *b, *c as u32)).collect();
+    let mut worked = false;
     let prayers = if PRAYERS.load(std::sync::atomic::Ordering::Relaxed) {
         let mut found = prayers(town);
         if found.len() < 5 {
+            worked = true;
             // Nobody answered: the times are worked out here, so the widget never stays away for that.
             let day = now.find("\"time\":\"").and_then(|at| now.get(at + 8..at + 18)).unwrap_or("");
             let part = |from: usize, to: usize| day.get(from..to).and_then(|n| n.parse::<u32>().ok());
@@ -116,7 +120,7 @@ pub fn read(town: &str) -> Option<Weather> {
         }
         found
     } else { Vec::new() };
-    Some(Weather { humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers })
+    Some(Weather { humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers, worked })
 }
 
 /// A word and a sign from the icon font for each kind of sky.

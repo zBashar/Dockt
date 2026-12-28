@@ -113,6 +113,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Sunrise", "الشروق"),
     ("Sunset", "الغروب"),
     ("Fajr", "الفجر"),
+    ("Calculated", "محسوبة"),
     ("Dhuhr", "الظهر"),
     ("Asr", "العصر"),
     ("Maghrib", "المغرب"),

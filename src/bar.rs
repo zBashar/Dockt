@@ -622,7 +622,9 @@ impl Bar {
                     let clock = local_clock();
                     // The next one today, or the first one of tomorrow.
                     if let Some((name, time)) = self.weather.prayers.iter().find(|p| p.1 > clock).or(self.weather.prayers.first()) {
-                        all.push((0, crate::words::said(name).into_owned(), time.clone(), "prayer"));
+                        // Times worked out here say so; the word goes when the place that knows them answers again.
+                        let name = if self.weather.worked { format!("{} · {}", crate::words::said(name), crate::words::said("Calculated")) } else { crate::words::said(name).into_owned() };
+                        all.push((0, name, time.clone(), "prayer"));
                     }
                 }
                 "moon" => {
