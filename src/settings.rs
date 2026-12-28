@@ -134,16 +134,25 @@ pub const ISLAND: usize = LOOKS.len() - 1;
 pub fn wallpaper() -> Option<u32> {
     use std::sync::Mutex;
     static LAST: Mutex<(String, Option<std::time::SystemTime>, Option<u32>)> = Mutex::new((String::new(), None, None));
-    let path = reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
-    if path.is_empty() {
+    let file = reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
+    // What is really seen on the desktop counts, also when a moving wallpaper lies over the picture.
+    let shown = crate::glass::shown();
+    if file.is_empty() && shown.is_none() {
         return None;
     }
-    let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let path = format!("{file}|{}", shown.as_ref().map_or(0, |s| s.0));
     let mut last = LAST.lock().ok()?;
     if last.0 == path && last.1 == changed {
         return last.2;
     }
-    let picture = crate::tasks::small(&path, 64);
+    let picture = match &shown {
+        Some((_, p)) => {
+            let by = (p.width as usize / 64).max(1);
+            Picture { pixels: crate::glass::smaller(&p.pixels, p.width as usize, p.height as usize, by), ..Default::default() }
+        }
+        None => crate::tasks::small(&file, 64),
+    };
     // Colours are sorted by their place on the colour wheel; the fullest slice wins, counting strong colours for more.
     let mut slices = [(0f32, 0f32, 0f32, 0f32); 18];
     for p in picture.pixels.chunks_exact(4) {

@@ -3,7 +3,11 @@
 //! blurred and given a little more colour. Every window then paints its own piece of it.
 use crate::base::*;
 use std::sync::{Arc, Mutex};
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowRect, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN};
+use windows::core::w;
 
 struct Kept {
     key: String,
@@ -67,11 +71,156 @@ pub fn smaller(pixels: &[u8], wide: usize, tall: usize, by: usize) -> Vec<u8> {
     small
 }
 
+/// The desktop as it was last seen, and a number that grows when it has become another one.
+static SHOWN: Mutex<Option<(u64, u64, Arc<Picture>)>> = Mutex::new(None);
+
+/// The window the picture of the desktop is drawn in.
+fn desktop() -> Option<HWND> {
+    unsafe {
+        let own = FindWindowW(w!("Progman"), None).ok()?;
+        if FindWindowExW(Some(own), None, w!("SHELLDLL_DefView"), None).is_ok() {
+            return Some(own);
+        }
+        // Older Windows: the icons moved into a window of their own, and the picture lies in the one after it.
+        let mut after = None;
+        while let Ok(next) = FindWindowExW(None, after, w!("WorkerW"), None) {
+            if FindWindowExW(Some(next), None, w!("SHELLDLL_DefView"), None).is_ok() {
+                return FindWindowExW(None, Some(next), w!("WorkerW"), None).ok().filter(|&w| IsWindowVisible(w).as_bool()).or(Some(own));
+            }
+            after = Some(next);
+        }
+        Some(own)
+    }
+}
+
+/// What the main screen's desktop looks like right now, also where windows cover it. The picture Windows names in its
+/// settings is often not the one that is seen: a moving wallpaper lies over it, or each screen has its own.
+fn look_at_it() -> Option<Picture> {
+    unsafe {
+        let window = desktop()?;
+        let mut at = RECT::default();
+        GetWindowRect(window, &mut at).ok()?;
+        let (w, h) = (at.right - at.left, at.bottom - at.top);
+        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let (ox, oy) = (-at.left, -at.top);
+        if sw <= 0 || sh <= 0 || ox < 0 || oy < 0 || ox + sw > w || oy + sh > h || w as i64 * h as i64 > 80_000_000 {
+            return None;
+        }
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut found = None;
+        if let Ok(bitmap) = CreateDIBSection(Some(memory), &about, DIB_RGB_COLORS, &mut bits, None, 0)
+            && !bits.is_null()
+        {
+            let old = SelectObject(memory, bitmap.into());
+            // 2: also what the graphics card drew.
+            if PrintWindow(window, memory, PRINT_WINDOW_FLAGS(2)).as_bool() {
+                _ = GdiFlush();
+                let all = std::slice::from_raw_parts(bits as *const u8, w as usize * h as usize * 4);
+                let by = (sw as usize / 1280).max(1);
+                let (tw, th) = (sw as usize / by, sh as usize / by);
+                let mut small = vec![255u8; tw * th * 4];
+                let part = (by * by) as u32;
+                for y in 0..th {
+                    for x in 0..tw {
+                        for c in 0..3 {
+                            let mut sum = 0u32;
+                            for dy in 0..by {
+                                let row = ((oy as usize + y * by + dy) * w as usize + ox as usize + x * by) * 4 + c;
+                                sum += (0..by).map(|dx| all[row + dx * 4] as u32).sum::<u32>();
+                            }
+                            small[(y * tw + x) * 4 + c] = (sum / part) as u8;
+                        }
+                    }
+                }
+                // Nothing but black: it was not drawn for us.
+                if small.chunks_exact(4).any(|p| p[0].max(p[1]).max(p[2]) > 12) {
+                    found = Some(Picture { key: String::new(), width: tw as i32, height: th as i32, pixels: small });
+                }
+            }
+            SelectObject(memory, old);
+            _ = DeleteObject(bitmap.into());
+        }
+        _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        found
+    }
+}
+
+/// Whether two pictures of the desktop differ so much that glass over them would look different: compared in 32 parts,
+/// so that a cloud that drifts by does not count.
+fn another(a: &Picture, b: &Picture) -> bool {
+    let means = |p: &Picture| -> Vec<[i32; 3]> {
+        let (w, h) = (p.width as usize, p.height as usize);
+        (0..32).map(|n| {
+            let (x0, y0) = (n % 8 * w / 8, n / 8 * h / 4);
+            let (mut sum, mut count) = ([0i64; 3], 0i64);
+            for y in (y0..y0 + h / 4).step_by(4) {
+                for x in (x0..x0 + w / 8).step_by(4) {
+                    let at = (y * w + x) * 4;
+                    (0..3).for_each(|c| sum[c] += p.pixels[at + c] as i64);
+                    count += 1;
+                }
+            }
+            sum.map(|s| (s / count.max(1)) as i32)
+        }).collect()
+    };
+    (a.width, a.height) != (b.width, b.height) || means(a).iter().zip(means(b)).any(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 14))
+}
+
+/// Looks at the desktop anew when the last look is older than half a minute, or `now`. Never from a window's own thread:
+/// Dockt's moving wallpaper is part of what is looked at.
+fn look_again(now: bool) -> u64 {
+    let Ok(mut shown) = SHOWN.lock() else { return 0 };
+    if !now && let Some(s) = shown.as_mut() && ticks() - s.0 < 30_000 {
+        return s.1;
+    }
+    let had = shown.as_ref().map_or(0, |s| s.1);
+    match look_at_it() {
+        Some(p) if shown.as_ref().is_none_or(|s| s.2.pixels.is_empty() || another(&s.2, &p)) => *shown = Some((ticks(), had + 1, Arc::new(p))),
+        Some(_) => shown.as_mut().unwrap().0 = ticks(),
+        None => *shown = Some((ticks(), had, shown.take().map_or_else(Default::default, |s| s.2))),
+    }
+    shown.as_ref().map_or(0, |s| s.1)
+}
+
+/// The desktop as it was last seen, if it was.
+pub fn shown() -> Option<(u64, Arc<Picture>)> {
+    SHOWN.lock().ok()?.as_ref().filter(|s| !s.2.pixels.is_empty()).map(|s| (s.1, s.2.clone()))
+}
+
+/// Brings the whole picture nearer to its one main tone, so that the bar at the top and the dock at the bottom look
+/// like one material, whatever lies behind each: `much` of it, the rest stays the place's own.
+fn together(pixels: &mut [u8], much: f32) {
+    let (mut sum, mut all, mut light) = ([0f64; 3], 0f64, 0f64);
+    let mut n = 0f64;
+    let bright = |c: [f64; 3]| c[0] * 0.114 + c[1] * 0.587 + c[2] * 0.299;
+    for p in pixels.chunks_exact(4).step_by(7) {
+        let c = [p[0] as f64, p[1] as f64, p[2] as f64];
+        // Strong colours count for more, or the tone of a colourful picture would be mud.
+        let weight = 12. + c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        (0..3).for_each(|i| sum[i] += c[i] * weight);
+        (all, light, n) = (all + weight, light + bright(c), n + 1.);
+    }
+    if n == 0. {
+        return;
+    }
+    let tone = sum.map(|s| s / all);
+    let k = (light / n) / bright(tone).max(1.);
+    let tone = tone.map(|c| (c * k).min(255.) as f32);
+    for p in pixels.chunks_exact_mut(4) {
+        (0..3).for_each(|i| p[i] = (p[i] as f32 + (tone[i] - p[i] as f32) * much) as u8);
+    }
+}
+
 fn make(path: &str, screen: (i32, i32), which: usize) -> Picture {
     let wide = [384usize, 768, 1536, 768][which];
     let tall = ((wide as i64 * screen.1 as i64 / screen.0.max(1) as i64) as usize).max(1);
     let mut pixels = vec![0u8; wide * tall * 4];
-    let source = std::fs::read(path).ok().and_then(|bytes| crate::media::decode(&bytes, wide.max(1024) as u32));
+    // What is really seen on the desktop, else the picture Windows names.
+    let source = shown().map(|s| s.1).or_else(|| std::fs::read(path).ok().and_then(|bytes| crate::media::decode(&bytes, wide.max(1024) as u32)).map(Arc::new));
     match source {
         Some(s) if s.width > 0 && s.height > 0 => {
             // As Windows lays it out by default: it fills the screen, and what does not fit is cut off evenly.
@@ -93,11 +242,12 @@ fn make(path: &str, screen: (i32, i32), which: usize) -> Picture {
             pixels.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[b, g, r, 255]));
         }
     }
-    let reach = [7, 4, 0, 2][which];
+    let reach = [7, 4, 2, 5][which];
     for _ in 0..if reach > 0 { 3 } else { 0 } {
         smear(&mut pixels, wide, tall, reach, false);
         smear(&mut pixels, wide, tall, reach, true);
     }
+    together(&mut pixels, [0.65, 0.5, 0.5, 0.5][which]);
     // Liquid glass gives the colour itself, when it is made.
     let vivid = if which >= SHARP { 1. } else { 1.35 };
     // A little more colour, as glass gives what lies behind it.
@@ -157,7 +307,8 @@ pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
         None => {
             let (key, path, screen) = key_now();
             let picture = Arc::new(make(&path, screen, which));
-            *kept = Some(Kept { key, looked: ticks(), id: first, picture: picture.clone() });
+            // Looked at properly at the next call, away from the window.
+            *kept = Some(Kept { key, looked: 0, id: first, picture: picture.clone() });
             (first, picture)
         }
         Some(k) => {
@@ -167,6 +318,8 @@ pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
                 std::thread::spawn(move || {
                     let _com = Com::start();
                     let (key, path, screen) = key_now();
+                    let seen = look_again(!had.starts_with(&key));
+                    let key = format!("{key} {seen}");
                     if key != had {
                         let picture = Arc::new(make(&path, screen, which));
                         let mut kept = KEPT[which].lock().unwrap_or_else(|e| e.into_inner());

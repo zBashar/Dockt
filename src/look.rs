@@ -1414,9 +1414,17 @@ impl Canvas {
     /// Keeps what is behind for liquid glass: nearly sharp for the rim, and soft for the middle.
     fn see(&self, pixels: &[u8], w: usize, h: usize) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        // A big part of the screen is kept at half its size: at the rim that is still sharp to the eye.
+        // A big part of the screen is kept at half its size: at the rim that cannot be told.
         let by = if w * h > 1_200_000 { 2 } else { 1 };
-        let sharp = Picture { key: String::new(), width: (w / by).max(1) as i32, height: (h / by).max(1) as i32, pixels: crate::glass::smaller(pixels, w, h, by) };
+        let (ew, eh) = ((w / by).max(1), (h / by).max(1));
+        let mut edge = crate::glass::smaller(pixels, w, h, by);
+        // Only so soft that the bent rim reads as thick glass and not as letters.
+        let reach = (crate::lens::EDGE * self.scale() / by as f32).round().max(1.) as usize;
+        for _ in 0..2 {
+            crate::glass::smear(&mut edge, ew, eh, reach, false);
+            crate::glass::smear(&mut edge, ew, eh, reach, true);
+        }
+        let sharp = Picture { key: String::new(), width: ew as i32, height: eh as i32, pixels: edge };
         let (sw, sh) = ((w / 2).max(1), (h / 2).max(1));
         let mut soft = crate::glass::smaller(pixels, w, h, 2);
         let reach = ((if h as f32 / self.scale() > 260. { crate::lens::SOFT } else { crate::lens::SOFT * 0.7 }) * self.scale() / 2.).round().max(1.) as usize;

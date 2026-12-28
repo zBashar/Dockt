@@ -93,7 +93,7 @@ pub fn pane(under: &Under, wide: usize, tall: usize, round: f32, scale: f32, t: 
                     let (much, near) = (lens::bend(deep, scale), 1. - deep / rim);
                     let (sx, sy) = (under.at.0 + px - nx * much, under.at.1 + py - ny * much);
                     let (bent, soft) = (under.sharp.at(sx, sy), under.soft.at(sx, sy));
-                    let crisp = lens::CRISP * (near * 1.6).min(1.);
+                    let crisp = lens::CRISP * near * near * (3. - 2. * near);
                     c = [0, 1, 2].map(|i| soft[i] + (bent[i] - soft[i]) * crisp);
                     // No words stand on the bent edge: it may be clearer.
                     // Light glass stays as white there: a darker rim looks like a bevel.
