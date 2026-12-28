@@ -4,7 +4,7 @@
 //! with its own goes back to its place at once, so that nothing is missed.
 use crate::base::*;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Accessibility::*;
@@ -22,6 +22,8 @@ static MISSED: AtomicU64 = AtomicU64::new(0);
 static MOVED: Mutex<Option<(isize, RECT, u64)>> = Mutex::new(None);
 /// The bar for the sound, while it is taken away.
 static BAR: Mutex<Option<isize>> = Mutex::new(None);
+/// The window of another program that had the keyboard last.
+static FRONT: AtomicIsize = AtomicIsize::new(0);
 
 /// This program shows the notification that comes now.
 pub fn shown() {
@@ -64,6 +66,9 @@ unsafe extern "system" fn came(_: HWINEVENTHOOK, event: u32, window: HWND, objec
         return;
     }
     unsafe {
+        if event == EVENT_SYSTEM_FOREGROUND {
+            return front(window);
+        }
         let mut class = [0u16; 40];
         let n = GetClassNameW(window, &mut class) as usize;
         match String::from_utf16_lossy(&class[..n]).as_str() {
@@ -71,6 +76,20 @@ unsafe extern "system" fn came(_: HWINEVENTHOOK, event: u32, window: HWND, objec
             "XamlExplorerHostIslandWindow" => bar(window, event),
             _ => {}
         }
+    }
+}
+
+/// When a panel of this program closes, Windows gives the keyboard to the next window, and that can be the notification
+/// that was moved off the screen: nobody would see where the keys go. The program that was used before gets it back.
+unsafe fn front(window: HWND) {
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(window, &mut r).is_ok() && r.left > OUT / 2 || IsIconic(window).as_bool() {
+            FRONT.store(window.0 as isize, Ordering::Relaxed);
+            return;
+        }
+        let before = HWND(FRONT.load(Ordering::Relaxed) as _);
+        crate::tasks::show(if IsWindowVisible(before).as_bool() { before } else { GetShellWindow() }.0 as isize);
     }
 }
 
@@ -140,7 +159,8 @@ unsafe fn bar(window: HWND, event: u32) {
 pub fn start() {
     std::thread::spawn(|| unsafe {
         let _com = Com::start();
-        let hooks = [(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE), (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED)];
+        FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
+        let hooks = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE), (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED)];
         for (from, to) in hooks {
             SetWinEventHook(from, to, None, Some(came), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }

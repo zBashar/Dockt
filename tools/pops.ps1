@@ -216,8 +216,8 @@ foreach ($look in $looks) {
   # A panel opens where the cards are: they stand beside it.
   With-Win 0x41; Start-Sleep -Milliseconds 1500; $p = [L]::Seen([L]::FindWindowW("DocktSheet", [NullString]::Value)); $c = [L]::Seen((Toast)); Say "toast-$look-beside" (Grab)
   Check ($c -and $p -and ((Cards) -match "^cards [123]") -and ($c[2] -le $p[0] -or $p[2] -le $c[0])) "${look}: beside an open panel, not under it: cards $c, panel $p"
-  With-Win 0x41; Start-Sleep -Milliseconds 800; $all = Cards; $area.X = [Math]::Max(0, [L]::Seen((Toast))[0] - 120)
-  Press-At (Zone $all "Field"); Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait("yes, four"); Start-Sleep -Milliseconds 400
+  With-Win 0x41; Start-Sleep -Milliseconds 800; $all = Cards; $f = [L]::GetForegroundWindow(); $s = [L]::Seen($f); Check ($s[0] -gt -10000 -or $s[0] -eq -32000) "${look}: the panel closed, the keyboard is not with a window out of sight: $f at $s"; $area.X = [Math]::Max(0, [L]::Seen((Toast))[0] - 120)
+  Press-At (Zone $all "Field"); Start-Sleep -Milliseconds 500; Check ([L]::GetForegroundWindow() -eq (Toast)) "${look}: the line has the keyboard"; [Windows.Forms.SendKeys]::SendWait("yes, four"); Start-Sleep -Milliseconds 400
   $all = Cards; Check (@($all | Where-Object { $_ -match "typed yes, four" }).Count -eq 1) "${look}: the line takes what is written"
   $shot = Grab; Say "toast-$look-written" $shot.Clone($area, $shot.PixelFormat)
   [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..20) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }

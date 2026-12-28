@@ -496,7 +496,7 @@ impl Toast {
                 self.writes = Some(id);
                 self.field = Default::default();
                 self.field.end();
-                _ = SetForegroundWindow(self.hwnd);
+                crate::tasks::show(self.hwnd.0 as isize);
                 _ = SetFocus(Some(self.hwnd));
                 SetTimer(Some(self.hwnd), 3, 500, None);
             } else if let (Some(x), Some(card)) = (x, self.cards.iter().find(|c| c.note.id == id)) {
