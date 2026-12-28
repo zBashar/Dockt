@@ -38,7 +38,7 @@ const FOOT: f32 = 36.;
 const PAD: f32 = rules::PAD;
 const GAP: f32 = rules::GAP;
 /// How much of a card that is not the chosen one is there.
-const DIM: f32 = 0.88;
+const DIM: f32 = 0.95;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);

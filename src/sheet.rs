@@ -1179,7 +1179,7 @@ impl Sheet {
             let spot = dot(tile.l + MAC_TILE / 2., (tile.t + tile.b) / 2.);
             let over = self.hot == Some(hit) && hit != Hit::Page(page);
             self.canvas.circle(spot, 21., if on { rgb(0xFFFFFF, if over { 0.86 } else { 1. }) } else { alpha(look.text, if over { 0.26 } else { 0.14 }) });
-            self.canvas.icon(sign, rect(spot.x - 21., spot.y - 21., spot.x + 21., spot.y + 21.), 17., if on { look.accent } else { look.text });
+            self.canvas.icon(sign, rect(spot.x - 21., spot.y - 21., spot.x + 21., spot.y + 21.), 17., if on { crate::look::on_white(look.accent) } else { look.text });
             self.canvas.text(name, rect(tile.l + MAC_TILE + 2., tile.t + 12., tile.r - 14., tile.t + 34.), Font::Strong, look.text);
             self.canvas.text(&says, rect(tile.l + MAC_TILE + 2., tile.t + 32., tile.r - 14., tile.b - 10.), Font::Small, second);
             self.zones.push((rect(spot.x - 24., spot.y - 24., spot.x + 24., spot.y + 24.), hit));

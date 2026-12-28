@@ -110,6 +110,18 @@ pub fn contrast_report() -> String {
 pub fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
+/// The accent colour for a sign on a white circle: the same colour, darker until it reads (4.5 to 1).
+pub fn on_white(c: Color) -> Color {
+    let whole = |c: Color| ((c.r * 255.) as u32) << 16 | ((c.g * 255.) as u32) << 8 | (c.b * 255.) as u32;
+    let mut c = c;
+    for _ in 0..20 {
+        if crate::kit::contrast(whole(c), 0xFFFFFF) >= 4.5 {
+            break;
+        }
+        c = Color { r: c.r * 0.92, g: c.g * 0.92, b: c.b * 0.92, ..c };
+    }
+    c
+}
 fn mix(a: Color, b: Color, much: f32) -> Color {
     let m = |x: f32, y: f32| x + (y - x) * much;
     Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
