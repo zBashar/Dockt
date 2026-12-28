@@ -952,7 +952,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     [W]::PostMessageW((Bar), 0x10, 0, 0) | Out-Null; Start-Sleep 2
     # Well known programs wear their logo as a drawing: sharp also when it grows under the mouse.
     $lines = ""
-    foreach ($n in "WhatsApp", "Spotify", "brave", "Photoshop", "Code", "Discord") {
+    foreach ($n in "WhatsApp", "Telegram", "brave", "Photoshop", "Code", "Slack") {
       Copy-Item "$env:WINDIR\System32\charmap.exe" "$home2\$n.exe"
       $lines += "$("$home2\$n.exe".ToLower())`t$n`t$home2\$n.exe`r`n"
     }
