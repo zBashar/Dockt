@@ -159,7 +159,8 @@ public static class Run { public static void Main() { new RegistrationServices()
 $k = "HKCU:\Software\Classes\AppUserModelId\Dockt.Test"; New-Item -Force $k | Out-Null; Set-ItemProperty $k DisplayName "Messages"; Set-ItemProperty $k CustomActivator $ear
 # For the whole PC: a program with an administrator's rights, as everything on this machine, is not led to a person's own list.
 foreach ($at in "HKCU:", "HKLM:") { New-Item -Force "$at\Software\Classes\CLSID\$ear\LocalServer32" | Out-Null; Set-ItemProperty "$at\Software\Classes\CLSID\$ear\LocalServer32" "(default)" "`"$server`"" }
-"the listener is there: $(Test-Path $server)"; $w = [Diagnostics.Stopwatch]::StartNew(); try { $it = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]$ear)); "called by hand: $it" } catch { "called by hand: $($_.Exception.InnerException.Message) $($_.Exception.Message)" }; "after $($w.ElapsedMilliseconds) ms, running: $(@(Get-Process own-ear -ErrorAction SilentlyContinue).Count)"
+"the listener is there: $(Test-Path $server)"; $i = New-Object Diagnostics.ProcessStartInfo $server; $i.UseShellExecute = $false; $i.RedirectStandardError = $true; $l = [Diagnostics.Process]::Start($i); if ($l.WaitForExit(4000)) { "it ended with $($l.ExitCode): $($l.StandardError.ReadToEnd())" } else { "it runs" }
+$w = [Diagnostics.Stopwatch]::StartNew(); try { $it = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]$ear)); "called by hand: $it" } catch { "called by hand: $($_.Exception.InnerException.Message) $($_.Exception.Message)" }; "after $($w.ElapsedMilliseconds) ms, running: $(@(Get-Process own-ear -ErrorAction SilentlyContinue).Count)"
 # A face for the one who writes.
 $b = New-Object Drawing.Bitmap 96, 96; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(222, 140, 90)); $g.FillEllipse([Drawing.Brushes]::Bisque, 28, 18, 40, 44); $g.FillEllipse([Drawing.Brushes]::SteelBlue, 12, 64, 72, 60); $g.Dispose(); $face = "$env:DOCKT_FOLDER\face.png"; $b.Save($face)
 function Send($xml, $id = "Dockt.Test", $tag = "") {
@@ -215,7 +216,7 @@ foreach ($look in $looks) {
   Press-At (Zone $all "Field"); Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait("yes, four"); Start-Sleep -Milliseconds 400
   $all = Cards; Check (@($all | Where-Object { $_ -match "typed yes, four" }).Count -eq 1) "${look}: the line takes what is written"
   $shot = Grab; Say "toast-$look-written" $shot.Clone($area, $shot.PixelFormat)
-  [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..$(if ($look -in "Island", "Mac", "Liquid") { 180 } else { 20 })) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }
+  [Windows.Forms.SendKeys]::SendWait("{ENTER}"); foreach ($n in 1..20) { Start-Sleep -Milliseconds 250; if (Test-Path $heard) { break } }
   $h = "$(Get-Content $heard -ErrorAction SilentlyContinue)"; Check ($h -match "Dockt.Test \| send \| answer=yes, four") "${look}: Enter sends it to the program: $h ($(Get-Content "$env:DOCKT_FOLDER\answered.txt" -ErrorAction SilentlyContinue))"
   Start-Sleep -Milliseconds 500; $all = Cards; Check (-not ($all -match "Messages \| Sara")) "${look}: answered, it is gone"
   Press-At (Zone $all "Code"); Start-Sleep -Milliseconds 400; Check ((Get-Clipboard) -eq "482913") "${look}: the code is copied: $(Get-Clipboard)"

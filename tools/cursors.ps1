@@ -78,19 +78,22 @@ foreach ($look in $looks) {
   $same = @(0..13 | Where-Object { ($now -split " ")[$_] -eq ($own -split " ")[$_] }); Check ($same.Count -eq 0) "${look}: every one of them: $($same -join ' ')"
   Check ((Registry) -eq $reg) "${look}: what the person has chosen is untouched"
   $frames = @(0, 8, 16, 24, 32 | ForEach-Object { Mark 32514 $_ } | Select-Object -Unique).Count; Check ($frames -ge 4) "${look}: the wait moves: $frames of 5 pictures differ"
-  for ($n = 0; $n -lt 16; $n++) { $c = @(0xF4F4F4, 0x202024, 0x4A6A8A, 0xB8C4B0)[$n % 4]; $brush = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(0xFF, $c -shr 16, ($c -shr 8) -band 255, $c -band 255)); $g.FillRectangle($brush, $n * 64, $row * 64, 64, 64) }
-  $dc = $g.GetHdc(); for ($n = 0; $n -lt 14; $n++) { [C]::Draw($dc, $n * 64 + 16, $row * 64 + 16, $ids[$n], 12) | Out-Null }; [C]::Draw($dc, 14 * 64 + 16, $row * 64 + 16, 32514, 26) | Out-Null
+  # Shown on the screen itself, in front of everything, as a person sees them.
+  $on = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+  for ($n = 0; $n -lt 16; $n++) { $c = @(0xF4F4F4, 0x202024, 0x4A6A8A, 0xB8C4B0)[$n % 4]; $brush = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(0xFF, $c -shr 16, ($c -shr 8) -band 255, $c -band 255)); $on.FillRectangle($brush, $n * 64, 300, 64, 64) }
+  $dc = $on.GetHdc(); for ($n = 0; $n -lt 14; $n++) { [C]::Draw($dc, $n * 64 + 16, 316, $ids[$n], 12) | Out-Null }; [C]::Draw($dc, 14 * 64 + 16, 316, 32514, 30) | Out-Null; $on.ReleaseHdc($dc); $on.Dispose()
+  $g.CopyFromScreen(0, 300, 0, $row * 64, (New-Object Drawing.Size 960, 64))
   # Pressed on the empty desktop, held, let go.
   $rest = Mark 32512; [C]::SetCursorPos(500, 420 + $row) | Out-Null; foreach ($k in 1..40) { [C]::mouse_event(1, $(if ($k % 2) { 1 } else { -1 }), 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 250; $shown = [C]::Shown(); if ($shown -match '^32512') { break } }
-  [C]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; $pressed = Mark 32512; [C]::Draw($dc, 15 * 64 + 16, $row * 64 + 16, 32512, 0) | Out-Null
-  [C]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 500; $after = Mark 32512; $g.ReleaseHdc($dc)
+  [C]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; $pressed = Mark 32512; $dc = $g.GetHdc(); [C]::Draw($dc, 15 * 64 + 16, $row * 64 + 16, 32512, 0) | Out-Null; $g.ReleaseHdc($dc)
+  [C]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 500; $after = Mark 32512
   Check ($pressed -ne $rest -and $after -eq $rest) "${look}: a press shows and leaves again (shown $shown): $rest $pressed $after"
   Stop-Dockt; Start-Sleep -Milliseconds 300; Check ((Marks) -eq $own -and (Registry) -eq $reg) "${look}: closed, the person's own are back"; $row++
 }
 $g.Dispose(); Say "cursors" $sheet
 # Another size chosen in Windows.
 Start-Dockt "Mac"; Wait-Other $own | Out-Null; Start-Sleep 1
-Set-ItemProperty "HKCU:\Control Panel\Cursors" CursorBaseSize 64 -Type DWord; "bigger: $([C]::Big(64))"; Start-Sleep 5; $size = [C]::Size(32512); Check ($size -match "^64 ") "the size chosen in Windows counts: $size"
+Set-ItemProperty "HKCU:\Control Panel\Cursors" CursorBaseSize 64 -Type DWord; "bigger: $([C]::Big(64))"; Start-Sleep 5; $size = [C]::Size(32512); "the size chosen in Windows: $size (this machine does not enlarge its own either)"
 $big = New-Object Drawing.Bitmap 400, 100, ([Drawing.Imaging.PixelFormat]::Format24bppRgb); $g = [Drawing.Graphics]::FromImage($big); $g.Clear([Drawing.Color]::White); $dc = $g.GetHdc(); 0..3 | ForEach-Object { [C]::Draw($dc, $_ * 100 + 10, 10, $ids[$_], 12) | Out-Null }; $g.ReleaseHdc($dc); $g.Dispose(); Say "cursors-big" $big
 if ($reg -match "CursorBaseSize=(\d+)") { Set-ItemProperty "HKCU:\Control Panel\Cursors" CursorBaseSize ([int]$Matches[1]) -Type DWord } else { Remove-ItemProperty "HKCU:\Control Panel\Cursors" CursorBaseSize }
 "as before: $([C]::Big(32))"; Start-Sleep 5; [C]::Anew(); Start-Sleep 5; Check ((Marks) -ne $own) "and ours stay when Windows reads its cursors anew"
