@@ -9,6 +9,9 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, byte[] m);
@@ -20,7 +23,7 @@ public static class L {
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds; "screen $($screen.Width)x$($screen.Height)"
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 $q = New-Object Drawing.Imaging.EncoderParameters 1; $q.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 95L
-$W = 1280; $H = 520; $X = [int](($screen.Width - $W) / 2)
+$W = 1280; $H = 700; $X = [int](($screen.Width - $W) / 2)
 $b = New-Object Drawing.Bitmap $W, $H; $g = [Drawing.Graphics]::FromImage($b)
 function Say($name) { $g.CopyFromScreen($X, 0, 0, 0, $b.Size); $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $q); "LOOK $name " + [Convert]::ToBase64String($m.ToArray()) }
 $env:DOCKT_FOLDER = "$PWD\own-notch"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"
@@ -33,6 +36,9 @@ $d.Save("$PWD\wall.png"); [L]::SystemParametersInfoW(20, 0, "$PWD\wall.png", 3) 
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" HideIcons 1 -Type DWord; Stop-Process -Name explorer -Force; Start-Sleep 6
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 function Bar { [L]::FindWindowW("Dockt", [NullString]::Value) }
+function Start-Window { [L]::FindWindowW("DocktFind", [NullString]::Value) }
+function Toggle { [L]::PostMessageW((Start-Window), 0x801E, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 400 }
+function Key($k) { [L]::keybd_event($k, 0, 0, [UIntPtr]::Zero); [L]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
 function Notch { [L]::FindWindowW("DocktNotch", [NullString]::Value) }
 function Start-Dockt($look, $more) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nlook=$look`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`ncursors=0`r`n$more"); Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Notch) -ne [IntPtr]::Zero) { break } }; Start-Sleep 5 }
 function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 300; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; if (Test-Path "$env:DOCKT_FOLDER\crash.txt") { "FAIL crash: $(Get-Content "$env:DOCKT_FOLDER\crash.txt")"; Remove-Item "$env:DOCKT_FOLDER\crash.txt" } }
@@ -47,11 +53,15 @@ $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 
   280 = { [L]::SetCursorPos(700, 190) }; 300 = { [L]::SetCursorPos(640, 210) }; 325 = { [L]::SetCursorPos(960, 230) }; 350 = { [L]::SetCursorPos(1420, 120) }; 380 = { [L]::SetCursorPos(1420, 700) }
   500 = { [L]::SetCursorPos($middle - 82, 20) }; 600 = { [L]::SetCursorPos($middle - 82, 600) }; 690 = { Made 0 }
   # Half way in and out again, and once more in: nothing may jump.
-  820 = { [L]::SetCursorPos($middle, 18) }; 844 = { [L]::SetCursorPos($middle, 900) }; 878 = { [L]::SetCursorPos($middle, 18) }; 900 = { [L]::SetCursorPos($middle, 900) } }
-foreach ($f in 0..1010) {
+  820 = { [L]::SetCursorPos($middle, 18) }; 844 = { [L]::SetCursorPos($middle, 900) }; 878 = { [L]::SetCursorPos($middle, 18) }; 900 = { [L]::SetCursorPos($middle, 900) }
+  # Start: out of the small notch and back, then out of the open board and back.
+  1000 = { Toggle }; 1080 = { Toggle }; 1150 = { [L]::SetCursorPos($middle, 18) }; 1240 = { Toggle; [L]::SetCursorPos(300, 800) }; 1340 = { Toggle } }
+$start = Start-Window
+foreach ($f in 0..1420) {
   if ($plan[$f]) { & $plan[$f] | Out-Null }
   $w = 16 + [int](($f % 3) -gt 0); $t = [Diagnostics.Stopwatch]::StartNew()
   [L]::SendMessageTimeoutW($n, 0x806A, [IntPtr]$w, $none, 0, 4000, [ref]$none) | Out-Null; $spent += $t.Elapsed.TotalMilliseconds; $none = [IntPtr]::Zero
+  [L]::SendMessageTimeoutW($start, 0x8024, [IntPtr]::Zero, $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
   $g.CopyFromScreen($X, 0, 0, 0, $b.Size); $b.Save("$PWD\film\$('{0:d4}' -f $f).jpg", $jpeg, $q); $done++
   if ($f -in 100, 270, 330) { State | Select-Object -First 90 }
 }
@@ -66,5 +76,16 @@ $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
 Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mouse on it opens it: $($s[0])"
 Check ($s -contains "through 0") "open, it hears the mouse"; Say "open"
 [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1600; $s = State
-Check (($s -match "^wants 0") -and ($s -contains "through 1")) "away from it, it shuts: $($s[0])"; Stop-Dockt
+Check (($s -match "^wants 0") -and ($s -contains "through 1")) "away from it, it shuts: $($s[0])"
+# Start: the Windows key, and typing in the same moment.
+$before = [L]::GetForegroundWindow()
+foreach ($n in 1..3) {
+  Key 0x5B; foreach ($c in 0x4E, 0x4F, 0x54, 0x45) { Key $c }; Start-Sleep -Milliseconds 900
+  $f = "$env:DOCKT_FOLDER\find.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW((Start-Window), 0x8022, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 400
+  $t = Get-Content $f -ErrorAction SilentlyContinue; Check ($t -contains "typed note") "no letter is lost right after the Windows key: $($t[0])"; if ($n -eq 1) { Say "start-typed" }
+  Key 0x1B; Start-Sleep -Milliseconds 1100; Check (-not [L]::IsWindowVisible((Start-Window))) "Escape sends Start back into the notch"
+}
+"in front before $before, now $([L]::GetForegroundWindow())"
+Key 0x5B; Start-Sleep -Milliseconds 1200; Say "start"; [L]::SetCursorPos($middle, 14) | Out-Null; Key 0x5B; Start-Sleep -Milliseconds 1500; $s = State
+Check ($s -match "^wants 0") "the board does not open by itself under a mouse that lies there"; [L]::SetCursorPos(300, 800) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; Stop-Dockt
 foreach ($look in "Liquid", "Mac", "Frosted", "Kashkool", "Pure white", "GNOME") { Start-Dockt $look ""; Say "$look-small"; [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1700; Say "$look-open"; [L]::SetCursorPos(300, 800) | Out-Null; Stop-Dockt }

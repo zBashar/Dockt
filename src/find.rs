@@ -8,6 +8,7 @@
 //! it works as always, and when this program is not running the Start of Windows is back.
 use crate::base::*;
 use crate::look::*;
+use crate::pour;
 use crate::rules;
 use crate::settings::{Settings, folder};
 use crate::tasks;
@@ -28,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 pub const CLASS: PCWSTR = w!("DocktFind");
+/// How it grows out of the notch: quicker than the board does, since somebody waits for it with a hand on the keys.
+const QUICK: (f32, f32) = (0.42, 0.9);
 pub const WM_TOGGLE: u32 = WM_APP + 30;
 const WM_ICON: u32 = WM_APP + 31;
 const WM_PROGRAMS: u32 = WM_APP + 32;
@@ -36,7 +39,11 @@ const WM_FILES: u32 = WM_APP + 33;
 pub const WM_STATE: u32 = WM_APP + 34;
 
 const WM_LATELY: u32 = WM_APP + 35;
+pub const WM_FILM: u32 = WM_APP + 36;
 const WIDTH: f32 = 700.;
+/// As one piece with the notch: the row at its top with the clock, and how tall its window is, all in all.
+const HEAD: f32 = 46.;
+pub const ALL: f32 = crate::notch::TOP + HEAD + TALL + crate::notch::ROOM;
 /// The window is never asked to be lower than this, where the screen has the room.
 const TALL: f32 = 600.;
 const PAD: f32 = 18.;
@@ -536,6 +543,18 @@ fn files() -> Vec<(String, String)> {
 
 // ---------------------------------------------------------------- the window
 
+#[derive(Clone, Copy)]
+struct Grown {
+    way: pour::Way,
+    from: Rect,
+    round: f32,
+    clock: f32,
+    small: Rect,
+    /// Since when it leaves the board's shape for the small one, which is where it goes back to.
+    since: u64,
+    origin: Dot,
+}
+
 struct Find {
     /// What the four tiles show, by the names in `settings::TILES`, and which one changed last and when.
     tiles: Vec<String>,
@@ -593,6 +612,9 @@ struct Find {
     aim: f32,
     tall_at: u64,
     panel: Rect,
+    /// It is the notch, grown: how far, out of which shape on this window and how round that was, how big the clock was
+    /// in it, and where on the window what it shows begins. `None`: it is a surface of its own beside the bar.
+    notch: Option<Grown>,
     /// Lock, sleep, restart or shut down was asked for: a card asks first. Where its two buttons are (cancel, do it).
     power: Option<usize>,
     ask: [Rect; 2],
@@ -606,6 +628,8 @@ struct Find {
 }
 
 thread_local! {
+    /// Where its glass is on the screen, and how round.
+    static GLASS: std::cell::Cell<Option<(RECT, f32)>> = const { std::cell::Cell::new(None) };
     static THE: RefCell<Option<Find>> = const { RefCell::new(None) };
 }
 
@@ -652,6 +676,27 @@ impl Find {
 
     /// One step of coming or going. False: nothing moves any more.
     fn rise(&mut self) -> bool {
+        let now = ticks();
+        let coming = !self.typed.is_empty() && (now.saturating_sub(self.listed) < 700 || now.saturating_sub(self.card_at) < 200);
+        // At the start the groups go on arriving a little after the window has come up.
+        let arriving = self.typed.is_empty() && now.saturating_sub(self.born) < 450;
+        if let Some(g) = &mut self.notch {
+            let aim = if self.gone > 0 { 0. } else { 1. };
+            if rules::still() {
+                g.way.at = aim;
+            }
+            let moves = g.way.step(now, aim, if self.gone > 0 { pour::SHUT } else { QUICK });
+            if self.gone > 0 && !moves {
+                self.gone = 0;
+                GLASS.set(None);
+                crate::notch::back();
+                unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+                return false;
+            }
+            let since = g.since;
+            self.redraw();
+            return moves || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || self.tall != self.aim || coming || arriving || now.saturating_sub(since) < 400;
+        }
         let risen = self.risen();
         if self.gone > 0 && risen <= 0. {
             self.gone = 0;
@@ -663,10 +708,6 @@ impl Find {
             _ = SetWindowPos(self.hwnd, None, self.rest.0, self.rest.1 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
         }
         self.redraw();
-        let now = ticks();
-        let coming = !self.typed.is_empty() && (now.saturating_sub(self.listed) < 700 || now.saturating_sub(self.card_at) < 200);
-        // At the start the groups go on arriving a little after the window has come up.
-        let arriving = self.typed.is_empty() && now.saturating_sub(self.born) < 450;
         self.gone > 0 || risen < 1. || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || self.tall != self.aim || coming || arriving
     }
 
@@ -986,6 +1027,21 @@ impl Find {
             let gap = (10. * scale) as i32;
             // About half the screen at the most; on a small screen what the start needs, as far as there is room.
             let room = (area.bottom - area.top - 2 * gap) as f32 / scale;
+            if self.notch.is_some() {
+                // Where the board of the notch is, so that one grows out of the other; about half the screen tall.
+                let screen = GetSystemMetrics(SM_CXSCREEN);
+                let mut old = RECT::default();
+                if let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
+                    _ = GetWindowRect(notch, &mut old);
+                }
+                let w = if old.right > old.left { old.right - old.left } else { ((WIDTH + 2. * crate::notch::ROOM) * scale) as i32 };
+                self.cap = TALL.min(area.bottom as f32 / scale - crate::notch::TOP - HEAD - 16.);
+                (self.top, self.rest) = (true, ((screen - w) / 2, 0));
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, 0, w, (ALL * scale) as i32, SWP_NOACTIVATE);
+                self.canvas.own_rows.set((42. * scale) as usize);
+                self.canvas.resize();
+                return;
+            }
             self.cap = (room * 0.55).max(TALL).min(room);
             let (w, h) = (((WIDTH * scale) as i32).min(area.right - area.left - 16), (self.cap * scale) as i32);
             self.top = Settings::load().top;
@@ -1018,7 +1074,24 @@ impl Find {
         (self.born, self.gone) = (ticks(), 0);
         (self.tall, self.aim) = (0., 0.);
         self.pinned = tasks::pinned();
+        let still_here = self.notch.filter(|_| unsafe { IsWindowVisible(self.hwnd).as_bool() });
+        let lent = if still_here.is_some() { None } else { crate::notch::lend() };
+        self.notch = still_here.or(lent.map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.) }));
         self.size();
+        if let (Some(g), Some((shape, round, open))) = (&mut self.notch, lent) {
+            let (s, x) = (self.canvas.scale(), self.rest.0);
+            let own = |r: RECT| rect((r.left - x) as f32 / s, r.top as f32 / s, (r.right - x) as f32 / s, r.bottom as f32 / s);
+            let mut size = RECT::default();
+            unsafe { _ = GetClientRect(self.hwnd, &mut size) };
+            (g.from, g.round, g.clock) = (own(shape), round, 15. + 57. * open);
+            g.small = crate::notch::home().map_or(g.from, own);
+            // Straight out of the small one there is nothing to leave.
+            g.since = if open > 0.02 { ticks() } else { 0 };
+            g.origin = dot((size.right as f32 / s - WIDTH) / 2., crate::notch::TOP + HEAD);
+            self.canvas.aside.set(if open > 0.02 { 2 } else { 0 });
+            // The board leaves within this shape from the first picture on.
+            GLASS.set(Some((shape, round)));
+        }
         self.search();
         let window = Win::of(self.hwnd);
         std::thread::spawn(move || {
@@ -1031,6 +1104,10 @@ impl Find {
         unsafe {
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            if self.notch.is_some() {
+                self.paint();
+                crate::notch::over();
+            }
             crate::beat::on(self.hwnd, 1);
             SetTimer(Some(self.hwnd), 2, 1000, None);
             self.paint();
@@ -1052,6 +1129,11 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            if self.notch.is_some() {
+                // What is typed from now on is for the program that was in front; a moment later, so that one that is
+                // being opened from here may still come to the front.
+                unsafe { SetTimer(Some(self.hwnd), 6, 60, None) };
+            }
             unsafe {
                 _ = KillTimer(Some(self.hwnd), 2);
                 crate::beat::on(self.hwnd, 1);
@@ -1179,11 +1261,16 @@ impl Find {
     }
 
     fn paint(&mut self) {
-        self.canvas.grow_from(self.risen(), self.top);
+        if self.notch.is_some() {
+            self.canvas.grow_from(1., true);
+            self.canvas.nudge(0., 0.);
+        } else {
+            self.canvas.grow_from(self.risen(), self.top);
+        }
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
-        self.canvas.mirror(crate::words::arabic(), WIDTH);
+        self.canvas.mirror(self.notch.is_none() && crate::words::arabic(), WIDTH);
         if self.canvas.lost.replace(false) {
             self.icons.clear();
         }
@@ -1204,17 +1291,23 @@ impl Find {
         let full = client.bottom as f32 / scale;
         let tall = self.tall.min(full);
         let whole = if self.top { rect(0., 0., client.right as f32 / scale, tall) } else { rect(0., full - tall, client.right as f32 / scale, full) };
-        self.panel = whole;
+        let whole = if self.notch.is_some() { rect(0., 0., WIDTH, self.tall.min(self.cap)) } else { whole };
+        self.panel = if self.notch.is_some() { rect(0., -HEAD, WIDTH, whole.b) } else { whole };
         let o = whole.t;
         let round = if self.square { 0. } else { rules::PANEL };
-        self.canvas.veil(crate::rules::shown(self.risen()));
+        let mut begun = false;
+        if let Some(g) = self.notch {
+            begun = self.grown(g, whole, round);
+        } else {
+            self.canvas.veil(crate::rules::shown(self.risen()));
+        }
         // In the Mac look the search field is a glass piece of its own, and what it finds another under it.
-        let mac = look.mac && !self.square;
+        let mac = look.mac && !self.square && self.notch.is_none();
         let below = if mac { rect(whole.l, o + MAC_GAP, whole.r, whole.b) } else { whole };
         if mac {
             self.canvas.surface(rect(whole.l, o, whole.r, o + FIELD), FIELD / 2., &look);
             self.canvas.surface(rect(whole.l, o + FIELD + MAC_GAP, whole.r, whole.b), rules::PANEL + 6., &look);
-        } else {
+        } else if self.notch.is_none() {
             self.canvas.surface(whole, round, &look);
         }
         self.canvas.push(whole);
@@ -1239,7 +1332,45 @@ impl Find {
             self.asking(whole, i);
         }
         self.canvas.pop();
+        self.canvas.whole_again(begun);
         self.canvas.end();
+    }
+
+    /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
+    /// within the shape and as clear as there is room for it. Answers whether the shape cuts what follows.
+    fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> bool {
+        let p = g.way.at;
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let between = |a: Rect, b: Rect, t: f32| rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t));
+        // Out of the board it changes straight into Start, while where it would go back to becomes the small notch.
+        let over = if g.since == 0 { 1. } else { pour::soft(ticks().saturating_sub(g.since) as f32, 0., 320.) };
+        let from = between(g.from, g.small, over);
+        let end = rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + whole.b);
+        let shape = between(from, end, p);
+        let shape = rect(shape.l, crate::notch::TOP, shape.r, shape.b.max(g.small.b));
+        let own = if self.square { 0. } else { mix(mix(g.round, g.small.h() / 2., over), round.max(crate::notch::ROUND), p.clamp(0., 1.)).min(shape.h() / 2.) };
+        self.canvas.through(shape, own, end, round.max(crate::notch::ROUND), &self.look);
+        let s = self.canvas.scale();
+        let on = |v: f32| (v * s).round() as i32;
+        GLASS.set(Some((RECT { left: self.rest.0 + on(shape.l), top: on(shape.t), right: self.rest.0 + on(shape.r), bottom: on(shape.b) }, own)));
+        // ---- the clock: from the size it had to a quiet one at the top, and back into the notch.
+        let (time, _) = crate::bar::clock_now(Settings::load().seconds);
+        let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
+        self.canvas.figures(&time, dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), mix(size, 20., p), self.look.text);
+        // ---- the rest
+        let clear = if self.gone > 0 { 1. - pour::soft(ticks().saturating_sub(self.gone) as f32, 0., 130.) } else { pour::soft(p, 0.12, 0.55) };
+        self.canvas.veil(clear);
+        let begun = self.canvas.within(shape, own);
+        self.canvas.mirror(crate::words::arabic(), WIDTH);
+        self.canvas.nudge(g.origin.x, g.origin.y);
+        self.canvas.part(1., 0.);
+        begun
+    }
+
+    /// Where the mouse is, on what is shown.
+    fn mouse(&self, l: LPARAM) -> Dot {
+        let (scale, from) = (self.canvas.scale(), self.notch.map_or(dot(0., 0.), |g| g.origin));
+        dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale - from.x), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale - from.y)
     }
 
     /// The card that asks before the PC is locked, put to sleep, started again or turned off: what will happen, in
@@ -1743,6 +1874,20 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     },
                 });
             }
+            WM_TIMER if w.0 == 6 => {
+                _ = KillTimer(Some(hwnd), 6);
+                if with(|s| s.gone > 0) == Some(true) {
+                    crate::away::hand(hwnd);
+                }
+            }
+            // A film of a test: see `notch.rs`, whose clock it goes by.
+            WM_FILM => {
+                with(|s| {
+                    if IsWindowVisible(hwnd).as_bool() && s.rise() {
+                        s.paint();
+                    }
+                });
+            }
             WM_TIMER if w.0 == 1 => {
                 if with(|s| s.rise()) == Some(false) {
                     crate::beat::off(hwnd, 1);
@@ -1763,8 +1908,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE | WM_LBUTTONUP | WM_LBUTTONDOWN | WM_RBUTTONUP if with(|s| s.power.is_some()) == Some(true) => {
                 with(|s| {
-                    let scale = s.canvas.scale();
-                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let p = s.mouse(l);
                     if message == WM_LBUTTONUP {
                         // The second button does it; anything else leaves the card.
                         match s.power.take() {
@@ -1776,8 +1920,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 with(|s| {
-                    let scale = s.canvas.scale();
-                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let p = s.mouse(l);
                     if s.line.has(p) {
                         s.field.press(&s.canvas, &s.typed, p.x);
                         SetCapture(hwnd);
@@ -1787,8 +1930,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.field.held) == Some(true) => {
                 with(|s| {
-                    let scale = s.canvas.scale();
-                    s.field.pull(&s.canvas, &s.typed, s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale));
+                    s.field.pull(&s.canvas, &s.typed, s.mouse(l).x);
                     if message == WM_LBUTTONUP {
                         s.field.held = false;
                         _ = ReleaseCapture();
@@ -1799,8 +1941,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_RBUTTONUP => {
                 // The other mouse button on one of the grid pins it to the menu, or takes it from there.
                 with(|s| {
-                    let scale = s.canvas.scale();
-                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let p = s.mouse(l);
                     if !s.typed.is_empty() {
                         return;
                     }
@@ -1816,8 +1957,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.typed.is_empty()) == Some(true) => {
                 with(|s| {
-                    let scale = s.canvas.scale();
-                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let p = s.mouse(l);
                     // A press beside the surface, on the part of the window that shows nothing, sends it away.
                     if message == WM_LBUTTONUP && (s.esc.has(p) || !s.panel.has(p)) {
                         return s.hide();
@@ -1835,8 +1975,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 with(|s| {
-                    let scale = s.canvas.scale();
-                    let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+                    let p = s.mouse(l);
                     // A press beside the surface, on the part of the window that shows nothing, sends it away.
                     if message == WM_LBUTTONUP && (s.esc.has(p) || !s.panel.has(p)) {
                         return s.hide();
@@ -1916,7 +2055,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);
@@ -1926,6 +2065,11 @@ pub fn start() {
             window.send(WM_FILES, 0, files());
         });
     }
+}
+
+/// The glass of Start while it is the notch: where on the screen, and how round.
+pub fn glass() -> Option<(RECT, f32)> {
+    GLASS.get()
 }
 
 /// Sends the menu away, if it is out: something else on the bar was pressed.

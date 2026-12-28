@@ -559,6 +559,11 @@ enum Surface {
     Plain(ID2D1HwndRenderTarget),
 }
 
+thread_local! {
+    /// What was on a part of the screen before the notch opened over it.
+    static ASIDE: RefCell<Option<(RECT, Vec<u8>)>> = const { RefCell::new(None) };
+}
+
 pub struct Canvas {
     window: HWND,
     dpi: Cell<f32>,
@@ -602,6 +607,9 @@ pub struct Canvas {
     behind_at: std::cell::Cell<Option<(i32, i32)>>,
     /// So many rows at the top of such a picture hold this program's own notch: what lies under them stands in.
     pub own_rows: Cell<usize>,
+    /// The picture of the screen is put aside (1) for another window that opens where this one stands, or is taken from
+    /// there (2), since the screen itself shows this program by then.
+    pub aside: Cell<u8>,
     /// How light it is along its width.
     behind_along: RefCell<Vec<f32>>,
     /// Liquid glass: whether this window draws it, what it saw behind itself, and the panes made of that.
@@ -675,7 +683,7 @@ impl Canvas {
                 behind: RefCell::new(None),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
-                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0),
+                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0), aside: Cell::new(0),
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
@@ -1341,8 +1349,12 @@ impl Canvas {
                 && !bits.is_null()
             {
                 let old = SelectObject(memory, bitmap.into());
-                if BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
-                    let mut pixels = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+                let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
+                if kept.is_some() || BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
+                    let mut pixels = kept.unwrap_or_else(|| std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec());
+                    if self.aside.get() == 1 {
+                        ASIDE.with(|k| *k.borrow_mut() = Some((at, pixels.clone())));
+                    }
                     for p in pixels.chunks_exact_mut(4) {
                         p[3] = 255;
                     }

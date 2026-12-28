@@ -35,12 +35,12 @@ pub const WM_STATE: u32 = WM_APP + 105;
 pub const WM_FILM: u32 = WM_APP + 106;
 
 /// The small notch: how far under the edge of the screen, and how tall.
-const TOP: f32 = 5.;
+pub const TOP: f32 = 5.;
 const SMALL: f32 = 32.;
 /// Room beside and under the board, for its shadow of light and for swinging a little over.
-const ROOM: f32 = 24.;
+pub const ROOM: f32 = 24.;
 /// How round the board is.
-const ROUND: f32 = 30.;
+pub const ROUND: f32 = 30.;
 /// How long the mouse rests on it before it opens, and how long it may be away before it shuts.
 const REST: u64 = 130;
 const AWAY: u64 = 340;
@@ -164,6 +164,10 @@ struct Notch {
     programs: Vec<String>,
     icons: HashMap<String, (Picture, Option<ID2D1Bitmap>)>,
     looked: u64,
+    /// Start has the shape now: only what is still leaving the board is drawn here.
+    lent: bool,
+    /// Start has just given it back: it opens again only once the mouse has been away.
+    spent: bool,
     /// The mouse goes through the window right now.
     through: bool,
 }
@@ -216,6 +220,7 @@ impl Notch {
             let w = w + (screen - w).rem_euclid(2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), (screen - w) / 2, 0, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
             self.canvas.own_rows.set((42. * scale) as usize);
+            self.canvas.aside.set(1);
         }
         self.canvas.resize();
         self.wake();
@@ -304,7 +309,7 @@ impl Notch {
         moves |= self.full.step(now, to(there), if there { (0.62, 1.) } else { (0.2, 1.) });
         moves |= self.swell.step(now, to(self.over && !self.wants), pour::SWELL);
         // The droplets are part of the one shape while the board is open.
-        let shut = !self.wants && self.open.at < 0.3;
+        let shut = !self.wants && !self.lent && self.open.at < 0.3;
         let song = shut && self.last.is_some() && (self.given.shown || self.tunes || now.saturating_sub(self.gone) < 1500);
         moves |= self.song.step(now, to(song), if song { pour::PULL } else { (0.34, 0.95) });
         let side = shut && !self.beside().is_empty();
@@ -385,6 +390,9 @@ impl Notch {
 
     /// The mouse came onto the strip under the notch: look where it is until it is gone again.
     fn near(&mut self) {
+        if self.lent {
+            return;
+        }
         if !self.wants && !self.tunes {
             let p = self.mouse();
             let (shape, _) = self.shape();
@@ -405,6 +413,10 @@ impl Notch {
         let drop = self.drop(shape, false);
         let pressed = unsafe { [VK_LBUTTON, VK_RBUTTON].iter().any(|b| GetAsyncKeyState(b.0 as i32) as u16 & 0x8000 != 0) };
         let (was, tuned) = (self.over, self.tunes);
+        self.spent &= within(shape, 4.);
+        if self.lent || self.spent {
+            return;
+        }
         if self.wants {
             let on = within(self.board(), GRACE) && (self.open.at > 0.6 || within(shape, 40.));
             if on || (pressed && self.held.is_some()) {
@@ -455,13 +467,16 @@ impl Notch {
     /// Opens the board. `stays`: until something else is pressed.
     fn reveal(&mut self, stays: bool) {
         self.pinned |= stays;
-        if self.wants || self.hides {
+        self.spent = false;
+        if self.wants || self.hides || self.lent {
             return;
         }
         (self.wants, self.tunes, self.away, self.rests) = (true, false, 0, 0);
         if self.open.at < 0.02 && self.look.sees() {
             let mut at = RECT::default();
             unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+            // As tall as Start may be, which can follow the board.
+            at.bottom = at.top + (crate::find::ALL * self.canvas.scale()) as i32;
             self.canvas.snap_of(at);
         }
         self.let_through(false);
@@ -653,6 +668,11 @@ impl Notch {
         let all = rect(-100., -100., 4000., 4000.);
         // ---- the ground: one shape, and the droplets that hang from it or have come off.
         let neck = |out: f32| pour::NECK * (1. - pour::soft(out, 0.78, 1.));
+        if self.lent {
+            self.leaving(song, side);
+            self.canvas.end();
+            return;
+        }
         let mut drawn = false;
         for (r, out) in [(song.map(|s| s.0), self.song.at), (side, self.side.at)] {
             let Some(r) = r else { continue };
@@ -680,6 +700,32 @@ impl Notch {
             self.timer(r);
         }
         self.canvas.end();
+    }
+
+    /// Start has the glass: the droplets go back into it, and what was on the board goes out within it, one after another.
+    fn leaving(&mut self, song: Option<(Rect, Rect)>, side: Option<Rect>) {
+        let Some((glass, round)) = crate::find::glass() else { return };
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+        let s = self.canvas.scale();
+        let glass = rect((glass.left - at.left) as f32 / s, (glass.top - at.top) as f32 / s, (glass.right - at.left) as f32 / s, (glass.bottom - at.top) as f32 / s);
+        if self.full.at > 0.01 {
+            self.canvas.veil(pour::soft(self.full.at, 0., 0.7));
+            let begun = self.canvas.within(glass, round);
+            self.things();
+            self.cover_and_song(song);
+            self.canvas.whole_again(begun);
+        } else if self.open.at < 0.02 {
+            self.canvas.veil(self.song.at.max(self.side.at).min(1.));
+            for r in [song.map(|s| s.0), side].into_iter().flatten() {
+                if r.r < glass.l || r.l > glass.r {
+                    self.canvas.surface(r, if self.square { 0. } else { r.h() / 2. }, &self.look);
+                }
+            }
+            if song.is_some_and(|s| s.0.r < glass.l) {
+                self.cover_and_song(song);
+            }
+        }
     }
 
     /// The clock: the same figures, small in the notch and large on the board, and all sizes on the way.
@@ -1444,6 +1490,8 @@ pub fn start() {
             programs: Vec::new(),
             icons: HashMap::new(),
             looked: 0,
+            lent: false,
+            spent: false,
             through: true,
         };
         notch.place();
@@ -1478,6 +1526,47 @@ pub fn pressed() {
             n.reveal(true);
         } else if n.drop(shape, false).is_some_and(|d| p.x >= d.l && p.x < d.r) {
             crate::bar::media_key(crate::media::Key::PlayPause);
+        }
+    });
+}
+
+/// Start takes the shape as it is: where it is on the screen, how round, and how far the board was open. `None`: there is
+/// no notch.
+pub fn lend() -> Option<(RECT, f32, f32)> {
+    with(|n| {
+        if !n.settings.notched() {
+            return None;
+        }
+        let (shape, round) = n.shape();
+        let open = n.open.at;
+        n.lent = true;
+        n.shut();
+        Some((n.on_screen(shape), round, open))
+    })
+    .flatten()
+}
+
+/// Start lies there now: what is leaving the board goes out over it.
+pub fn over() {
+    with(|n| {
+        n.paint();
+        unsafe { _ = SetWindowPos(n.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    });
+}
+
+/// Where the small notch is on the screen: Start goes back to there.
+pub fn home() -> Option<RECT> {
+    with(|n| n.on_screen(rect(n.middle() - n.small().1 / 2., TOP, n.middle() + n.small().1 / 2., TOP + SMALL)))
+}
+
+/// The shape comes back from Start, small.
+pub fn back() {
+    with(|n| {
+        if n.lent {
+            (n.lent, n.spent, n.open, n.full, n.swell) = (false, true, Way::default(), Way::default(), Way::default());
+            unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };
+            n.paint();
+            n.wake();
         }
     });
 }
