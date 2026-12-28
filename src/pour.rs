@@ -27,6 +27,11 @@ pub struct Way {
 }
 
 impl Way {
+    /// Resting here.
+    pub fn rest(at: f32) -> Way {
+        Way { at, ..Default::default() }
+    }
+
     /// One step towards `aim`. True: it still moves.
     pub fn step(&mut self, now: u64, aim: f32, (swing, calm): (f32, f32)) -> bool {
         let passed = now.saturating_sub(std::mem::replace(&mut self.stepped, now)).min(40);
@@ -40,6 +45,14 @@ impl Way {
             self.at += self.speed;
         }
         true
+    }
+
+    /// Goes where the hand goes, and takes up its speed, so that it goes on from there when it is let go.
+    pub fn follow(&mut self, now: u64, to: f32) {
+        let passed = now.saturating_sub(self.stepped).clamp(1, 40) as f32;
+        let speed = (to - self.at) / passed;
+        self.speed += (speed.clamp(-0.02, 0.02) - self.speed) * (passed / 40.).min(1.);
+        (self.at, self.stepped) = (to, now);
     }
 
     pub fn rests(&self, aim: f32) -> bool {

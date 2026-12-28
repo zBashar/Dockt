@@ -353,7 +353,7 @@ pub fn next_today() -> String {
     with(|b| {
         let clock = local_clock();
         let w = &b.weather;
-        if b.settings.has("prayer")
+        if b.settings.uses("prayer")
             && let Some((name, time)) = w.prayers.iter().find(|p| p.1 > clock)
         {
             return format!("{}  {time}", crate::words::said(name));
@@ -883,11 +883,11 @@ impl Bar {
     /// Tells the meter which of the slower things are shown, and counts the two lists again.
     fn wants(&mut self) {
         use crate::system::*;
-        weather::PRAYERS.store(self.settings.has("prayer"), std::sync::atomic::Ordering::Relaxed);
+        weather::PRAYERS.store(self.settings.uses("prayer"), std::sync::atomic::Ordering::Relaxed);
         crate::notes::ON.store(self.settings.notes, std::sync::atomic::Ordering::Relaxed);
         crate::lyrics::ON.store(self.settings.lyrics, std::sync::atomic::Ordering::Relaxed);
         let s = &self.settings;
-        let wanted = if s.has("ping") { PING } else { 0 } | if s.has("bin") { BIN } else { 0 } | if s.has("address") { ADDRESS } else { 0 };
+        let wanted = if s.uses("ping") { PING } else { 0 } | if s.uses("bin") { BIN } else { 0 } | if s.uses("address") { ADDRESS } else { 0 };
         WANTED.store(wanted, std::sync::atomic::Ordering::Relaxed);
         self.lists = (lists::read(lists::TODO).len(), lists::read(lists::SHELF).len());
     }
@@ -2285,14 +2285,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.panel_watch();
                     b.peek_watch();
                     // Another window in front, or Windows+Space: the keyboard writes another language now.
-                    if b.settings.has("keyboard") {
+                    if b.settings.uses("keyboard") {
                         let now = crate::system::keyboard();
                         if now != b.keyboard {
                             b.keyboard = now;
                             b.redraw();
                         }
                     }
-                    if b.settings.has("desktops") {
+                    if b.settings.uses("desktops") {
                         let now = crate::system::desktops();
                         if now != b.desktops {
                             b.desktops = now;

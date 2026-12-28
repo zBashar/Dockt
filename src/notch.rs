@@ -7,6 +7,7 @@
 //! stays the one that knows everything; the notch only asks it.
 use crate::base::*;
 use crate::look::*;
+use crate::board::{Board, Laid, MIDDLE, PARTS, TALL};
 use crate::pour::{self, Blob, Way};
 use crate::settings::Settings;
 use std::cell::RefCell;
@@ -68,26 +69,34 @@ pub struct Given {
     pub seconds: bool,
 }
 
-/// How big the board is and how its groups stand, by how wide the screen is.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Plan {
-    wide: f32,
-    tall: f32,
-    pad: f32,
-    /// The group on the left; the middle one is always `MIDDLE` wide.
-    left: f32,
-    /// Whether the sky has its own group.
-    sky: bool,
-}
-const MIDDLE: f32 = 256.;
-const PC: f32 = 188.;
+/// The parts that are asked after by themselves, by their numbers among `PARTS`.
+const MUSIC: usize = 0;
+const SWITCHES: usize = 1;
+const WEATHER: usize = 4;
+const TIMER: usize = 11;
+/// The board is never wider than this, however wide the screen is.
+const MOST: f32 = 1440.;
+/// The room under the board for the parts that are not on it, while it is being arranged.
+const SHELF: f32 = 230.;
+/// How the parts glide to their places, and the board to its width.
+const GLIDE: (f32, f32) = (0.46, 0.84);
 
-fn plan(screen: f32) -> Plan {
-    match screen {
-        s if s >= 1264. => Plan { wide: 1200., tall: 456., pad: 32., left: 380., sky: true },
-        s if s >= 1010. => Plan { wide: 976., tall: 456., pad: 28., left: 290., sky: false },
-        _ => Plan { wide: 800., tall: 456., pad: 20., left: 224., sky: false },
-    }
+/// A part on its way: how far it is from the middle of the board, how far down and how wide, in hundreds, and how much
+/// of it is there.
+struct Stood {
+    part: usize,
+    to: [f32; 3],
+    ways: [Way; 3],
+    there: Way,
+}
+
+/// A part in the hand: where in it the mouse holds it, the board without it, and the board as it would be now.
+struct Pulled {
+    part: usize,
+    grip: Dot,
+    rest: Board,
+    as_it_would: Board,
+    off: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -112,6 +121,18 @@ enum Hit {
     Moon,
     Screen,
     Part(usize),
+    /// A card, by its number among `board::PARTS`.
+    Card(usize),
+    /// So many minutes on the timer; 0 stops it.
+    Minutes(u32),
+    /// While the board is arranged: a whole part, the sign that takes it off, one that can be put on, and what stands
+    /// beside them: done, as it was at first, all settings.
+    Whole(usize),
+    Gone(usize),
+    Add(usize),
+    Done,
+    Usual,
+    Every,
 }
 
 struct Notch {
@@ -121,7 +142,18 @@ struct Notch {
     square: bool,
     settings: Settings,
     given: Given,
-    plan: Plan,
+    /// The widest the board may be here, what is on it, where that stands, and how far each part is on its way there.
+    most: f32,
+    board: Board,
+    laid: Laid,
+    stood: Vec<Stood>,
+    spread: Way,
+    /// The board is being arranged: how far its shelf is out, and how tall that is.
+    arranges: bool,
+    shelf: Way,
+    shelf_tall: Way,
+    pulled: Option<Pulled>,
+    pressed_at: Option<(Dot, Option<usize>)>,
     /// How far the board is open, how much there is of what is on it, how swollen the small notch is, how far the
     /// droplet of the song and the one of the timer are out, and how far the song's own small board is open.
     open: Way,
@@ -224,7 +256,7 @@ impl Notch {
     }
 
     fn middle(&self) -> f32 {
-        self.plan.wide / 2. + ROOM
+        self.most / 2. + ROOM
     }
 
     /// Puts the window at the middle of the top edge, as large as the open board, and reads the settings.
@@ -242,8 +274,12 @@ impl Notch {
             }
             let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
             let screen = GetSystemMetrics(SM_CXSCREEN);
-            self.plan = plan(screen as f32 / scale);
-            let (w, h) = (((self.plan.wide + 2. * ROOM) * scale).round() as i32, ((TOP + self.plan.tall + ROOM) * scale).round() as i32);
+            self.most = (screen as f32 / scale - 64.).clamp(MIDDLE, MOST).floor();
+            if self.pulled.is_none() {
+                self.board = Board::read(&self.settings.board);
+            }
+            let tall = (TOP + TALL + SHELF + ROOM).min(GetSystemMetrics(SM_CYSCREEN) as f32 / scale);
+            let (w, h) = (((self.most + 2. * ROOM) * scale).round() as i32, (tall * scale).round() as i32);
             // An odd leftover would put it half a pixel beside the middle.
             let w = w + (screen - w).rem_euclid(2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), (screen - w) / 2, 0, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
@@ -286,7 +322,8 @@ impl Notch {
     }
 
     fn board(&self) -> Rect {
-        rect(ROOM, TOP, ROOM + self.plan.wide, TOP + self.plan.tall)
+        let (m, half) = (self.middle(), self.spread.at * 50.);
+        rect(m - half, TOP, m + half, TOP + TALL + self.shelf.at.max(0.) * self.shelf_tall.at * 100.)
     }
 
     /// The one shape as it is right now, and how round.
@@ -360,6 +397,7 @@ impl Notch {
             self.live(passed);
             moves = true;
         }
+        self.settle(now);
         if now.saturating_sub(self.warm) < 180 {
             moves = true;
         }
@@ -447,7 +485,9 @@ impl Notch {
         }
         if self.wants {
             let on = within(self.board(), GRACE) && (self.open.at > 0.6 || within(shape, 40.));
-            if on || (pressed && self.held.is_some()) {
+            // Beside the board the window is only air: what lies behind it is pressed there, not this.
+            self.let_through(!on && self.held.is_none() && self.pulled.is_none());
+            if on || self.pulled.is_some() || (pressed && self.held.is_some()) {
                 self.away = 0;
             } else if self.pinned {
                 if pressed {
@@ -515,7 +555,7 @@ impl Notch {
     }
 
     fn shut(&mut self) {
-        (self.wants, self.pinned, self.held, self.away) = (false, false, None, 0);
+        (self.wants, self.pinned, self.held, self.away, self.arranges, self.pulled, self.pressed_at) = (false, false, None, 0, false, None, None);
         if self.paged > 0. {
             crate::sheet::leave();
         }
@@ -596,7 +636,9 @@ impl Notch {
     fn page(&mut self, page: usize, hit: Hit) {
         let Some(from) = self.zones.iter().find(|z| z.1 == hit).map(|z| self.canvas_flip(z.0)) else { return };
         let b = self.board();
-        let at = self.canvas_flip(rect(b.l + 14., b.t + 14., b.l + self.plan.pad * 2. + self.plan.left - 14., b.b - 14.));
+        // As wide as the column the control stands in.
+        let Some(own) = self.place_of(SWITCHES).or(self.place_of(TIMER)) else { return };
+        let at = self.canvas_flip(rect(own.l - 18., b.t + 14., own.r + 18., b.b - 14.));
         let (from, at) = (self.on_screen(from), self.on_screen(at));
         crate::sheet::inside(page, from, at);
         self.heat(None);
@@ -643,10 +685,39 @@ impl Notch {
                 self.shut();
                 crate::find::toggle();
             }
-            Hit::Foot(_) => {
+            Hit::Foot(_) => self.arrange(true),
+            Hit::Done => self.arrange(false),
+            Hit::Every => {
                 self.shut();
                 crate::edit::open();
             }
+            Hit::Usual => {
+                self.board = Board::read(crate::board::USUAL);
+                self.keep();
+            }
+            Hit::Gone(part) => {
+                self.board = self.board.without(part);
+                self.keep();
+            }
+            Hit::Add(part) => {
+                if let Some(board) = self.board.somewhere(part, self.most) {
+                    self.board = board;
+                    self.keep();
+                }
+            }
+            Hit::Whole(_) => {}
+            Hit::Minutes(m) => crate::bar::timer((m > 0).then_some(m as u64)),
+            Hit::Card(part) => match PARTS[part].name {
+                "bin" => _ = open("shell:RecycleBinFolder", ""),
+                "disk" => _ = open("shell:MyComputerFolder", ""),
+                "keyboard" => crate::system::next_keyboard(),
+                "address" => crate::find::copy(&self.given.now.address.map(|n| n.to_string()).join(".")),
+                "todo" => self.lead(1),
+                "hijri" | "year" | "world" => self.lead(1),
+                "prayer" | "sun" => self.lead(5),
+                "network" | "ping" | "uptime" | "battery" => self.lead(3),
+                _ => {}
+            },
             Hit::Program(i) => {
                 if let Some(path) = self.programs.get(i) {
                     crate::tasks::start(path);
@@ -704,7 +775,7 @@ impl Notch {
             self.cover = (self.given.cover, [48, 128, i32::MAX].iter().filter_map(|side| self.canvas.bitmap(&smaller(&cover, *side))).collect());
         }
         self.canvas.veil(1. - self.hidden.at);
-        self.canvas.mirror(false, self.plan.wide + 2. * ROOM);
+        self.canvas.mirror(false, self.most + 2. * ROOM);
         self.zones.clear();
         let look = self.look;
         let (shape, round) = self.shape();
@@ -740,7 +811,11 @@ impl Notch {
             }
         }
         if !drawn {
-            self.canvas.through(shape, round, self.board(), ROUND, &look);
+            // The glass is made for the larger of what it is and what it will be, once, while the board changes.
+            let (b, half) = (self.board(), self.board_aim() / 2.);
+            let still = self.spread.rests(half / 50.) && self.shelf.rests(self.arranges as u8 as f32);
+            let whole = if still { b } else { rect(ROOM.min(b.l), b.t, (ROOM + self.most).max(b.r), TOP + TALL + if self.shelf.at > 0. { SHELF } else { 0. }) };
+            self.canvas.through(shape, round, whole, ROUND, &look);
         }
         // ---- what stands on it
         if self.full.at > 0.01 {
@@ -800,7 +875,7 @@ impl Notch {
         let spot = between(between(from, tuned, tune), self.canvas_flip(self.cover_place()), pour::soft(open, 0.1, 1.));
         // On its way it never leaves the shape: it waits in the droplet until the notch has reached it.
         let (shape, _) = self.shape();
-        let edge = mix(4., self.plan.pad, open);
+        let edge = mix(4., 20., open);
         let to = if open > 0.02 { spot.l.min(shape.r - edge - spot.w()).max((shape.l + edge).min(from.l)) } else { spot.l };
         let spot = rect(to, spot.t, to + spot.w(), spot.b);
         let round = if self.square { 0. } else { mix(mix(8., 14., tune), 14., open) };
@@ -845,8 +920,8 @@ impl Notch {
     }
 
     fn cover_place(&self) -> Rect {
-        let l = ROOM + self.plan.pad;
-        rect(l, TOP + 30., l + 68., TOP + 98.)
+        let r = self.place_of(MUSIC).unwrap_or(rect(self.middle() - 34., TOP + 30., self.middle() + 34., TOP + 98.));
+        rect(r.l, r.t, r.l + 68., r.t + 68.)
     }
 
     fn timer(&self, r: Rect) {
@@ -911,33 +986,344 @@ impl Notch {
         if self.look.text.r + self.look.text.g + self.look.text.b > 1.5 { rgb(0x141416, 1.) } else { rgb(0xFFFFFF, 1.) }
     }
 
-    /// Everything on the board but the clock and the cover. Each group is there a moment after the one before it, the
-    /// middle first, each rising a little into its place.
+    /// Where a part of the board is right now, if it is on it.
+    fn place_of(&self, part: usize) -> Option<Rect> {
+        self.stood.iter().find(|s| s.part == part && s.there.at > 0.01).map(|s| self.spot_of(s))
+    }
+
+    fn spot_of(&self, s: &Stood) -> Rect {
+        let (l, t) = (self.middle() + s.ways[0].at * 100., TOP + s.ways[1].at * 100.);
+        rect(l, t, l + s.ways[2].at * 100., t + PARTS[s.part].tall)
+    }
+
+    /// Whether this PC has what a part shows.
+    fn has(&self, part: usize) -> bool {
+        match PARTS[part].name {
+            "graphics" => {
+                let (names, load) = crate::parts::now();
+                load.graphics.is_some() && !names.graphics.is_empty()
+            }
+            "battery" => self.given.now.battery.is_some(),
+            _ => true,
+        }
+    }
+
+    /// How wide the board will be. While it is arranged there is room for the line of words above the shelf.
+    fn board_aim(&self) -> f32 {
+        self.laid.wide.max(if self.arranges { self.most.min(760.) } else { 0. })
+    }
+
+    /// Every part a step nearer to its place, and the board to its size.
+    fn settle(&mut self, now: u64) -> bool {
+        let board = self.pulled.as_ref().map_or(&self.board, |p| &p.as_it_would).only(|p| self.has(p));
+        self.laid = board.lay(self.most);
+        let (wide, shut) = (self.laid.wide, self.open.at < 0.01 || crate::rules::still());
+        for (part, at) in &self.laid.places {
+            let to = [(at[0] - wide / 2.) / 100., at[1] / 100., at[2] / 100.];
+            match self.stood.iter_mut().find(|s| s.part == *part) {
+                Some(s) => s.to = to,
+                None => self.stood.push(Stood { part: *part, to, ways: to.map(Way::rest), there: Way::default() }),
+            }
+        }
+        let aim = self.board_aim() / 100.;
+        let tall = self.shelf_rows(aim * 100.).1 / 100.;
+        if shut {
+            (self.spread, self.shelf, self.shelf_tall) = (Way::rest(aim), Way::default(), Way::rest(tall));
+            self.stood.retain(|s| self.laid.places.iter().any(|p| p.0 == s.part));
+            for s in &mut self.stood {
+                (s.ways, s.there) = (s.to.map(Way::rest), Way::rest(1.));
+            }
+            return false;
+        }
+        let mut moves = self.spread.step(now, aim, GLIDE);
+        moves |= self.shelf.step(now, self.arranges as u8 as f32, if self.arranges { GLIDE } else { (0.36, 1.) });
+        moves |= self.shelf_tall.step(now, tall, GLIDE);
+        let held = self.pulled.as_ref().map(|p| p.part);
+        for s in &mut self.stood {
+            let here = held == Some(s.part) || self.laid.places.iter().any(|p| p.0 == s.part);
+            moves |= s.there.step(now, here as u8 as f32, (0.3, 1.));
+            for (n, way) in s.ways.iter_mut().enumerate() {
+                // The one in the hand goes where the hand goes; its width alone takes its time.
+                if held != Some(s.part) || n == 2 {
+                    moves |= way.step(now, s.to[n], GLIDE);
+                }
+            }
+        }
+        self.stood.retain(|s| s.there.at > 0.004 || self.laid.places.iter().any(|p| p.0 == s.part));
+        moves
+    }
+
+    fn arrange(&mut self, on: bool) {
+        (self.arranges, self.pinned) = (on, on);
+        self.heat(None);
+        self.wake();
+    }
+
+    /// The board as it is now goes into the settings.
+    fn keep(&mut self) {
+        let (text, before) = (self.board.text(), self.settings.board.clone());
+        if text != before {
+            self.settings.board = text.clone();
+            crate::sheet::tiling(|s| {
+                for part in PARTS.iter().filter(|p| text.contains(p.name) && !before.contains(p.name)) {
+                    s.prepare(part.name);
+                }
+                s.board = text;
+            });
+        }
+        self.wake();
+    }
+
+    /// The place of the mouse as the board counts, whichever way round it is drawn.
+    fn on_board(&self) -> Dot {
+        let p = self.mouse();
+        dot(self.flip_back(p.x), p.y)
+    }
+
+    /// A press on the board: perhaps the start of pulling the part that is there.
+    fn take_hold(&mut self) {
+        if !self.wants || self.full.at < 0.5 || self.paged > 0. || matches!(self.hot, Some(Hit::Sound | Hit::Light | Hit::Gone(_))) {
+            return;
+        }
+        let p = self.on_board();
+        let part = match self.hot {
+            Some(Hit::Add(part)) => Some(part),
+            _ => self.stood.iter().find(|s| self.spot_of(s).inset(-10., -8.).has(p)).map(|s| s.part),
+        };
+        self.pressed_at = Some((p, part));
+    }
+
+    /// The mouse moves with its button down. True: a part goes along with it.
+    fn drags(&mut self) -> bool {
+        let p = self.on_board();
+        if self.pulled.is_none() {
+            let Some((from, Some(part))) = self.pressed_at else { return false };
+            if (p.x - from.x).hypot(p.y - from.y) < 8. {
+                return false;
+            }
+            let shelved = !self.board.has(part);
+            if shelved {
+                // It comes out of the shelf whole, held by its middle.
+                let (w, h) = (PARTS[part].wide.min(256.), PARTS[part].tall);
+                let ways = [p.x - w / 2. - self.middle(), p.y - h / 2. - TOP, w].map(|at| Way::rest(at / 100.));
+                self.stood.retain(|s| s.part != part);
+                self.stood.push(Stood { part, to: ways.map(|w| w.at), ways, there: Way::default() });
+            }
+            let Some(at) = self.stood.iter().find(|s| s.part == part).map(|s| self.spot_of(s)) else { return false };
+            let grip = if shelved { dot(at.w() / 2., at.h() / 2.) } else { dot(from.x - at.l, from.y - at.t) };
+            self.pulled = Some(Pulled { part, grip, rest: self.board.without(part), as_it_would: self.board.clone(), off: false });
+            self.held = None;
+            self.heat(None);
+            unsafe { SetCapture(self.hwnd) };
+        }
+        let (b, m, most) = (self.board(), self.middle(), self.most);
+        let Some(pulled) = &mut self.pulled else { return false };
+        let Some(s) = self.stood.iter_mut().find(|s| s.part == pulled.part) else { return false };
+        // Its own speed goes with it when it is let go.
+        let now = ticks();
+        for (n, to) in [(0, p.x - pulled.grip.x - m), (1, p.y - pulled.grip.y - TOP)] {
+            let to = to / 100.;
+            s.ways[n].follow(now, to);
+        }
+        pulled.off = p.x < b.l - 24. || p.x > b.r + 24. || p.y > TOP + TALL + 16.;
+        if pulled.off {
+            pulled.as_it_would = pulled.rest.clone();
+        } else {
+            let laid = pulled.rest.lay(most);
+            let mid = (s.ways[0].at + s.ways[2].at / 2., s.ways[1].at * 100. + PARTS[pulled.part].tall / 2.);
+            let spot = pulled.rest.spot(&laid, pulled.part, mid.0 * 100. + laid.wide / 2., mid.1);
+            if let Some(board) = pulled.rest.with(pulled.part, spot, most) {
+                pulled.as_it_would = board;
+            }
+        }
+        self.wake();
+        true
+    }
+
+    /// The part is let go: it glides into the place that opened for it. True: there was one.
+    fn let_down(&mut self) -> bool {
+        let Some(pulled) = self.pulled.take() else { return false };
+        // Beside the board it is taken off, but only while the board is arranged; else it goes back.
+        if !pulled.off || self.arranges {
+            self.board = pulled.as_it_would;
+            self.keep();
+        }
+        self.wake();
+        true
+    }
+
+    /// Everything on the board but the clock and the cover. The middle is there first, the others a moment after one
+    /// another, each rising a little into its place.
     fn things(&mut self) {
-        self.canvas.mirror(crate::words::arabic(), self.plan.wide + 2. * ROOM);
-        let (b, plan, full) = (self.board(), self.plan, self.full.at);
+        self.canvas.mirror(crate::words::arabic(), self.most + 2. * ROOM);
+        let full = self.full.at;
         let come = |place: usize| pour::soft(full, 0.07 * place as f32, 0.07 * place as f32 + 0.6);
-        let (top, foot) = (b.t + 30., b.b - 30.);
-        let l = b.l + plan.pad;
         let m = self.middle() - MIDDLE / 2.;
         self.canvas.part(come(0), 10.);
-        self.days(rect(m, top, m + MIDDLE, foot), come(1), come(3));
-        // A page lies over this group: it goes while the page comes.
+        self.date(rect(m, TOP + 30., m + MIDDLE, TOP + 136.));
+        // A page lies over the column of the switches: what stands there goes while the page comes.
         let clear = 1. - pour::soft(self.paged, 0., 0.45);
-        self.canvas.part(come(2) * clear, 10.);
-        self.music(rect(l, top, l + plan.left, top + 68.));
-        self.canvas.part(come(3) * clear, 10.);
-        self.switches(rect(l, top + 94., l + plan.left, foot));
-        let pc = b.r - plan.pad - PC;
-        if plan.sky {
-            let from = m + MIDDLE + 60.;
-            self.canvas.part(come(2), 10.);
-            self.sky(rect(from, top, from + 140., foot));
+        let paged = self.place_of(SWITCHES).or(self.place_of(TIMER)).filter(|_| self.paged > 0.);
+        let held = self.pulled.as_ref().map(|p| p.part);
+        let all: Vec<(usize, Rect, f32)> = self.stood.iter().map(|s| (s.part, self.spot_of(s), s.there.at)).collect();
+        for (part, r, there) in all.iter().copied().filter(|a| Some(a.0) != held) {
+            let (side, column) = self.laid.columns.iter().find(|c| (c.2 - self.laid.wide / 2. + self.middle() - r.l).abs() < 40.).map_or((1, 0), |c| (c.0, c.1));
+            let nth = (r.t > TOP + 200.) as usize;
+            let there = there * come(match side { 1 => 1 + 2 * nth, 0 => 2 + nth, _ => 2 + 2 * column.min(1) });
+            let there = if paged.is_some_and(|p| r.l < p.r + 18. && r.r > p.l - 18.) { there * clear } else { there };
+            self.canvas.part(there, 10.);
+            self.whole(part, r, there);
         }
-        self.canvas.part(come(4), 10.);
-        self.pc(rect(pc, top, pc + PC, foot), come(4));
+        if self.shelf.at > 0.01 {
+            self.canvas.part(pour::soft(self.shelf.at, 0.3, 1.), 10.);
+            self.shelf();
+        }
+        if let Some((part, r, _)) = all.into_iter().find(|a| Some(a.0) == held) {
+            // In the hand: a little nearer than the board, on a ground of its own.
+            self.canvas.part(1., 0.);
+            let look = self.look;
+            let ground = r.inset(-14., -12.);
+            let round = if self.square { 0. } else { 22. };
+            for n in 0..5 {
+                let out = 3. * n as f32;
+                self.canvas.fill(rect(ground.l - out, ground.t - out + 6., ground.r + out, ground.b + out + 6.), rgb(0, 0.045), round + out);
+            }
+            self.canvas.fill(ground, Color { a: 0.94, ..crate::look::ground(&look) }, round);
+            self.canvas.stroke(ground.inset(0.5, 0.5), look.line, (round - 0.5f32).max(0.), 1.);
+            let zones = self.zones.len();
+            self.whole(part, r, 1.);
+            self.zones.truncate(zones);
+        }
         self.canvas.part(1., 0.);
-        self.canvas.mirror(false, self.plan.wide + 2. * ROOM);
+        self.canvas.mirror(false, self.most + 2. * ROOM);
+    }
+
+    /// One part of the board, and while the board is arranged its frame and the sign that takes it off.
+    fn whole(&mut self, part: usize, r: Rect, there: f32) {
+        let much = self.shelf.at.clamp(0., 1.);
+        let look = self.look;
+        let frame = r.inset(-10., -8.);
+        if much > 0.01 {
+            let light = self.lit(Hit::Whole(part));
+            self.canvas.fill(frame, alpha(look.text, (0.045 + 0.05 * light) * much), if self.square { 0. } else { 18. });
+        }
+        let zones = self.zones.len();
+        match part {
+            0 => self.music(r),
+            1 => self.switches(r),
+            2 => self.month(r),
+            3 => self.note(r),
+            4 => self.weather(r),
+            5 => self.moon(r),
+            6 => self.screen_time(r),
+            7..=9 => self.piece(part - 7, r, there),
+            10 => self.lines(r),
+            11 => self.clockwork(r),
+            _ => self.card(part, r),
+        }
+        if !self.arranges {
+            return;
+        }
+        self.zones.truncate(zones);
+        self.zones.push((frame, Hit::Whole(part)));
+        let off = dot(frame.r - 4., frame.t + 4.);
+        let light = self.lit(Hit::Gone(part));
+        self.canvas.circle(off, 10. + 1.5 * light, alpha(look.text, much));
+        self.canvas.icon(0xE711, rect(off.x - 10., off.y - 10., off.x + 10., off.y + 10.), 8., alpha(self.ink(), much));
+        self.zones.push((rect(off.x - 14., off.y - 14., off.x + 14., off.y + 14.), Hit::Gone(part)));
+    }
+
+    /// The parts that are not on the board, in rows on the shelf, and how tall the shelf is for them.
+    fn shelf_rows(&self, wide: f32) -> (Vec<(usize, Rect)>, f32) {
+        let (left, right) = (self.middle() - wide / 2. + 24., self.middle() + wide / 2. - 24.);
+        let (mut x, mut y) = (left, TOP + TALL + 62.);
+        let mut all = Vec::new();
+        for (n, part) in PARTS.iter().enumerate().filter(|(n, _)| !self.board.has(*n) && self.has(*n)) {
+            let w = self.canvas.measure(&crate::words::said(part.words), Font::Body) + 54.;
+            if x + w > right {
+                (x, y) = (left, y + 44.);
+            }
+            all.push((n, rect(x, y, x + w, y + 36.)));
+            x += w + 8.;
+        }
+        (all, (y + 36. + 22. - TOP - TALL).min(SHELF))
+    }
+
+    fn shelf(&mut self) {
+        let look = self.look;
+        let b = self.board();
+        let top = TOP + TALL;
+        self.canvas.fill(rect(b.l + 24., top, b.r - 24., top + 1.), alpha(look.text, 0.12), 0.);
+        // What can be done, at the end of the line.
+        let mut end = b.r - 24.;
+        for (words, hit, strong) in [("Done", Hit::Done, true), ("All settings", Hit::Every, false), ("Reset", Hit::Usual, false)] {
+            let w = self.canvas.measure(&crate::words::said(words), Font::Body) + 30.;
+            let r = rect(end - w, top + 14., end, top + 48.);
+            self.plate(r, hit, strong, 17.);
+            self.canvas.text_in(words, r, Font::Body, if strong { self.ink() } else { look.text }, Align::Center, false);
+            end -= w + 8.;
+        }
+        self.canvas.text("Pull a part anywhere, or press one to add it", rect(b.l + 24., top + 14., end - 8., top + 48.), Font::Body, look.dim);
+        for (part, r) in self.shelf_rows(b.w()).0 {
+            if self.pulled.as_ref().is_some_and(|p| p.part == part) || r.b > top + SHELF {
+                continue;
+            }
+            self.plate(r, Hit::Add(part), false, 18.);
+            self.canvas.icon(PARTS[part].sign, rect(r.l + 10., r.t, r.l + 34., r.b), 14., look.dim);
+            self.canvas.text(PARTS[part].words, rect(r.l + 40., r.t, r.r - 6., r.b), Font::Body, look.text);
+        }
+    }
+
+    /// A card: its sign, its name, and what there is to say now.
+    fn card(&mut self, part: usize, r: Rect) {
+        let look = self.look;
+        self.warmth(rect(r.l - 10., r.t - 6., r.r + 10., r.b + 6.), Hit::Card(part));
+        let (name, says) = if PARTS[part].name == "todo" {
+            let todo = crate::lists::read(crate::lists::TODO);
+            let says = todo.first().cloned().unwrap_or_else(|| crate::words::said("Nothing to do").into());
+            (crate::words::said("To do").to_string(), if todo.len() > 1 { format!("{says}  +{}", todo.len() - 1) } else { says })
+        } else {
+            match crate::bar::said(&[PARTS[part].name.to_string()]).into_iter().next() {
+                // The short name is the better one when it says which: a town, a prayer, a currency.
+                Some((_, own, says, "prayer" | "sun" | "world" | "rate")) => (crate::words::said(&own).to_string(), says),
+                Some((_, _, says, _)) => (crate::words::said(PARTS[part].words).to_string(), says),
+                None => (crate::words::said(PARTS[part].words).to_string(), "…".into()),
+            }
+        };
+        let spot = rect(r.l, r.t + 8., r.l + 40., r.t + 48.);
+        self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });
+        self.canvas.icon(PARTS[part].sign, spot, 17., look.text);
+        self.canvas.text(&name, rect(r.l + 52., r.t + 8., r.r + 8., r.t + 28.), Font::Small, look.dim);
+        self.canvas.text(&says, rect(r.l + 52., r.t + 27., r.r + 8., r.t + 48.), Font::Strong, look.text);
+    }
+
+    /// The timer with its lengths: a ring that empties while it runs.
+    fn clockwork(&mut self, r: Rect) {
+        let look = self.look;
+        let (middle, y) = (dot(r.l + 30., r.t + 34.), r.t + 34.);
+        self.canvas.arc(middle, 27., 1., alpha(look.text, 0.13), 4.);
+        if let Some(end) = self.given.timer {
+            let left = end.saturating_sub(ticks()) as f32 / 60_000.;
+            self.canvas.arc(middle, 27., (left / (self.settings.minutes.max(left.ceil() as u32) as f32)).clamp(0.004, 1.), look.accent, 4.);
+            self.canvas.icon(0xE916, rect(middle.x - 14., middle.y - 14., middle.x + 14., middle.y + 14.), 16., look.text);
+            self.canvas.large(&self.beside(), rect(r.l + 76., y - 20., r.r - 84., y + 20.), 26., true, look.text, Align::Left);
+            let stop = rect(r.r - 76., y - 17., r.r, y + 17.);
+            self.plate(stop, Hit::Minutes(0), false, 17.);
+            return self.canvas.text_in("Stop", stop, Font::Body, look.text, Align::Center, false);
+        }
+        self.canvas.icon(0xE916, rect(middle.x - 14., middle.y - 14., middle.x + 14., middle.y + 14.), 16., look.text);
+        self.canvas.text("Timer", rect(r.l + 72., r.t, r.r, r.t + 24.), Font::Strong, look.text);
+        let mut lengths = vec![5, 10, 25, self.settings.minutes];
+        lengths.sort_unstable();
+        lengths.dedup();
+        let (gap, n) = (6., lengths.len() as f32);
+        let w = ((r.r - r.l - 72. + gap) / n - gap).min(56.);
+        for (i, m) in lengths.into_iter().enumerate() {
+            let x = r.l + 72. + i as f32 * (w + gap);
+            let t = rect(x, r.t + 30., x + w, r.t + 62.);
+            self.plate(t, Hit::Minutes(m), false, 16.);
+            self.canvas.text_in(&m.to_string(), t, Font::Strong, look.text, Align::Center, false);
+        }
     }
 
     fn music(&mut self, r: Rect) {
@@ -1071,25 +1457,28 @@ impl Notch {
         }
     }
 
-    /// The date under the clock, the month, and what arrived last.
-    fn days(&mut self, r: Rect, days: f32, note: f32) {
+    /// The date under the clock.
+    fn date(&mut self, r: Rect) {
+        let look = self.look;
+        self.zones.push((rect(r.l, r.t, r.r, r.t + 90.), Hit::Clock));
+        self.canvas.text_in(&crate::bar::long_date(), rect(r.l, r.t + 68., r.r, r.t + 90.), Font::Body, look.dim, Align::Center, false);
+        if self.place_of(WEATHER).is_none() && !self.given.weather.town.is_empty() {
+            // The sky has no place of its own here: it is told in one line.
+            let says = format!("{:.0}°  {}", self.given.weather.degrees, crate::words::said(crate::weather::sky(self.given.weather.code).0));
+            self.canvas.text_in(&says, rect(r.l, r.t + 88., r.r, r.t + 106.), Font::Small, look.dim, Align::Center, false);
+        }
+    }
+
+    fn month(&mut self, r: Rect) {
         let look = self.look;
         let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         let (y, month) = (now.wYear as i64, now.wMonth as i64);
         let first = crate::panel::day_number(y, month, 1);
         let next = if month == 12 { crate::panel::day_number(y + 1, 1, 1) } else { crate::panel::day_number(y, month + 1, 1) };
         let today = crate::panel::day_number(y, month, now.wDay as i64);
-        self.zones.push((rect(r.l, r.t, r.r, r.t + 90.), Hit::Clock));
-        self.canvas.text_in(&crate::bar::long_date(), rect(r.l, r.t + 68., r.r, r.t + 90.), Font::Body, look.dim, Align::Center, false);
-        if !self.plan.sky && !self.given.weather.town.is_empty() {
-            // The sky has no group of its own here: it is told in one line.
-            let says = format!("{:.0}°  {}", self.given.weather.degrees, crate::words::said(crate::weather::sky(self.given.weather.code).0));
-            self.canvas.text_in(&says, rect(r.l, r.t + 88., r.r, r.t + 106.), Font::Small, look.dim, Align::Center, false);
-        }
-        self.canvas.part(days, 10.);
         // The week begins with Sunday; the names are those of this week's days.
         let each = r.w() / 7.;
-        let head = r.t + 110.;
+        let head = r.t + 2.;
         let lead = (now.wDayOfWeek as i64 + first - today).rem_euclid(7);
         for i in 0..7 {
             let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + i);
@@ -1114,9 +1503,13 @@ impl Notch {
             self.canvas.text_in(&day.to_string(), rect(cx - 16., cy - 11., cx + 16., cy + 11.), if is { Font::Strong } else { Font::Body }, ink, Align::Center, false);
             self.zones.push((rect(cx - each / 2., cy - pitch / 2., cx + each / 2., cy + pitch / 2.), Hit::Day(day)));
         }
+    }
+
+    /// What arrived last.
+    fn note(&mut self, r: Rect) {
+        let look = self.look;
         // ---- what arrived last; else what there is to do; else a quiet word, never a hole
-        self.canvas.part(note, 10.);
-        let card = rect(r.l - 10., r.b - 68., r.r + 10., r.b);
+        let card = rect(r.l - 10., r.t, r.r + 10., r.b);
         self.plate(card, Hit::Note, false, 20.);
         let notes = if crate::notes::ON.load(std::sync::atomic::Ordering::Relaxed) && crate::notes::allowed() { crate::notes::recent() } else { Vec::new() };
         let todo = crate::lists::read(crate::lists::TODO);
@@ -1137,7 +1530,7 @@ impl Notch {
         self.canvas.text_in(&right, rect(card.r - 16. - w, card.t + 14., card.r - 16., card.t + 34.), Font::Small, look.dim, Align::Right, false);
     }
 
-    fn sky(&mut self, r: Rect) {
+    fn weather(&mut self, r: Rect) {
         let look = self.look;
         let w = self.given.weather.clone();
         self.warmth(rect(r.l - 10., r.t - 8., r.r + 10., r.t + 98.), Hit::Sky);
@@ -1156,8 +1549,11 @@ impl Notch {
             let day = w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1));
             self.canvas.text(&format!("{}{day}", w.town), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
         }
-        // ---- the moon as it stands in the sky tonight
-        let y = r.t + 122.;
+    }
+
+    /// The moon as it stands in the sky tonight.
+    fn moon(&mut self, r: Rect) {
+        let (look, y) = (self.look, r.t);
         self.warmth(rect(r.l - 10., y - 8., r.r + 10., y + 136.), Hit::Moon);
         let round = crate::bar::moon_round();
         let (name, lit) = crate::bar::moon();
@@ -1170,8 +1566,11 @@ impl Notch {
         self.canvas.text(name, rect(r.l, y + 92., r.r + 8., y + 112.), Font::Strong, look.text);
         let (what, days) = if round < 0.5 { ("Full moon in {} days", (0.5 - round) * 29.530588) } else { ("New moon in {} days", (1. - round) * 29.530588) };
         self.canvas.text(&crate::words::with(what, &[&format!("{days:.0}")]), rect(r.l, y + 111., r.r + 8., y + 130.), Font::Small, look.dim);
-        // ---- the time at the screen today, hour by hour
-        let y = r.b - 66.;
+    }
+
+    /// The time at the screen today, hour by hour.
+    fn screen_time(&mut self, r: Rect) {
+        let (look, y) = (self.look, r.t);
         self.warmth(rect(r.l - 10., y - 8., r.r + 10., r.b + 8.), Hit::Screen);
         self.canvas.text("Screen time", rect(r.l, y, r.r, y + 18.), Font::Small, look.dim);
         self.canvas.text_in(&crate::usage::spoken(self.given.screen), rect(r.l, y, r.r, y + 18.), Font::Strong, look.text, Align::Right, false);
@@ -1244,37 +1643,39 @@ impl Notch {
 
     // ------------------------------------------------------------ the PC as living parts
 
-    fn pc(&mut self, r: Rect, there: f32) {
+    /// The processor (0), the memory (1) or the graphics (2), with how much they do and what they are called.
+    fn piece(&mut self, which: usize, r: Rect, there: f32) {
         let look = self.look;
         let (names, load) = crate::parts::now();
-        const SIDE: f32 = 72.;
-        let step = 98.;
         let gb = |bytes: u64| (bytes as f64 / (1u64 << 30) as f64).round();
-        let memory = names.sticks.iter().sum::<u64>().max(names.memory);
-        let mut parts = vec![
-            (0, format!("{:.0}%", load.processor * 100.), names.processor.clone()),
-            (1, crate::words::with("{} GB", &[&gb(load.used).to_string()]), format!("{} {}", crate::words::with("of {}", &[&gb(memory).to_string()]), names.kind)),
-        ];
-        if let Some(part) = load.graphics.filter(|_| !names.graphics.is_empty()) {
-            parts.push((2, format!("{:.0}%", part * 100.), names.graphics.clone()));
-        }
-        for (i, (which, number, name)) in parts.into_iter().enumerate() {
-            let y = r.t + i as f32 * step;
-            let spot = rect(r.l, y, r.l + SIDE, y + SIDE);
-            self.warmth(rect(r.l - 10., y - 10., r.r + 10., y + SIDE + 10.), Hit::Part(which));
-            let light = self.lit(Hit::Part(which));
-            self.closer(spot, light);
-            match which {
-                0 => self.chip(spot, there),
-                1 => self.sticks(spot, names.sticks.len().clamp(1, 4)),
-                _ if names.card => self.fan(spot, there, light),
-                _ => self.screen_part(spot),
+        let (number, name) = match which {
+            0 => (format!("{:.0}%", load.processor * 100.), names.processor.clone()),
+            1 => {
+                let memory = names.sticks.iter().sum::<u64>().max(names.memory);
+                (crate::words::with("{} GB", &[&gb(load.used).to_string()]), format!("{} {}", crate::words::with("of {}", &[&gb(memory).to_string()]), names.kind))
             }
-            self.closer(spot, 0.);
-            let l = spot.r + 18.;
-            self.canvas.large(&number, rect(l, y + 12., r.r + 14., y + 40.), 22., true, look.text, Align::Left);
-            self.canvas.text(&name, rect(l, y + 40., r.r + 12., y + 58.), Font::Small, look.dim);
+            _ => (format!("{:.0}%", load.graphics.unwrap_or(0.) * 100.), names.graphics.clone()),
+        };
+        let spot = rect(r.l, r.t, r.l + r.h(), r.b);
+        self.warmth(r.inset(-10., -10.), Hit::Part(which));
+        let light = self.lit(Hit::Part(which));
+        self.closer(spot, light);
+        match which {
+            0 => self.chip(spot, there),
+            1 => self.sticks(spot, names.sticks.len().clamp(1, 4)),
+            _ if names.card => self.fan(spot, there, light),
+            _ => self.screen_part(spot),
         }
+        self.closer(spot, 0.);
+        let l = spot.r + 18.;
+        self.canvas.large(&number, rect(l, r.t + 12., r.r + 14., r.t + 40.), 22., true, look.text, Align::Left);
+        self.canvas.text(&name, rect(l, r.t + 40., r.r + 12., r.t + 58.), Font::Small, look.dim);
+    }
+
+    /// What goes to and from the disk and the network, as light that runs along a line.
+    fn lines(&mut self, r: Rect) {
+        let look = self.look;
+        let load = crate::parts::now().1;
         let speed = |bytes: u64| match bytes {
             b if b >= 1 << 20 => format!("{:.0} MB/s", b as f64 / (1u64 << 20) as f64),
             b => format!("{} KB/s", b >> 10),
@@ -1283,7 +1684,7 @@ impl Notch {
         let lines = [("Disk", load.drive.map(speed)), ("Network", Some(format!("{} {}", if net.down >= net.up { "↓" } else { "↑" }, speed(net.down.max(net.up)))))];
         for (i, (name, says)) in lines.into_iter().enumerate() {
             let Some(says) = says else { continue };
-            let y = r.b - 72. + i as f32 * 42.;
+            let y = r.t + i as f32 * 42.;
             self.canvas.text(name, rect(r.l, y, r.r, y + 18.), Font::Small, look.dim);
             self.canvas.text_in(&says, rect(r.l, y, r.r, y + 18.), Font::Strong, look.text, Align::Right, false);
             self.flow(rect(r.l, y + 23., r.r, y + 28.), self.turned[1 + i], self.levels[3 + i], i == 1);
@@ -1423,6 +1824,7 @@ impl Notch {
         let on = |r: Rect| format!("{} {} {} {}", at.left + (r.l * s) as i32, at.top + (r.t * s) as i32, at.left + (r.r * s) as i32, at.top + (r.b * s) as i32);
         let (shape, _) = self.shape();
         let mut out = format!("open {:.3}\r\nwants {}\r\npinned {}\r\nthrough {}\r\nshape {}\r\nsmall {}\r\nboard {}\r\n", self.open.at, self.wants as u8, self.pinned as u8, self.through as u8, on(shape), on(self.pill()), on(self.board()));
+        out += &format!("arranges {}\r\nboard is {}\r\n", self.arranges as u8, self.board.text());
         out += &format!("song {:.3}\r\ndroplet {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, self.drop(shape, false).map_or(String::new(), on), self.tune.at, self.side.at, self.aside);
         for (r, hit) in &self.zones {
             out += &format!("zone {} {hit:?}\r\n", on(if self.full.at > 0.01 { self.canvas_flip(*r) } else { *r }));
@@ -1484,7 +1886,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEMOVE => {
                 with(|n| {
                     let p = n.mouse();
+                    let goes = n.drags();
                     match n.held {
+                        _ if goes => {}
                         Some(hit @ (Hit::Sound | Hit::Light)) => n.pull(hit, p.x),
                         _ => {
                             let on = n.at(if n.full.at > 0.01 { dot(n.flip_back(p.x), p.y) } else { p });
@@ -1499,6 +1903,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|n| {
                     n.held = n.hot;
+                    n.take_hold();
                     if let Some(hit @ (Hit::Sound | Hit::Light)) = n.hot {
                         SetCapture(hwnd);
                         let x = n.mouse().x;
@@ -1510,11 +1915,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ReleaseCapture();
                 with(|n| {
                     let held = n.held.take();
+                    n.pressed_at = None;
+                    if n.let_down() {
+                        return;
+                    }
                     if let Some(hit) = held.filter(|h| n.hot == Some(*h)) {
                         n.press(hit);
                     }
                 });
             }
+            WM_RBUTTONUP => _ = with(|n| if n.wants && n.full.at > 0.5 { n.arrange(!n.arranges) }),
+            WM_CAPTURECHANGED => _ = with(|n| if n.pulled.take().is_some() { n.wake() }),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
@@ -1548,7 +1959,16 @@ pub fn start() {
             square: false,
             settings,
             given: Given::default(),
-            plan: plan(1920.),
+            most: 1200.,
+            board: Board::default(),
+            laid: Laid::default(),
+            stood: Vec::new(),
+            spread: Way::default(),
+            arranges: false,
+            shelf: Way::default(),
+            shelf_tall: Way::default(),
+            pulled: None,
+            pressed_at: None,
             open: Way::default(),
             full: Way::default(),
             swell: Way::default(),
