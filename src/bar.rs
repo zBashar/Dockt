@@ -2641,6 +2641,12 @@ pub fn run() {
         SetTimer(Some(hwnd), 1, 250, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            // The Windows key never reaches a window of this program: a window that has the keyboard (the search)
+            // and is told of the key going down and up asks Windows for its own Start, as every window does that
+            // leaves the key to Windows. Seen when the key was pressed again to close the search.
+            if matches!(message.message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP) && matches!(message.wParam.0 as u16, 0x5B | 0x5C) {
+                continue;
+            }
             _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
