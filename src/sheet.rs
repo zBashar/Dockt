@@ -1059,7 +1059,7 @@ impl Sheet {
             self.canvas.stroke(shape, look.line, 0., 1.);
         }
         let begun = self.canvas.within(shape, round);
-        self.canvas.veil(crate::pour::soft(h.way.at, 0.25, 0.75));
+        self.canvas.veil(crate::pour::soft(h.way.at, 0.08, 0.55));
         self.canvas.mirror(crate::words::arabic(), w);
         // A panel gets the way back over it; the small pages bring their own.
         let head = if self.kind == 0 { 0. } else { 32. };

@@ -64,8 +64,8 @@ $plan = @{ 48 = { Made 1 }; 168 = { [L]::SetCursorPos($middle + 200, 60) }; 172 
   # Start: out of the small notch and back, then out of the open board and back.
   1000 = { Toggle }; 1080 = { Toggle }; 1150 = { [L]::SetCursorPos($middle, 18) }; 1240 = { Toggle; [L]::SetCursorPos(300, 800) }; 1340 = { Toggle }
   # A part pulled across the board and back again: its neighbours make room. Then a page behind an arrow, and back.
-  1430 = { [L]::SetCursorPos($middle, 18) }; 1520 = { Hold "Whole(4)" "Whole(7)" 1524 54 }; 1600 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
-  1660 = { Hold "Whole(4)" "Whole(5)" 1664 50 }; 1740 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+  1430 = { [L]::SetCursorPos($middle, 18) }; 1520 = { Hold "Sky" "Part(0)" 1524 54 }; 1600 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+  1660 = { Hold "Sky" "Moon" 1664 50 }; 1740 = { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
   1800 = { $a = Zone "Arrow(4)"; [L]::SetCursorPos($a[0], $a[1]) }; 1816 = { [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
   1910 = { Key 0x1B }; 1980 = { [L]::SetCursorPos($middle, 1000) }
   # The brightness and a notification, both out of the notch: alone, then one after the other.

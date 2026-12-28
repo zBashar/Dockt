@@ -1949,7 +1949,18 @@ impl Canvas {
         }
         let t = self.t();
         let begun = self.within(r, radius);
-        self.surface(whole, round, look);
+        // Larger than what it becomes: the glass reaches as far as the shape, and turns into the last one on the way.
+        // The same one all the way, so that not every picture asks for another glass.
+        let more = (whole.l - r.l).max(r.r - whole.r).max(r.b - whole.b).max(0.);
+        if more > 1. {
+            let (far, deep) = (if whole.l - r.l > 280. { 460. } else { 300. }, if r.b > whole.b { 240. } else { 0. });
+            self.surface(rect(whole.l - far, whole.t, whole.r + far, whole.b + deep), round, look);
+        }
+        let last = self.faint(1. - (more / 90.).min(1.));
+        if more < 90. {
+            self.surface(whole, round, look);
+        }
+        self.whole_again(last);
         self.whole_again(begun);
         let r = self.flip(r).inset(0.5, 0.5);
         let ink = |a: f32| rgb(0xFFFFFF, if look.dark { a } else { a * 2.2 });

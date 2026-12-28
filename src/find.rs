@@ -1123,6 +1123,10 @@ impl Find {
             }
             _ = SetFocus(Some(self.hwnd));
             crate::switch::hand_on();
+            // Coming to the front laid it over what is still leaving the board.
+            if self.notch.is_some_and(|g| g.since > 0) {
+                crate::notch::over();
+            }
         }
     }
 
