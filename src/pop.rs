@@ -462,7 +462,9 @@ impl Pop {
                 let at = self.canvas.poured(from, whole, round, self.way.at, &look);
                 // What stands on it goes along with its middle.
                 off = ((at.t + at.b) - (whole.t + whole.b)) / 2.;
-                self.canvas.within(at, round.min(at.h() / 2.))
+                let within = self.canvas.within(at, round.min(at.h() / 2.));
+                self.canvas.squeeze((at.w() / whole.w()).min(at.h() / whole.h()).min(1.), dot((at.l + at.r) / 2., (at.t + at.b) / 2.));
+                within
             }
             None => {
                 self.canvas.surface(whole, round, &look);
@@ -479,6 +481,7 @@ impl Pop {
         }
         self.canvas.part(1., 0.);
         self.canvas.pop();
+        self.canvas.squeeze(1., dot(0., 0.));
         self.canvas.whole_again(begun);
         self.canvas.end();
     }

@@ -553,6 +553,8 @@ pub struct Canvas {
     nudge: Cell<(f32, f32)>,
     /// How big everything is drawn, and around which point: a pane that comes or goes grows out of where it comes from.
     grown: Cell<(f32, f32, f32)>,
+    /// The same for a part of the picture: see `squeeze`.
+    squeezed: Cell<(f32, f32, f32)>,
     from_x: Cell<Option<f32>>,
     /// How much of what is drawn right now is there, and how far below its place it still is: for parts that arrive.
     arriving: Cell<(f32, f32)>,
@@ -649,6 +651,7 @@ impl Canvas {
                 veiled: Cell::new(false),
                 nudge: Cell::new((0., 0.)),
                 grown: Cell::new((1., 0., 0.)),
+                squeezed: Cell::new((1., 0., 0.)),
                 from_x: Cell::new(None),
                 arriving: Cell::new((1., 0.)),
                 fit: Cell::new(1.),
@@ -1149,7 +1152,16 @@ impl Canvas {
     fn home(&self) -> Matrix3x2 {
         let (x, y) = self.nudge.get();
         let (s, ox, oy) = self.grown.get();
-        Matrix3x2 { m11: s, m12: 0., m21: 0., m22: s, m31: x + ox * (1. - s), m32: y + oy * (1. - s) + self.arriving.get().1 * s }
+        let (k, kx, ky) = self.squeezed.get();
+        Matrix3x2 { m11: s * k, m12: 0., m21: 0., m22: s * k, m31: x + ox * (1. - s) + kx * (1. - k) * s, m32: y + oy * (1. - s) + (ky * (1. - k) + self.arriving.get().1 * k) * s }
+    }
+    /// What is drawn from now on is `k` times its size around this place: what stands on a drop that still grows. 1 ends it.
+    pub fn squeeze(&self, k: f32, about: Dot) {
+        let about = dot(self.flip_x(about.x), about.y);
+        self.squeezed.set((k.clamp(0.05, 1.), about.x, about.y));
+        if self.target.borrow().is_some() {
+            unsafe { self.t().SetTransform(&self.home()) }
+        }
     }
     /// What is drawn from now on is a part that arrives: `much` of it is there (0 to 1), and it still lies
     /// `(1 - much) * rise` below its place. `part(1., 0.)` ends it. Grounds made with `backdrop` are not touched.

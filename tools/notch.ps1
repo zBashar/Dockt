@@ -51,6 +51,11 @@ function Tell($what, $with) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$what, [I
 $middle = [int]($screen.Width / 2)
 function Slide($x, $y, $steps) { $p = [Windows.Forms.Cursor]::Position; foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($p.X + ($x - $p.X) * $n / $steps), [int]($p.Y + ($y - $p.Y) * $n / $steps)) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 16 } }
 function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -Last 1; if ($z) { $n = $z -split " "; [int](([int]$n[1] + [int]$n[3]) / 2); [int](([int]$n[2] + [int]$n[4]) / 2) } }
+# ---- the bar instead of the notch, left alone: what does it hear all the time?
+Remove-Item Env:\DOCKT_FILM -ErrorAction SilentlyContinue; [L]::SetCursorPos(300, 500) | Out-Null; Start-Dockt "Windows" "notch=0`r`n"; Tell 10 40; Start-Sleep 5
+$r = [L]::FindWindowW("DocktPop", [NullString]::Value); if ([L]::IsWindowVisible($r)) { "FAIL in the bar's way the brightness goes by itself" } else { "ok   in the bar's way the brightness goes by itself" }
+[L]::PostMessageW((Bar), 0x8006, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1; Get-Content "$env:DOCKT_FOLDER\frames.txt"
+foreach ($c in "Dockt", "DocktDock", "DocktNotch", "DocktPop", "DocktFind", "DocktSheet") { "$c $('{0:x}' -f [long][L]::FindWindowW($c, [NullString]::Value))" }; Stop-Dockt
 # ---- the film
 function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
 Tidy

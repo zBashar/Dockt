@@ -1636,7 +1636,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ScreenToClient(hwnd, &mut at);
                 let caption = with(|e| {
                     let scale = e.canvas.scale();
-                    (at.y as f32) < 52. * scale && e.canvas.flip_x(at.x as f32 / scale) < WIDE - 56.
+                    let p = dot(e.canvas.flip_x(at.x as f32 / scale), at.y as f32 / scale);
+                    p.y < 52. && p.x < WIDE - 56. && !e.zones.iter().any(|z| z.0.has(p))
                 });
                 return LRESULT(if caption == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }

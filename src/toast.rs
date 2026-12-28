@@ -421,7 +421,9 @@ impl Toast {
                 let begun = self.canvas.faint(pour::soft(way, 0.5, 0.85));
                 // What stands on it goes along with its middle.
                 let y = y + (body.t + body.b - 2. * y - tall) / 2.;
+                self.canvas.squeeze((body.w() / WIDE).min(body.h() / tall).min(1.), dot((body.l + body.r) / 2., (body.t + body.b) / 2.));
                 self.card(i, rect(0., y, WIDE, y + tall), false);
+                self.canvas.squeeze(1., dot(0., 0.));
                 self.canvas.whole_again(begun);
                 self.canvas.whole_again(within);
                 continue;

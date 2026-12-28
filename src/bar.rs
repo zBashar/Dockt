@@ -647,6 +647,14 @@ fn screen_read() -> (String, u32) {
     (today, minutes)
 }
 
+thread_local!(static HEARD: std::cell::RefCell<HashMap<(isize, u32, usize), u32>> = Default::default());
+/// For the tests: how often each message came, so that one that comes without end is found.
+fn heard(m: &MSG) {
+    if std::env::var_os("DOCKT_FOLDER").is_some() {
+        HEARD.with(|h| *h.borrow_mut().entry((m.hwnd.0 as isize, m.message, if m.message == WM_TIMER { m.wParam.0 } else { 0 })).or_default() += 1);
+    }
+}
+
 /// The settings have been written elsewhere: they are read again in a moment.
 pub fn reread() {
     unsafe {
@@ -2677,7 +2685,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_STATE => {
                 with(|b| b.state());
-                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told());
+                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told() + &HEARD.with(|h| h.borrow().iter().filter(|h| *h.1 > 200).map(|h| format!("heard {:x} {:x} {:x}: {}\r\n", h.0.0, h.0.1, h.0.2, h.1)).collect::<String>()));
                 crate::live::state();
             }
             WM_PANEL => {
@@ -2724,7 +2732,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if town != b.settings.town {
                         b.weather = Weather::default();
                     }
-                    _ = b.towns.send(b.settings.town.clone());
+                    if b.weather.town.is_empty() {
+                        _ = b.towns.send(b.settings.town.clone());
+                    }
                     if b.rate.pair != b.settings.rate {
                         b.rate = Rate::default();
                         _ = b.pairs.send(b.settings.rate.clone());
@@ -2745,6 +2755,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_WEATHER => {
                 let weather = take::<Weather>(l);
                 with(|b| {
+                    // Nothing came: the last word on the same town still stands.
+                    if weather.town.is_empty() && !b.weather.town.is_empty() {
+                        return;
+                    }
                     b.weather = *weather;
                     b.redraw();
                 });
@@ -3112,6 +3126,7 @@ pub fn run() {
         SetTimer(Some(hwnd), 1, 250, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            heard(&message);
             _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }

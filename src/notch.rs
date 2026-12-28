@@ -220,6 +220,8 @@ struct Notch {
     looked: u64,
     /// Start has the shape now: only what is still leaving the board is drawn here.
     lent: bool,
+    /// It is drawn along with Start right now.
+    along: bool,
     /// How far a page has come that lies over the group of the settings.
     paged: f32,
     page_over: Rect,
@@ -866,6 +868,10 @@ impl Notch {
     // ------------------------------------------------------------ drawing
 
     fn paint(&mut self) {
+        // Start draws this one along with its own picture: a second one for the same moment would come too late.
+        if self.lent && self.full.at > 0.01 && !self.along {
+            return;
+        }
         let given = crate::bar::given().unwrap_or_else(|| self.given.clone());
         if self.given.shown && !given.shown {
             self.gone = ticks();
@@ -2201,6 +2207,7 @@ pub fn start() {
             icons: HashMap::new(),
             looked: 0,
             lent: false,
+            along: false,
             paged: 0.,
             page_over: rect(0., 0., 0., 0.),
             spent: false,
@@ -2276,7 +2283,9 @@ pub fn lend() -> Option<(RECT, f32, f32)> {
 pub fn along() {
     with(|n| {
         if n.lent && n.full.at > 0.01 {
+            n.along = true;
             n.paint();
+            n.along = false;
         }
     });
 }
