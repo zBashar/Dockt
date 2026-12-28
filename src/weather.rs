@@ -30,16 +30,6 @@ fn hour(text: &str, name: &str) -> String {
 
 /// The times of prayer for a town, from Aladhan (aladhan.com), which asks for no account and no key.
 fn prayers(town: &str) -> Vec<(String, String)> {
-    // The place that knows them is now and then slow to answer: it is asked up to three times before the widget stays away.
-    for again in 0..3 {
-        if again > 0 { std::thread::sleep(std::time::Duration::from_secs(2)) }
-        let found = prayers_once(town);
-        if !found.is_empty() { return found }
-    }
-    Vec::new()
-}
-
-fn prayers_once(town: &str) -> Vec<(String, String)> {
     let Some(answer) = crate::update::fetch(&format!("https://api.aladhan.com/v1/timingsByAddress?address={}", escaped(town)), 1 << 16) else { return Vec::new() };
     let answer = String::from_utf8_lossy(&answer);
     let mut found = Vec::new();
@@ -50,6 +40,33 @@ fn prayers_once(town: &str) -> Vec<(String, String)> {
         }
     }
     found
+}
+
+/// The times of prayer worked out from the sun's place alone, for when nobody answers: the town's own clock,
+/// morning and night by the angles of the Muslim World League (18 and 17 degrees), in Saudi Arabia by Umm al-Qura
+/// (18.5 degrees, night an hour and a half after sunset), afternoon when a shadow is as long as its thing.
+fn own(lat: f64, lon: f64, ahead: f64, year: i32, month: u32, day: u32, saudi: bool) -> Vec<(String, String)> {
+    let (y, m) = if month <= 2 { (year - 1, month + 12) } else { (year, month) };
+    let century = (y as f64 / 100.).floor();
+    let days = (365.25 * (y as f64 + 4716.)).floor() + (30.6001 * (m as f64 + 1.)).floor() + day as f64 + 2. - century + (century / 4.).floor() - 1524.5 - 2451545. - lon / 360.;
+    let turn = |a: f64| a.rem_euclid(360.);
+    let (g, q) = (turn(357.529 + 0.98560028 * days).to_radians(), turn(280.459 + 0.98564736 * days));
+    let l = turn(q + 1.915 * g.sin() + 0.020 * (2. * g).sin()).to_radians();
+    let e = (23.439 - 0.00000036 * days).to_radians();
+    let lean = (e.sin() * l.sin()).asin();
+    let right = turn((e.cos() * l.sin()).atan2(l.cos()).to_degrees()) / 15.;
+    let gap = (q / 15. - right + 12.).rem_euclid(24.) - 12.;
+    let noon = 12. + ahead - lon / 15. - gap;
+    let lat = lat.to_radians();
+    // How many hours from noon the sun stands that many degrees under the edge of the sky (None where it never does).
+    let under = |angle: f64| { let c = (-angle.to_radians().sin() - lat.sin() * lean.sin()) / (lat.cos() * lean.cos()); (c.abs() <= 1.).then(|| c.acos().to_degrees() / 15.) };
+    let shadow = { let high = (1. / (1. + (lat - lean).abs().tan())).atan(); let c = (high.sin() - lat.sin() * lean.sin()) / (lat.cos() * lean.cos()); (c.abs() <= 1.).then(|| c.acos().to_degrees() / 15.) };
+    let (Some(dawn), Some(set), Some(shadow)) = (under(if saudi { 18.5 } else { 18. }), under(0.833), shadow) else { return Vec::new() };
+    let night = if saudi { set + 1.5 } else { match under(17.) { Some(n) => n, None => return Vec::new() } };
+    [("Fajr", noon - dawn), ("Dhuhr", noon + 1. / 60.), ("Asr", noon + shadow), ("Maghrib", noon + set), ("Isha", noon + night)].iter().map(|(name, at)| {
+        let minutes = ((at.rem_euclid(24.)) * 60.).round() as u32 % 1440;
+        (name.to_string(), format!("{:02}:{:02}", minutes / 60, minutes % 60))
+    }).collect()
 }
 
 /// The numbers of the list after `"name":[` in a text.
@@ -87,7 +104,19 @@ pub fn read(town: &str) -> Option<Weather> {
     let daily = &sky[sky.rfind("\"daily\":").unwrap_or(0)..];
     let (most, least, kinds) = (numbers(daily, "temperature_2m_max"), numbers(daily, "temperature_2m_min"), numbers(daily, "weather_code"));
     let days = most.iter().zip(&least).zip(&kinds).map(|((a, b), c)| (*a, *b, *c as u32)).collect();
-    Some(Weather { humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers: if PRAYERS.load(std::sync::atomic::Ordering::Relaxed) { prayers(town) } else { Vec::new() } })
+    let prayers = if PRAYERS.load(std::sync::atomic::Ordering::Relaxed) {
+        let mut found = prayers(town);
+        if found.len() < 5 {
+            // Nobody answered: the times are worked out here, so the widget never stays away for that.
+            let day = now.find("\"time\":\"").and_then(|at| now.get(at + 8..at + 18)).unwrap_or("");
+            let part = |from: usize, to: usize| day.get(from..to).and_then(|n| n.parse::<u32>().ok());
+            if let (Some(year), Some(month), Some(date)) = (part(0, 4), part(5, 7), part(8, 10)) {
+                found = own(lat as f64, lon as f64, number(&sky, "utc_offset_seconds").unwrap_or(0.) as f64 / 3600., year as i32, month, date, place.contains("\"country_code\":\"SA\""));
+            }
+        }
+        found
+    } else { Vec::new() };
+    Some(Weather { humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers })
 }
 
 /// A word and a sign from the icon font for each kind of sky.

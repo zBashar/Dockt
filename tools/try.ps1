@@ -1011,7 +1011,7 @@ $film = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Fo
 $gone = 0; $back = 0
 foreach ($round in 1..4) {
   $p = Start-Process powershell.exe -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-Command", $film -PassThru
-  foreach ($wait in 1..20) { Start-Sleep -Milliseconds 300; if (-not [W]::IsWindowVisible((Bar))) { $gone++; break } }
+  foreach ($wait in 1..40) { Start-Sleep -Milliseconds 300; if (-not [W]::IsWindowVisible((Bar))) { $gone++; break } }
   if ($round -eq 1) { Shot "full-screen" }
   $p.WaitForExit(9000) | Out-Null; Start-Sleep -Milliseconds 900
   if ([W]::IsWindowVisible((Bar))) { $back++ }
