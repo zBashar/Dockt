@@ -48,9 +48,18 @@ function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Z
 function Undocked { [L]::ShowWindow([L]::FindWindowW("DocktDock", [NullString]::Value), 0) | Out-Null }
 $b = New-Object Drawing.Bitmap 1920, 1080, ([Drawing.Imaging.PixelFormat]::Format24bppRgb); $g = [Drawing.Graphics]::FromImage($b)
 function See($name) { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$out\$name.png", [Drawing.Imaging.ImageFormat]::Png) }
-# The programs on the menu: those of this machine that everybody knows.
-$known = Get-StartApps; $pins = foreach ($n in "Microsoft Edge", "File Explorer", "Settings", "Terminal", "Notepad", "Calculator", "Paint", "Photos", "Snipping Tool", "Character Map", "Control Panel", "Task Manager", "WordPad", "Magnifier") { $known | Where-Object Name -eq $n | Select-Object -First 1 | ForEach-Object { "shell:AppsFolder\$($_.AppID)" } }
+# Our own tools as programs of this machine: an empty program each, with its own sign, and a place in the start menu.
+$shell = New-Object -ComObject WScript.Shell
+foreach ($n in "Kept", "Snipt", "Typt") {
+  $d = "$env:ProgramFiles\$n"; New-Item -ItemType Directory -Force $d | Out-Null; $ico = (Resolve-Path "$Pictures\$n.ico").Path
+  powershell -NoProfile -Command "`$c = New-Object Microsoft.CSharp.CSharpCodeProvider; `$p = New-Object System.CodeDom.Compiler.CompilerParameters; `$p.GenerateExecutable = `$true; `$p.OutputAssembly = '$d\$n.exe'; `$p.CompilerOptions = '/target:winexe /win32icon:\`"$ico\`"'; `$r = `$c.CompileAssemblyFromSource(`$p, 'public class P { public static void Main() {} }'); `$r.Errors"
+  $l = $shell.CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\$n.lnk"); $l.TargetPath = "$d\$n.exe"; $l.Save(); "$n $(Test-Path "$d\$n.exe")"
+}
+Start-Sleep 4
+$known = Get-StartApps; $pins = foreach ($n in "Kept", "Snipt", "Typt", "Settings", "Terminal", "File Explorer", "Calculator", "Notepad", "Photos", "Paint", "Clock", "Microsoft Edge", "Snipping Tool", "Character Map", "Control Panel", "Task Manager", "WordPad", "Magnifier", "Remote Desktop Connection", "Windows Media Player Legacy", "Steps Recorder") { $known | Where-Object Name -eq $n | Select-Object -First 1 | ForEach-Object { "shell:AppsFolder\$($_.AppID)" } }
 [IO.File]::WriteAllLines("$env:DOCKT_FOLDER\menu.txt", [string[]]$pins); "on the menu: $($pins.Count) $($pins -join ' | ')"
+$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+[IO.File]::WriteAllLines("$env:DOCKT_FOLDER\pins.txt", [string[]]@("Kept", "Snipt", "Typt" | ForEach-Object { $f = "$env:ProgramFiles\$_\$_.exe"; "$($f.ToLower())`t$_`t$f" }) + "$($edge.ToLower())`tMicrosoft Edge`t$edge")
 $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
 
 # ---- the stills: the open board and, on the foot of the same desktop, the dock

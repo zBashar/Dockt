@@ -526,7 +526,7 @@ impl Notch {
             let on = within(self.board(), GRACE) && (self.open.at > 0.6 || within(shape, 40.));
             // Beside the board the window is only air: what lies behind it is pressed there, not this.
             self.let_through(!on && self.held.is_none() && self.pulled.is_none());
-            if on || self.pulled.is_some() || (pressed && self.held.is_some()) {
+            if on || crate::menu::up() || self.pulled.is_some() || (pressed && self.held.is_some()) {
                 self.away = 0;
             } else if self.pinned {
                 if pressed {

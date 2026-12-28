@@ -108,6 +108,10 @@ $i = 0; foreach ($page in "wifi", "bluetooth", "quiet", "awake", "timer", "tilin
   Press "Arrow($i)"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Check ([L]::IsWindowVisible($h)) "the page of $page opens"; Say "page-$page"
   $front = [L]::GetForegroundWindow(); Key 0x1B; $ms = 0; while ([L]::IsWindowVisible($h) -and $ms -lt 3000) { Start-Sleep -Milliseconds 50; $ms += 50 }; Check ($ms -lt 1200) "Escape leads back from $page (after $ms ms; in front $front, the page $h)"; $i++
 }
+# What has more than two choices shows them all at once.
+Press "Arrow(7)"; [L]::SetCursorPos($middle - 276, 247) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900
+$list = [L]::FindWindowW("DocktMenu", [NullString]::Value); Check ([L]::IsWindowVisible($list)) "the sizes of the screen stand in a list"; Say "sizes"
+Key 0x1B; Start-Sleep -Milliseconds 500; Check (-not [L]::IsWindowVisible($list)) "Escape shuts the list"; Check ([L]::IsWindowVisible($h)) "and the page is still there"; Key 0x1B; Gone; if ([L]::IsWindowVisible($h)) { Key 0x1B; Gone }
 # A day and what is written down for it, and the list of the notifications.
 Press "Day(12)"; Check ([L]::IsWindowVisible($h)) "the page of a day opens"
 foreach ($c in 0x31, 0x34, 0xBA) { if ($c -eq 0xBA) { [L]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero) }; Key $c }; [L]::keybd_event(0x10, 0, 2, [UIntPtr]::Zero)
@@ -181,7 +185,7 @@ Stop-Dockt
 # In Arabic everything stands the other way round, and the board still opens under the clock.
 function Over { [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1700 }
 function Off { [L]::SetCursorPos(200, ($screen.Height - 200)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500 }
-Start-Dockt "Liquid Glass" "dark=1`r`nlanguage=ar`r`n"; Made 1; Start-Sleep 1; Say "arabic-small"; Over; Say "arabic-open"; Press "Arrow(4)"; Say "arabic-timer"; Key 0x1B; Gone; Press "Arrow(7)"; Say "arabic-display"; Key 0x1B; Gone; Press "Sky"; Say "arabic-sky"; Key 0x1B; Gone; Press "Foot(1)"; Say "arabic-arrange"; Press "Done"; Off
+Start-Dockt "Liquid Glass" "dark=1`r`nlanguage=ar`r`n"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Made 1; Start-Sleep 1; Say "arabic-small"; Over; Say "arabic-open"; Press "Arrow(4)"; Say "arabic-timer"; Key 0x1B; Gone; Press "Arrow(7)"; Say "arabic-display"; Key 0x1B; Gone; Press "Sky"; Say "arabic-sky"; Key 0x1B; Gone; Press "Foot(1)"; Say "arabic-arrange"; Press "Done"; Off
 Tell 10 60; Start-Sleep -Milliseconds 900; Say "arabic-pop"; Tell 11 0; Start-Sleep 1; Say "arabic-note"; Key 0x5B; Start-Sleep -Milliseconds 1300; Say "arabic-start"; Key 0x1B; Start-Sleep 1; Stop-Dockt
 # Another screen: its clock stands in the middle too, and the notch comes to it. (Here the one screen plays the other one.)
 $env:DOCKT_SECOND_TEST = "1"; Start-Dockt "Mac" "dark=0`r`nsecond=1`r`n"; Say "second" ($screen.Height - 700)

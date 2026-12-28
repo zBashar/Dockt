@@ -48,6 +48,19 @@ const SKY_ROWS: usize = 6;
 const APP: f32 = 40.;
 
 const WIDE: f32 = 380.;
+/// So many sizes of the screen stand in the menu, the biggest first.
+const SIZES_SHOWN: usize = 14;
+/// The times Windows offers too, in seconds; never stands last.
+const RESTS: [u32; 14] = [60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 10800, 18000, 0];
+fn rest_words(seconds: u32) -> String {
+    match seconds / 60 {
+        0 if seconds == 0 => crate::words::said("Never").into_owned(),
+        0 | 1 => crate::words::said("1 minute").into_owned(),
+        m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]).to_string(),
+        60..120 => crate::words::said("1 hour").into_owned(),
+        m => crate::words::with("{} hours", &[&(m / 60).to_string()]).to_string(),
+    }
+}
 const PAD: f32 = 16.;
 /// The cards of the day: today, the month with its six weeks, and what waits.
 const TODAY: f32 = 2. * crate::rules::CARD_PAD + 78.;
@@ -111,13 +124,11 @@ enum Hit {
     /// A waiting notification: open its program, take it away.
     Note(usize),
     NoteGone(usize),
-    /// On the page of the display: the next or the one before of the sizes (0) or the rates (1) of the screen, keep
-    /// the new way, go back to the old one.
-    Step(u8, bool),
+    /// Everything a row can stand at: the sizes (0) and the rates (1) of the screen, the time until it goes dark (2) and
+    /// until the PC sleeps (3). Then for the screen: keep the new way, go back to the old one.
+    Choices(u8),
     Keep,
     Undo,
-    /// On the page of the power: a step in the time until the screen goes dark (0) or the PC sleeps (1).
-    Rest(u8, bool),
     /// On the page of the network: leave or forget the network of a row, the field of the password, go onto it.
     Drop(usize),
     Secret,
@@ -1700,25 +1711,53 @@ impl Sheet {
         all
     }
 
-    /// One step through the sizes (0) or the rates (1). The new way is on trial: kept by a press, else it goes back.
-    fn step(&mut self, which: u8, back: bool) {
+    /// All there is to choose from in a row, in a small menu with what is used now ticked: the sizes of the screen (0), its
+    /// rates (1), when the screen goes dark (2) and when the PC sleeps (3).
+    fn choices(&self, which: u8) {
+        let mut lines: Vec<crate::menu::Line> = Vec::new();
+        let mut add = |i: usize, words: String, on: bool| {
+            let line = crate::menu::line(100 * (which as usize + 1) + i, 0, &words);
+            lines.push(crate::menu::Line { on, ..line });
+        };
+        match which {
+            0 | 1 => {
+                let Some(now) = self.mode else { return };
+                if which == 0 {
+                    self.sizes().iter().enumerate().take(99).filter(|(i, s)| *i < SIZES_SHOWN || **s == (now.0, now.1)).for_each(|(i, s)| add(i, format!("{} \u{00D7} {}", s.0, s.1), *s == (now.0, now.1)));
+                } else {
+                    self.rates().iter().enumerate().take(99).for_each(|(i, r)| add(i, crate::words::with("{} Hz", &[&r.to_string()]).to_string(), *r == now.2));
+                }
+            }
+            _ => {
+                let now = self.idle[which as usize - 2];
+                RESTS.iter().enumerate().for_each(|(i, s)| add(i, rest_words(*s), now == Some(*s)));
+            }
+        }
+        crate::menu::show(self.hwnd, WM_MENU, lines, false);
+    }
+
+    /// One of them was chosen. A new way of the screen is on trial: kept by a press, else it goes back.
+    fn chosen(&mut self, which: usize, i: usize) {
+        if which >= 2 {
+            if let Some(&time) = RESTS.get(i) {
+                self.idle[which - 2] = crate::system::rest(which - 2, Some(time));
+                self.redraw();
+            }
+            return;
+        }
         let Some(now) = self.mode else { return };
         let to = if which == 0 {
-            let all = self.sizes();
-            let Some(at) = all.iter().position(|s| *s == (now.0, now.1)) else { return };
-            // Back is towards the smaller ones, which stand later.
-            let next = if back { at + 1 } else { at.wrapping_sub(1) };
-            let Some(size) = all.get(next) else { return };
+            let Some(size) = self.sizes().get(i).copied() else { return };
             // The quickest rate of the new size that is not quicker than now, else its quickest.
-            let rates: Vec<u32> = self.modes.iter().filter(|m| (m.0, m.1) == *size).map(|m| m.2).collect();
+            let rates: Vec<u32> = self.modes.iter().filter(|m| (m.0, m.1) == size).map(|m| m.2).collect();
             (size.0, size.1, rates.iter().copied().find(|r| *r <= now.2).or(rates.first().copied()).unwrap_or(now.2))
         } else {
-            let all = self.rates();
-            let Some(at) = all.iter().position(|r| *r == now.2) else { return };
-            let next = if back { at + 1 } else { at.wrapping_sub(1) };
-            let Some(rate) = all.get(next) else { return };
-            (now.0, now.1, *rate)
+            let Some(rate) = self.rates().get(i).copied() else { return };
+            (now.0, now.1, rate)
         };
+        if to == now {
+            return;
+        }
         let before = self.trial.map_or(now, |t| t.0);
         if crate::system::set_mode(to, false) {
             let number = self.trial.map_or(1, |t| t.1 + 1);
@@ -1750,6 +1789,18 @@ impl Sheet {
                 self.fit();
             }
         }
+    }
+
+    /// A row with its name, what it stands at, and a press that shows everything it can stand at.
+    fn choice(&mut self, row: Rect, name: &str, says: &str, which: Option<u8>) {
+        let look = self.look;
+        if let Some(which) = which {
+            self.plate(row.inset(0., 1.), Some(Hit::Choices(which)), crate::rules::ROW, false);
+            self.canvas.icon(0xE70D, rect(row.r - 32., row.t, row.r - 8., row.b), 9., alpha(look.text, look.text.a * crate::rules::SECOND));
+            self.zones.push((row, Hit::Choices(which)));
+        }
+        self.canvas.text(name, rect(row.l + 12., row.t, row.r - 150., row.b), Font::Body, look.text);
+        self.canvas.text_in(says, rect(row.r - 170., row.t, row.r - 38., row.b), Font::Strong, look.text, Align::Right, false);
     }
 
     /// A level to pull, with a sign at its start that can be pressed: the sound or the microphone on their page.
@@ -1995,21 +2046,11 @@ impl Sheet {
                     self.zones.push((row, Hit::Darken));
                     y += 40.;
                 }
-                // Size and rate of the screen: a step to each side; a new way must be kept, or it goes back.
+                // Size and rate of the screen, each with all it can be in a small menu; a new way must be kept, or it goes back.
                 if let Some(now) = self.mode {
-                    for (which, name, says) in [(0u8, "Resolution", format!("{} \u{00D7} {}", now.0, now.1)), (1, "Refresh rate", crate::words::with("{} Hz", &[&now.2.to_string()]))] {
-                        let row = rect(l, y, r, y + 36.);
-                        self.canvas.text(name, rect(row.l + 12., row.t, row.r - 190., row.b), Font::Body, look.text);
+                    for (which, name, says) in [(0u8, "Resolution", format!("{} \u{00D7} {}", now.0, now.1)), (1, "Refresh rate", crate::words::with("{} Hz", &[&now.2.to_string()]).to_string())] {
                         let many = if which == 0 { self.sizes().len() } else { self.rates().len() };
-                        for (back, x) in [(true, row.r - 178.), (false, row.r - 30.)] {
-                            let spot = rect(x, row.t + 4., x + 28., row.b - 4.);
-                            if many > 1 {
-                                self.plate(spot, Some(Hit::Step(which, back)), crate::rules::ROW, false);
-                                self.canvas.icon(if back { 0xE76B } else { 0xE76C }, spot, 11., look.text);
-                                self.zones.push((spot, Hit::Step(which, back)));
-                            }
-                        }
-                        self.canvas.text_in(&says, rect(row.r - 148., row.t, row.r - 32., row.b), Font::Strong, look.text, Align::Center, false);
+                        self.choice(rect(l, y, r, y + 36.), name, &says, (many > 1).then_some(which));
                         y += 38.;
                     }
                     if self.trial.is_some() {
@@ -2272,25 +2313,10 @@ impl Sheet {
                     self.zones.push((row, Hit::Mode(m)));
                     y += 36.;
                 }
-                // When the screen goes dark and the PC sleeps: a step to each side, set at once.
+                // When the screen goes dark and the PC sleeps: every time there is, in a small menu.
                 for (which, name) in [(0u8, "Turn off the screen after"), (1, "Sleep after")] {
                     let Some(now) = self.idle[which as usize] else { continue };
-                    let row = rect(l, y + 4., r, y + 40.);
-                    self.canvas.text(name, rect(row.l + 12., row.t, row.r - 190., row.b), Font::Body, look.text);
-                    for (back, x) in [(true, row.r - 178.), (false, row.r - 30.)] {
-                        let spot = rect(x, row.t + 4., x + 28., row.b - 4.);
-                        self.plate(spot, Some(Hit::Rest(which, back)), crate::rules::ROW, false);
-                        self.canvas.icon(if back { 0xE76B } else { 0xE76C }, spot, 11., look.text);
-                        self.zones.push((spot, Hit::Rest(which, back)));
-                    }
-                    let says = match now / 60 {
-                        0 if now == 0 => "Never".to_string(),
-                        0 | 1 => "1 minute".to_string(),
-                        m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]),
-                        60..120 => "1 hour".to_string(),
-                        m => crate::words::with("{} hours", &[&(m / 60).to_string()]),
-                    };
-                    self.canvas.text_in(&says, rect(row.r - 148., row.t, row.r - 32., row.b), Font::Strong, look.text, Align::Center, false);
+                    self.choice(rect(l, y + 4., r, y + 40.), name, &rest_words(now), Some(which + 2));
                     y += 38.;
                 }
                 if let Some(battery) = glance.now.battery {
@@ -2634,16 +2660,7 @@ impl Sheet {
                     }
                 }
             }
-            Hit::Step(which, back) => self.step(which, back),
-            Hit::Rest(which, back) => {
-                // The steps Windows offers too; never stands last.
-                const STEPS: [u32; 14] = [60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 10800, 18000, 0];
-                if let Some(now) = self.idle[which as usize] {
-                    let at = STEPS.iter().position(|s| *s == now).unwrap_or_else(|| STEPS.iter().position(|s| *s == 0 || *s > now).unwrap_or(13));
-                    let to = if back { at.saturating_sub(1) } else { (at + 1).min(13) };
-                    self.idle[which as usize] = crate::system::rest(which as usize, Some(STEPS[to]));
-                }
-            }
+            Hit::Choices(which) => self.choices(which),
             Hit::Keep => self.settle(true),
             Hit::Undo => self.settle(false),
             Hit::Forget(i) => {
@@ -3089,6 +3106,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if !lines.is_empty() {
                     crate::menu::show(hwnd, WM_MENU, lines, false);
                 }
+            }
+            WM_MENU if w.0 >= 100 => {
+                with(|s| s.chosen(w.0 / 100 - 1, w.0 % 100));
+                _ = SetForegroundWindow(hwnd);
             }
             WM_MENU => {
                 let page = match w.0 {

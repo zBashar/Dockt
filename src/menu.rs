@@ -174,7 +174,7 @@ impl Menu {
             } else {
                 self.canvas.icon(l.sign, rect(row.l + 6., row.t, row.l + 34., row.b), 14., alpha(look.dim, come));
             }
-            self.canvas.text(&l.words, rect(row.l + 40., row.t, row.r - 30., row.b), Font::Body, alpha(look.text, come));
+            self.canvas.text(&l.words, rect(row.l + if l.sign == 0 && !l.spin { 14. } else { 40. }, row.t, row.r - 30., row.b), Font::Body, alpha(look.text, come));
             if l.on {
                 self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., alpha(look.accent_text, come));
             }
@@ -330,6 +330,11 @@ pub fn change(id: usize, sign: u16, words: &str, spin: bool) {
             m.redraw();
         }
     });
+}
+
+/// Whether a menu is up: what it belongs to stays as long.
+pub fn up() -> bool {
+    with(|m| m.visible() && m.gone == 0) == Some(true)
 }
 
 /// Shows the menu at the mouse. The chosen line's number comes to `owner` as `answer`.
