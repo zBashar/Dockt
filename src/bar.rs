@@ -30,6 +30,7 @@ pub const CLASS: PCWSTR = w!("Dockt");
 const WM_ICON: u32 = WM_APP + 1;
 const WM_NOW: u32 = WM_APP + 2;
 const WM_SONG: u32 = WM_APP + 3;
+const WM_MADE: u32 = WM_APP + 68;
 const WM_COVER: u32 = WM_APP + 4;
 const WM_UPDATE: u32 = WM_APP + 5;
 /// Writes what is on the bar into `state.txt`, for the tests.
@@ -200,6 +201,10 @@ struct Bar {
     woke: u64,
     /// The song in the pill: since when it is whole, how small it is now (0 whole, 1 small), and when that was drawn.
     whole_since: u64,
+    /// How far the pill was out when it last began to come or go.
+    out_from: f32,
+    /// What the pill was like while it was there, so that it leaves as it was: its width, how small, and its song.
+    pill_was: (f32, f32, Option<Song>),
     /// When the song was paused; 0 while it plays or there is none.
     paused_at: u64,
     small: f32,
@@ -1428,6 +1433,20 @@ impl Bar {
                 pill_wide = pill_wide.min((says + 18. + 28.).min(220.));
             }
         }
+        // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
+        // when that starts, and draws back into it when it is over, from wherever it is at that moment.
+        let busy = (self.song_shown() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        let reached = |b: &Bar| {
+            let come = crate::peek::ease((ticks() - b.woke) as f32 / 260.);
+            b.out_from + (if b.busy { 1. } else { 0. } - b.out_from) * come
+        };
+        if busy != self.busy {
+            self.out_from = reached(self);
+            self.busy = busy;
+            self.woke = ticks();
+            crate::beat::on(self.hwnd, 4);
+        }
+        let out = reached(self);
         // A song alone goes small after a while: its cover and the moving bars. It is whole again under the mouse, with
         // its panel open, and for each new song.
         let alone = self.song_shown() && !(self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
@@ -1438,12 +1457,19 @@ impl Bar {
         let aim = if alone && self.settings.pill_small > 0 && ticks() > self.whole_since + 300 { 1. } else { 0. };
         let passed = ticks().saturating_sub(self.small_at).min(100) as f32;
         self.small_at = ticks();
-        self.small = if (self.small - aim).abs() < 0.004 { aim } else { crate::rules::follow(self.small, aim, passed) };
-        if self.small != aim {
+        self.small = if !busy { self.pill_was.1 } else if (self.small - aim).abs() < 0.004 { aim } else { crate::rules::follow(self.small, aim, passed) };
+        if busy && self.small != aim {
             crate::beat::on(self.hwnd, 4);
         }
-        let small = if alone { self.small } else { 0. };
+        let small = if alone || !busy { self.small } else { 0. };
         pill_wide += (76f32.min(pill_wide) - pill_wide) * small;
+        if busy {
+            self.pill_was = (pill_wide, small, self.song.clone().filter(|_| alone));
+        } else if out > 0. {
+            pill_wide = self.pill_was.0;
+        }
+        // Its song goes with it, also when the player has forgotten it already.
+        let worn = if busy { self.song.clone() } else { self.pill_was.2.clone() };
         if let Some(tint) = self.tint {
             let much = 1. - (-passed / 120.).exp();
             let m = |x: f32, y: f32| x + (y - x) * much;
@@ -1454,16 +1480,6 @@ impl Bar {
         }
         let pill_right = ((wide + pill_wide) / 2.).min(right);
         let place = rect(pill_right - pill_wide, top, pill_right, bottom);
-        // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
-        // when that starts, and draws back into it when it is over.
-        let busy = (self.song_shown() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
-        if busy != self.busy {
-            self.busy = busy;
-            self.woke = ticks();
-            crate::beat::on(self.hwnd, 4);
-        }
-        let come = crate::peek::ease((ticks() - self.woke) as f32 / 260.);
-        let out = if busy { come } else { 1. - come };
         let mid = (place.l + place.r) / 2.;
         let pill = rect(mid - place.w() / 2. * out, top, mid + place.w() / 2. * out, bottom);
 
@@ -1577,7 +1593,7 @@ impl Bar {
         }
         // The song may wear the colour of its cover: text turns light or dark to stay readable on it.
         let mut look = look.clone();
-        if alone && self.settings.pill_colour && self.tint.is_some() && out > 0.02 {
+        if (alone || !busy && worn.is_some()) && self.settings.pill_colour && self.tint.is_some() && out > 0.02 {
             let c = self.tint_now;
             let round = self.round_of(pill);
             self.canvas.fill(pill, alpha(c, 0.92), round);
@@ -1589,12 +1605,16 @@ impl Bar {
             look.accent = Color { r: strong(c.r), g: strong(c.g), b: strong(c.b), a: 1. };
         }
         let look = &look;
-        self.under(pill, Act::Pill);
+        if out > 0.02 {
+            self.under(pill, Act::Pill);
+        }
         let inner = place.inset(12., 0.);
         let pill = place;
         self.canvas.push(rect(mid - place.w() / 2. * out + 2., top, mid + place.w() / 2. * out - 2., bottom));
         let all = self.settings.pill_all;
-        if let Some((note, _, copied)) = self.note.clone().filter(|_| all) {
+        // Nothing of it is drawn when it is gone.
+        if out <= 0.02 {
+        } else if let Some((note, _, copied)) = self.note.clone().filter(|_| all) {
             // A notification that just came in: who it is from and what it says, or the login code in it.
             let cy = (pill.t + pill.b) / 2.;
             let tile = rect(inner.l - 5., cy - 13., inner.l + 21., cy + 13.);
@@ -1622,7 +1642,7 @@ impl Bar {
         } else if all && ticks() < self.rang {
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.danger);
             self.canvas.text("Timer finished", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
-        } else if let Some(song) = self.song.clone() {
+        } else if let Some(song) = worn {
             let cy = (pill.t + pill.b) / 2.;
             // The cover rounds with the pill: the same room at the start, above and below, and its corner is the
             // pill's corner less that room. In a fully round pill it is a circle.
@@ -1636,7 +1656,7 @@ impl Bar {
             if let Some(cover) = &self.cover_bitmap {
                 // The cover fills its shape: what does not fit is cut off at the sides, as on a record sleeve.
                 self.canvas.picture(cover, tile, round, 1.);
-            } else {
+            } else if busy {
                 // Sound from a browser comes without a cover: a tile in the look's own colour stands in.
                 self.canvas.fill(tile, alpha(look.accent, 0.22), round);
                 self.canvas.icon(0xE8D6, tile, 13., look.accent);
@@ -2072,6 +2092,7 @@ impl Bar {
         out += &format!("weather {:?}\r\nrate {:?}\r\nnote {}\r\n", self.weather, self.rate, self.note.is_some());
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
         out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
+        out += &format!("pill {}\r\n", self.zones.iter().filter(|z| matches!(z.1, Act::Pill | Act::Play)).map(|z| z.0.w() as i32).max().unwrap_or(0));
         out += &crate::tile::told();
         _ = std::fs::write(join(&folder(), "state.txt"), out);
     }
@@ -2441,6 +2462,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         b.panel_show();
                     }
                 });
+            }
+            // Made-up songs for the tests: 0 none, 1 plays, 2 paused, 3 another one.
+            WM_MADE if crate::base::demo() => {
+                let title = if w.0 == 3 { "Another Night" } else { "Desert Night Drive" };
+                Win::of(hwnd).send(WM_SONG, 0, (w.0 > 0).then(|| Song { title: title.into(), artist: "Layla Haddad".into(), playing: w.0 != 2, source: "Brave".into() }));
             }
             WM_COVER => {
                 let cover = take::<Picture>(l);
@@ -2820,6 +2846,8 @@ pub fn run() {
             busy: false,
             woke: 0,
             whole_since: 0,
+            out_from: 0.,
+            pill_was: (0., 0., None),
             paused_at: 0,
             small: 0.,
             small_at: 0,

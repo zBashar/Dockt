@@ -1551,7 +1551,8 @@ impl Canvas {
     }
 
     pub fn push(&self, clip: Rect) {
-        let clip = self.flip(clip);
+        // Turned inside out it would show what lies between its edges; it is to show nothing.
+        let clip = self.flip(rect(clip.l, clip.t, clip.r.max(clip.l), clip.b.max(clip.t)));
         unsafe { self.t().PushAxisAlignedClip(&clip.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) }
     }
     pub fn pop(&self) {

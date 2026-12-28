@@ -179,6 +179,19 @@ jobs:
       - shell: pwsh
         run: ./tools/pops.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
 
+  # Nothing of the song's pill is left when nothing plays.
+  song:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/song.ps1 build\Dockt.exe
+
   # The mouse cursors of every style, and the person's own back again.
   cursors:
     needs: build
