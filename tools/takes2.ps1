@@ -20,6 +20,15 @@ public static class L {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string d, byte[] m, IntPtr h, uint f, IntPtr l);
   public static int Size(string d, int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsExW(d, m, IntPtr.Zero, 1, IntPtr.Zero); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string d, IntPtr m, IntPtr h, uint f, IntPtr l);
+  // The wide screen becomes the first one, the machine's own goes.
+  public static string Only(string wide, string old, int w, int h) {
+    var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180020).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176);
+    var a = ChangeDisplaySettingsExW(wide, m, IntPtr.Zero, 0x10000011, IntPtr.Zero);
+    var n = new byte[220]; n[68] = 220; BitConverter.GetBytes(0x180020).CopyTo(n, 72); BitConverter.GetBytes(w).CopyTo(n, 76);
+    var b = ChangeDisplaySettingsExW(old, n, IntPtr.Zero, 0x10000001, IntPtr.Zero);
+    return a + " " + b + " " + ChangeDisplaySettingsExW(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+  }
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
   public static int[] Seen(IntPtr h) { R r; DwmGetWindowAttribute(h, 9, out r, 16); return new int[] { r.l, r.t, r.r, r.b }; }
@@ -50,7 +59,8 @@ Start-Sleep 10; & "$env:WINDIR\System32\DisplaySwitch.exe" /extend; Start-Sleep 
 Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Status) $($_.FriendlyName)" }
 $other = [Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
 if (-not $other) { "FAILED  there is no second screen"; exit 1 }
-"size $([L]::Size($other.DeviceName, 2880, 1620))"; Start-Sleep 4; & "$env:WINDIR\System32\DisplaySwitch.exe" /external; Start-Sleep 8
+"size $([L]::Size($other.DeviceName, 2880, 1620))"; Start-Sleep 4
+"only it $([L]::Only($other.DeviceName, [Windows.Forms.Screen]::PrimaryScreen.DeviceName, 2880, 1620))"; Start-Sleep 6
 "scale $([L]::Scale(0x9F, 2, [IntPtr]::Zero, 1))"; Start-Sleep 5
 $W = [L]::GetSystemMetrics(0); $H = [L]::GetSystemMetrics(1); "screen $W x $H, dpi $([L]::GetDpiForSystem())"
 if ($W -ne 2880) { "FAILED  the screen is not the wide one"; exit 1 }
