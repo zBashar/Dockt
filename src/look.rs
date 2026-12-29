@@ -2332,6 +2332,34 @@ impl Canvas {
         }
     }
 
+    /// The ground of a long thing that grows and shrinks along its length or slides: liquid glass is made for `rest` and
+    /// its middle drawn out, while both ends stay as they are.
+    pub fn drawn_out(&self, r: Rect, radius: f32, rest: Rect, look: &Look) {
+        let still = [r.l - rest.l, r.t - rest.t, r.r - rest.r, r.b - rest.b].iter().all(|d| d.abs() < 0.05);
+        if still || !self.drops.get() || look.square || !look.glass || (r.h() - rest.h()).abs() > 0.05 {
+            return self.surface(if still { rest } else { r }, radius, look);
+        }
+        let Some((pane, _)) = self.pane_of(rest, look.corner(radius, rest.h()), look.dark) else { return self.surface(r, radius, look) };
+        let (t, r) = (self.t(), self.flip(r));
+        unsafe {
+            let size = pane.GetSize();
+            let k = rest.w() / size.width.max(1.);
+            let end = (rest.h() / 2. + 24.).min(rest.w() / 2.).min(r.w() / 2.);
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let was = t.GetAntialiasMode();
+            // Where two of the three parts meet each point of the screen belongs to one of them: no line between them.
+            t.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            let pull = (r.w() - 2. * end) / (rest.w() - 2. * end).max(1.);
+            for (l, to, across, begins) in [(r.l, r.l + end, 1., r.l), (r.l + end, r.r - end, pull, r.l + end - end * pull), (r.r - end, r.r, 1., r.r - rest.w())] {
+                let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: k * across, m12: 0., m21: 0., m22: r.h() / size.height.max(1.), m31: begins, m32: r.t } };
+                if let Ok(brush) = t.CreateBitmapBrush(&pane, Some(&how), Some(&lay)) {
+                    t.FillRectangle(&D2D_RECT_F { left: l, top: r.t, right: to, bottom: r.b }, &brush);
+                }
+            }
+            t.SetAntialiasMode(was);
+        }
+    }
+
     /// The ground of a shape that has just become another one, on its way out: this much of it is still there.
     pub fn parting(&self, r: Rect, radius: f32, much: f32, look: &Look) {
         if self.drops.get() && !look.square && look.glass && much > 0. {

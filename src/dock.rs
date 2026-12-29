@@ -597,7 +597,10 @@ impl Dock {
         // A square shelf keeps a little off the rim of its window, so that all four of its lines are whole, also
         // when the picture is shifted a pixel to spare the screen.
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
-        self.canvas.surface(shelf, round, &look);
+        // Its glass is made for the shelf at rest and drawn out as the icons grow: not made anew for every step.
+        let still: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let rest = rect((wide - still) / 2. - AROUND - 4., high - UNDER - self.shelf(), (wide + still) / 2. + AROUND + 4., high - UNDER);
+        self.canvas.drawn_out(shelf, round, rest, &look);
         // ---- what stands on it
         let mut zones = Vec::new();
         let mut x = (wide - total) / 2.;
