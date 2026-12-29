@@ -1230,27 +1230,27 @@ impl Notch {
             let wide = (2. * half).min(r - l);
             if middle >= m { rect(l, b.t + 14., l + wide, TOP + TALL - 14.) } else { rect(r - wide, b.t + 14., r, TOP + TALL - 14.) }
         } else {
-            rect(middle - half, if under || large { TOP + 104. } else { b.t + 14. }, middle + half, TOP + TALL - 14.)
+            rect(middle - half, if under || large { TOP + 132. } else { b.t + 14. }, middle + half, TOP + TALL - 14.)
         };
         // A part goes as a whole, so one that is only touched at its side would leave a hole beside the page: the page
         // stops before it. One that is mostly under it is covered to its end.
         let clear = if beside { if middle >= m { (m + clock, b.r) } else { (b.l, m - clock) } } else { (b.l, b.r) };
         let mut over = over;
-        for s in self.stood.iter().filter(|s| s.there.at > 0.01) {
-            let r = self.spot_of(s);
-            let under = r.r.min(over.r) - r.l.max(over.l);
-            if under <= 0. || r.b <= over.t || r.t >= over.b {
-                continue;
-            }
-            if under < 0.5 * r.w() {
-                if r.l < over.l && over.r - r.r - 12. >= 300. {
-                    over.l = r.r + 12.;
-                } else if r.r > over.r && r.l - 12. - over.l >= 300. {
-                    over.r = r.l - 12.;
-                }
-            } else {
+        let parts: Vec<Rect> = self.stood.iter().filter(|s| s.there.at > 0.01).map(|s| self.spot_of(s)).filter(|r| r.b > over.t && r.t < over.b).collect();
+        for r in &parts {
+            if r.r.min(over.r) - r.l.max(over.l) >= 0.5 * r.w() {
                 over.l = over.l.min((r.l - 10.).max(clear.0 + 14.));
                 over.r = over.r.max((r.r + 10.).min(clear.1 - 14.));
+            }
+        }
+        // What stays beside it has the room between two parts.
+        for r in &parts {
+            if r.r.min(over.r) - r.l.max(over.l) < 0.5 * r.w() {
+                if r.l < over.l && r.r + 12. > over.l && over.r - r.r - 12. >= 300. {
+                    over.l = r.r + 12.;
+                } else if r.r > over.r && r.l - 12. < over.r && r.l - 12. - over.l >= 300. {
+                    over.r = r.l - 12.;
+                }
             }
         }
         self.page_over = over;

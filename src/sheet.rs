@@ -1105,7 +1105,7 @@ impl Sheet {
             self.canvas.icon(0xE72B, back, 12., look.text);
             self.zones.push((back, Hit::Back));
             // What it is about stands at its head already.
-            self.canvas.text("Back", rect(back.r + 8., back.t + 6., w - PAD, back.b), Font::Small, alpha(look.text, look.text.a * crate::rules::SECOND));
+            self.canvas.text_in("Back", rect(back.r + 8., back.t, w - PAD, back.b), Font::Small, alpha(look.text, look.text.a * crate::rules::SECOND), Align::Left, false);
             self.things(rect(0., head, w, need));
         }
         self.canvas.nudge(0., 0.);
