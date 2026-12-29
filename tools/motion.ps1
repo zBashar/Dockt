@@ -82,7 +82,7 @@ foreach ($style in "Liquid Glass", "Windows", "Frosted") {
   Mouse $middle 14; Start-Sleep -Milliseconds 1500; Still "$s-opens" 9; Start-Sleep 5; Still "$s-open" 1; Mouse 200 600; Start-Sleep 3; Still "$s-shuts" 7; Start-Sleep 5
   Win; Start-Sleep -Milliseconds 300; Still "$s-start" 9; Start-Sleep 5; Still "$s-started" 1; Win; Start-Sleep -Milliseconds 300; Still "$s-back" 7; Start-Sleep 4; Still "$s-small" 1
   # The sound while a song plays: out of the pill of the song, and back into it.
-  Tell 1; Start-Sleep 12; Still "$s-song" 1; Tell 13 60; Start-Sleep -Milliseconds 300; Still "$s-loud" 9; Start-Sleep 15; Still "$s-quiet" 12; Start-Sleep 5; Still "$s-again" 1; Win; Start-Sleep -Milliseconds 300; Still "$s-songstart" 5; Win; Start-Sleep 8; Still "$s-songback" 4; Start-Sleep 4; Mouse $middle 14; Start-Sleep -Milliseconds 1500; Still "$s-songopens" 5; Mouse 200 600; Start-Sleep 9; Tell 0; Start-Sleep -Milliseconds 300; Still "$s-songgoes" 6; Start-Sleep 9
+  Tell 1; Start-Sleep 12; Still "$s-song" 1; Tell 13 60; Start-Sleep -Milliseconds 300; Still "$s-loud" 9; Start-Sleep 15; Still "$s-quiet" 12; Start-Sleep 5; Still "$s-again" 1; Win; Start-Sleep -Milliseconds 300; Still "$s-songstart" 5; Win; Start-Sleep 8; Still "$s-songback" 4; Start-Sleep 4; Mouse $middle 14; Start-Sleep -Milliseconds 1500; Still "$s-songopens" 5; Mouse 200 600; Start-Sleep 9; Tell 14 10; Start-Sleep -Milliseconds 300; Still "$s-timer" 6; Start-Sleep 3; Tell 0; Start-Sleep 12; Still "$s-songgoes" 6; Tell 14 0; Start-Sleep 5; Start-Sleep 9
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
 Remove-Item env:DOCKT_SLOW; Mouse 200 500
