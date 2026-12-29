@@ -1,8 +1,11 @@
 # How long after a sign-in our programs are there. A second person is made on this machine, all four programs are
 # installed for them, and they sign in for real (over Remote Desktop to the machine itself), several times.
-# -Early: the installers beside this script are of the versions that start by themselves at the sign-in.
-param([string]$Folder = "setups", [int]$Times = 3)
+# -Early: the installers are of the versions that start by themselves at the sign-in.
+param([string]$Folder = "setups", [int]$Times = 3, [switch]$Early)
 $ErrorActionPreference = "Continue"
+$fails = 0; $apps = "Dockt", "Typt", "Snipt", "Kept"
+function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
+function Ours { (Get-Process dockt, typt, snipt, kept -ErrorAction SilentlyContinue | Sort-Object Id | ForEach-Object { "$($_.ProcessName.ToLower()) $($_.Id)" }) -join ", " }
 $at = "C:\signin"; New-Item -ItemType Directory -Force $at | Out-Null
 icacls $at /grant "*S-1-5-32-545:(OI)(CI)F" | Out-Null
 Copy-Item "$Folder\*-Setup.exe" $at
@@ -57,6 +60,25 @@ foreach ($n in 1..$Times) {
   SignIn
   foreach ($t in 1..110) { if (Test-Path "$at\look.txt") { break }; if ($t -in 6, 30) { Shot "sign-in-$n-$t" }; Start-Sleep 1 }
   "== sign-in $n"; Get-Content "$at\look.txt" -ErrorAction SilentlyContinue
+  if ($n -eq $Times -and $Early) {
+    # An update writes the task anew while the program it started runs: the program must not be ended by that.
+    $before = Ours; foreach ($p in $apps) { Start-Process "$at\$p-Setup.exe" "/machine","/quiet","/keep" -Wait }; Start-Sleep 3
+    Check ($before -ne "" -and (Ours) -eq $before) "an update leaves the running programs alone: $before / $(Ours)"
+  }
   SignOut
 }
-exit 0
+if ($Early) {
+  # Whoever does not want a program to start with Windows is not given it by the task either.
+  reg load HKU\guest1 C:\Users\guest1\NTUSER.DAT | Out-Null
+  $w = "HKU\guest1\Software\Microsoft\Windows\CurrentVersion"
+  reg add "$w\Explorer\StartupApproved\Run" /v Dockt /t REG_BINARY /d 030000000000000000000000 /f | Out-Null
+  reg delete "$w\Run" /v Snipt /f | Out-Null
+  reg query "$w\Run"
+  [gc]::Collect(); reg unload HKU\guest1 | Out-Null
+  Remove-Item "$at\look.txt" -ErrorAction SilentlyContinue
+  SignIn; foreach ($t in 1..110) { if (Test-Path "$at\look.txt") { break }; Start-Sleep 1 }
+  $now = Ours; "== with Dockt and Snipt switched off"; Get-Content "$at\look.txt"
+  Check ($now -match "typt" -and $now -match "kept" -and $now -notmatch "dockt|snipt") "what is switched off stays off: $now"
+  SignOut
+}
+exit $fails

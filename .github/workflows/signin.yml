@@ -1,4 +1,5 @@
-# How long after a sign-in to Windows our four programs are there. Runs only when asked for in the commit's message.
+# How long after a sign-in to Windows our four programs are there. Runs only when asked for in the commit's message:
+# [sign-in] with the four as they are on this branch in each repository, [sign-in test] with the test versions that are out.
 name: signin
 on:
   push:
@@ -6,13 +7,42 @@ on:
 permissions:
   contents: read
 jobs:
-  signin:
+  build:
     if: contains(github.event.head_commit.message, '[sign-in]')
+    strategy:
+      matrix:
+        app: [Dockt, Typt, Snipt, Kept]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: zBashar/${{ matrix.app }}
+          ref: ${{ github.ref_name }}
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - run: ./build.sh && setup/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: setup-${{ matrix.app }}
+          path: build/${{ matrix.app }}-Setup.exe
+  signin:
+    needs: build
+    if: ${{ !cancelled() && contains(github.event.head_commit.message, '[sign-in') && needs.build.result != 'failure' }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
-      - shell: pwsh
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        if: needs.build.result == 'success'
+        with:
+          pattern: setup-*
+          path: setups
+          merge-multiple: true
+      - if: needs.build.result == 'success'
+        shell: pwsh
+        run: ./tools/signin.ps1 -Early
+      - if: needs.build.result == 'skipped'
+        shell: pwsh
         run: |
           mkdir setups | Out-Null
           foreach ($n in "Dockt","Typt","Snipt","Kept") { curl.exe -sSL -o setups\$n-Setup.exe https://github.com/zBashar/$n/releases/download/test/$n-Setup.exe }

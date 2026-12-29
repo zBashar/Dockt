@@ -250,10 +250,45 @@ pub fn starts_with_windows() -> bool {
     reg_text(RUN, crate::NAME).is_some()
 }
 
+/// "--run" tells a start by Windows from one by hand: a bar that is there already stays.
+fn run_line() -> String {
+    format!("\"{}\" --run", own_path())
+}
+
+/// The value a version before wrote, or the installer, gets the words of today. Only when it means this very file.
+pub fn renew_start() {
+    if wanted_at_sign_in() && reg_text(RUN, crate::NAME) != Some(run_line()) {
+        reg_write(RUN, crate::NAME, &run_line());
+    }
+}
+
 pub fn start_with_windows(on: bool) {
     if on {
-        reg_write(RUN, crate::NAME, &format!("\"{}\"", own_path()));
+        reg_write(RUN, crate::NAME, &run_line());
     } else {
         reg_remove(RUN, crate::NAME);
+    }
+}
+
+/// Asked by the task at the sign-in, which is long before Windows gets to what stands under "Run": whether this copy
+/// is to start for this person at all. The value under "Run" stays the switch, and so does the list of Windows itself
+/// (Settings > Apps > Startup, Task Manager), whose no is an odd first number.
+pub fn wanted_at_sign_in() -> bool {
+    let ours = reg_text(RUN, crate::NAME).is_some_and(|v| v.to_lowercase().contains(&own_path().to_lowercase()));
+    ours && !reg_bytes("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run", crate::NAME).is_some_and(|b| b.first().is_some_and(|b| b & 1 == 1))
+}
+
+/// The sign-in is so early that Windows may not have its desktop yet. Until its taskbar shows there is nowhere to put
+/// a sign or a bar, so this waits for it, and never longer than a slow PC needs.
+pub fn await_desktop() {
+    let since = std::time::Instant::now();
+    loop {
+        let taskbar = unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowW(windows::core::w!("Shell_TrayWnd"), None) };
+        let waited = since.elapsed().as_secs();
+        // There but not to be seen: something else has put it away, and that is no reason to wait on.
+        if taskbar.is_ok_and(|t| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(t) }.as_bool() || waited >= 3) || waited >= 30 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

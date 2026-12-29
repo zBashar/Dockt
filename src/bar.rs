@@ -2914,6 +2914,12 @@ pub fn run() {
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
     }
+    // Windows itself starts the bar: at the sign-in by the task ("--signin"), and later once more by the value under
+    // "Run" ("--run"). The second finds the first there and leaves.
+    let early = arguments.first().is_some_and(|a| a == "--signin");
+    if early && !wanted_at_sign_in() || (early || arguments.first().is_some_and(|a| a == "--run")) && taskbar::running() {
+        return;
+    }
     // Should the program ever stop on a fault of its own, the reason is left in a small file for whoever looks into it.
     std::panic::set_hook(Box::new(|what| {
         _ = std::fs::write(join(&folder(), "crash.txt"), format!("{} {what}", crate::VERSION));
@@ -3052,6 +3058,10 @@ pub fn run() {
         DragAcceptFiles(hwnd, true);
         _ = bar.pairs.send(bar.settings.rate.clone());
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
+        if early {
+            await_desktop();
+        }
+        renew_start();
         taskbar::restore();
         crate::cursor::tidy(bar.settings.cursors);
         // Always, since what it gives back can be switched on later.
