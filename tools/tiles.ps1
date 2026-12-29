@@ -39,6 +39,10 @@ public static class L {
     for (int n = 0; ; n++) { var m = Mode(); if (!EnumDisplaySettingsW(null, n, m)) break; int w = BitConverter.ToInt32(m, 172), h = BitConverter.ToInt32(m, 176); if (!all.Exists(s => s[0] == w && s[1] == h)) all.Add(new int[] { w, h }); }
     return all.ToArray();
   }
+  // How many of the points of a picture (every fourth in both directions) have this colour, nearly.
+  public static int Count(byte[] b, int stride, int w, int h, int red, int green, int blue) {
+    int n = 0; for (int y = 0; y < h; y += 4) for (int x = 0; x < w; x += 4) { int i = y * stride + x * 4; if (Math.Abs(b[i] - blue) < 40 && Math.Abs(b[i + 1] - green) < 40 && Math.Abs(b[i + 2] - red) < 40) n++; } return n;
+  }
   public static int Size(int w, int h) { var m = Mode(); BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsW(m, 0); }
 }
 "@
@@ -134,7 +138,18 @@ $r = Rects; Tiles
 Check ((Clear-Apart $r) -and (Tiles) -contains "tiling 1") "the windows lie side by side: $(Text $r)"
 Picture "tiles-desk"
 # ---- a new window takes its place
-Window "Five" 300 300 "Indigo"; Wait-Window "Five"; Start-Sleep 2
+Window "Five" 300 300 "Indigo"
+# Looked at again and again from the moment it shows: it may never be gone from sight again, nor get smaller.
+$looks = @(); $clock = [Diagnostics.Stopwatch]::StartNew(); $since = 0
+while ($clock.ElapsedMilliseconds -lt 25000 -and ($since -eq 0 -or $clock.ElapsedMilliseconds -lt $since + 2500)) {
+  $b = Grab; $lock = $b.LockBits((New-Object Drawing.Rectangle 0, 0, $b.Width, $b.Height), "ReadOnly", "Format32bppArgb"); $bytes = New-Object byte[] ($lock.Stride * $b.Height)
+  [Runtime.InteropServices.Marshal]::Copy($lock.Scan0, $bytes, 0, $bytes.Length); $b.UnlockBits($lock); $n = [L]::Count($bytes, $lock.Stride, $b.Width, $b.Height, 75, 0, 130); $b.Dispose()
+  if ($since -eq 0 -and $n -gt 300) { $since = $clock.ElapsedMilliseconds }
+  if ($since) { $looks += , @(($clock.ElapsedMilliseconds - $since), $n) }
+}
+"a new window, seen at: " + (($looks | ForEach-Object { "$($_[0]):$($_[1])" }) -join " ")
+Check ($looks.Count -gt 20 -and @($looks | Where-Object { $_[1] -lt 300 }).Count -eq 0) "a new window never leaves sight: gone in $(@($looks | Where-Object { $_[1] -lt 300 }).Count) of $($looks.Count) looks"
+Wait-Window "Five"; Start-Sleep 1
 $names += "Five"; $r = Rects
 Check (Clear-Apart $r) "a new window gets a place of its own: $(Text $r)"
 Picture "tiles-five"

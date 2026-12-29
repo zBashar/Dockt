@@ -335,6 +335,8 @@ struct Tile {
     moving: bool,
     /// It has just opened: it grows, and comes into sight on the way.
     new: bool,
+    /// A program has just opened it, and Windows has shown it already: it goes on from there and never leaves sight.
+    born: bool,
     /// What was last asked of it, and when: the next step waits until it is done, so that a slow program is never
     /// flooded and always shows its newest place.
     asked: Option<(RECT, u64)>,
@@ -675,7 +677,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -841,8 +843,10 @@ impl Tiles {
             }
             let new = std::mem::take(&mut self.all[i].new);
             if new {
-                // It grows out of its icon on the dock, else out of the lower middle of its place.
-                let from = icon_of(self.all[i].window).unwrap_or_else(|| {
+                // Brought up from the dock it grows out of its icon, else out of the lower middle of its place.
+                let stands = self.all[i].born.then(|| seen(self.all[i].window).0).filter(|s| s[2] - s[0] > 60. && s[3] - s[1] > 40.);
+                self.all[i].born = stands.is_some();
+                let from = stands.or_else(|| icon_of(self.all[i].window)).unwrap_or_else(|| {
                     let (w, h, middle) = ((to[2] - to[0]) * 0.72, (to[3] - to[1]) * 0.72, (to[0] + to[2]) / 2.);
                     [middle - w / 2., to[3] - h, middle + w / 2., to[3]]
                 });
@@ -876,7 +880,7 @@ impl Tiles {
             t.at = if part >= 1. { aim } else { [0, 1, 2, 3].map(|i| bent(t.from[i], aim[i], t.speed[i], part, t.time)) };
             if smooth && let Some(h) = self.stage.host(t.window) {
                 h.at = t.at;
-                h.there = if t.new { (part * 1.8).clamp(0., 1.) } else { 1. };
+                h.there = if t.new && !t.born { (part * 1.8).clamp(0., 1.) } else { 1. };
             }
             if now < t.since {
                 continue;
@@ -891,7 +895,7 @@ impl Tiles {
                     if !put(t, aim) {
                         lost.push(t.window);
                     }
-                    (t.moving, t.new, t.late) = (false, false, now);
+                    (t.moving, t.new, t.born, t.late) = (false, false, false, now);
                 }
             } else if ready(t) && t.rested(now) && !put(t, to) {
                 lost.push(t.window);
@@ -1640,7 +1644,7 @@ impl Tiles {
         if !down && self.plan.on && self.rule(screen_of(window)).is_some() && self.all.iter().any(|t| t.window == window && !t.float) {
             plain(window, true);
             if let Some(t) = self.all.iter_mut().find(|t| t.window == window) {
-                t.new = true;
+                (t.new, t.born) = (true, false);
             }
             return crate::tasks::show(window);
         }
