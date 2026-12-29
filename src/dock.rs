@@ -941,6 +941,9 @@ impl Dock {
         for (r, n) in &self.zones {
             let i = &self.items[*n];
             let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - UNDER - self.shelf() / 2.);
+            if let What::Task(t) = i.what {
+                self.tasks.get(t).iter().flat_map(|t| &t.windows).for_each(|w| out += &format!("window {w}\r\n"));
+            }
             out += &format!("item {} {} {:?} {:.0} {}\r\n", (x * scale) as i32, (y * scale) as i32, i.what, i.size, i.name);
         }
         _ = std::fs::write(join(&crate::settings::folder(), "dock.txt"), out);

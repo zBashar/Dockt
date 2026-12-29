@@ -316,7 +316,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("After 30 seconds", "بعد 30 ثانية"),
     ("After 5 minutes", "بعد 5 دقائق"),
     ("Hide music player when paused", "إخفاء مشغّل الموسيقى عند الإيقاف المؤقت"),
-    ("Bar on other screens", "شريط على الشاشات الأخرى"),
+    ("Clock on other screens", "الساعة على الشاشات الأخرى"),
     ("January", "يناير"),
     ("February", "فبراير"),
     ("March", "مارس"),

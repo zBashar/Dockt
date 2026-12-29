@@ -172,6 +172,13 @@ Set-It "tile_screens=$($k2[1]):off"; Carry "A" ($two.Left + 1000) ($two.Top + 50
 [L]::SetWindowPos((Find "B"), [IntPtr]::Zero, ($two.Left + 1700), ($two.Top + 300), 900, 700, 0x14) | Out-Null; Start-Sleep 3; Check (In "B" $two) "no tiling there, brought by its program: $(Text (Rects $first))"
 State | Where-Object { $_ -match "^glide" }
 # Tiling off: nobody goes back to a screen it has left.
+# ---- the dock and the opened programs are on the main screen alone; every other screen has only its clock
+function Told($class, $message, $file) { $f = "$env:DOCKT_FOLDER\$file"; if (Test-Path $f) { [IO.File]::WriteAllText($f, "") }; [L]::PostMessageW([L]::FindWindowW($class, [NullString]::Value), $message, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; @(Get-Content $f -ErrorAction SilentlyContinue) }
+$strips = @(Told "DocktSecond" 0x8073 "second.txt" | Where-Object { $_ -match "^strip " }); $dock = Told "DocktDock" 0x8047 "dock.txt"
+Check ($strips.Count -eq 1 -and $strips[0] -match "things 1$") "the other screen has only its clock: $strips"
+Check (On "DocktDock" $one) "the dock is on the main screen"
+Check (@("A", "B", "C" | Where-Object { $dock -notcontains "window $((Find $_).ToInt64())" }).Count -eq 0) "and shows the programs of both screens: $(@($dock | Where-Object { $_ -match '^window' }) -join ', ')"
+Picture "only-clock"
 Set-It "tile_screens="; Set-It "tiling=0"; Start-Sleep 2; Check ((In "A" $two) -and (In "B" $two) -and (In "C" $one)) "tiling off: each stays on its screen: $(Text (Rects $first))"; Picture "off"
 "the same pull without tiling:"; Trace "A" ($one.Left + 300) ($one.Top + 300) 6
 [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
