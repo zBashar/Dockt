@@ -1315,7 +1315,7 @@ impl Find {
         self.panel = if self.notch.is_some() { rect(0., -HEAD, WIDTH, whole.b) } else { whole };
         let o = whole.t;
         let round = if self.square { 0. } else { rules::PANEL };
-        let mut begun = false;
+        let mut begun = None;
         if let Some(g) = self.notch {
             begun = self.grown(g, whole, round);
         } else {
@@ -1352,7 +1352,11 @@ impl Find {
             self.asking(whole, i);
         }
         self.canvas.pop();
-        self.canvas.whole_again(begun);
+        match begun {
+            Some(true) => self.canvas.whole_again(true),
+            Some(false) => self.canvas.pop(),
+            None => {}
+        }
         self.canvas.end();
         if self.notch.is_some() {
             crate::notch::along();
@@ -1361,7 +1365,7 @@ impl Find {
 
     /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
     /// within the shape and as clear as there is room for it. Answers whether the shape cuts what follows.
-    fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> bool {
+    fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> Option<bool> {
         let p = g.way.at;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let between = |a: Rect, b: Rect, t: f32| rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t));
@@ -1385,7 +1389,11 @@ impl Find {
         let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
         let clear = if self.gone > 0 { 1. - pour::soft(ticks().saturating_sub(self.gone) as f32, 0., 130.) } else { pour::soft(p, from, to) };
         self.canvas.veil(clear);
-        let begun = self.canvas.within(shape, own);
+        // On the way a straight cut is enough. One that follows the corners needs a second picture as large as this.
+        let begun = if g.way.rests(1.) { self.canvas.within(shape, own).then_some(true) } else {
+            self.canvas.push(rect(shape.l + 3., shape.t, shape.r - 3., shape.b - 3.));
+            Some(false)
+        };
         self.canvas.mirror(crate::words::arabic(), WIDTH);
         self.canvas.nudge(g.origin.x, g.origin.y);
         self.canvas.part(1., 0.);

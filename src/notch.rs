@@ -206,6 +206,8 @@ struct Notch {
     /// The droplet of the song and the one on the right have come off, and hang on again only on their way back.
     parted: [bool; 2],
     zones: Vec<(Rect, Hit)>,
+    /// What can be pressed on the things that are only pictures while all moves.
+    kept: HashMap<usize, Vec<(Rect, Hit)>>,
     hot: Option<Hit>,
     was: Option<Hit>,
     warm: u64,
@@ -446,7 +448,9 @@ impl Notch {
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
         }
         if self.open.at > 0.01 {
-            self.live(passed);
+            if !self.rushes() {
+                self.live(passed);
+            }
             moves = true;
         }
         self.settle(now);
@@ -1046,6 +1050,9 @@ impl Notch {
                 self.canvas.pop();
             }
         }
+        if self.full.at <= 0.01 && !self.wants {
+            self.canvas.forget();
+        }
         self.clock(shape);
         self.cover_and_song(song);
         if let Some(r) = side {
@@ -1379,6 +1386,36 @@ impl Notch {
         true
     }
 
+    /// All of the board comes or goes right now and nothing on it is used: what stands on it is drawn once and only moved
+    /// and faded. Drawing every word and line of it anew for each step is what made the steps late.
+    fn rushes(&self) -> bool {
+        ((self.full.at - 1.).abs() > 0.01 || (self.open.at - 1.).abs() > 0.01) && !self.arranges && self.shelf.at < 0.01 && self.paged == 0. && self.pulled.is_none()
+    }
+
+    /// Draws a thing of the board, this much of it there: itself, or the picture that is kept of it while all moves.
+    fn hold(&mut self, id: usize, r: Rect, there: f32, draw: impl FnOnce(&mut Self, f32)) {
+        if !self.rushes() {
+            self.canvas.part(there, 10.);
+            return draw(self, there);
+        }
+        if there <= 0. {
+            return;
+        }
+        if !self.canvas.has_aside(id) {
+            let Some(aside) = self.canvas.set_aside(r.inset(-14., -14.)) else {
+                self.canvas.part(there, 10.);
+                return draw(self, there);
+            };
+            let zones = self.zones.len();
+            draw(self, 1.);
+            self.canvas.put_aside(id, aside);
+            self.kept.insert(id, self.zones[zones..].to_vec());
+        } else if let Some(zones) = self.kept.get(&id) {
+            self.zones.extend_from_slice(zones);
+        }
+        self.canvas.show_aside(id, there, 10.);
+    }
+
     /// Everything on the board but the clock and the cover. The middle is there first, the others a moment after one
     /// another, each rising a little into its place.
     fn things(&mut self) {
@@ -1386,8 +1423,12 @@ impl Notch {
         let full = self.full.at;
         let come = |place: usize| pour::soft(full, 0.045 * place as f32, 0.045 * place as f32 + 0.55);
         let m = self.middle() - MIDDLE / 2.;
-        self.canvas.part(come(0), 10.);
-        self.date(rect(m, TOP + 30., m + MIDDLE, TOP + 136.));
+        if !self.rushes() {
+            self.canvas.forget();
+            self.kept.clear();
+        }
+        let date = rect(m, TOP + 30., m + MIDDLE, TOP + 136.);
+        self.hold(1000, date, come(0), |n, _| n.date(date));
         // A page lies over the column of the switches: what stands there goes while the page comes.
         let clear = 1. - pour::soft(self.paged, 0., 0.45);
         let paged = Some(self.page_over).filter(|_| self.paged > 0.);
@@ -1398,8 +1439,7 @@ impl Notch {
             let nth = (r.t > TOP + 200.) as usize;
             let there = there * come(match side { 1 => 1 + 2 * nth, 0 => 2 + nth, _ => 2 + 2 * column.min(1) });
             let there = if paged.is_some_and(|p| r.l < p.r && r.r > p.l && r.b > p.t) { there * clear } else { there };
-            self.canvas.part(there, 10.);
-            self.whole(part, r, there);
+            self.hold(part, r, there, |n, there| n.whole(part, r, there));
         }
         // Used with the keys, the thing they are on has a line around it.
         if self.keyed
@@ -2298,6 +2338,7 @@ pub fn start() {
             cover: (0, Vec::new()),
             parted: [false; 2],
             zones: Vec::new(),
+            kept: HashMap::new(),
             hot: None,
             was: None,
             warm: 0,

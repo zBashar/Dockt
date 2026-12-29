@@ -28,7 +28,7 @@ function Picture($name) {
 function To($x, $y) { [L]::SetCursorPos([int]$x, [int]$y) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero) }
 function Down { [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) }
 function Up { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
-function Go($x, $y, $tx, $ty, $steps = 14) { foreach ($i in 1..$steps) { To ($x + ($tx - $x) * $i / $steps) ($y + ($ty - $y) * $i / $steps); Start-Sleep -Milliseconds 25 } }
+function Go([double]$x, [double]$y, [double]$tx, [double]$ty, $steps = 14) { foreach ($i in 1..$steps) { To ($x + ($tx - $x) * $i / $steps) ($y + ($ty - $y) * $i / $steps); Start-Sleep -Milliseconds 25 } }
 function Key($k, $up = $false) { [L]::keybd_event($k, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
 $env:DOCKT_FOLDER = "$PWD\own-drag"; $env:KASHKOOL_STYLE = "$PWD\own-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
 function Ask($class, $message, $file) {
@@ -41,7 +41,7 @@ function Panel { Ask "DocktStack" 0x8070 "stack.txt" }
 function Names { @(Panel | Where-Object { $_ -match "^thing " } | ForEach-Object { ($_ -split " ", 4)[3] }) }
 function Spot($name) { $t = (Panel | Where-Object { $_ -match "^thing \S+ \S+ $([regex]::Escape($name))$" } | Select-Object -First 1) -split " "; $r = [L]::Where([L]::FindWindowW("DocktStack", [NullString]::Value)); @(($r[0] + [int]$t[1]), ($r[1] + [int]$t[2])) }
 function Is($line) { (Panel) -contains $line }
-$down = (New-Object -ComObject Shell.Application).NameSpace("shell:Downloads").Self.Path; $desk = [Environment]::GetFolderPath("Desktop"); $box = "$PWD\from"
+$down = (New-Object -ComObject Shell.Application).NameSpace("shell:Downloads").Self.Path; $desk = [Environment]::GetFolderPath("Desktop"); $box = "$env:USERPROFILE\from"
 Get-ChildItem $down | Remove-Item -Recurse -Force; New-Item -ItemType Directory -Force $box, "$down\Sub" | Out-Null
 $i = 0; foreach ($n in "eight", "seven", "six", "five", "four", "three", "two", "one") { Set-Content "$down\$n.txt" $n; (Get-Item "$down\$n.txt").LastWriteTime = (Get-Date).AddMinutes(-60 + 5 * $i); $i++ }
 (Get-Item "$down\Sub").LastWriteTime = (Get-Date).AddMinutes(-90)

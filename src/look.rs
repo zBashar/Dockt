@@ -757,6 +757,14 @@ pub fn drawn() -> String {
     lines
 }
 
+/// A picture of its own that is being drawn: see `Canvas::set_aside`.
+pub struct Aside {
+    made: ID2D1BitmapRenderTarget,
+    main: ID2D1RenderTarget,
+    was: (f32, f32),
+    r: Rect,
+}
+
 /// What tells one laid out line from another: the text, its letters, how wide and tall, and how it stands.
 type Line = (String, Font, u32, u32, u8);
 
@@ -780,6 +788,10 @@ pub struct Canvas {
     /// number of the picture each was last used for.
     lines: Rc<RefCell<HashMap<Line, (IDWriteTextLayout, u32)>>>,
     picture_no: Cell<u32>,
+    /// Things drawn once and only moved and faded for as long as everything moves; and where the one that is being
+    /// drawn begins.
+    asides: Rc<RefCell<HashMap<usize, (ID2D1Bitmap, Rect)>>>,
+    away: Cell<(f32, f32)>,
     /// The moons already made for this window, by their size and how far the moon is on its round.
     moons: Rc<RefCell<HashMap<(u32, u32), ID2D1Bitmap>>>,
     /// The letters the fonts were last made for: making them again asks Windows for its whole list of fonts.
@@ -971,6 +983,8 @@ impl Canvas {
                 widths: RefCell::default(),
                 lines: Default::default(),
                 picture_no: Cell::new(0),
+                asides: Default::default(),
+                away: Cell::new((0., 0.)),
                 moons: Default::default(),
                 fonts_for: RefCell::default(),
                 surface: Rc::new(RefCell::new(Surface::None)),
@@ -1174,7 +1188,7 @@ impl Canvas {
     /// Lets `rest` find what this window keeps for drawing.
     fn known(&self) {
         let (surface, target, brush, wall, behind, seen) = (self.surface.clone(), self.target.clone(), self.brush.clone(), self.wall.clone(), self.behind.clone(), self.seen.clone());
-        let lines = self.lines.clone();
+        let (lines, asides) = (self.lines.clone(), self.asides.clone());
         let (panes, moons, grain, shapes, knobs, lost) = (self.panes.clone(), self.moons.clone(), self.grain.clone(), self.shapes.clone(), self.knobs.clone(), self.lost.clone());
         let empty = move || {
             // It is being drawn right now: another time.
@@ -1189,6 +1203,7 @@ impl Canvas {
             *grain.borrow_mut() = None;
             panes.borrow_mut().clear();
             lines.borrow_mut().clear();
+            asides.borrow_mut().clear();
             moons.borrow_mut().clear();
             shapes.borrow_mut().clear();
             knobs.borrow_mut().clear();
@@ -1202,6 +1217,7 @@ impl Canvas {
 
     fn drop_all(&self) {
         *self.brush.borrow_mut() = None;
+        self.asides.borrow_mut().clear();
         *self.wall.borrow_mut() = None;
         self.panes.borrow_mut().clear();
         self.moons.borrow_mut().clear();
@@ -1538,7 +1554,7 @@ impl Canvas {
         let (x, y) = self.nudge.get();
         let (s, ox, oy) = self.grown.get();
         let (k, kx, ky) = self.squeezed.get();
-        Matrix3x2 { m11: s * k, m12: 0., m21: 0., m22: s * k, m31: x + ox * (1. - s) + kx * (1. - k) * s, m32: y + oy * (1. - s) + (ky * (1. - k) + self.arriving.get().1 * k) * s }
+        Matrix3x2 { m11: s * k, m12: 0., m21: 0., m22: s * k, m31: x - self.away.get().0 + ox * (1. - s) + kx * (1. - k) * s, m32: y - self.away.get().1 + oy * (1. - s) + (ky * (1. - k) + self.arriving.get().1 * k) * s }
     }
     /// What is drawn from now on is `k` times its size around this place: what stands on a drop that still grows. 1 ends it.
     pub fn squeeze(&self, k: f32, about: Dot) {
@@ -1557,6 +1573,58 @@ impl Canvas {
             unsafe { self.t().SetTransform(&self.home()) }
         }
     }
+    /// What is drawn from now on goes onto a picture of its own, as large as `r`, until `put_aside`. False: it could not
+    /// be made and nothing changed.
+    pub fn set_aside(&self, r: Rect) -> Option<Aside> {
+        let scale = self.scale();
+        let r = self.flip(r);
+        // On whole points of the screen: put back at its place it is as sharp as drawn there.
+        let on = |v: f32| (v * scale).floor() / scale;
+        let r = rect(on(r.l), on(r.t), on(r.r) + 1. / scale, on(r.b) + 1. / scale);
+        let main = self.t();
+        let made = unsafe { main.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: r.w(), height: r.h() }), None, None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE) }.ok()?;
+        let own: ID2D1RenderTarget = made.cast().ok()?;
+        let was = self.arriving.replace((1., 0.));
+        self.away.set((r.l, r.t));
+        unsafe {
+            own.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            own.BeginDraw();
+            own.Clear(None);
+            own.SetTransform(&self.home());
+        }
+        *self.target.borrow_mut() = Some(own);
+        Some(Aside { made, main, was, r })
+    }
+
+    /// Ends what `set_aside` began, and keeps the picture under this number until `forget`.
+    pub fn put_aside(&self, id: usize, aside: Aside) {
+        unsafe { _ = aside.made.EndDraw(None, None) };
+        *self.target.borrow_mut() = Some(aside.main);
+        self.away.set((0., 0.));
+        self.arriving.set(aside.was);
+        if let Ok(bitmap) = unsafe { aside.made.GetBitmap() } {
+            self.asides.borrow_mut().insert(id, (bitmap, aside.r));
+        }
+    }
+
+    pub fn has_aside(&self, id: usize) -> bool {
+        self.asides.borrow().contains_key(&id)
+    }
+
+    /// Shows a kept picture at its place: this much of it, and `(1 - much) * rise` lower, as `part` has it.
+    pub fn show_aside(&self, id: usize, much: f32, rise: f32) {
+        let much = much.clamp(0., 1.);
+        if let Some((bitmap, r)) = self.asides.borrow().get(&id) {
+            self.part(1., 0.);
+            let low = (1. - much) * rise;
+            unsafe { self.t().DrawBitmap(bitmap, Some(&rect(r.l, r.t + low, r.r, r.b + low).d2d()), much, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        }
+    }
+
+    pub fn forget(&self) {
+        self.asides.borrow_mut().clear();
+    }
+
     /// The window comes (`gone` 0, since `born`) or goes (since `gone`): from the next picture on it is drawn whole and at
     /// its full size, and Windows' compositor lets it grow and fade by itself, at the pace of the screen it is on, even
     /// while this program is busy. Sent back half way it goes on from where it stands. `edge` 0 grows from the top, 1 from
