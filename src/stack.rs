@@ -27,7 +27,17 @@ const WM_MENU: u32 = WM_APP + 113;
 /// Something came into the folder or left it.
 const WM_CHANGED: u32 = WM_APP + 114;
 
+/// Things have been put back, thrown away for good or taken back again, beside the drawing.
+const WM_DONE: u32 = WM_APP + 115;
+
 const COLUMNS: usize = 4;
+/// Whole of the Recycle Bin: the button that empties it, and those at its foot for what is chosen.
+const EMPTY: usize = usize::MAX - 1;
+const RESTORE: usize = usize::MAX - 3;
+const DELETE: usize = usize::MAX - 4;
+const UNDO: usize = usize::MAX - 5;
+/// How long the bin says what was done, with the way back beside it.
+const SAID: u64 = 8000;
 /// The button "Newest first" in the head.
 const NEWEST: usize = usize::MAX - 2;
 /// How the others glide aside: swing in seconds, and calm enough not to swing over.
@@ -35,6 +45,8 @@ const ASIDE: (f32, f32) = (0.36, 0.9);
 const CELL: f32 = 104.;
 const PAD: f32 = 14.;
 const HEAD: f32 = 44.;
+/// The foot of the bin: a row of buttons and the room above it.
+const FOOT: f32 = 36.;
 
 /// Which folder, and the place on the dock it rises from: the middle and the upper edge, in pixels of the screen.
 pub struct About {
@@ -50,6 +62,27 @@ type Thing = (String, String, Picture, bool);
 struct Ready {
     things: Vec<Thing>,
     all: Vec<String>,
+}
+
+/// What was done with things of the bin: each with the place it is at now, how many could not be, and what to say of it.
+struct Done {
+    things: Vec<(String, String)>,
+    left: usize,
+    way: Act,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Restored,
+    Deleted,
+}
+
+/// Something on its way out of the panel: its picture, its name, where it stood, and since when it goes.
+struct Leaving {
+    bitmap: Option<ID2D1Bitmap>,
+    name: String,
+    at: (f32, f32),
+    since: u64,
 }
 
 /// Where a thing stands on its way to its place, and since when it has been there.
@@ -107,8 +140,24 @@ struct Stack {
     /// Open without having the keyboard, because the mouse holds something; and something was let go on it.
     lent: bool,
     landed: bool,
-    /// Until when the button to empty the Recycle Bin asks whether one is sure.
+    /// Until when the button to empty the Recycle Bin asks whether one is sure, and the one to delete what is chosen.
     sure: u64,
+    sure_gone: u64,
+    /// Where a choice with Shift begins.
+    anchor: usize,
+    /// The last press on a thing, for a double click: when, and which.
+    tapped: Option<(u64, String)>,
+    /// A box is drawn over the things: from where to where, and what was chosen before.
+    band: Option<(Dot, Dot, HashSet<String>)>,
+    /// What was done last in the bin, until when it is said, and where the things are now.
+    done: Option<Done>,
+    said: u64,
+    busy: bool,
+    leaving: Vec<Leaving>,
+    /// The bin keeps its size while it is open, so that nothing jumps under the mouse.
+    kept: usize,
+    /// The names on their one or two lines.
+    lines: HashMap<String, (String, String)>,
 }
 
 thread_local! {
@@ -150,21 +199,57 @@ fn thrown() -> Vec<(u64, String, String)> {
     all
 }
 
-/// Puts a thing from the Recycle Bin back where it was. Never over something that is there now.
-fn put_back(held: &str) -> bool {
-    let Some((_, was, _)) = thrown().into_iter().find(|t| t.2 == held) else { return false };
+/// The two files Windows keeps for a thing in the bin lie side by side: this is the one that says where it was.
+fn note_of(held: &str) -> Option<String> {
+    let (folder, leaf) = held.rsplit_once('\\')?;
+    let rest = leaf.strip_prefix("$R").filter(|r| !r.is_empty())?;
+    held.to_lowercase().contains(":\\$recycle.bin\\").then(|| format!("{folder}\\$I{rest}"))
+}
+
+/// Tells Windows that something changed in the folder of this file, so that its own windows show it.
+fn changed(path: &str) {
+    use windows::Win32::UI::Shell::*;
+    if let Some((folder, _)) = path.rsplit_once('\\') {
+        let folder = h(folder);
+        unsafe { SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, Some(folder.as_ptr() as *const _), None) };
+    }
+}
+
+/// Deletes a thing of the bin for good. Only ever something that lies in the bin.
+fn delete(held: &str) -> bool {
+    let Some(note) = note_of(held) else { return false };
+    let path = std::path::Path::new(held);
+    // A link to a folder is taken away itself, never what it leads to.
+    let Ok(about) = std::fs::symlink_metadata(path) else { return false };
+    if about.permissions().readonly() {
+        let mut free = about.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        free.set_readonly(false);
+        _ = std::fs::set_permissions(path, free);
+    }
+    let gone = if about.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }.is_ok();
+    if gone {
+        _ = std::fs::remove_file(note);
+        changed(held);
+    }
+    gone
+}
+
+/// Puts a thing from the Recycle Bin back where it was, and says where. Never over something that is there now.
+fn put_back(all: &[(u64, String, String)], held: &str) -> Option<String> {
+    let note = note_of(held)?;
+    let was = all.iter().find(|t| t.2 == held)?.1.clone();
     if was.is_empty() || std::path::Path::new(&was).exists() {
-        return false;
+        return None;
     }
     if let Some(parent) = std::path::Path::new(&was).parent() {
         _ = std::fs::create_dir_all(parent);
     }
-    if std::fs::rename(held, &was).is_err() {
-        return false;
-    }
-    let leaf = held.rsplit('\\').next().unwrap_or_default();
-    _ = std::fs::remove_file(format!("{}$I{}", &held[..held.len() - leaf.len()], &leaf[2..]));
-    true
+    std::fs::rename(held, &was).ok()?;
+    _ = std::fs::remove_file(note);
+    changed(held);
+    changed(&was);
+    Some(was)
 }
 
 fn order_file() -> String {
@@ -206,9 +291,11 @@ fn sort<T>(all: &mut [T], order: Option<&(u64, Vec<String>)>, name: impl Fn(&T) 
 /// keeps the list itself from showing.
 fn newest(folder: &str, tell: impl Fn(Ready)) {
     let _com = Com::start();
-    let mut names = Vec::new();
+    let names: Vec<String>;
     let mut things: Vec<Thing> = if folder == BIN {
-        thrown().into_iter().take(COLUMNS * 3).map(|(_, was, held)| (was.rsplit('\\').next().unwrap_or(&was).to_string(), held, Picture::default(), false)).collect()
+        let all = thrown();
+        names = all.iter().map(|t| t.2.clone()).collect();
+        all.into_iter().take(COLUMNS * 3).map(|(_, was, held)| (was.rsplit('\\').next().unwrap_or(&was).to_string(), held, Picture::default(), false)).collect()
     } else {
         let secs = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
         let mut all: Vec<_> = std::fs::read_dir(folder)
@@ -298,8 +385,209 @@ impl Stack {
     }
 
     fn size(&self) -> (f32, f32) {
-        let rows = self.things.len().div_ceil(COLUMNS).max(1);
-        (2. * PAD + COLUMNS as f32 * CELL, HEAD + rows as f32 * CELL + PAD + if self.folder == BIN && !self.things.is_empty() { 18. } else { 0. })
+        (2. * PAD + COLUMNS as f32 * CELL, HEAD + self.rows() as f32 * CELL + PAD + if self.footed() { FOOT } else { 0. })
+    }
+
+    fn rows(&self) -> usize {
+        self.things.len().div_ceil(COLUMNS).max(if self.folder == BIN { self.kept } else { 0 }).max(1)
+    }
+
+    /// The bin has a foot: how many things there are, and what can be done with those that are chosen.
+    fn footed(&self) -> bool {
+        self.folder == BIN && self.kept > 0
+    }
+
+    /// The buttons there are now, each with its place.
+    fn buttons(&self) -> Vec<(usize, Rect)> {
+        let (w, h) = self.size();
+        let bin = self.folder == BIN;
+        let mut all = vec![(usize::MAX, rect(w - PAD - 96., 9., w - PAD, HEAD - 9.))];
+        let second = rect(w - PAD - 200., 9., w - PAD - 104., HEAD - 9.);
+        if bin && !self.things.is_empty() {
+            all.push((EMPTY, second));
+        } else if !bin && self.ordered {
+            all.push((NEWEST, second));
+        }
+        if self.footed() && !self.busy {
+            let (t, b) = (h - PAD - 28., h - PAD);
+            let wide = |words: &str| self.canvas.measure(&crate::words::said(words), Font::Small) + 28.;
+            if !self.chosen.is_empty() {
+                let one = self.canvas.measure(&self.put_words(), Font::Small) + 32.;
+                let put = rect(w - PAD - one, t, w - PAD, b);
+                all.push((RESTORE, put));
+                all.push((DELETE, rect(put.l - 8. - wide("Delete permanently"), t, put.l - 8., b)));
+            } else if self.done.as_ref().is_some_and(|d| d.way == Act::Restored && !d.things.is_empty()) {
+                all.push((UNDO, rect(w - PAD - wide("Undo"), t, w - PAD, b)));
+            }
+        }
+        all
+    }
+
+    fn put_words(&self) -> String {
+        if self.chosen.len() > 1 { crate::words::with("Restore {}", &[&self.chosen.len().to_string()]) } else { crate::words::said("Restore").into_owned() }
+    }
+
+    /// What the foot of the bin says.
+    fn foot_words(&self) -> String {
+        let with = |words: &str, n: usize| crate::words::with(words, &[&n.to_string()]);
+        if !self.chosen.is_empty() {
+            return with("{} selected", self.chosen.len());
+        }
+        match &self.done {
+            Some(d) if d.things.is_empty() && d.way == Act::Restored => crate::words::said("Something with this name is already there").into_owned(),
+            Some(d) if d.things.is_empty() => crate::words::said("Couldn't delete").into_owned(),
+            Some(d) => {
+                let words = match (d.way, d.things.len()) {
+                    (Act::Restored, 1) => crate::words::said("Restored").into_owned(),
+                    (Act::Restored, n) => with("{} restored", n),
+                    (Act::Deleted, 1) => crate::words::said("Deleted").into_owned(),
+                    (Act::Deleted, n) => with("{} deleted", n),
+                };
+                if d.left > 0 { format!("{words}  \u{00B7}  {}", with("{} not possible", d.left)) } else { words }
+            }
+            None if self.all.len() == 1 => crate::words::said("1 item").into_owned(),
+            None if self.all.is_empty() => String::new(),
+            None => with("{} items", self.all.len()),
+        }
+    }
+
+    /// Something else is chosen now: the question that was open is not about it.
+    fn chose(&mut self) {
+        self.sure_gone = 0;
+        self.done = None;
+        self.redraw();
+    }
+
+    /// Chooses as Windows does: one alone, with Ctrl one more or one less, with Shift all from where it began.
+    fn choose(&mut self, i: usize, ctrl: bool, shift: bool) {
+        let Some(path) = self.things.get(i).map(|t| t.1.clone()) else { return };
+        if shift {
+            let from = self.anchor.min(self.things.len() - 1);
+            if !ctrl {
+                self.chosen.clear();
+            }
+            self.chosen.extend(self.things[from.min(i)..=from.max(i)].iter().map(|t| t.1.clone()));
+        } else {
+            if ctrl && !self.chosen.remove(&path) {
+                self.chosen.insert(path);
+            } else if !ctrl {
+                self.chosen = HashSet::from([path]);
+            }
+            self.anchor = i;
+        }
+        self.last = i;
+        self.chose();
+    }
+
+    /// The things that are chosen, in their order.
+    fn picked(&self) -> Vec<String> {
+        self.things.iter().filter(|t| self.chosen.contains(&t.1)).map(|t| t.1.clone()).collect()
+    }
+
+    /// Takes things off the panel: they fade where they stand, and the others close up.
+    fn let_out(&mut self, paths: &HashSet<String>) {
+        let now = ticks();
+        let laid = self.laid();
+        for (i, slot) in laid {
+            let t = &self.things[i];
+            if paths.contains(&t.1) {
+                let at = self.spots.get(&t.1).map_or_else(|| { let c = self.cell(slot); (c.l, c.t) }, |s| (s.x.at, s.y.at));
+                self.leaving.push(Leaving { bitmap: self.bitmaps.get(i).cloned().flatten(), name: t.0.clone(), at, since: now });
+            }
+        }
+        let pictures = std::mem::take(&mut self.bitmaps);
+        let old = std::mem::take(&mut self.things);
+        (self.things, self.bitmaps) = old.into_iter().enumerate().map(|(i, t)| (t, pictures.get(i).cloned().flatten())).filter(|(t, _)| !paths.contains(&t.1)).unzip();
+        self.all.retain(|p| !paths.contains(p));
+        self.chosen.retain(|p| !paths.contains(p));
+        self.hot = None;
+        crate::beat::on(self.hwnd, 1);
+    }
+
+    /// Does this with things of the bin, away from the drawing.
+    fn act(&mut self, way: Act, paths: Vec<String>) {
+        if paths.is_empty() || self.busy {
+            return;
+        }
+        (self.busy, self.sure_gone, self.done) = (true, 0, None);
+        let window = Win::of(self.hwnd);
+        std::thread::spawn(move || {
+            let mut things = Vec::new();
+            let all = if way == Act::Restored { thrown() } else { Vec::new() };
+            for held in &paths {
+                match way {
+                    Act::Restored => things.extend(put_back(&all, held).map(|was| (held.clone(), was))),
+                    Act::Deleted => things.extend(delete(held).then(|| (held.clone(), String::new()))),
+                }
+            }
+            window.send(WM_DONE, 0, Done { left: paths.len() - things.len(), things, way });
+        });
+        self.redraw();
+    }
+
+    /// It has been done: what is gone from the bin leaves the panel.
+    fn over(&mut self, done: Done) {
+        self.busy = false;
+        self.let_out(&done.things.iter().map(|t| t.0.clone()).collect());
+        self.chosen.clear();
+        self.done = Some(done);
+        self.said = ticks() + SAID;
+        unsafe { SetTimer(Some(self.hwnd), 11, SAID as u32 + 50, None) };
+        self.again();
+        self.redraw();
+    }
+
+    /// The last things that were put back go into the bin again.
+    fn undo(&mut self) {
+        let Some(done) = self.done.take().filter(|d| d.way == Act::Restored) else { return };
+        self.busy = true;
+        let window = Win::of(self.hwnd);
+        std::thread::spawn(move || {
+            let _com = Com::start();
+            for (_, was) in &done.things {
+                recycle(was);
+            }
+            unsafe { _ = PostMessageW(Some(window.hwnd()), WM_CHANGED, WPARAM(1), LPARAM(0)) };
+        });
+        self.redraw();
+    }
+
+    /// The box that is drawn has come to here: everything it touches is chosen.
+    fn drawn_to(&mut self, p: Dot) {
+        let Some((from, to, before)) = &mut self.band else { return };
+        *to = p;
+        let r = rect(from.x.min(p.x), from.y.min(p.y), from.x.max(p.x), from.y.max(p.y));
+        let mut now = before.clone();
+        for i in 0..self.things.len() {
+            let c = self.cell(i).inset(8., 8.);
+            if c.l < r.r && c.r > r.l && c.t < r.b && c.b > r.t {
+                now.insert(self.things[i].1.clone());
+            }
+        }
+        self.chosen = now;
+        self.redraw();
+    }
+
+    fn point(&self, l: LPARAM) -> Dot {
+        let scale = self.canvas.scale();
+        dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale)
+    }
+
+    /// The keys move the choice about, as in any folder.
+    fn arrow(&mut self, key: VIRTUAL_KEY, shift: bool) {
+        if self.things.is_empty() {
+            return;
+        }
+        let side = if crate::words::arabic() { -1 } else { 1 };
+        let by = match key {
+            VK_LEFT => -side,
+            VK_RIGHT => side,
+            VK_UP => -(COLUMNS as i32),
+            _ => COLUMNS as i32,
+        };
+        let most = self.things.len() as i32 - 1;
+        let to = if self.chosen.is_empty() { 0 } else { let to = self.last as i32 + by; if (0..=most).contains(&to) { to } else { self.last as i32 } };
+        self.choose(to.clamp(0, most) as usize, false, shift && !self.chosen.is_empty());
     }
 
     fn place(&mut self, from: Option<(i32, i32)>) {
@@ -335,6 +623,9 @@ impl Stack {
         self.spots.clear();
         self.chosen.clear();
         self.all.clear();
+        self.leaving.clear();
+        self.lines.clear();
+        (self.done, self.band, self.tapped, self.busy, self.sure, self.sure_gone, self.kept, self.anchor, self.last) = (None, None, None, false, 0, 0, 0, 0, 0);
         (self.gap, self.into, self.want, self.landing, self.down) = (None, None, None, None, None);
         (self.lent, self.landed) = (false, false);
         self.ordered = order_of(&self.folder).is_some();
@@ -398,6 +689,8 @@ impl Stack {
         }
         let laid = self.laid();
         let mut moves = self.want.is_some_and(|w| self.gap != Some(w.0));
+        moves |= !self.leaving.is_empty();
+        self.leaving.retain(|t| now - t.since < crate::rules::LEAVE as u64);
         let still = crate::rules::still();
         let mut spots = std::mem::take(&mut self.spots);
         spots.retain(|path, _| laid.iter().any(|(i, _)| self.things[*i].1 == *path));
@@ -444,6 +737,10 @@ impl Stack {
             Onto::Folder(self.things[i].1.clone())
         } else {
             self.into = None;
+            if self.folder == BIN && self.own() {
+                // Out of the bin into the bin: nothing.
+                return Onto::Nothing;
+            }
             if self.folder == BIN || (self.own() && copy) {
                 (self.gap, self.want) = (None, None);
             } else {
@@ -481,7 +778,7 @@ impl Stack {
     /// The panel's own files were let go on a place of it: they take it.
     fn moved(&mut self, at: POINT) {
         self.landed = true;
-        if !self.own() {
+        if !self.own() || self.folder == BIN {
             return;
         }
         let Some(slot) = self.want.map(|w| w.0).or(self.gap) else { return };
@@ -531,9 +828,15 @@ impl Stack {
             }
             self.all = found.all;
         }
-        let (first, rows) = (self.things.is_empty(), self.things.len().div_ceil(COLUMNS));
+        let (first, before) = (self.things.is_empty() && self.kept == 0, self.size());
         let mut old: HashMap<String, Picture> = std::mem::take(&mut self.things).into_iter().map(|t| (t.1, t.2)).collect();
         self.things = found.things;
+        if self.folder == BIN {
+            if self.things.is_empty() {
+                self.all.clear();
+            }
+            self.kept = self.kept.max(self.things.len().div_ceil(COLUMNS));
+        }
         for t in &mut self.things {
             // A picture that is known stays until the new one is there.
             if t.2.pixels.is_empty()
@@ -550,7 +853,7 @@ impl Stack {
             self.spots.clear();
         }
         // Only another number of rows changes the panel's shape.
-        if first || rows != self.things.len().div_ceil(COLUMNS) {
+        if first || before != self.size() {
             self.place(None);
         }
         crate::beat::on(self.hwnd, 1);
@@ -598,13 +901,16 @@ impl Stack {
         if self.canvas.lost.replace(false) {
             self.bitmaps = self.things.iter().map(|t| self.canvas.bitmap(&t.2)).collect();
         }
+        for t in &self.things {
+            if !self.lines.contains_key(&t.0) {
+                self.lines.insert(t.0.clone(), crate::words::two_lines(&t.0, |part| self.canvas.measure(part, Font::Small) <= CELL - 10.));
+            }
+        }
         let look = self.look;
         let (w, h) = self.size();
-        self.canvas.touched(self.hot.map(|n| match n {
-            usize::MAX => rect(w - PAD - 96., 9., w - PAD, HEAD - 9.),
-            n if n >= NEWEST => rect(w - PAD - 200., 9., w - PAD - 104., HEAD - 9.),
-            n => self.cell(n),
-        }));
+        let buttons = self.buttons();
+        let on = |n: usize| buttons.iter().find(|b| b.0 == n).map(|b| b.1);
+        self.canvas.touched(self.hot.and_then(|n| if n < self.things.len() { Some(self.cell(n)) } else { on(n) }));
         self.canvas.mirror(crate::words::arabic(), w);
         let risen = self.risen();
         self.canvas.veil(crate::rules::shown(risen));
@@ -618,29 +924,45 @@ impl Stack {
         if let Some(thing) = self.hot.and_then(|i| self.things.get(i)) {
             self.canvas.text(&crate::words::file_name(&thing.0, 60), rect(PAD + 22. + named, 0., w - if self.ordered || self.folder == BIN { 234. } else { 130. }, HEAD), Font::Small, look.dim);
         }
-        let all = rect(w - PAD - 96., 9., w - PAD, HEAD - 9.);
-        self.canvas.fill(all, if self.hot == Some(usize::MAX) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
-        self.canvas.text_in("Show all", all, Font::Small, look.text, Align::Center, false);
         let bin = self.folder == BIN;
-        if bin && !self.things.is_empty() {
-            // Emptying asks first: the button turns into the question.
-            let empty = rect(all.l - 8. - 96., 9., all.l - 8., HEAD - 9.);
-            let sure = ticks() < self.sure;
-            self.canvas.fill(empty, if sure { look.danger } else if self.hot == Some(usize::MAX - 1) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
-            self.canvas.text_in(if sure { "Confirm" } else { "Empty" }, empty, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
-        }
-        if self.ordered && !bin {
-            // The way back from an order of one's own.
-            let newest = rect(all.l - 8. - 96., 9., all.l - 8., HEAD - 9.);
-            self.canvas.fill(newest, if self.hot == Some(NEWEST) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
-            self.canvas.text_in("Newest first", newest, Font::Small, look.text, Align::Center, false);
+        let hot = |n: usize| self.hot == Some(n);
+        let plate = |n: usize, r: Rect, words: &str, ground: Color, ink: Color| {
+            _ = n;
+            self.canvas.fill(r, ground, if self.square { 0. } else { crate::rules::CARD });
+            self.canvas.text_in(words, r, Font::Small, ink, Align::Center, false);
+        };
+        let quiet = |n: usize| if hot(n) { look.selected } else { look.hover };
+        let white = rgb(0xFFFFFF, 1.);
+        for &(n, r) in &buttons {
+            // What cannot be undone asks first: the button turns into the question.
+            let asks = n == EMPTY && ticks() < self.sure || n == DELETE && ticks() < self.sure_gone;
+            match n {
+                _ if asks => plate(n, r, "Confirm", look.danger, white),
+                usize::MAX => plate(n, r, "Show all", quiet(n), look.text),
+                EMPTY => plate(n, r, "Empty", quiet(n), look.text),
+                NEWEST => plate(n, r, "Newest first", quiet(n), look.text),
+                RESTORE => plate(n, r, &self.put_words(), if hot(n) { alpha(look.accent, 0.86) } else { look.accent }, look.on_accent),
+                DELETE => plate(n, r, "Delete permanently", quiet(n), look.text),
+                _ => plate(n, r, "Undo", quiet(n), look.text),
+            }
         }
         if self.things.is_empty() {
-            self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "This folder is empty" }, rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);
-        } else if bin {
-            self.canvas.text_in("Click an item to restore it", rect(0., h - PAD - 16., w, h - 8.), Font::Small, look.faint, Align::Center, false);
+            self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "This folder is empty" }, rect(0., HEAD, w, h - PAD - if self.footed() { FOOT } else { 0. }), Font::Small, look.dim, Align::Center, false);
         }
-        let foot = self.cell(self.things.len().max(1).div_ceil(COLUMNS) * COLUMNS - 1).b;
+        if self.footed() {
+            let end = buttons.iter().filter(|b| b.0 <= RESTORE).map(|b| b.1.l).fold(w - PAD, f32::min);
+            self.canvas.text(&self.foot_words(), rect(PAD + 4., h - PAD - 28., end - 8., h - PAD), Font::Small, look.dim);
+        }
+        for t in &self.leaving {
+            // What goes grows a little smaller where it stood.
+            let left = crate::rules::left(ticks() - t.since);
+            let (mid, size) = (t.at.0 + CELL / 2., 46. * (0.8 + 0.2 * left));
+            if let Some(b) = &t.bitmap {
+                self.canvas.image(b, rect(mid - size / 2., t.at.1 + 34. - size / 2., mid + size / 2., t.at.1 + 34. + size / 2.), left);
+            }
+            self.named(&t.name, rect(t.at.0, t.at.1, t.at.0 + CELL, t.at.1 + CELL), left);
+        }
+        let foot = self.cell(self.rows() * COLUMNS - 1).b;
         for (i, slot) in self.laid() {
             // Each card comes a little after the one before it, from a little lower: like a fan that opens.
             let late = i as f32 * 22.;
@@ -665,9 +987,66 @@ impl Stack {
             if let Some(Some(bitmap)) = self.bitmaps.get(i) {
                 self.canvas.image(bitmap, rect(mid - size / 2., cell.t + 34. - size / 2., mid + size / 2., cell.t + 34. + size / 2.), come);
             }
-            self.canvas.text_in(&crate::words::file_name(&self.things[i].0, 26), rect(cell.l + 4., cell.t + 62., cell.r - 4., cell.b - 4.), Font::Small, alpha(look.text, come), Align::Center, true);
+            self.named(&self.things[i].0, cell, come);
+        }
+        if let Some((from, to, _)) = &self.band {
+            let r = rect(from.x.min(to.x), from.y.min(to.y), from.x.max(to.x), from.y.max(to.y));
+            self.canvas.fill(r, look.hover, if self.square { 0. } else { 4. });
+            self.canvas.stroke(r, look.dim, if self.square { 0. } else { 4. }, 1.);
         }
         self.canvas.end();
+    }
+
+    /// The name of a thing under its picture, on one line or two.
+    fn named(&self, name: &str, cell: Rect, come: f32) {
+        let Some((one, two)) = self.lines.get(name) else { return };
+        let ink = alpha(self.look.text, come);
+        self.canvas.text_in(one, rect(cell.l + 4., cell.t + 62., cell.r - 4., cell.t + 79.), Font::Small, ink, Align::Center, false);
+        if !two.is_empty() {
+            self.canvas.text_in(two, rect(cell.l + 4., cell.t + 79., cell.r - 4., cell.t + 96.), Font::Small, ink, Align::Center, false);
+        }
+    }
+
+    /// A button is pressed, or its key.
+    fn press(&mut self, button: usize) {
+        let now = ticks();
+        match button {
+            usize::MAX => {
+                _ = open(&self.folder, "");
+                self.hide();
+            }
+            EMPTY if now < self.sure => {
+                unsafe { _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7) };
+                self.hide();
+            }
+            EMPTY => {
+                // The question stays for four seconds, then the button is itself again.
+                self.sure = now + 4000;
+                unsafe { SetTimer(Some(self.hwnd), 9, 4100, None) };
+            }
+            NEWEST => {
+                keep_order(&self.folder, None);
+                self.ordered = false;
+                self.landing = None;
+                self.again();
+            }
+            RESTORE => self.act(Act::Restored, self.picked()),
+            DELETE if self.folder != BIN => {
+                let paths = self.picked();
+                std::thread::spawn(move || {
+                    let _com = Com::start();
+                    paths.iter().for_each(|p| _ = recycle(p));
+                });
+            }
+            DELETE if now < self.sure_gone => self.act(Act::Deleted, self.picked()),
+            DELETE => {
+                self.sure_gone = now + 4000;
+                unsafe { SetTimer(Some(self.hwnd), 9, 4100, None) };
+            }
+            UNDO => self.undo(),
+            _ => {}
+        }
+        self.redraw();
     }
 
     /// Reads the folder anew: something was carried out of it or let go on it.
@@ -678,17 +1057,9 @@ impl Stack {
     }
 
     fn at(&self, l: LPARAM) -> Option<usize> {
-        let scale = self.canvas.scale();
-        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
-        let (w, _) = self.size();
-        if rect(w - PAD - 96., 9., w - PAD, HEAD - 9.).has(p) {
-            return Some(usize::MAX);
-        }
-        if self.folder == BIN && !self.things.is_empty() && rect(w - PAD - 200., 9., w - PAD - 104., HEAD - 9.).has(p) {
-            return Some(usize::MAX - 1);
-        }
-        if self.folder != BIN && self.ordered && rect(w - PAD - 200., 9., w - PAD - 104., HEAD - 9.).has(p) {
-            return Some(NEWEST);
+        let p = self.point(l);
+        if let Some(b) = self.buttons().iter().find(|b| b.1.has(p)) {
+            return Some(b.0);
         }
         (0..self.things.len()).find(|&i| self.cell(i).has(p))
     }
@@ -696,6 +1067,11 @@ impl Stack {
     fn state(&self) {
         let mut out = format!("visible {}\r\nfolder {}\r\nthings {}\r\n", self.visible() as u8, self.folder, self.things.len());
         out += &format!("ordered {}\r\ngap {}\r\ninto {}\r\nchosen {}\r\ncarried {}\r\n", self.ordered as u8, self.gap.map_or(-1, |g| g as i32), self.into.map_or("", |i| &self.things[i].0), self.chosen.len(), self.carried.len());
+        for (n, b) in self.buttons() {
+            let name = match n { usize::MAX => "all", EMPTY => "empty", NEWEST => "newest", RESTORE => "restore", DELETE => "delete", _ => "undo" };
+            out += &format!("button {:.0} {:.0} {name}\r\n", self.canvas.flip_x((b.l + b.r) / 2.), (b.t + b.b) / 2.);
+        }
+        out += &format!("foot {}\r\nsure {}\r\n", if self.footed() { self.foot_words() } else { String::new() }, (ticks() < self.sure_gone) as u8);
         for (i, slot) in self.laid() {
             let (t, c) = (&self.things[i], self.cell(slot));
             out += &format!("thing {:.0} {:.0} {}\r\n", self.canvas.flip_x((c.l + c.r) / 2.), (c.t + c.b) / 2., t.0);
@@ -730,7 +1106,23 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_CHANGED => {
-                with(|s| s.again());
+                with(|s| {
+                    if w.0 == 1 {
+                        s.busy = false;
+                    }
+                    s.again();
+                });
+            }
+            WM_DONE => {
+                let done = take::<Done>(l);
+                with(|s| if s.folder == BIN { s.over(*done) });
+            }
+            WM_TIMER if w.0 == 11 => {
+                _ = KillTimer(Some(hwnd), 11);
+                with(|s| if ticks() >= s.said {
+                    s.done = None;
+                    s.redraw();
+                });
             }
             WM_TIMER if w.0 == 10 => {
                 _ = KillTimer(Some(hwnd), 10);
@@ -777,21 +1169,44 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_KEYDOWN => {
-                if VIRTUAL_KEY(w.0 as u16) == VK_ESCAPE {
-                    with(|s| s.hide());
-                } else if w.0 == 0x41 && GetKeyState(VK_CONTROL.0 as i32) < 0 {
-                    with(|s| {
-                        if s.folder != BIN {
-                            s.chosen = s.things.iter().map(|t| t.1.clone()).collect();
-                            s.redraw();
+                let (key, ctrl, shift) = (VIRTUAL_KEY(w.0 as u16), GetKeyState(VK_CONTROL.0 as i32) < 0, GetKeyState(VK_SHIFT.0 as i32) < 0);
+                with(|s| match key {
+                    VK_ESCAPE => s.hide(),
+                    VK_A if ctrl => {
+                        s.chosen = s.things.iter().map(|t| t.1.clone()).collect();
+                        s.chose();
+                    }
+                    VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => s.arrow(key, shift),
+                    VK_DELETE if !s.chosen.is_empty() => s.press(DELETE),
+                    // Nothing in the bin opens, and a key never puts anything back.
+                    VK_RETURN if s.folder != BIN && !s.chosen.is_empty() => {
+                        for path in s.picked() {
+                            _ = open(&path, "");
                         }
-                    });
-                }
+                        s.hide();
+                    }
+                    _ => {}
+                });
             }
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let at = s.at(l);
                     s.down = at.filter(|i| *i < s.things.len()).map(|i| (i, (l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32));
+                    let bare = w.0 & 12 == 0;
+                    if let Some((i, ..)) = s.down {
+                        // One that is chosen already may be about to be carried, with the others.
+                        if bare && !s.chosen.contains(&s.things[i].1) {
+                            s.choose(i, false, false);
+                        }
+                    } else if at.is_none() {
+                        // On empty ground: nothing is chosen any more, and a box can be drawn.
+                        if bare && !s.chosen.is_empty() {
+                            s.chosen.clear();
+                            s.chose();
+                        }
+                        let p = s.point(l);
+                        s.band = Some((p, p, s.chosen.clone()));
+                    }
                 });
                 // A quick pull has left the panel before the next word of the mouse comes: it must come here all the same.
                 SetCapture(hwnd);
@@ -801,7 +1216,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let pulled = with(|s| {
                     let (x, y) = ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32);
                     match s.down {
-                        Some((i, fx, fy)) if w.0 & 1 != 0 && ((x - fx).abs() > 5 || (y - fy).abs() > 5) && s.folder != BIN => {
+                        Some((i, fx, fy)) if w.0 & 1 != 0 && ((x - fx).abs() > 5 || (y - fy).abs() > 5) && !s.busy => {
                             s.down = None;
                             s.carried = s.with_it(i);
                             (s.source, s.hot) = (s.folder.clone(), None);
@@ -828,6 +1243,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     return LRESULT(0);
                 }
                 with(|s| {
+                    if s.band.is_some() && w.0 & 1 != 0 {
+                        return s.drawn_to(s.point(l));
+                    }
                     let hot = s.at(l);
                     if hot != s.hot {
                         s.hot = hot;
@@ -836,72 +1254,49 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_CAPTURECHANGED => {
-                with(|s| s.down = None);
+                with(|s| {
+                    s.down = None;
+                    if s.band.take().is_some() {
+                        s.redraw();
+                    }
+                });
             }
             WM_LBUTTONUP => {
-                let down = with(|s| s.down.take()).flatten().map(|d| d.0);
+                let (down, drew) = with(|s| (s.down.take().map(|d| d.0), s.band.take().is_some())).unwrap_or_default();
                 _ = ReleaseCapture();
                 with(|s| {
+                    if drew {
+                        return s.chose();
+                    }
+                    let Some(i) = s.at(l) else { return };
+                    if i >= s.things.len() {
+                        return if down.is_none() { s.press(i) };
+                    }
                     // Let go on another thing than the one pressed: nothing was meant.
-                    if s.at(l).is_some_and(|i| i < s.things.len() && down != Some(i)) {
+                    if down != Some(i) {
                         return;
                     }
-                    let bin = s.folder == BIN;
-                    match s.at(l) {
-                        Some(usize::MAX) => _ = open(&s.folder, ""),
-                        Some(i) if i == usize::MAX - 1 => {
-                            if ticks() < s.sure {
-                                _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7);
-                            } else {
-                                // The question stays for four seconds, then the button is itself again.
-                                s.sure = ticks() + 4000;
-                                SetTimer(Some(hwnd), 9, 4100, None);
-                                return s.redraw();
-                            }
-                        }
-                        Some(NEWEST) => {
-                            keep_order(&s.folder, None);
-                            s.ordered = false;
-                            s.landing = None;
-                            return s.again();
-                        }
-                        Some(i) if !bin && w.0 & 12 != 0 => {
-                            // Ctrl chooses one more, Shift all from the last one to this.
-                            if w.0 & 4 != 0 {
-                                let (from, to) = (s.last.min(i), s.last.max(i));
-                                s.chosen.extend(s.things[from.min(s.things.len() - 1)..=to.min(s.things.len() - 1)].iter().map(|t| t.1.clone()));
-                            } else {
-                                let path = s.things[i].1.clone();
-                                if !s.chosen.remove(&path) {
-                                    s.chosen.insert(path);
-                                }
-                                s.last = i;
-                            }
-                            return s.redraw();
-                        }
-                        Some(i) if bin => {
-                            if put_back(&s.things[i].1) {
-                                s.things.remove(i);
-                                if i < s.bitmaps.len() {
-                                    s.bitmaps.remove(i);
-                                }
-                                s.place(None);
-                            }
-                            return s.redraw();
-                        }
-                        Some(i) => _ = open(&s.things[i].1, ""),
-                        None => return,
+                    s.choose(i, w.0 & 8 != 0, w.0 & 4 != 0);
+                    // A press chooses; only the second one, right after it, opens. In the bin nothing does.
+                    let path = s.things[i].1.clone();
+                    let twice = s.tapped.take().is_some_and(|t| t.1 == path && ticks() - t.0 <= GetDoubleClickTime() as u64);
+                    if w.0 & 12 == 0 && twice && s.folder != BIN {
+                        _ = open(&path, "");
+                        return s.hide();
                     }
-                    s.hide();
+                    s.tapped = (w.0 & 12 == 0).then(|| (ticks(), path));
                 });
             }
             WM_RBUTTONUP => {
                 with(|s| {
                     let Some(i) = s.at(l).filter(|i| *i < s.things.len()) else { return };
                     s.menu_for = Some(i);
+                    if !s.chosen.contains(&s.things[i].1) {
+                        s.choose(i, false, false);
+                    }
                     use crate::menu::{line, rule};
                     let lines = if s.folder == BIN {
-                        vec![line(1, 0xE7A7, "Restore")]
+                        vec![line(1, 0xE7A7, &s.put_words()), rule(), line(7, 0xE74D, "Delete permanently")]
                     } else {
                         vec![line(2, 0xE8E5, "Open"), line(3, 0xE838, "Show in folder"), rule(), line(4, 0xE8C8, "Copy"), line(5, 0xE74D, "Move to Recycle Bin"), rule(), line(6, 0xE946, "Properties")]
                     };
@@ -913,19 +1308,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let Some(i) = s.menu_for.take().filter(|i| *i < s.things.len()) else { return };
                     let path = s.things[i].1.clone();
                     match w.0 {
-                        1 | 5 => {
-                            if (w.0 == 1 && put_back(&path)) || (w.0 == 5 && recycle(&path)) {
-                                s.things.remove(i);
-                                if i < s.bitmaps.len() {
-                                    s.bitmaps.remove(i);
-                                }
-                                s.place(None);
-                            }
-                            return s.redraw();
-                        }
-                        2 => _ = open(&path, ""),
+                        1 => return s.press(RESTORE),
+                        5 | 7 => return s.press(DELETE),
+                        2 => s.with_it(i).iter().for_each(|p| _ = open(p, "")),
                         3 => _ = open(path.rsplit_once('\\').map_or(path.as_str(), |p| p.0), ""),
-                        4 => return copy(&path),
+                        4 => return copy(&s.with_it(i)),
                         6 => properties(&path),
                         _ => return,
                     }
@@ -957,6 +1344,8 @@ pub fn take_in(folder: &str, paths: &[String]) {
     }
     let from: Vec<u16> = paths
         .iter()
+        // Out of the bin only Windows' own way knows their real names.
+        .filter(|p| note_of(p).is_none())
         .filter(|p| std::path::Path::new(p).parent().is_none_or(|parent| !parent.to_string_lossy().eq_ignore_ascii_case(folder)))
         .flat_map(|p| p.encode_utf16().chain([0]))
         .chain([0])
@@ -971,17 +1360,21 @@ pub fn take_in(folder: &str, paths: &[String]) {
 
 /// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good.
 fn recycle(path: &str) -> bool {
+    // What lies in the bin stays as it is there.
+    if note_of(path).is_some() {
+        return false;
+    }
     use windows::Win32::UI::Shell::*;
     let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
     let mut how = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16, ..Default::default() };
     unsafe { SHFileOperationW(&mut how) == 0 && !how.fAnyOperationsAborted.as_bool() }
 }
 
-/// Puts the file on the clipboard, as File Explorer does on Ctrl+C.
-fn copy(path: &str) {
+/// Puts the files on the clipboard, as File Explorer does on Ctrl+C.
+fn copy(paths: &[String]) {
     use windows::Win32::System::DataExchange::*;
     use windows::Win32::System::Memory::*;
-    let units: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
+    let units: Vec<u16> = paths.iter().flat_map(|p| p.encode_utf16().chain([0])).chain([0]).collect();
     unsafe {
         if OpenClipboard(None).is_err() {
             return;
@@ -1020,7 +1413,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, landed: false };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));
         crate::drops::listen(
             hwnd,

@@ -163,6 +163,18 @@ const ARABIC: &[(&str, &str)] = &[
     ("Menu", "القائمة"),
     ("End", "إنهاء"),
     ("Confirm", "تأكيد"),
+    ("Restore {}", "استعادة {}"),
+    ("Delete permanently", "حذف نهائي"),
+    ("{} selected", "المحدد: {}"),
+    ("1 item", "عنصر واحد"),
+    ("{} items", "العناصر: {}"),
+    ("Restored", "تمت الاستعادة"),
+    ("{} restored", "تمت استعادة {}"),
+    ("Deleted", "تم الحذف"),
+    ("{} deleted", "تم حذف {}"),
+    ("{} not possible", "تعذّر: {}"),
+    ("Couldn't delete", "تعذّر الحذف"),
+    ("Something with this name is already there", "يوجد عنصر بهذا الاسم في مكانه"),
     ("Pin to the menu", "تثبيت في القائمة"),
     ("Unpin from the menu", "إزالة من القائمة"),
     ("Lock this PC?", "قفل هذا الحاسوب؟"),
@@ -548,7 +560,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Total solar eclipse", "كسوف كلي للشمس"),
     ("Partial lunar eclipse", "خسوف جزئي للقمر"),
     ("Total lunar eclipse", "خسوف كلي للقمر"),
-    ("Click an item to restore it", "انقر عنصرًا لاستعادته"),
     ("Match Windows", "حسب Windows"),
     ("Song", "أغنية"),
     ("This folder is empty", "هذا المجلد فارغ"),
@@ -825,6 +836,40 @@ pub fn file_name(name: &str, most: usize) -> String {
     };
     let arabic = cut.chars().find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{0590}'..='\u{08FF}').contains(&c));
     format!("{}{cut}\u{2069}", if arabic { '\u{2067}' } else { '\u{2066}' })
+}
+
+/// A file name on two lines: broken after a word, a hyphen or an underscore, never within a word. What does not fit on
+/// both is cut in the middle, and its ending stays. `fits` says whether a line is short enough.
+pub fn two_lines(name: &str, fits: impl Fn(&str) -> bool) -> (String, String) {
+    let shown = |part: &str| file_name(part, usize::MAX);
+    if fits(name) {
+        return (shown(name), String::new());
+    }
+    let all: Vec<char> = name.chars().collect();
+    let text = |part: &[char]| part.iter().collect::<String>();
+    // Cut in the middle until it fits: the kind of file and a few letters before it stay.
+    let cut = |part: &[char]| {
+        let whole = text(part);
+        if fits(&whole) {
+            return whole;
+        }
+        let ending = part.iter().rposition(|c| *c == '.').map_or(0, |d| part.len() - d).min(8);
+        for keep in (6..part.len()).rev() {
+            let tail = (ending + (keep.saturating_sub(ending) / 3).min(6)).min(keep - 1);
+            let short = format!("{}\u{2026}{}", text(&part[..keep - tail]).trim_end(), text(&part[part.len() - tail..]));
+            if fits(&short) {
+                return short;
+            }
+        }
+        whole
+    };
+    // The latest place to break at which the first line still fits; an ending never stands on a line alone.
+    let ending = all.iter().rposition(|c| *c == '.').unwrap_or(all.len());
+    let at = (1..all.len()).rev().find(|&i| matches!(all[i - 1], ' ' | '_' | '-' | '.' | ',' | ')') && i <= ending && all[i] != ' ' && fits(text(&all[..i]).trim_end()));
+    match at {
+        Some(at) => (shown(text(&all[..at]).trim_end()), shown(&cut(&all[at..]))),
+        None => (shown(&cut(&all)), String::new()),
+    }
 }
 
 /// The language dates and times are written in: Arabic names of days and months when Dockt speaks Arabic (with the

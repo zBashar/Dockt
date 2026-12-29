@@ -226,7 +226,8 @@ impl Toast {
             }
             None => {
                 if self.cards.is_empty() {
-                    self.spout = crate::notch::spout().map(|_| Rect::default());
+                    // While Start hangs there they come at the side.
+                    self.spout = crate::notch::spout().filter(|_| !crate::find::shown()).map(|_| Rect::default());
                 }
                 one.y = self.first();
                 self.cards.insert(0, one)

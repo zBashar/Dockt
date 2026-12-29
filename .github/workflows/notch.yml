@@ -142,6 +142,18 @@ jobs:
           name: notch
       - shell: pwsh
         run: ./tools/drag.ps1 build\Dockt.exe
+  # The panel of the Recycle Bin, when a commit asks for it.
+  bin:
+    needs: build
+    if: contains(github.event.head_commit.message, 'bin tried')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/bin.ps1 build\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build

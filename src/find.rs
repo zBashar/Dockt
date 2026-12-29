@@ -1136,6 +1136,12 @@ impl Find {
         let lent = if still_here.is_some() { None } else { crate::notch::lend() };
         self.notch = still_here.or(lent.map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.) }));
         self.size();
+        // Notifications that are out make room for it and come again beside it.
+        if self.notch.is_some() {
+            let (s, all) = (self.canvas.scale(), self.screen.all);
+            let (mid, half) = ((all.left + all.right) / 2, (WIDTH * s / 2.) as i32);
+            crate::toast::aside(RECT { left: mid - half, top: all.top, right: mid + half, bottom: all.top + (ALL * s) as i32 });
+        }
         if let (Some(g), Some((shape, round, open))) = (&mut self.notch, lent) {
             let (s, (x, y)) = (self.canvas.scale(), self.rest);
             let own = |r: RECT| rect((r.left - x) as f32 / s, (r.top - y) as f32 / s, (r.right - x) as f32 / s, (r.bottom - y) as f32 / s);
@@ -2037,7 +2043,7 @@ impl Find {
         // A card of its own, like the tiles: the name at one end, the signs at the other.
         let (l, r) = (PAD + 9., whole.r - PAD - 2.);
         let round = if self.square { 0. } else if mac { STRIP / 2. } else { rules::inner(crate::kit::NOTCH_ROUND, PAD) };
-        self.canvas.fill(rect(PAD, strip, whole.r - PAD, strip + STRIP), if look.back == DROP { look.plate() } else { alpha(look.text, 0.06) }, round);
+        self.canvas.fill(rect(PAD, strip, whole.r - PAD, strip + STRIP), if look.back == DROP && look.plate().a > 0.02 { look.plate() } else { alpha(look.text, 0.06) }, round);
         let cy = strip + STRIP / 2.;
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 13., cy), 13., alpha(look.text, 0.12));

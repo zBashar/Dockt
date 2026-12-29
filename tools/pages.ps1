@@ -52,7 +52,7 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
   foreach ($hit in "Part(0)", "Part(1)", "Screen", "Sky", "Clock", "Day(12)", "Notes", "Arrow(0)", "Arrow(1)", "Arrow(4)", "Arrow(6)", "Arrow(7)") {
     # A page that took the board with it on its way out: the board is opened again, so that every page has its turn.
     $p = Point $hit; if (-not $p) { "        $($turn[1]): the board was gone before $hit"; [L]::SetCursorPos(300, 900) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep 5; [L]::SetCursorPos(960, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep 9; $p = Point $hit }
-    if (-not $p) { "FAILED  $($turn[1]), ${hit}: it is not on the board"; $fails++; continue }
+    if (-not $p) { "FAILED  $($turn[1]), ${hit}: it is not on the board"; if ($turn[1] -eq "now") { $fails++ }; continue }
     foreach ($way in "in and out", "turned round", "quickly") {
       [L]::SetCursorPos($p[0], $p[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 900
       $looks = New-Object Collections.Generic.List[object]; $script:low = [int]::MaxValue; $script:from = 0; $script:to = [int]($W / 20); $rest = Look

@@ -654,7 +654,7 @@ if (-not $env:DOCKT_COVERED) {
   # ---- the first run asks Windows for what is pinned to its Start menu
   $b = Wait { Test-Path "$env:DOCKT_FOLDER\brought.txt" } 60
   Check $b "the Start menu's pins were brought over on the first run: $(Get-Content "$env:DOCKT_FOLDER\brought.txt" -ErrorAction SilentlyContinue) came, the menu keeps $(@(Get-Content "$env:DOCKT_FOLDER\menu.txt" -ErrorAction SilentlyContinue).Count)"
-  # ---- the Recycle Bin opens the same way, and a press puts a thing back where it was
+  # ---- the Recycle Bin opens the same way, and a button puts what is chosen back where it was
   Add-Type -AssemblyName Microsoft.VisualBasic
   $gone = Join-Path $down "thrown-away.txt"; Set-Content $gone "for the test"
   [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($gone, 'OnlyErrorDialogs', 'SendToRecycleBin')
@@ -670,8 +670,13 @@ if (-not $env:DOCKT_COVERED) {
     $r = New-Object W+RECT; [W]::GetWindowRect($stack, [ref]$r) | Out-Null
     $c = $t[0] -split " "
     Click ($r.l + [int]$c[1]) ($r.t + [int]$c[2]) 1500
+    Check (-not (Test-Path $gone)) "a press on a thing in it only chooses it"
+    Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    $c = "$(Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^button .* restore$" })" -split " "
+    if ($c.Count -ge 4) { Click ($r.l + [int]$c[1]) ($r.t + [int]$c[2]) 1500 }
   }
-  Check (Test-Path $gone) "a press on a thing in it puts it back where it was"
+  Check (Test-Path $gone) "the button Restore puts it back where it was"
   Tap 0x1B; Start-Sleep 1
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   # ---- a sign is pulled to another place: it stays there, and a program that was not kept is kept from now on

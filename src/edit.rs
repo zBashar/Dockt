@@ -1262,13 +1262,13 @@ impl Edit {
         let own = |r: f32| if look.radius == 0. { 0. } else { r };
         let (time, w) = crate::notch::small_clock(&self.canvas);
         let (mid, t, b) = ((card.l + card.r) / 2., card.t + 8., card.t + 40.);
-        self.canvas.surface(rect(mid - w / 2., t, mid + w / 2., b), own(16.), &look);
+        // One piece, as wide on both sides of the time: the cover at the left, what plays at the right.
+        let whole = rect(mid - w / 2. - 30., t, mid + w / 2. + 30., b);
+        self.canvas.surface(whole, own(16.), &look);
         self.canvas.figures(&time, dot(mid, (t + b) / 2.), 15., look.text);
-        let drop = rect(mid - w / 2. - 8. - 78., t, mid - w / 2. - 8., b);
-        self.canvas.surface(drop, own(16.), &look);
-        self.canvas.fill(rect(drop.l + 4., t + 4., drop.l + 28., b - 4.), look.accent, own(8.));
+        self.canvas.fill(rect(whole.l + 6., t + 6., whole.l + 26., b - 6.), look.accent, own(10.));
         for (k, tall) in [5f32, 9., 7., 4.].into_iter().enumerate() {
-            let x = drop.r - 30. + k as f32 * 5.;
+            let x = whole.r - 28. + k as f32 * 5.;
             self.canvas.fill(rect(x, (t + b) / 2. - tall, x + 3., (t + b) / 2. + tall), look.text, own(1.5));
         }
 

@@ -231,7 +231,12 @@ pub fn carry(window: HWND, paths: &[String]) {
     unsafe {
         _ = OleInitialize(None);
         let mut ids = Vec::new();
-        for path in paths {
+        // Out of the Recycle Bin they are carried as Windows' own window of it carries them: by their real names.
+        let bin = paths.first().is_some_and(|p| p.to_lowercase().contains(":\\$recycle.bin\\"));
+        if bin {
+            ids = in_bin(paths);
+        }
+        for path in paths.iter().filter(|_| !bin) {
             let mut id = std::ptr::null_mut();
             if SHParseDisplayName(&HSTRING::from(path.as_str()), None, &mut id, 0, None).is_ok() {
                 ids.push(id as *const _);
@@ -242,7 +247,31 @@ pub fn carry(window: HWND, paths: &[String]) {
             CoTaskMemFree(Some(*id as *const _));
         }
         if let Ok(data) = data {
-            _ = SHDoDragDrop(Some(window), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+            _ = SHDoDragDrop(Some(window), &data, None, if bin { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK });
         }
     }
+}
+
+/// These things of the Recycle Bin as Windows' own window of it knows them.
+unsafe fn in_bin(paths: &[String]) -> Vec<*const Common::ITEMIDLIST> {
+    let mut ids = Vec::new();
+    unsafe {
+        let Ok(all) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(crate::stack::BIN), None).and_then(|bin| bin.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)) else { return ids };
+        loop {
+            let mut one = [None];
+            if all.Next(&mut one, None).is_err() || ids.len() == paths.len() {
+                break;
+            }
+            let [Some(item)] = one else { break };
+            let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) else { continue };
+            let path = name.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(name.0 as *const _));
+            if paths.iter().any(|p| p.eq_ignore_ascii_case(&path))
+                && let Ok(id) = SHGetIDListFromObject(&item)
+            {
+                ids.push(id as *const _);
+            }
+        }
+    }
+    ids
 }
