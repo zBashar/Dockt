@@ -151,7 +151,7 @@ pub fn here() {
 }
 
 /// Whether a run that shows the bar is there, with or without its window.
-fn running() -> bool {
+pub fn running() -> bool {
     unsafe {
         let Ok(sign) = windows::Win32::System::Threading::CreateMutexW(None, false, w!("Local\\DocktBarRuns")) else { return false };
         let there = windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;

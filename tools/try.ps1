@@ -377,7 +377,7 @@ Settings "look=Windows`r`ndark=0`r`ntop=1`r`nseconds=1`r`n"; Start-Bar
 [W]::GetWindowRect((Bar), [ref]$r) | Out-Null
 Check ($r.t -eq 0) "the bar can lie along the top: $($r.l) $($r.t) $($r.r) $($r.b)"
 Check (-not (TrayShows)) "the taskbar stays away through all of this"
-Check (@(Get-Process Dockt).Count -le 3) "old runs have ended: $(@(Get-Process Dockt).Count) left"
+Check (Wait { @(Get-Process Dockt).Count -le 3 } 15) "old runs have ended: $(@(Get-Process Dockt).Count) left"
 Shot "look-top"
 
 # ---- widgets, and the newer looks

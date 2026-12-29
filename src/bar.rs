@@ -2971,6 +2971,12 @@ pub fn run() {
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
     }
+    // Windows itself starts the bar: at the sign-in by the task ("--signin"), and later once more by the value under
+    // "Run" ("--run"). The second finds the first there and leaves.
+    let early = arguments.first().is_some_and(|a| a == "--signin");
+    if early && !wanted_at_sign_in() || (early || arguments.first().is_some_and(|a| a == "--run")) && taskbar::running() {
+        return;
+    }
     // Should the program ever stop on a fault of its own, the reason is left in a small file for whoever looks into it.
     std::panic::set_hook(Box::new(|what| {
         _ = std::fs::write(join(&folder(), "crash.txt"), format!("{} {what}", crate::VERSION));
@@ -3108,6 +3114,12 @@ pub fn run() {
         bar.wants();
         DragAcceptFiles(hwnd, true);
         _ = bar.pairs.send(bar.settings.rate.clone());
+        // The glass is made ready before anything shows, so that the first picture does not wait for it.
+        _ = crate::glass::wall();
+        if early {
+            await_desktop();
+        }
+        renew_start();
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
         taskbar::restore();
         crate::cursor::tidy(bar.settings.cursors);
@@ -3118,10 +3130,10 @@ pub fn run() {
         bar.refresh();
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
-        // The glass is made ready before anything shows, so that the first picture does not wait for it.
-        _ = crate::glass::wall();
         // The bar's own ground decides about its words (a clear Mac strip, GNOME's black one), from the first picture on.
         bar.read_look();
+        // The notch is what the person sees first; the windows that only open when asked for come after it.
+        crate::notch::start();
         crate::find::start();
         crate::dock::start();
         crate::sheet::start();
@@ -3141,7 +3153,6 @@ pub fn run() {
         crate::toast::start();
         crate::away::start();
         crate::pop::set(bar.settings.pops);
-        crate::notch::start();
         bar.cursors();
         THE.with(|b| *b.borrow_mut() = Some(bar));
 
@@ -3198,5 +3209,8 @@ pub fn run() {
             _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        // Everything was given back as the window went. Now the run ends at once: something of Windows that is still
+        // being waited for on another thread could hold it, and while it lasts the taskbar would not be brought back.
+        _ = TerminateProcess(GetCurrentProcess(), 0);
     }
 }

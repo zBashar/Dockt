@@ -8,7 +8,11 @@ about = https://github.com/zBashar/Dockt
 class = Dockt
 # The value under "Run" in the registry that starts the program with Windows, and whether the box starts ticked.
 run = Dockt
+# With this a bar that is there already stays, where a plain run takes its place.
+run with = --run
 start = yes
+# What the program is run with in the moment someone signs in, by a task: long before Windows gets to "Run".
+early = --signin
 # Where the settings are. They stay through updates and removal, unless the person asks otherwise.
 settings = %LOCALAPPDATA%\Dockt
 # A second box in the installer, at a first installing only: the program in place of a part of Windows. Ticked, the
