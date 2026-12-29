@@ -1022,6 +1022,7 @@ impl Notch {
         // A menu that is still up belonged to what was there before.
         crate::menu::hide();
         (self.wants, self.tunes, self.away, self.rests) = (true, false, 0, 0);
+        crate::pace::begin("notch opens", 700);
         if !self.canvas.snapping() {
             self.prepare();
         }
@@ -1057,6 +1058,9 @@ impl Notch {
     }
 
     fn shut(&mut self) {
+        if self.wants && !self.lent {
+            crate::pace::begin("notch closes", 600);
+        }
         (self.wants, self.pinned, self.held, self.away, self.arranges, self.pulled, self.pressed_at) = (false, false, None, 0, false, None, None);
         if self.paged > 0. {
             crate::sheet::leave();
@@ -1254,6 +1258,7 @@ impl Notch {
             }
         }
         self.page_over = over;
+        crate::pace::begin("page opens", 500);
         let at = self.canvas_flip(over);
         let (from, at) = (self.on_screen(from), self.on_screen(at));
         crate::sheet::inside(page, from, at);

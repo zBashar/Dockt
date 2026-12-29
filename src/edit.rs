@@ -73,7 +73,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 75] = [
+const FIND: [(&str, usize); 76] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -90,7 +90,7 @@ const FIND: [(&str, usize); 75] = [
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
-    ("Language", 6), ("Check for updates", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
+    ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
@@ -111,6 +111,7 @@ enum Hit {
     Arrange,
     /// Copies what helps to find a fault.
     Tell,
+    Motion,
     /// The line for another city (0) or another pair of currencies (1).
     Other(usize),
     /// The search line, and one of the settings it found.
@@ -226,6 +227,7 @@ struct Edit {
     grouped: bool,
     /// The diagnostics were just copied.
     told: bool,
+    told_motion: bool,
     /// When the style was made universal here.
     shared: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
@@ -313,6 +315,7 @@ impl Edit {
     }
 
     fn open(&mut self) {
+        crate::pace::begin("settings open", 500);
         self.read();
         self.light = self.hue().map_or(1., |c| crate::colour::place(c).2);
         // Open already: it only turns to the page, and does not come a second time.
@@ -351,6 +354,7 @@ impl Edit {
     fn leave(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             self.gone = ticks();
+            crate::pace::begin("settings close", 400);
             crate::beat::on(self.hwnd, 5);
             self.redraw();
         }
@@ -441,6 +445,9 @@ impl Edit {
         }
         if hit != Hit::Tell {
             self.told = false;
+        }
+        if hit != Hit::Motion {
+            self.told_motion = false;
         }
         self.focus = if let Hit::Other(n) = hit { n + 1 } else { 0 };
         if let Hit::Other(n) = hit {
@@ -535,6 +542,10 @@ impl Edit {
                 }
                 crate::find::copy(&said);
                 self.told = true;
+            }
+            Hit::Motion => {
+                crate::find::copy(&crate::pace::report());
+                self.told_motion = true;
             }
             Hit::Bring => {
                 // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
@@ -959,6 +970,14 @@ impl Edit {
                 self.canvas.text("Copy diagnostics", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
                 self.canvas.text(if self.told { "Copied" } else { "For bug reports" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.zones.push((r, Hit::Tell));
+                // How the movements went on this PC: numbers only, and only when it is pressed.
+                let r = rect(LEFT, r.b + 12., RIGHT, r.b + 12. + 56.);
+                let hot = self.hot == Some(Hit::Motion);
+                self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
+                self.canvas.icon(0xE916, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
+                self.canvas.text("Copy motion report", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                self.canvas.text(if self.told_motion { "Copied" } else { "Animation timings on this PC" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.zones.push((r, Hit::Motion));
             }
         }
         if long {
@@ -2010,7 +2029,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

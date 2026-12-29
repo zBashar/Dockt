@@ -740,6 +740,8 @@ static WENT: Mutex<Vec<Went>> = Mutex::new(Vec::new());
 static SNAPS: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
 
 fn note(window: HWND, drawing: u64, handing: u64) {
+    crate::pace::step(drawing, || format!("draw {}", crate::tasks::class_of(window)));
+    crate::pace::step(handing, || format!("hand over {}", crate::tasks::class_of(window)));
     let mut all = WENT.lock().unwrap_or_else(|e| e.into_inner());
     let at = all.iter().position(|w| w.0 == window.0 as isize).unwrap_or_else(|| {
         all.push((window.0 as isize, 0, 0, 0, 0, 0));
@@ -1972,6 +1974,7 @@ impl Canvas {
             self.put(taken);
         }
         let took = began.elapsed().as_micros() as u64;
+        crate::pace::step(took, || "glass".into());
         let mut s = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
         *s = (s.0 + 1, s.1 + took, s.2.max(took));
     }

@@ -1835,6 +1835,8 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                 let now = std::time::Instant::now();
                 if let Some(last) = tiles.before.replace(now) {
                     tiles.pictures.push((now - last).as_secs_f32() * 1000.);
+                } else {
+                    crate::pace::begin("windows move", 600);
                 }
             } else {
                 tiles.before = None;

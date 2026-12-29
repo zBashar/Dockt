@@ -1104,6 +1104,7 @@ impl Find {
     }
 
     fn show(&mut self) {
+        crate::pace::begin("Start opens", 600);
         self.take_back();
         let settings = Settings::load();
         let theme = settings.theme();
@@ -1192,6 +1193,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            crate::pace::begin("Start closes", 500);
             if self.notch.is_some() {
                 // What is typed from now on is for the program that was in front; a moment later, so that one that is
                 // being opened from here may still come to the front.

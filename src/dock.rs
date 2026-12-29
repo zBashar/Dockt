@@ -1005,6 +1005,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         d.carry(x);
                     }
                     if d.mouse.is_none() {
+                        crate::pace::begin("over the dock", 700);
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         _ = TrackMouseEvent(&mut track);
                     }

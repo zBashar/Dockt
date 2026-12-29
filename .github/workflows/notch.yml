@@ -76,7 +76,7 @@ jobs:
   # What the screen really shows while Dockt's own things move, when a commit asks for it.
   motion:
     needs: build
-    if: contains(github.event.head_commit.message, 'motion measured')
+    if: (contains(github.event.head_commit.message, 'motion measured') || contains(github.event.head_commit.message, 'motion is measured again'))
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -87,7 +87,7 @@ jobs:
         run: |
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
-          ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe -Stills:$${{ contains(github.event.head_commit.message, 'with stills') }}
+          ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe -Stills:$${{ contains(github.event.head_commit.message, 'with stills') }} -Again:$${{ contains(github.event.head_commit.message, 'measured again') }}
   # The room inside every panel, card and menu, in every style, when a commit asks for it.
   ruler:
     needs: build

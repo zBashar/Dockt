@@ -64,6 +64,7 @@ fn run() {
                 unsafe { _ = UpdateWindow(HWND(window as _)) };
             }
             let took = began.elapsed().as_micros() as u64;
+            crate::pace::step(took, || format!("step {}", crate::tasks::class_of(HWND(window as _))));
             let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
             let at = match told.iter().position(|t| t.0 == window) {
                 Some(at) => at,

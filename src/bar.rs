@@ -702,6 +702,10 @@ fn heard(m: &MSG) {
 thread_local!(static TOOK: std::cell::RefCell<HashMap<(String, u32, usize), (u32, u64)>> = Default::default());
 /// For the tests: what kept this thread longer than a movement can wait.
 fn took(m: &MSG, long: u64) {
+    crate::pace::step(long, || {
+        let class = if unsafe { IsWindow(Some(m.hwnd)) }.as_bool() { tasks::class_of(m.hwnd) } else { String::new() };
+        format!("message {} {:x}:{:x}", if class.starts_with("Dockt") { &class } else { "other" }, m.message, if m.message == WM_TIMER { m.wParam.0 } else { 0 })
+    });
     if long > 5_000 && std::env::var_os("DOCKT_FOLDER").is_some() {
         let class = if unsafe { IsWindow(Some(m.hwnd)) }.as_bool() { tasks::class_of(m.hwnd) } else { String::new() };
         TOOK.with(|h| {

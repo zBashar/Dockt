@@ -11,6 +11,7 @@ pub mod cursor;
 pub mod bar;
 mod board;
 pub mod beat;
+pub mod pace;
 pub mod desk;
 pub mod dock;
 pub mod drops;

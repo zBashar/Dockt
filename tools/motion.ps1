@@ -1,6 +1,6 @@
 # What a person sees when something of Dockt moves: every picture the screen really showed (Dockt.exe --eye), for the
 # version people have and for this one, idle and with a busy PC. And what Dockt itself was busy with (frames.txt).
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [switch]$Stills)
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [switch]$Stills, [switch]$Again)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -50,6 +50,8 @@ function Watch-It($what) {
       if (-not $all[$m[0]]) { $all[$m[0]] = @() }
       # The large windows picture by picture: when each came, and how large the part was that changed.
       if ($round -eq 2 -and $m[0] -match "^(settings|menu)") { "way   {0,-22} {1,-15} {2}" -f $what, $m[0], (@($own | ForEach-Object { "{0:0}:{1}x{2}" -f ($_.t - $m[1]), $_.w, $_.h }) -join " ") }
+      # Where the longest wait lies: from when to when, and what came at its end. After the way itself it is only the next thing on the screen.
+      if ($Again -and $own.Count -gt 1) { $w = 1..($own.Count - 1) | Sort-Object { $own[$_ - 1].t - $own[$_].t } | Select-Object -First 1; "wait  {0,-22} {1,-15} round {2}: {3:0} ms, from {4:0} to {5:0} after the start, then {6}x{7}" -f $what, $m[0], $round, ($own[$w].t - $own[$w - 1].t), ($own[$w - 1].t - $m[1]), ($own[$w].t - $m[1]), $own[$w].w, $own[$w].h }
       if ($own.Count -gt 1) { $all[$m[0]] += , @(($own[0].t - $m[1]), @(for ($i = 1; $i -lt $own.Count; $i++) { $own[$i].t - $own[$i - 1].t })) } else { $all[$m[0]] += , @(-1, @()) }
     }
   }
@@ -69,6 +71,7 @@ function With($file, $what, $style, $more = "", $busily = $true) {
   Start-Sleep 3; Watch-It "$what, $style, busy"; Told
   $busy | Stop-Process -Force
   }
+  Get-Content "$env:DOCKT_FOLDER\motion.txt" -ErrorAction SilentlyContinue | ForEach-Object { "own   $what, ${style}: $_" }
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
 # The same ways ten times as slow, to look at them picture by picture.
@@ -90,6 +93,10 @@ if ($Stills) { foreach ($style in "Liquid Glass", "Windows", "Frosted") {
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 } }
 $env:DOCKT_SLOW = $null; Mouse 200 500
+if ($Again) {
+  foreach ($turn in 1, 2) { foreach ($c in @("Liquid Glass", $true), @("Windows", $false)) { With $Old "before" $c[0] "" $c[1]; With $Exe "now" $c[0] "" $c[1] } }
+  exit 0
+}
 foreach ($style in "Liquid Glass", "Windows") {
   if ($Old -and (Test-Path $Old)) { With $Old "before" $style }
   With $Exe "now" $style

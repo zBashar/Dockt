@@ -229,6 +229,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Other currencies", "عملات أخرى"),
     ("Other city", "مدينة أخرى"),
     ("For bug reports", "للإبلاغ عن المشكلات"),
+    ("Copy motion report", "نسخ تقرير الحركة"),
+    ("Animation timings on this PC", "أزمنة الحركة على هذا الجهاز"),
     ("Copy diagnostics", "نسخ بيانات التشخيص"),
     ("Updated to {}", "تم التحديث إلى {}"),
     ("Desktop widgets", "أدوات سطح المكتب"),
