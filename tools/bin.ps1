@@ -42,7 +42,7 @@ function Spot($name) { $t = (Panel | Where-Object { $_ -match "^thing \S+ \S+ $(
 function Is($line) { (Panel) -contains $line }
 Add-Type -AssemblyName Microsoft.VisualBasic
 $box = "$env:USERPROFILE\from"; $desk = [Environment]::GetFolderPath("Desktop"); New-Item -ItemType Directory -Force $box | Out-Null; Clear-RecycleBin -Force -ErrorAction SilentlyContinue
-$files = "numo_zoom_names.jsx", "numo_v5.jsx", "numo_v4.jsx", "hf_20261229_150533467fa.png", "Day 3 Short 3 Hide the well.mp4", "KSA_New_Items_Info (1).xlsx", "add_macro_circles.jsx", "065dd1bc-5a31-4d3a-9f00-aae458.tmp", "averylongwordwithoutanybreaksatall.txt", "two.txt", "one.txt"
+$files = "dune_zoom_names.jsx", "dune_v5.jsx", "dune_v4.jsx", "Poster_20261229_1505.png", "DUNE Short 3 Pour over.mp4", "DUNE_New_Bags (1).xlsx", "add_circles.jsx", "065dd1bc-5a31-4d3a-9f00-aae458.tmp", "averylongwordwithoutanybreaksatall.txt", "two.txt", "one.txt"
 foreach ($n in $files) { Set-Content "$box\$n" "this is $n"; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$box\$n", 'OnlyErrorDialogs', 'SendToRecycleBin'); Start-Sleep -Milliseconds 60 }
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Liquid Glass`r`ndark=1`r`ndock=1`r`n")
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process $Exe; Start-Sleep 9
@@ -54,8 +54,8 @@ function Foot { (Panel | Where-Object { $_ -match "^foot" }) }
 function Back { @($files | Where-Object { Test-Path "$box\$_" }) }
 Open-It; Picture "bin-open"; Check ((Names).Count -eq 11 -and (Foot) -eq "foot 11 items") "the bin shows what is in it: $(Foot)"; Check (-not ((Panel) -match "^button .* restore$")) "nothing chosen, no button to restore"
 # ---- a press, two presses and Enter never restore
-Press "numo_v5.jsx"; Check ((Is "chosen 1") -and (Foot) -eq "foot 1 selected") "a press chooses one"; Picture "bin-one"
-$s = Spot "numo_v5.jsx"; Down; Up; Down; Up; Start-Sleep 1; Key 0x0D; Key 0x0D $true; Start-Sleep 1; Check (-not (Back) -and (Is "visible 1")) "neither two presses nor Enter restore anything"
+Press "dune_v5.jsx"; Check ((Is "chosen 1") -and (Foot) -eq "foot 1 selected") "a press chooses one"; Picture "bin-one"
+$s = Spot "dune_v5.jsx"; Down; Up; Down; Up; Start-Sleep 1; Key 0x0D; Key 0x0D $true; Start-Sleep 1; Check (-not (Back) -and (Is "visible 1")) "neither two presses nor Enter restore anything"
 # ---- choosing: Ctrl, Shift, arrows, all, a box, empty ground
 Key 0x11; Press "two.txt"; Key 0x11 $true; Check (Is "chosen 2") "Ctrl adds one"
 $all = Names; Press $all[0]; Key 0x10; Press $all[5]; Key 0x10 $true; Check (Is "chosen 6") "Shift chooses all between"
@@ -68,16 +68,16 @@ Press "one.txt"; Key 0x11; Press "two.txt"; Key 0x11 $true; $ok = Button "restor
 Check ($ok -and ("$(Back)" -eq "two.txt one.txt") -and (Get-Content "$box\one.txt") -eq "this is one.txt" -and (Foot) -eq "foot 2 restored") "the button puts both back: $(Back), $(Foot)"; Picture "bin-restored"
 $ok = Button "undo"; Start-Sleep 2; Check ($ok -and -not (Back) -and (Names).Count -eq 11) "Undo takes them back into the bin: $((Names).Count)"
 # ---- one that is there again is never written over
-Set-Content "$box\numo_v4.jsx" "newer"; Press "numo_v4.jsx"; Button "restore" | Out-Null; Start-Sleep 1; Check ((Get-Content "$box\numo_v4.jsx") -eq "newer" -and (Names) -contains "numo_v4.jsx") "a file that is there already is left alone: $(Foot)"; Picture "bin-there"
+Set-Content "$box\dune_v4.jsx" "newer"; Press "dune_v4.jsx"; Button "restore" | Out-Null; Start-Sleep 1; Check ((Get-Content "$box\dune_v4.jsx") -eq "newer" -and (Names) -contains "dune_v4.jsx") "a file that is there already is left alone: $(Foot)"; Picture "bin-there"
 # ---- deleting asks first
-Press "add_macro_circles.jsx"; Button "delete" | Out-Null; Check ((Is "sure 1") -and (Names) -contains "add_macro_circles.jsx") "deleting asks first"; Picture "bin-sure"; Press "numo_v5.jsx"; Check (Is "sure 0") "another choice takes the question away"
-Press "add_macro_circles.jsx"; Button "delete" | Out-Null; Button "delete" | Out-Null; Start-Sleep 1
-$left = @((New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object { $_.Name }); Check (((Names) -notcontains "add_macro_circles.jsx") -and $left.Count -eq 10) "the second press deletes that one and nothing else: $($left.Count) left"
+Press "add_circles.jsx"; Button "delete" | Out-Null; Check ((Is "sure 1") -and (Names) -contains "add_circles.jsx") "deleting asks first"; Picture "bin-sure"; Press "dune_v5.jsx"; Check (Is "sure 0") "another choice takes the question away"
+Press "add_circles.jsx"; Button "delete" | Out-Null; Button "delete" | Out-Null; Start-Sleep 1
+$left = @((New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object { $_.Name }); Check (((Names) -notcontains "add_circles.jsx") -and $left.Count -eq 10) "the second press deletes that one and nothing else: $($left.Count) left"
 # ---- the menu of the right button
-$s = Spot "numo_v5.jsx"; To $s[0] $s[1]; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture "bin-menu"; Key 0x1B; Key 0x1B $true; Start-Sleep 1
+$s = Spot "dune_v5.jsx"; To $s[0] $s[1]; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture "bin-menu"; Key 0x1B; Key 0x1B $true; Start-Sleep 1
 # ---- carried onto the desktop
-Open-It; $s = Spot "numo_v5.jsx"; To $s[0] $s[1]; Down; Go $s[0] $s[1] 420 120; Start-Sleep -Milliseconds 600; Picture "bin-carried"; Up; Start-Sleep 3
-Check (Test-Path "$desk\numo_v5.jsx") "carried onto the desktop it lies there under its own name: $((Get-ChildItem $desk).Name -join ', ')"; Open-It; Check ((Names) -notcontains "numo_v5.jsx") "and is gone from the bin"
+Open-It; $s = Spot "dune_v5.jsx"; To $s[0] $s[1]; Down; Go $s[0] $s[1] 420 120; Start-Sleep -Milliseconds 600; Picture "bin-carried"; Up; Start-Sleep 3
+Check (Test-Path "$desk\dune_v5.jsx") "carried onto the desktop it lies there under its own name: $((Get-ChildItem $desk).Name -join ', ')"; Open-It; Check ((Names) -notcontains "dune_v5.jsx") "and is gone from the bin"
 Key 0x1B; Key 0x1B $true; [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
 # ---- in Arabic, light
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=0`r`ndock=1`r`nlanguage=ar`r`n"); Start-Process $Exe; Start-Sleep 9

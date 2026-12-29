@@ -20,8 +20,8 @@ For Windows 11, 64-bit and ARM. Dockt updates itself and keeps your settings.
 
 | | |
 | --- | --- |
-| <img src="docs/start.png" alt="Start with pinned programs, folders and small tiles"><br>**Start grows out of the notch.** Programs, files and settings, sums, and commands such as "timer 10 min". | <img src="docs/tiling.png" alt="Five windows arranged by Dockt, with the layouts open"><br>**Windows arrange themselves.** Pick a layout, drag a window and the others move aside. For one screen or all of them; off until you turn it on. |
-| <img src="docs/bin.png" alt="The Recycle Bin open above the dock, with a Restore button"><br>**A dock with folders in it.** Drag files in and out, put them in order, and bring back what was deleted. | <img src="docs/styles.png" alt="The page with the eight styles"><br>**Eight styles.** Windows, Mac, Liquid Glass, Aero, Clear, Linux, Kashkool and Frosted, with one colour wheel. |
+| <img src="docs/start.png" alt="Start with pinned programs, folders and small tiles"><br>**Start grows out of the notch.** Programs, files and settings, sums, and commands such as "timer 10 min". | <img src="docs/tiling.png" alt="Four windows arranged side by side by Dockt, above the dock"><br>**Windows arrange themselves.** Pick a layout, drag a window and the others move aside. For one screen or all of them; off until you turn it on. |
+| <img src="docs/bin.png" alt="The Recycle Bin open above the dock, with a Restore button"><br>**A dock with folders in it.** Drag files in and out, put them in order, and bring back what was deleted. | <img src="docs/styles.png" alt="The opened notch in each of the eight styles"><br>**Eight styles.** Windows, Mac, Liquid Glass, Aero, Clear, Linux, Kashkool and Frosted, with one colour wheel. |
 
 **More**
 - Volume, brightness and notifications in Dockt's own look, in place of Windows' popups
