@@ -2193,7 +2193,19 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
-            WM_RBUTTONUP => _ = with(|n| if n.wants && n.full.at > 0.5 { n.arrange(!n.arranges) }),
+            WM_RBUTTONUP => {
+                // While the parts are being arranged it ends that, else it brings the menu.
+                let arranges = with(|n| {
+                    let was = n.arranges;
+                    if was {
+                        n.arrange(false);
+                    }
+                    was
+                });
+                if arranges == Some(false) {
+                    crate::bar::notch_menu();
+                }
+            }
             WM_CAPTURECHANGED => _ = with(|n| if n.pulled.take().is_some() { n.wake() }),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             _ => return DefWindowProcW(hwnd, message, w, l),

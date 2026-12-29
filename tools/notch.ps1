@@ -5,6 +5,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class L {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
@@ -105,6 +107,12 @@ foreach ($way in "resting", "slowly away") {
   Check (($seen -join "") -match "^1?0+$") "with the mouse $way it closes once and stays closed: $($seen -join '')"; Say "settings-$way"
   Check ([L]::IsWindowVisible([L]::FindWindowW("DocktEdit", [NullString]::Value))) "and the settings are open"; [L]::SetCursorPos(300, 900) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Key 0x1B; Start-Sleep -Milliseconds 600
 }
+# ---- a right-click on the notch brings the menu; its last line ends Dockt, and Windows' own taskbar is there again.
+[L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+$m = [L]::FindWindowW("DocktMenu", [NullString]::Value); Check ([L]::IsWindowVisible($m)) "a right-click on the notch brings the menu"; Say "menu"
+$p = New-Object L+R; [L]::GetWindowRect($m, [ref]$p) | Out-Null; [L]::SetCursorPos([int](($p.l + $p.r) / 2), $p.b - 24) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+foreach ($n in 1..30) { Start-Sleep -Milliseconds 200; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }
+Check (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) "its last line ends Dockt"; Start-Sleep 1; Check ([L]::IsWindowVisible([L]::FindWindowW("Shell_TrayWnd", [NullString]::Value))) "and the taskbar of Windows is there again"
 Stop-Dockt
 # ---- as it is used: real time, a real mouse
 [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; Say "small"

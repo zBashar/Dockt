@@ -38,7 +38,10 @@ const WM_UPDATE: u32 = WM_APP + 5;
 /// Writes what is on the bar into `state.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 6;
 const WM_APPBAR: u32 = WM_APP + 7;
-const WM_MENU: u32 = WM_APP + 29;
+pub const WM_MENU: u32 = WM_APP + 29;
+/// What the menus and the settings ask of the bar: a new start, and the end.
+pub const RESTART: usize = 298;
+pub const QUIT: usize = 299;
 /// Another run takes over: leave without bringing Windows' taskbar back.
 const WM_LEAVE: u32 = WM_APP + 8;
 /// A timer of so many seconds, asked for by the search.
@@ -283,6 +286,23 @@ pub fn look_full() {
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_FULL, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// The menu of Dockt, for the notch.
+pub fn notch_menu() {
+    with(|b| {
+        b.menu_for = None;
+        crate::menu::show(b.hwnd, WM_MENU, b.general(true), false);
+    });
+}
+
+/// `RESTART` or `QUIT`, from the dock's menu and the settings.
+pub fn ask(what: usize) {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_MENU, WPARAM(what), LPARAM(0));
         }
     }
 }
@@ -1961,6 +1981,24 @@ impl Bar {
         self.redraw();
     }
 
+    /// The lines about Dockt itself, on the bar and on the notch.
+    fn general(&self, notch: bool) -> Vec<crate::menu::Line> {
+        use crate::menu::{line, rule};
+        let mut lines = vec![line(219, 0xE771, "Customize Dockt")];
+        if notch {
+            lines.push(line(297, 0xE70F, "Arrange the notch"));
+        }
+        let mut awake = line(218, 0xE708, "Keep awake");
+        awake.on = self.awake;
+        lines.push(awake);
+        lines.push(line(217, 0xE9D9, "Task Manager"));
+        lines.push(crate::menu::stay(216, 0xE895, "Check for updates"));
+        lines.push(rule());
+        lines.push(line(RESTART, 0xE72C, "Restart Dockt"));
+        lines.push(line(QUIT, 0xE7E8, "Quit Dockt"));
+        lines
+    }
+
     fn menu(&mut self, act: Option<Act>) {
         use crate::menu::{line, rule};
         let mut lines = Vec::new();
@@ -1987,14 +2025,7 @@ impl Bar {
                 }
             }
             _ => {
-                lines.push(line(219, 0xE771, "Customize Dockt"));
-                let mut awake = line(218, 0xE708, "Keep awake");
-                awake.on = self.awake;
-                lines.push(awake);
-                lines.push(line(217, 0xE9D9, "Task Manager"));
-                lines.push(crate::menu::stay(216, 0xE895, "Check for updates"));
-                lines.push(rule());
-                lines.push(line(299, 0xE7E8, &crate::words::with("Quit {}", &[crate::NAME])));
+                lines = self.general(false);
             }
         }
         self.menu_for = act;
@@ -2054,7 +2085,9 @@ impl Bar {
                 let on = !self.settings.has(name);
                 self.settings.turn(name, on);
             }
-            299 => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
+            297 => crate::notch::arrange(),
+            RESTART => _ = open(own_path(), ""),
+            QUIT => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             300 => {
                 if let Some(t) = task {
                     crate::tasks::start(&t.path);

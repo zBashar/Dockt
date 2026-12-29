@@ -63,7 +63,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 64] = [
+const FIND: [(&str, usize); 66] = [
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Gap", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
     ("Show the notch", 1), ("Notch content", 1),
@@ -79,7 +79,7 @@ const FIND: [(&str, usize); 64] = [
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
-    ("Language", 6), ("Check for updates", 7),
+    ("Language", 6), ("Check for updates", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
@@ -88,6 +88,8 @@ const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "
 enum Hit {
     /// The pages of the tiling and of the corners.
     Tile(tiles_page::Tap),
+    /// Dockt starts anew, or ends (`bar::RESTART`, `bar::QUIT`).
+    Ends(usize),
     Close,
     /// The style, colour and shade from before.
     Undo,
@@ -443,6 +445,7 @@ impl Edit {
                 return self.redraw();
             }
             Hit::Tile(t) => return self.tile_press(t),
+            Hit::Ends(what) => return crate::bar::ask(what),
             Hit::Pointers => (s.cursor, s.cursors) = (String::new(), true),
             Hit::Universal => {
                 s.universal();
@@ -812,7 +815,15 @@ impl Edit {
             self.canvas.text(words, rect(r.l + 42., r.t, r.r - 6., r.b), if on { Font::Strong } else { Font::Body }, ink);
             self.zones.push((r, Hit::Section(n)));
         }
-        self.newer(rect(12., TALL - 64., SECTIONS - 12., TALL - 12.), false);
+        self.newer(rect(12., TALL - 92., SECTIONS - 12., TALL - 46.), false);
+        let half = (SECTIONS - 24. - 6.) / 2.;
+        for (i, (words, what)) in [("Restart", crate::bar::RESTART), ("Quit", crate::bar::QUIT)].into_iter().enumerate() {
+            let l = 12. + i as f32 * (half + 6.);
+            let r = rect(l, TALL - 40., l + half, TALL - 12.);
+            self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Ends(what)) { 0.12 } else { 0.06 }), if self.square { 0. } else { 14. });
+            self.canvas.text_in(words, r, Font::Small, look.text, Align::Center, false);
+            self.zones.push((r, Hit::Ends(what)));
+        }
 
         // ---- what the section holds: it arrives a little after a turn, from just below its place
         let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
@@ -886,6 +897,12 @@ impl Edit {
                 self.canvas.fill(card, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
                 self.canvas.text(crate::NAME, rect(card.l + 16., card.t + 12., card.r, card.t + 48.), Font::Title, look.text);
                 self.canvas.text(&crate::words::with("Version {}", &[crate::VERSION]), rect(card.l + 16., card.t + 52., card.r, card.t + 72.), Font::Small, look.dim);
+                let mut x = card.r - 16.;
+                for (words, what) in [("Quit Dockt", crate::bar::QUIT), ("Restart Dockt", crate::bar::RESTART)] {
+                    x -= self.canvas.measure(&crate::words::said(words), Font::Small) + 24.;
+                    self.chip(x, card.t + 34., words, Hit::Ends(what), false, false);
+                    x -= 8.;
+                }
                 let r = rect(LEFT, card.b + 8., RIGHT, card.b + 8. + 56.);
                 self.newer(r, true);
                 // One quiet line, here and nowhere else.

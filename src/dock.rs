@@ -848,6 +848,8 @@ impl Dock {
         lines.push(zoom);
         lines.push(rule());
         lines.push(line(3, 0xE771, "Customize Dockt"));
+        lines.push(line(crate::bar::RESTART, 0xE72C, "Restart Dockt"));
+        lines.push(line(crate::bar::QUIT, 0xE7E8, "Quit Dockt"));
         self.menu_for = n;
         crate::menu::show(self.hwnd, WM_MENU, lines, true);
     }
@@ -873,6 +875,7 @@ impl Dock {
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
                 3 => crate::edit::open_at("Dock"),
+                298 | 299 => crate::bar::ask(chosen as usize),
                 7 => {
                     if let Some(folder) = &folder {
                         let mut all = folders();
