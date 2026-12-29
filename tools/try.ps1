@@ -736,7 +736,7 @@ if (-not $env:DOCKT_COVERED) {
     Shot "walls-mac"
     WallPress "Tile(1)" 1200
     Shot "walls-mac-one"
-    WallPress "Do(FullHd)" 500
+    [W]::PostMessageW($walls, 0x805F, 12, 0) | Out-Null; Start-Sleep -Milliseconds 500
     $made = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 60
     Check $made "a drawn picture is saved as Full HD"
     WallPress "Back" 800
@@ -746,12 +746,12 @@ if (-not $env:DOCKT_COVERED) {
     Check (@(WallState | Where-Object { $_ -eq "open 0" }).Count -eq 1) "a press on a picture opens it"
     Shot "walls-one"
     $folder = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Dockt wallpapers"
-    WallPress "Do(FullHd)" 500
+    [W]::PostMessageW($walls, 0x805F, 12, 0) | Out-Null; Start-Sleep -Milliseconds 500
     $saved = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 90
     $file = Get-ChildItem $folder -Filter "*1920x1080.jpg" -ErrorAction SilentlyContinue | Select-Object -First 1
     $size = if ($file) { $i = [Drawing.Image]::FromFile($file.FullName); "$($i.Width)x$($i.Height)"; $i.Dispose() } else { "none" }
     Check ($saved -and $size -eq "1920x1080") "it is saved as Full HD, filled to that shape: $size"
-    WallPress "Do(Set)" 500
+    WallPress "Put" 500
     $set = Wait { @(WallState | Where-Object { $_ -match "^note Wallpaper applied" }).Count -gt 0 } 90
     $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
     Check ($set -and $now -like "*Dockt wallpapers*") "it is put on the desktop"
