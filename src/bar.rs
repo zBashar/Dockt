@@ -2781,7 +2781,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             },
             WM_MADE if crate::base::demo() => {
                 let title = if w.0 == 3 { "Another Night" } else { "Desert Night Drive" };
-                Win::of(hwnd).send(WM_SONG, 0, (w.0 > 0).then(|| Song { title: title.into(), artist: "Layla Haddad".into(), playing: w.0 != 2, source: "Brave".into() }));
+                Win::of(hwnd).send(WM_SONG, 0, (w.0 > 0).then(|| Song { title: title.into(), artist: "Noor Sami".into(), playing: w.0 != 2, source: "Brave".into() }));
             }
             WM_COVER => {
                 let cover = take::<Picture>(l);
@@ -3274,7 +3274,7 @@ pub fn run() {
         if crate::base::demo() {
             // A made-up song with a drawn cover, for the pictures a test takes.
             _ = key_end;
-            window.send(WM_SONG, 0, Some(Song { title: if std::env::var("DOCKT_DEMO").is_ok_and(|v| v == "2") { "Desert Night Drive Through the Empty Quarter (Extended Live Version)" } else { "Desert Night Drive" }.into(), artist: "Layla Haddad".into(), playing: true, source: "Brave".into() }));
+            window.send(WM_SONG, 0, Some(Song { title: if std::env::var("DOCKT_DEMO").is_ok_and(|v| v == "2") { "Desert Night Drive Through the Empty Quarter (Extended Live Version)" } else { "Desert Night Drive" }.into(), artist: "Noor Sami".into(), playing: true, source: "Brave".into() }));
             window.send(WM_COVER, 0, crate::base::demo_cover());
         } else {
             media::watch(window, WM_SONG, WM_COVER, key_end);

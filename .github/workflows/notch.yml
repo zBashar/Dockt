@@ -33,6 +33,7 @@ jobs:
             build/Dockt.exe
             tools/*.ps1
             tools/takes
+            tools/takes2
   notch:
     needs: build
     runs-on: windows-latest
@@ -235,7 +236,9 @@ jobs:
           name: notch
       - run: pip install --quiet imageio-ffmpeg
       - shell: pwsh
-        run: ./tools/takes.ps1 build\Dockt.exe -Pictures tools\takes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/takes2.ps1 build\Dockt.exe -Pictures tools\takes2 -Signs tools\takes
       - uses: actions/upload-artifact@v7
         with:
           name: takes
