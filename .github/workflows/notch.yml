@@ -203,7 +203,7 @@ jobs:
         run: |
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
-          ./tools/wall.ps1 build\Dockt.exe -Old before\Dockt.exe -Look -Only ${{ contains(github.event.head_commit.message, 'films only') && 'film,flip,copy' || 'still,scene,page,film,flip,copy' }}
+          ./tools/wall.ps1 build\Dockt.exe -Old before\Dockt.exe -Look -Only "${{ contains(github.event.head_commit.message, 'films only') && 'film,flip,copy' || 'still,scene,page,film,flip,copy' }}"
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build
