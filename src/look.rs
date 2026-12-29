@@ -1,4 +1,5 @@
 //! The look: colours, sizes, fonts and drawing. Shared with Kept, so a look means the same in both.
+use crate::ruler;
 use crate::base::*;
 
 use crate::kit::Shape;
@@ -1270,6 +1271,7 @@ impl Canvas {
                 return false;
             }
         }
+        ruler::begin();
         self.begun.set(Some(std::time::Instant::now()));
         let no = self.picture_no.get().wrapping_add(1);
         self.picture_no.set(no);
@@ -1428,6 +1430,11 @@ impl Canvas {
     }
 
     pub fn end(&self) -> bool {
+        if ruler::on() {
+            let mut name = [0u16; 64];
+            let n = unsafe { GetClassNameW(self.window, &mut name) }.max(0) as usize;
+            ruler::done(&String::from_utf16_lossy(&name[..n]));
+        }
         self.lights();
         self.cooled();
         self.arriving.set((1., 0.));
@@ -1748,6 +1755,9 @@ impl Canvas {
     /// The same with exactly this corner.
     fn filled_box(&self, r: Rect, color: Color, radius: f32) {
         let r = self.flip(r);
+        if color.a > 0.02 {
+            ruler::note(ruler::Kind::Box, r, radius, String::new);
+        }
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
@@ -2275,6 +2285,7 @@ impl Canvas {
     /// The ground of a card, a bar or a shelf, in the material of the style.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
         let radius = look.corner(radius, r.h());
+        ruler::note(ruler::Kind::Ground, self.flip(r), radius, String::new);
         let solid = rgb(look.kit.ground, 1.);
         if look.contrast {
             self.filled_box(r, look.base, radius);
@@ -2432,6 +2443,7 @@ impl Canvas {
         if !self.drops.get() || look.square || !look.glass {
             return self.surface(r, radius, look);
         }
+        ruler::note(ruler::Kind::Ground, self.flip(r), radius, String::new);
         let t = self.t();
         // How far the shape reaches beyond what it becomes. A little, as when it swings past its end: the same glass is
         // drawn out with it. More: glass that reaches as far as the shape, the same one all the way, so that not every
@@ -2771,6 +2783,11 @@ impl Canvas {
         line.1 = self.picture_no.get();
         let layout = line.0.clone();
         drop(lines);
+        if ruler::on() {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            _ = unsafe { layout.GetMetrics(&mut m) };
+            ruler::note(ruler::Kind::Words, rect(r.l + m.left, r.t + m.top, r.l + m.left + m.width, r.t + m.top + m.height), 0., || text.to_string());
+        }
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
@@ -2805,6 +2822,7 @@ impl Canvas {
         let t = self.t();
         let b = self.brush(&t, color);
         let r = self.flip(r);
+        ruler::note(ruler::Kind::Sign, ruler::square(r, size), 0., || format!("{glyph:x}"));
         // Arrows that point along the reading direction point the other way in Arabic.
         let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_LEFT | glyph::CHEVRON_RIGHT);
         unsafe {
@@ -2864,12 +2882,14 @@ impl Canvas {
         let (more, up) = (r.w() * 0.045 * warm, r.w() * 0.04 * warm);
         let r = rect(r.l - more, r.t - more - up, r.r + more, r.b + more - up);
         let r = self.flip(r);
+        ruler::note(ruler::Kind::Picture, r, 0., String::new);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity * self.arriving.get().0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
     /// A picture that fills a rounded shape: made as large as the shape needs, what does not fit is cut off evenly.
     pub fn picture(&self, bitmap: &ID2D1Bitmap, r: Rect, radius: f32, opacity: f32) {
         let r = self.flip(r);
+        ruler::note(ruler::Kind::Picture, r, radius, String::new);
         let t = self.t();
         unsafe {
             let size = bitmap.GetSize();

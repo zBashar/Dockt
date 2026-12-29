@@ -41,6 +41,7 @@ pub mod parts;
 pub mod pour;
 pub mod procs;
 pub mod rate;
+pub mod ruler;
 pub mod rules;
 pub mod second;
 pub mod scenes;
