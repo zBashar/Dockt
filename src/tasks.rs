@@ -1,4 +1,5 @@
 //! The programs on the bar: the ones pinned to Windows' own taskbar, and every open window, grouped by program.
+use std::sync::atomic::{AtomicIsize, Ordering};
 use crate::base::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -416,6 +417,7 @@ pub fn open_windows() -> Vec<(isize, String, String, String)> {
 
 /// Brings a window to the front, as a click on Windows' taskbar does.
 pub fn show(window: isize) {
+    SHOWN.store(window, Ordering::Relaxed);
     let window = HWND(window as *mut _);
     unsafe {
         if IsIconic(window).as_bool() {
@@ -478,15 +480,19 @@ pub fn press(task: &Task, icon: Option<[f32; 4]>) -> bool {
     false
 }
 
+/// The window that was brought back last: a press just before may still be about to put it away.
+static SHOWN: AtomicIsize = AtomicIsize::new(0);
+
 /// Puts a window down. A program that does not follow the first way is asked as its own button would ask it.
 pub fn minimize(window: isize) {
     let own = HWND(window as *mut _);
+    _ = SHOWN.compare_exchange(window, 0, Ordering::Relaxed, Ordering::Relaxed);
     unsafe { _ = ShowWindowAsync(own, SW_MINIMIZE) }
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(180));
         let own = HWND(window as *mut _);
         unsafe {
-            if !IsIconic(own).as_bool() && IsWindowVisible(own).as_bool() {
+            if SHOWN.load(Ordering::Relaxed) != window && !IsIconic(own).as_bool() && IsWindowVisible(own).as_bool() {
                 _ = PostMessageW(Some(own), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
             }
         }

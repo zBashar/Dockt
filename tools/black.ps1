@@ -62,7 +62,10 @@ foreach ($turn in @(@($Old, "before", 4, 2), @($Exe, "now", 4, 2), @($Old, "befo
     if ($turn[1] -like "now*" -and [L]::IsIconic($one)) { "FAILED  it is not back"; $fails++ }
   }
   # Pressed twice in quick succession it turns round and stays open.
-  Press; Start-Sleep -Milliseconds 400; Press; Start-Sleep 4; if ($turn[1] -like "now*") { if ([L]::IsIconic($one)) { "FAILED  pressed twice it stays open"; $fails++ } else { "ok      pressed twice it stays open" } }
+  foreach ($gap in 150, 250, 330, 400, 500, 700) {
+    Press; Start-Sleep -Milliseconds $gap; Press; Start-Sleep 3; $gone = [L]::IsIconic($one); $line = "pressed twice, $gap ms between, it stays open"
+    if (-not $gone) { "ok      $($turn[1]): $line" } else { if ($turn[1] -like "now*") { "FAILED  $line"; $fails++ } else { "        before: put away with $gap ms between" }; Press; Start-Sleep 3 }
+  }
   [L]::PostMessageW($one, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 5; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 "$fails failed"; exit $fails

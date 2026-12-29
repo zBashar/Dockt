@@ -473,7 +473,7 @@ impl Stage {
         }
         unsafe {
             // Under the dock the last one put there lies highest, as on top of all.
-            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().map(|h| h.own)).chain(self.hosts.iter().map(|h| h.still).filter(|s| *s != 0)) {
+            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().flat_map(|h| [h.own, h.still]).filter(|w| *w != 0)) {
                 raise(own, self.over);
                 _ = ShowWindow(hwnd(own), SW_SHOWNOACTIVATE);
             }
@@ -538,6 +538,8 @@ impl Stage {
     pub fn freeze(&mut self) {
         self.hosts.iter_mut().for_each(Host::freeze);
         self.lift();
+        // They are on the screen before anything beneath them changes.
+        unsafe { _ = DwmFlush() };
     }
 
     pub fn thaw(&mut self) {

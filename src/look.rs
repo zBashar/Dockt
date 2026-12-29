@@ -2023,6 +2023,8 @@ impl Canvas {
         }
         if let Some(seen) = taken.seen {
             let mut panes = self.panes.borrow_mut();
+            // Panes over an older picture never come again: kept, they were megabytes more with every opening.
+            panes.retain(|p| p.0.6 == seen.id);
             for (key, picture) in taken.panes {
                 if let Some(b) = self.bitmap(&picture) {
                     panes.push((key, b));
