@@ -1848,6 +1848,12 @@ impl Find {
             let come = if self.turned.0 == n { crate::peek::ease((ticks().saturating_sub(self.turned.1)) as f32 / 220.) } else { 1. };
             let (upper, lower) = (rect(inner.l, inner.t, inner.r, inner.t + 38.), rect(inner.l, inner.t + 38., inner.r, inner.b));
             match name.as_str() {
+                // Out of the notch the time stands at the top already: here comes what is next today, or the day.
+                "clock" if self.notch.is_some() => {
+                    let (large, small) = crate::bar::ahead();
+                    self.canvas.text(&large, upper, Font::Title, look.text);
+                    self.canvas.text(&small, lower, Font::Small, look.dim);
+                }
                 "clock" => {
                     let (time, date) = crate::bar::clock_now(glance.seconds);
                     self.canvas.text(&time, upper, Font::Title, look.text);

@@ -425,6 +425,19 @@ fn told_now() {
     }
 }
 
+/// What is written down next for today, its time and its words; without one, the day itself.
+pub fn ahead() -> (String, String) {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let minute = now.wHour as u32 * 60 + now.wMinute as u32;
+    let day = format!("{}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
+    for (_, line) in crate::lists::on_day(&day) {
+        if let Some((at, words)) = crate::lists::time_of(&line).filter(|t| t.0 >= minute) {
+            return (time_said(at), if words.is_empty() { crate::words::said("Calendar").into_owned() } else { words.to_string() });
+        }
+    }
+    (date_in(crate::words::locale(), w!("d MMM")), date_in(crate::words::locale(), w!("dddd")))
+}
+
 pub fn long_date() -> String {
     date_in(crate::words::locale(), w!("dddd d MMMM"))
 }

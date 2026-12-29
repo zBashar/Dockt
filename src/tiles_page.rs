@@ -208,14 +208,16 @@ impl Edit {
         y += 28.;
         let now = self.layout_now(&screens);
         let shape = self.tiles.screen.and_then(|s| screens.get(s)).or(screens.first()).map_or(1.78, |s| (s.2[2] - s.2[0]) / (s.2[3] - s.2[1]).max(1.));
-        let count = 1 + LAYOUTS.len() + own.len() + 1;
+        // The switch above turns it off. One screen by itself is turned off here, and only where there are several.
+        let without = (self.settings.tiling && screens.len() > 1 && self.tiles.screen.is_some()) as usize;
+        let count = without + LAYOUTS.len() + own.len() + 1;
         let each = (RIGHT - LEFT - 4. * 8.) / 5.;
         let high = 104.;
         for n in 0..count {
             let (l, t) = (LEFT + (n % 5) as f32 * (each + 8.), y + (n / 5) as f32 * (high + 8.));
             let r = rect(l, t, l + each, t + high);
-            if n == 0 {
-                let spot = self.choice(r, "Off", now.is_none(), Hit::Tile(Tap::Off));
+            if n < without {
+                let spot = self.choice(r, "Off on this screen", now.is_none(), Hit::Tile(Tap::Off));
                 // Windows as they lie by themselves: over each other.
                 let (w, h) = (spot.w() * 0.36, spot.h() * 0.5);
                 for (dx, dy) in [(0.20, 0.12), (0.42, 0.36)] {
@@ -230,7 +232,8 @@ impl Edit {
                 self.canvas.icon(0xE710, spot, 18., look.dim);
                 continue;
             }
-            let (id, name) = if n <= LAYOUTS.len() { (n - 1, LAYOUTS[n - 1].to_string()) } else { let o = &own[n - 1 - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
+            let n = n - without;
+            let (id, name) = if n < LAYOUTS.len() { (n, LAYOUTS[n].to_string()) } else { let o = &own[n - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
             let on = now == Some(id);
             // The small signs for one's own lie over the card, so they come first where a press is looked up.
             if matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
@@ -244,7 +247,7 @@ impl Edit {
             let w = (spot.w() - 20.).min((spot.h() - 8.) * shape);
             let h = (w / shape).min(spot.h() - 8.);
             let (mx, my) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
-            let tree = if id >= OWN { own[n - 1 - LAYOUTS.len()].tree.clone() } else { layout::build(id, layout::shown(id, &own), &own) };
+            let tree = if id >= OWN { own[n - LAYOUTS.len()].tree.clone() } else { layout::build(id, layout::shown(id, &own), &own) };
             let ink = if on { look.accent } else { alpha(look.text, 0.42) };
             mini(&self.canvas, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), &tree, ink, Color { a: ink.a * 0.6, ..ink }, self.square);
             if matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {

@@ -606,6 +606,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Empty", "إفراغ"),
     ("The Recycle Bin is empty", "سلة المحذوفات فارغة"),
     ("Style", "النمط"),
+    ("Notch", "النوتش"),
+    ("Off on this screen", "إيقاف على هذه الشاشة"),
     ("Bar", "الشريط"),
     ("Dock", "شريط الإرساء"),
     ("About", "حول"),

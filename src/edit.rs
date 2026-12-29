@@ -34,8 +34,9 @@ const TALL: f32 = 640.;
 /// The sections stand on the left, this wide; what a section holds is on the right of them.
 const SECTIONS: f32 = 200.;
 const WM_MOUSELEAVE: u32 = 0x02A3;
-const LEFT: f32 = SECTIONS + 16.;
-const RIGHT: f32 = WIDE - 16.;
+const LEFT: f32 = SECTIONS + 24.;
+/// As much room as on the left; the scroll bar stands in it, clear of what it moves.
+const RIGHT: f32 = WIDE - 24.;
 const HEAD: f32 = 64.;
 /// The small pictures of what goes with a style.
 const OFFER: (f32, f32) = (92., 54.);
@@ -46,6 +47,13 @@ const LIST: f32 = HEAD + 28.;
 const PAGES: [(&str, u16); 12] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9)];
 /// The order they stand in on the left.
 const ORDER: [usize; 12] = [0, 8, 11, 1, 2, 9, 10, 3, 4, 5, 6, 7];
+
+impl Edit {
+    /// What a section is called: the one of the bar goes by what stands at the top now.
+    fn page_name(&self, page: usize) -> &'static str {
+        if page == 1 && self.settings.notched() { "Notch" } else { PAGES[page].0 }
+    }
+}
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
@@ -809,14 +817,14 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Found(n)) { 0.12 } else { 0.06 }), if self.square { 0. } else { rules::ROW });
             }
             self.canvas.text(words, rect(r.l + 10., r.t + 3., r.r - 6., r.t + 24.), Font::Body, look.text);
-            self.canvas.text(PAGES[*page].0, rect(r.l + 10., r.t + 22., r.r - 6., r.b - 2.), Font::Small, look.dim);
+            self.canvas.text(self.page_name(*page), rect(r.l + 10., r.t + 22., r.r - 6., r.b - 2.), Font::Small, look.dim);
             self.zones.push((r, Hit::Found(n)));
         }
         if !typed.trim().is_empty() && found.is_empty() {
             self.canvas.text("No results", rect(22., HEAD + 40., SECTIONS - 12., HEAD + 70.), Font::Body, look.dim);
         }
         for (place, n) in ORDER.into_iter().enumerate().filter(|_| typed.trim().is_empty()) {
-            let (words, sign) = &PAGES[n];
+            let (words, sign) = (self.page_name(n), &PAGES[n].1);
             let r = rect(12., HEAD + 36. + place as f32 * 37., SECTIONS - 12., HEAD + 36. + place as f32 * 37. + ROW);
             let on = self.page == n;
             let hot = self.hot == Some(Hit::Section(n));
@@ -855,7 +863,7 @@ impl Edit {
         // ---- what the section holds: it arrives a little after a turn, from just below its place
         let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
         self.canvas.part(turn, 6.);
-        self.canvas.text(PAGES[self.page].0, rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
+        self.canvas.text(self.page_name(self.page), rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
         // A section with more than fits is one column that scrolls, softly, under its heading.
         let long = scrolls(self.page);
         let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 10.);
