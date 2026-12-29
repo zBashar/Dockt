@@ -238,11 +238,12 @@ impl Field {
             canvas.fill(rect(r.l + wide(from).min(wide(to)), middle - 10., r.l + wide(from).max(wide(to)) + 1., middle + 10.), alpha(look.accent, 0.38), 3.);
         }
         if text.is_empty() {
-            canvas.text(hint, r, font, look.faint);
+            // The caret stands before the hint, not on its first letter.
+            canvas.text(hint, rect(r.l + 4., r.t, r.r, r.b), font, look.faint);
         } else {
             canvas.text(text, r, font, look.text);
         }
-        let caret = r.l + wide(self.caret.min(len)) + 1.;
+        let caret = r.l + wide(self.caret.min(len)) + if self.caret.min(len) == 0 && !turned { -1. } else { 1. };
         canvas.fill(rect(caret, middle - 9., caret + 1.5, middle + 9.), look.accent, 0.);
     }
 }

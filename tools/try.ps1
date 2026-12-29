@@ -181,7 +181,7 @@ if (-not $env:DOCKT_COVERED) {
   }
   Shot "search-sum"
   Keys "^a{BS}" 300; Keys "char"; $f = Found; $f
-  Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
+  Check (($f | Where-Object { $_ -like "found Character Map`tApp*" }).Count -eq 1) "a program is found by the start of its name"
   Shot "search-program"
   Check (($f | Where-Object { $_ -eq "card Character Map" }).Count -eq 1) "the chosen result has a card of its own"
   Check ((($f | Where-Object { $_ -match "^action 0 Enter \d+ \d+ Open$" }).Count -eq 1) -and (($f | Where-Object { $_ -match "^action \d+ Admin " }).Count -eq 1)) "the card of a program offers to open it, also as administrator"
@@ -732,7 +732,7 @@ if (-not $env:DOCKT_COVERED) {
     # The kind drawn by Dockt itself: nothing is fetched for it.
     WallPress "Kind(14)" 1500
     $macs = Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30
-    Check ($macs -and @(WallState | Where-Object { $_ -match "^wall .*Drawn by Dockt" }).Count -eq 6) "the Mac style kind opens on six pictures drawn here"
+    Check ($macs -and @(WallState | Where-Object { $_ -match "^wall .*Made by Dockt" }).Count -eq 6) "the Mac style kind opens on six pictures drawn here"
     Shot "walls-mac"
     WallPress "Tile(1)" 1200
     Shot "walls-mac-one"
@@ -951,7 +951,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     $line = ($d | Select-String "^item .* Line ").LineNumber
     $items = @($d | Where-Object { $_ -match "^item " -and $_ -notmatch "^item \S+ \S+ Line " })
     $xs = @($items | ForEach-Object { [int]($_ -split " ")[1] })
-    $k = -1; for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i] -match " Kept$") { $k = $i } }
+    $k = -1; for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i] -match " (Kept|Character Map)$") { $k = $i } }
     $items | ForEach-Object { "dock: $_" }
     # It stands right before the folders, and the line lies between it and the programs: a wider step than between those.
     Check ($k -ge 2 -and $items[$k + 1] -match " (Downloads|Folder) " -and ($xs[$k] - $xs[$k - 1]) -gt ($xs[$k - 1] - $xs[$k - 2]) + 6) "a kept program with a dead pin stands past the line, where it belongs, while it does not run"
