@@ -48,6 +48,8 @@ function Watch-It($what) {
       # What moves is larger than a blinking line or the clock.
       $own = @($times | Where-Object { $_.t -ge $m[1] -and $_.t -lt $m[1] + 900 -and $_.w * $_.h -gt 900 })
       if (-not $all[$m[0]]) { $all[$m[0]] = @() }
+      # The large windows picture by picture: when each came, and how large the part was that changed.
+      if ($round -eq 2 -and $m[0] -match "^(settings|menu)") { "way   {0,-22} {1,-15} {2}" -f $what, $m[0], (@($own | ForEach-Object { "{0:0}:{1}x{2}" -f ($_.t - $m[1]), $_.w, $_.h }) -join " ") }
       if ($own.Count -gt 1) { $all[$m[0]] += , @(($own[0].t - $m[1]), @(for ($i = 1; $i -lt $own.Count; $i++) { $own[$i].t - $own[$i - 1].t })) } else { $all[$m[0]] += , @(-1, @()) }
     }
   }

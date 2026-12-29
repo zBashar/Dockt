@@ -445,6 +445,8 @@ struct Held {
     /// one). The others have made room for it already. And the place the hand is over, since when.
     place: Option<Place>,
     want: Option<(Place, u64)>,
+    /// It filled its screen when it was taken.
+    filled: bool,
 }
 
 type Place = (isize, Option<usize>);
@@ -985,6 +987,7 @@ impl Tiles {
         }
         if !back.is_empty() {
             // What had filled the screen fills it again, still under the pictures.
+            self.log += &format!("fills again {back:?}\r\n");
             back.iter().for_each(|w| unsafe { _ = ShowWindowAsync(hwnd(*w), SW_SHOWMAXIMIZED) });
             self.all.iter_mut().filter(|t| back.contains(&t.window)).for_each(|t| t.full = false);
             self.landed = now;
@@ -1226,10 +1229,19 @@ impl Tiles {
         let Some(held) = self.held.take() else { return };
         let Some(at) = self.all.iter().position(|t| t.window == held.window) else { return };
         let p = mouse();
+        let zoomed = unsafe { IsZoomed(hwnd(held.window)) }.as_bool();
+        self.log += &format!("pull ends at {p:?} edges {:?} place {:?} filled {} {zoomed} lies {:?} full {} large {}\r\n", held.edges, held.place, held.filled, seen(held.window).0, self.all[at].full, self.all[at].large);
+        if zoomed && !held.filled && held.edges.is_some() {
+            // Between two screens of another scale Windows takes the hand to be at the top edge, and lets the window
+            // fill the screen it came from. Nobody asked for that.
+            open_up(held.window);
+            self.all[at].large = false;
+        }
+        let zoomed = zoomed && held.filled;
         let screen = unsafe { MonitorFromPoint(POINT { x: p[0] as i32, y: p[1] as i32 }, MONITOR_DEFAULTTONEAREST).0 as isize };
         let whole = held.edges == Some([false; 4]);
         let was = held.base.iter().find(|b| b.0 == held.window).map_or(self.all[at].screen, |b| b.1);
-        self.all[at].large = unsafe { IsZoomed(hwnd(held.window)) }.as_bool();
+        self.all[at].large = zoomed;
         if !self.all[at].tiled {
             // One that floats lies where it is put.
             (self.all[at].screen, self.all[at].before) = (screen, seen(held.window).0);
@@ -1827,7 +1839,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                                     let place = t.tiled.then_some((t.screen, window));
                                     let base = tiles.all.iter().map(|t| (t.window, t.screen)).collect();
                                     let place = place.map(|(screen, w)| (screen, tiles.on_screen(screen).iter().position(|&i| tiles.all[i].window == w).filter(|_| tiles.on_screen(screen).len() > 1)));
-                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None, soft: mouse(), seen: None, base, place, want: None });
+                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None, soft: mouse(), seen: None, base, place, want: None, filled: IsZoomed(hwnd(window)).as_bool() });
                                 }
                             }
                             EVENT_SYSTEM_MOVESIZEEND => tiles.drop(),

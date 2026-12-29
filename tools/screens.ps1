@@ -141,7 +141,7 @@ foreach ($count in 0, 1, 2, 3) {
   $r = [L]::Seen((Find "A")); foreach ($n in 1..30) { [L]::SetCursorPos([int]($two.Left + 1000 + ($one.Left + 250 - $two.Left - 1000) * $n / 30), [int]($two.Top + 500 - 100 * $n / 30)) | Out-Null; Start-Sleep -Milliseconds 20 }; Start-Sleep -Milliseconds 1300; Lie @("B", "C") $stay "$count there, back over its own"; Let-Go; Lie $first $stay "$count there, let go on its own screen"
   # Over and let go, slowly and in one quick move, in the middle and on the free strip at the top.
   Carry "A" ($two.Left + 3000) ($two.Top + 600); Start-Sleep -Milliseconds 500; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, carried over"; Picture "carried-$count"
-  if ($count -eq 0) { Trace "A" ($one.Left + 300) ($one.Top + 300) 6 } else { Carry "A" ($one.Left + 300) ($one.Top + 300) 6; Let-Go }; Lie $first $stay "$count there, thrown back"
+  if ($count -eq 0) { Trace "A" ($one.Left + 300) ($one.Top + 300) 6; State | Where-Object { $_ -match "^(pull|fills)" } | Select-Object -Last 6 } else { Carry "A" ($one.Left + 300) ($one.Top + 300) 6; Let-Go }; Lie $first $stay "$count there, thrown back"
   Carry "A" ($two.Left + 2500) ($two.Top + 40) 5; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, thrown to the strip at the top"
   # By Windows' own keys.
   Key 0x5B; Key 0x10; Tap 0x25; Key 0x10 $true; Key 0x5B $true; Start-Sleep 3; if (-not (In "A" $one)) { "      Windows+Shift+Left did not bring it" ; Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go }; Lie $first $stay "$count there, back by Windows+Shift+Left"
@@ -173,5 +173,6 @@ Set-It "tile_screens=$($k2[1]):off"; Carry "A" ($two.Left + 1000) ($two.Top + 50
 State | Where-Object { $_ -match "^glide" }
 # Tiling off: nobody goes back to a screen it has left.
 Set-It "tile_screens="; Set-It "tiling=0"; Start-Sleep 2; Check ((In "A" $two) -and (In "B" $two) -and (In "C" $one)) "tiling off: each stays on its screen: $(Text (Rects $first))"; Picture "off"
+"the same pull without tiling:"; Trace "A" ($one.Left + 300) ($one.Top + 300) 6
 [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

@@ -2175,7 +2175,7 @@ impl Notch {
             } else {
                 self.canvas.icon(sign, spot, 17., ink);
             }
-            let words = from + if slim { 27. } else { 36. };
+            let words = from + if slim { 25. } else { 36. };
             let end = t.r - if slim { 25. } else { 36. };
             self.canvas.text(name, rect(words, t.t + 10., end, t.t + 29.), Font::Strong, ink);
             self.canvas.text(&says, rect(words, t.t + 28., end, t.t + 46.), Font::Small, dim);

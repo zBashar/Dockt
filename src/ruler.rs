@@ -74,7 +74,8 @@ pub fn rooms(all: &[Item]) -> Vec<(Item, [f32; 4])> {
         for (m, b) in all.iter().enumerate() {
             // The frame inside a glass frame and a hard shadow are part of the body.
             let own = if b.kind == Kind::Box { 16. } else { 8. };
-            let same = (b.r.w() > a.r.w() - own && b.r.h() > a.r.h() - own) || m == n;
+            // A line along the rim is not something that stands in the room.
+            let same = b.kind == Kind::Box && (b.r.w() < 2.5 || b.r.h() < 2.5) || (b.r.w() > a.r.w() - own && b.r.h() > a.r.h() - own) || m == n;
             if same || !within(b.r, a.r) {
                 continue;
             }
