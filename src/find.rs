@@ -559,7 +559,7 @@ struct Grown {
 #[derive(Clone, Copy)]
 enum On {
     Glass,
-    Pill,
+    Pill(Rect),
     /// Everything Start shows.
     All,
     /// A corner of the line around it, or a side: right or upright, and low or far.
@@ -1515,7 +1515,7 @@ impl Find {
         on.extend(self.canvas.stage_layer(Lies::Within, end, || self.canvas.bare(end, round, &look)).map(|r| (On::Glass, r)));
         if self.canvas.drops.get() && look.glass && !square {
             let pill = g.small;
-            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill, r)));
+            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
         }
         if let Some(aside) = self.canvas.stage_open(rect(end.l, g.origin.y, end.r, end.b)) {
             self.onto(g);
@@ -1583,7 +1583,7 @@ impl Find {
             s.on.iter()
                 .map(|(on, r)| match *on {
                     On::Glass => Stand::onto(end, rect(end.l.min(shape.l), end.t, end.r.max(shape.r), end.b.max(shape.b)), 1.),
-                    On::Pill => Stand::onto(*r, shape, 1. - pour::soft(g.way.at, 0.005, 0.09)),
+                    On::Pill(was) => Stand::drawn(*r, was, shape, 1. - pour::soft(g.way.at, 0.005, 0.09)),
                     On::All => Stand::low((1. - way.clear) * 8., way.clear),
                     On::Corner(right, low) => {
                         let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });

@@ -51,6 +51,7 @@ function With($file, $what, $check) {
   $between = @($seen | ForEach-Object { $_[1] } | Sort-Object); $right = @($seen | ForEach-Object { $_[3] } | Sort-Object); $left = @($seen | ForEach-Object { $_[2] } | Sort-Object)
   $places = @(); foreach ($s in $seen) { if (-not $places.Count -or $places[-1][1] -ne $s[4]) { $places += , @($s[0], $s[4]) } }
   "wide  " + (@($seen | Where-Object { $_[1] -gt $rest[1] + 3 } | Select-Object -First 60 | ForEach-Object { "$($_[0]):$($_[1])@$($_[4])" }) -join " ")
+  "places " + (@($places | Select-Object -First 120 | ForEach-Object { "$($_[0]):$($_[1])" }) -join " "); "bare " + (@($seen | Where-Object { $_[2] -gt $rest[2] + 3 -or $_[3] -gt $rest[3] + 3 } | Select-Object -First 20 | ForEach-Object { "$($_[0]):$($_[2]),$($_[3])" }) -join " ")
   $gaps = @(for ($i = 1; $i -lt $places.Count; $i++) { $places[$i][0] - $places[$i - 1][0] }) | Where-Object { $_ -lt 700 } | Sort-Object
   if (-not $gaps.Count) { $gaps = @(0) }
   "line  {0,-8} at rest: between {1}, left {2}, right {3}.  Pulled: between at most {4} (usual {5}), left {6}, right {7}.  New places of the line {8}, usual {9} ms apart, longest {10}" -f $what, $rest[1], $rest[2], $rest[3], $between[-1], $between[[int]($between.Count / 2)], $left[-1], $right[-1], $places.Count, $gaps[[int]($gaps.Count / 2)], $gaps[-1]

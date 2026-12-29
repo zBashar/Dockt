@@ -28,7 +28,13 @@ impl Stand {
         Stand { x: 0., y, wide: 1., high: 1., clear }
     }
 
-    /// What was drawn on `from`, now on `to`.
+    /// What was drawn on `from`, now on `to`. The layer is a little larger than that: it ends at whole points.
+    pub fn drawn(layer: Rect, from: Rect, to: Rect, clear: f32) -> Stand {
+        let (wide, high) = (to.w() / from.w().max(0.01), to.h() / from.h().max(0.01));
+        Stand { x: to.l - layer.l - (from.l - layer.l) * wide, y: to.t - layer.t - (from.t - layer.t) * high, wide, high, clear }
+    }
+
+    /// What was drawn on `from`, which is the layer itself, now on `to`.
     pub fn onto(from: Rect, to: Rect, clear: f32) -> Stand {
         Stand { x: to.l - from.l, y: to.t - from.t, wide: to.w() / from.w().max(0.01), high: to.h() / from.h().max(0.01), clear }
     }

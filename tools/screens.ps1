@@ -106,7 +106,7 @@ Win 0x44; Start-Sleep -Milliseconds 200; Picture "aside-half"; Start-Sleep 2; Pi
 Check ((Text $c) -eq (Text $a) -and (Text $d) -eq (Text $b)) "Windows+D and back on both: $(Text $c) | $(Text $d)"
 # ---- pulled from one screen to the other: it moves there, the others make room for it, and nobody is sent back
 function Carry($from, $tx, $ty, $steps = 40) {
-  $r = [L]::Seen((Find $from)); $x = ($r[0] + $r[2]) / 2; $y = $r[1] + 12; [L]::SetCursorPos([int]$x, [int]$y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60
+  $r = [L]::Seen((Find $from)); $x = ($r[0] + $r[2]) / 2; $y = $r[1] + $(if ($x -ge $two.Left) { 34 } else { 12 }); [L]::SetCursorPos([int]$x, [int]$y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60
   foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / $steps), [int]($y + ($ty - $y) * $n / $steps)) | Out-Null; Start-Sleep -Milliseconds 20 }
 }
 function Let-Go { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 2200 }

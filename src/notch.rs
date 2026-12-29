@@ -172,7 +172,7 @@ enum On {
     Time(f32),
     Sign(f32),
     /// The piece the small notch was made of.
-    Pill,
+    Pill(Rect),
     /// A part of the board, or the day; and how much of it there would be at rest.
     Part(Option<usize>, Rect, f32),
     /// The line around: which corner, or which side, in halves from the left and from the top.
@@ -180,7 +180,8 @@ enum On {
     Side(bool, bool),
     /// The clock drawn small, and drawn large.
     Clock(bool),
-    Cover,
+    /// The cover with the corners it has on a board, and round as in the small notch.
+    Cover(bool),
 }
 
 /// The way the compositor has: towards the open board or away from it, and once it is there how many pictures ago the
@@ -660,7 +661,7 @@ impl Notch {
         let round = if self.square { 0. } else { ROUND };
         on.extend(self.canvas.stage_layer(Lies::Within, board, || self.canvas.bare(board, round, &look)).map(|r| (On::Glass, r)));
         if self.canvas.drops.get() && look.glass && !self.square {
-            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill, r)));
+            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
         }
         // ---- what stands on it, and what can be pressed there
         self.zones.clear();
@@ -690,13 +691,20 @@ impl Notch {
         self.set_ends(&mut on, pill);
         if self.last.is_some() {
             let spot = self.canvas_flip(self.cover_place());
-            on.extend(self.canvas.stage_layer(Lies::Over, spot.inset(-2., -2.), || self.cover_on(spot, if self.square { 0. } else { 14. }, 1.)).map(|r| (On::Cover, r)));
+            self.set_cover(&mut on, spot);
         }
         if !self.canvas.unseen() || !self.canvas.stage_ready() {
             return;
         }
         self.staged = Some(Staged { card, opens: self.wants, on, drawn: None, level: self.level });
         self.play(now);
+    }
+
+    fn set_cover(&self, on: &mut Vec<(On, Rect)>, spot: Rect) {
+        for (small, round) in [(false, 14.), (true, spot.w() / 2.)] {
+            let round = if self.square { 0. } else { round };
+            on.extend(self.canvas.stage_layer(Lies::Over, spot.inset(-2., -2.), || self.cover_on(spot, round, 1.)).map(|r| (On::Cover(small), r)));
+        }
     }
 
     /// What stands beside the clock at the ends of the small notch, but for the cover.
@@ -743,7 +751,7 @@ impl Notch {
         let (look, whole, own, pill) = (self.look, self.tune_full(), if self.square { 0. } else { TUNE_ROUND }, self.pill());
         on.extend(self.canvas.stage_layer(Lies::Within, whole, || self.canvas.bare(whole, own, &look)).map(|r| (On::Glass, r)));
         if self.canvas.drops.get() && look.glass && !self.square {
-            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill, r)));
+            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
         }
         let Some(song) = self.last.clone() else {
             self.canvas.unseen();
@@ -762,7 +770,7 @@ impl Notch {
         on.extend(self.canvas.stage_layer(Lies::Over, r, || self.canvas.figures(&time, middle, 15., look.text)).map(|r| (On::Clock(false), r)));
         self.set_ends(on, pill);
         let spot = self.card_cover(whole);
-        on.extend(self.canvas.stage_layer(Lies::Over, spot.inset(-2., -2.), || self.cover_on(spot, if self.square { 0. } else { 14. }, 1.)).map(|r| (On::Cover, r)));
+        self.set_cover(on, spot);
         true
     }
 
@@ -803,7 +811,7 @@ impl Notch {
             // Swinging past its end the glass is drawn out a little with the shape.
             On::Glass => Stand::onto(board, rect(board.l.min(shape.l), board.t, board.r.max(shape.r), board.b.max(shape.b)), 1.),
             // The small piece is drawn out with the shape while it goes over into the large one.
-            On::Pill => Stand::onto(r, shape, 1. - pour::soft(p, 0.005, 0.09)),
+            On::Pill(was) => Stand::drawn(r, was, shape, 1. - pour::soft(p, 0.005, 0.09)),
             On::Words => {
                 let there = pour::soft(p, 0.55, 0.95);
                 Stand::low((1. - there) * 6., there)
@@ -828,10 +836,10 @@ impl Notch {
                 let (x, y) = (middle.x + ((r.l + r.r) / 2. - self.middle()) * k, middle.y + ((r.t + r.b) / 2. - TOP - 58.) * k);
                 Stand::onto(r, rect(x - w, y - h, x + w, y + h), if large { pour::soft(size, 15.5, 24.) } else { (1. - pour::soft(size, 20., 30.)) * self.clock_there() })
             }
-            On::Cover => {
+            On::Cover(small) => {
                 let was = if card { self.card_cover(board) } else { self.canvas_flip(self.cover_place()) };
                 let k = spot.w() / was.w();
-                Stand { x: spot.l - (was.l - r.l) * k - r.l, y: spot.t - (was.t - r.t) * k - r.t, wide: k, high: k, clear: much }
+                Stand { x: spot.l - (was.l - r.l) * k - r.l, y: spot.t - (was.t - r.t) * k - r.t, wide: k, high: k, clear: much * if small { 1. - pour::soft(p, 0.2, 0.4) } else { pour::soft(p, 0.02, 0.2) } }
             }
         };
         let at = self.staged.as_ref().map_or(Vec::new(), |s| s.on.iter().map(|(on, r)| stand(on, *r)).collect());
