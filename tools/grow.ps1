@@ -30,8 +30,8 @@ foreach ($look in "Liquid Glass", "Windows", "Frosted") {
   }
   $all = @((Now).mb); foreach ($n in 1..90) { Panel; Begin; Tab; if ($n % 15 -eq 0) { $all += (Now).mb } }
   $line = "$look, all three 90 times more: $($all -join ' ')"
-  # Of six samples the best of the last three against the best of the first three: a leak shows there, a late cache does not.
-  $early = ($all[1..3] | Measure-Object -Minimum).Minimum; $late = ($all[4..6] | Measure-Object -Minimum).Minimum
+  # Of six samples the last three against the first three, on average: a leak shows there, a cache that comes and goes does not.
+  $early = ($all[1..3] | Measure-Object -Average).Average; $late = ($all[4..6] | Measure-Object -Average).Average
   if ($late - $early -lt 3) { "ok      $line" } else { "FAILED  $line"; $fails++ }
   Start-Sleep 40; "$look, after 40 seconds of rest: $((Now).at)"
   [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 5; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2

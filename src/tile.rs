@@ -480,6 +480,8 @@ struct Flight {
     down: bool,
     /// The window itself has been told.
     told: u64,
+    /// When it was told once more to come back.
+    again: u64,
 }
 
 #[derive(Default)]
@@ -1682,10 +1684,15 @@ impl Tiles {
                 let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
                 f.since = ticks() - ((1. - p) * DOWN) as u64;
                 (f.from, f.to, f.down, f.told) = (f.to, f.from, !f.down, 0);
+                if !f.down {
+                    crate::tasks::stays(window);
+                }
             }
             return;
         }
         let iconic = unsafe { IsIconic(hwnd(window)) }.as_bool();
+        // The press came while the window was still going: it has arrived meanwhile, and is to come back.
+        let down = down && !iconic;
         let simple = |w| if down { crate::tasks::minimize(w) } else { crate::tasks::show(w) };
         if iconic == down || crate::rules::still() || bare() || self.gone.is_some() {
             return simple(window);
@@ -1725,7 +1732,7 @@ impl Tiles {
         } else if !covered && down {
             simple(window);
         }
-        self.flights.push(Flight { window, from, to, since: now, down, told: if covered != down { now } else { 0 } });
+        self.flights.push(Flight { window, from, to, since: now, down, told: if covered != down { now } else { 0 }, again: 0 });
     }
 
     fn fall(&mut self, window: isize) {
@@ -1740,7 +1747,7 @@ impl Tiles {
         self.air.over = true;
         self.air.lift();
         let now = ticks();
-        self.flights.push(Flight { window, from, to: icon, since: now, down: true, told: now });
+        self.flights.push(Flight { window, from, to: icon, since: now, down: true, told: now, again: 0 });
     }
 
     fn flying(&mut self) {
@@ -1764,6 +1771,11 @@ impl Tiles {
                     if f.down { crate::tasks::minimize(f.window) } else { crate::tasks::show(f.window) }
                 }
                 let iconic = unsafe { IsIconic(hwnd(f.window)) }.as_bool();
+                // A slow program may obey the press before only now, after it was told to come back.
+                if iconic && !f.down && now - f.told > 200 && now - f.again > 150 {
+                    f.again = now;
+                    crate::tasks::show(f.window);
+                }
                 if iconic == f.down && now - f.told > if f.down { 30 } else { 120 } || now - f.told > 600 {
                     done.push((f.window, f.down));
                 }

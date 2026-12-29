@@ -417,7 +417,7 @@ pub fn open_windows() -> Vec<(isize, String, String, String)> {
 
 /// Brings a window to the front, as a click on Windows' taskbar does.
 pub fn show(window: isize) {
-    SHOWN.store(window, Ordering::Relaxed);
+    stays(window);
     let window = HWND(window as *mut _);
     unsafe {
         if IsIconic(window).as_bool() {
@@ -482,6 +482,11 @@ pub fn press(task: &Task, icon: Option<[f32; 4]>) -> bool {
 
 /// The window that was brought back last: a press just before may still be about to put it away.
 static SHOWN: AtomicIsize = AtomicIsize::new(0);
+
+/// It is to be open: what was still about to put it away is called off.
+pub fn stays(window: isize) {
+    SHOWN.store(window, Ordering::Relaxed);
+}
 
 /// Puts a window down. A program that does not follow the first way is asked as its own button would ask it.
 pub fn minimize(window: isize) {
