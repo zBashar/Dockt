@@ -48,12 +48,25 @@ pub fn grown(since: u64) -> f32 {
     ease(since as f32 / GROW)
 }
 
+thread_local! {
+    static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The picture that is being drawn now is moved as a whole by Windows' compositor: what is on it comes with it, and is
+/// drawn once instead of again for every step.
+pub fn whole(on: bool) {
+    WHOLE.set(on);
+}
+
 /// How much of what is on a surface is there, `since` the surface began to grow: it starts when the surface is half
 /// grown. `place` counts things from the top, so that they come one after another.
 pub fn content(since: u64, place: usize) -> f32 {
     if still() {
         // Only a short fade is left, all of it at once.
         return ease(since as f32 / CONTENT);
+    }
+    if WHOLE.get() {
+        return 1.;
     }
     // What is on it comes with it, not after it: the first thing at once, the next ones close behind.
     ease((since as f32 - place as f32 * AFTER) / CONTENT)

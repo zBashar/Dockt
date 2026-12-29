@@ -24,14 +24,14 @@ jobs:
           restore-keys: rust-
       - run: rustc --edition 2024 -A dead_code --test src/pour.rs -o /tmp/pour && /tmp/pour
       - run: rustc --edition 2024 -A dead_code --test src/board.rs -o /tmp/board && /tmp/board
+      - run: rustc --edition 2024 -A dead_code --test src/layout.rs -o /tmp/layout && /tmp/layout
       - run: ./build.sh
       - uses: actions/upload-artifact@v7
         with:
           name: notch
           path: |
             build/Dockt.exe
-            tools/notch.ps1
-            tools/takes.ps1
+            tools/*.ps1
             tools/takes
   notch:
     needs: build
@@ -46,6 +46,183 @@ jobs:
         env:
           SAID: ${{ github.event.head_commit.message }}
         run: ./tools/notch.ps1 build\Dockt.exe -Said "$env:SAID"
+  # Window tiling, Windows+D and the corners, when a commit asks for it.
+  tiles:
+    needs: build
+    if: contains(github.event.head_commit.message, 'tiles tried')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/tiles.ps1 build\Dockt.exe
+  # How long windows wait to be put away, beside no Dockt and the version people have, when a commit asks for it.
+  smooth:
+    needs: build
+    if: contains(github.event.head_commit.message, 'smoothness measured')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/smooth.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # What the screen really shows while Dockt's own things move, when a commit asks for it.
+  motion:
+    needs: build
+    if: (contains(github.event.head_commit.message, 'motion measured') || contains(github.event.head_commit.message, 'motion is measured again'))
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe -Stills:$${{ contains(github.event.head_commit.message, 'with stills') }} -Again:$${{ contains(github.event.head_commit.message, 'measured again') }}
+  # The room inside every panel, card and menu, in every style, when a commit asks for it.
+  ruler:
+    needs: build
+    if: contains(github.event.head_commit.message, 'padding measured')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/ruler.ps1 build\Dockt.exe
+  # A line pulled between a slow program and a browser, when a commit asks for it.
+  heavy:
+    needs: build
+    if: contains(github.event.head_commit.message, 'slow program')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/heavy.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Two windows of one program in one small place, when a commit asks for it.
+  pair:
+    needs: build
+    if: contains(github.event.head_commit.message, 'one program twice')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/pair.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Files carried out of a folder's panel, into it and about in it, with real windows, when a commit asks for it.
+  drag:
+    needs: build
+    if: contains(github.event.head_commit.message, 'files carried')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/drag.ps1 build\Dockt.exe
+  # The panel of the Recycle Bin, when a commit asks for it.
+  bin:
+    needs: build
+    if: contains(github.event.head_commit.message, 'bin tried')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/bin.ps1 build\Dockt.exe
+  # Two screens, one of them 5120x1440, when a commit asks for it.
+  screens:
+    needs: build
+    if: contains(github.event.head_commit.message, 'two screens')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/screens.ps1 build\Dockt.exe
+  # The moves of the tiling video, filmed, when a commit asks for it.
+  beside:
+    needs: build
+    if: contains(github.event.head_commit.message, 'beside the video')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - run: pip install --quiet imageio-ffmpeg
+      - shell: pwsh
+        run: ./tools/beside.ps1 build\Dockt.exe
+  # The pages of the notch come exactly as what they lie over goes, when a commit asks for it.
+  pages:
+    needs: build
+    if: contains(github.event.head_commit.message, 'pages turned')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/pages.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # A program opened while tiling is on is never gone from sight again, when a commit asks for it.
+  opens:
+    needs: build
+    if: contains(github.event.head_commit.message, 'opened and looked at')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/opens.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # What it keeps in memory, when a commit asks for it.
+  memory:
+    needs: build
+    if: contains(github.event.head_commit.message, 'memory measured')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/memory.ps1 build\Dockt.exe
   # What the launch video shows of Dockt, when a commit asks for it.
   takes:
     needs: build

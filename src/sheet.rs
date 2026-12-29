@@ -64,6 +64,8 @@ fn rest_words(seconds: u32) -> String {
 const PAD: f32 = 16.;
 /// The cards of the day: today, the month with its six weeks, and what waits.
 const TODAY: f32 = 2. * crate::rules::CARD_PAD + 78.;
+/// The line with the other calendar, which stands in its place within the notch.
+const OTHER: f32 = 26.;
 const WEEK: f32 = 32.;
 const MONTH: f32 = 2. * crate::rules::CARD_PAD + 34. + 24. + 6. * WEEK;
 
@@ -142,6 +144,8 @@ enum Hit {
     /// Window tiling on or off, and one of its layouts.
     Tiling,
     Layout(usize),
+    /// The screen that the layout is chosen for; pressed again: all of them.
+    Screen(usize),
     /// On the pages of quiet, awake and the timer: one of the lengths, how it rings, a minute more or less.
     For(usize),
     Ring(u32),
@@ -186,6 +190,8 @@ const TIMERS: [u32; 8] = [1, 3, 5, 10, 15, 25, 45, 60];
 const RINGS: [&str; 4] = ["Bell", "Soft", "Chime", "No sound"];
 
 struct Sheet {
+    /// The screen the layouts of the tiling are chosen for; none: all.
+    screen: Option<usize>,
     host: Option<Host>,
     hwnd: HWND,
     canvas: Canvas,
@@ -575,9 +581,8 @@ impl Sheet {
                 h.way.at = aim;
             }
             let moves = h.way.step(ticks(), aim, if self.gone > 0 { (0.34, 1.) } else { (0.42, 0.9) });
-            crate::notch::paged(h.way.at);
             if self.gone > 0 && !moves {
-                (self.gone, self.host) = (0, None);
+                self.leave_notch();
                 // A board that is used with the keys goes on with them.
                 if !crate::notch::listen() {
                     crate::away::hand(self.hwnd);
@@ -634,10 +639,13 @@ impl Sheet {
                 self.place();
             }
         }
-        let far = ((1. - risen) * 22. * self.canvas.scale()) as i32;
+        let far = if self.canvas.carried_here() { 0 } else { ((1. - risen) * 22. * self.canvas.scale()) as i32 };
+        let rests = !self.sliding && self.old.is_none() && self.tall == self.aim && self.canvas.flows(self.born, self.gone);
         unsafe { _ = SetWindowPos(self.hwnd, None, self.at_x.round() as i32, self.rest.1 + self.off.round() as i32 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
         let moving = self.canvas.moving.replace(false);
-        self.redraw();
+        if !rests || moving || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT {
+            self.redraw();
+        }
         // The beat goes on until the last part has arrived.
         moving || self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
@@ -674,7 +682,7 @@ impl Sheet {
                 2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
-                6 => 100.,
+                6 => (crate::layout::LAYOUTS.len() + crate::tile::own_layouts().len()).div_ceil(4) as f32 * (76. + gap) + if crate::tile::screens().len() > 1 { 84. } else { 0. },
                 7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
                 10 => 30. + crate::lists::on_day(&day_name(self.date)).len() as f32 * 38. + 46.,
                 11 => crate::notes::grouped().len().max(1) as f32 * 50.,
@@ -691,7 +699,7 @@ impl Sheet {
             let rows = self.tiles().len().div_ceil(2) as f32;
             2. * PAD + rows * 64. + (rows - 1.) * gap + 14. + 36. + if self.bright.is_some() { 36. + 22. } else { 0. } + if song { 22. + 58. } else { 0. }
         } else {
-            2. * PAD + TODAY + gap + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
+            2. * PAD + if self.host.is_some() { OTHER } else { TODAY + gap } + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
     }
 
@@ -849,11 +857,19 @@ impl Sheet {
         crate::away::take(self.hwnd);
     }
 
+    /// It lies within the notch no more, however that came: the board has all its parts back.
+    fn leave_notch(&mut self) {
+        (self.gone, self.host) = (0, None);
+        WITHIN.store(false, std::sync::atomic::Ordering::Relaxed);
+        crate::notch::paged(0.);
+    }
+
     fn from_notch(&mut self, _page: usize, from: RECT, at: RECT) {
         let s = self.canvas.scale();
         let own = |v: i32, by: i32| (v - by) as f32 / s;
         let from = rect(own(from.left, at.left), own(from.top, at.top), own(from.right, at.left), own(from.bottom, at.top));
         self.host = Some(Host { way: Default::default(), from, at, push: 0. });
+        WITHIN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The panel is open and another pill is pressed: it stays, goes to that pill, takes the size the new things need on
@@ -937,7 +953,8 @@ impl Sheet {
     /// What is drawn from now on is the part at this place from the top: the parts arrive one after another once
     /// the surface has grown. Going away, everything fades together with the surface.
     fn group(&self, place: usize) {
-        if self.gone > 0 {
+        if self.gone > 0 || self.host.is_some() {
+            // Within the notch the whole page comes as one, in step with what goes.
             self.canvas.part(1., 0.);
         } else {
             self.canvas.part(crate::rules::content(ticks().saturating_sub(self.fresh), place), 6.);
@@ -984,7 +1001,7 @@ impl Sheet {
             return self.paint_inside(h);
         }
         self.canvas.nudge(0., 0.);
-        self.canvas.grow_from(self.risen(), self.top);
+        self.canvas.carry(self.born, self.gone, !self.top as usize, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -1045,12 +1062,14 @@ impl Sheet {
         self.canvas.end();
     }
 
-    /// The page within the notch: the control it came out of grows to the whole of it, and what is on the page comes
-    /// once there is room. It has no glass of its own, since it lies on the glass of the notch.
+    /// The page within the notch: all of it comes at once, over its whole place, in the very measure in which the parts of
+    /// the board under it go, and it draws near from the control that was pressed. A box that grew left bare ground around
+    /// it, because the parts under it were gone before it reached them. It lies on the glass of the notch.
     fn paint_inside(&mut self, h: Host) {
         self.canvas.grow_from(1., true);
         self.canvas.nudge(0., 0.);
         if !self.canvas.begin(rgb(0, 0.)) {
+            crate::look::later(self.hwnd);
             return;
         }
         self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| z.0)));
@@ -1060,20 +1079,20 @@ impl Sheet {
         }
         let s = self.canvas.scale();
         let (w, tall) = ((h.at.right - h.at.left) as f32 / s, (h.at.bottom - h.at.top) as f32 / s);
-        let mix = |a: f32, b: f32| a + (b - a) * h.way.at;
-        let shape = rect(mix(h.from.l, 0.), mix(h.from.t, 0.), mix(h.from.r, w), mix(h.from.b, tall));
-        let round = if self.square { 0. } else { mix(18., 22.).min(shape.h() / 2.) };
+        let shape = rect(0., 0., w, tall);
+        let round = if self.square { 0. } else { 22. };
         let look = self.look;
         self.canvas.mirror(false, w);
+        self.canvas.veil(crate::notch::turned(h.way.at));
+        self.canvas.squeeze(0.94 + 0.06 * h.way.at.clamp(0., 1.), dot((h.from.l + h.from.r) / 2., (h.from.t + h.from.b) / 2.));
         self.canvas.fill(shape, look.plate(), round);
         if self.square {
             self.canvas.stroke(shape, look.line, 0., 1.);
         }
         let begun = self.canvas.within(shape, round);
-        self.canvas.veil(crate::pour::soft(h.way.at, 0.08, 0.55));
         self.canvas.mirror(crate::words::arabic(), w);
         // A panel gets the way back over it; the small pages bring their own.
-        let head = if self.kind == 0 { 0. } else { 32. };
+        let head = if self.kind == 0 { 0. } else { 44. };
         let need = (self.needed() + head).max(tall);
         let push = h.push.clamp(0., need - tall);
         self.canvas.nudge(0., -push);
@@ -1083,12 +1102,12 @@ impl Sheet {
             self.small_page(rect(0., 0., w, need));
         } else {
             self.group(0);
-            let back = rect(PAD, PAD - 4., PAD + 32., PAD + 28.);
+            let back = rect(PAD, PAD, PAD + 32., PAD + 32.);
             self.plate(back, Some(Hit::Back), crate::rules::ROW, false);
             self.canvas.icon(0xE72B, back, 12., look.text);
             self.zones.push((back, Hit::Back));
             // What it is about stands at its head already.
-            self.canvas.text("Back", rect(back.r + 8., back.t + 6., w - PAD, back.b), Font::Small, alpha(look.text, look.text.a * crate::rules::SECOND));
+            self.canvas.text_in("Back", rect(back.r + 8., back.t, w - PAD, back.b), Font::Small, alpha(look.text, look.text.a * crate::rules::SECOND), Align::Left, false);
             self.things(rect(0., head, w, need));
         }
         self.canvas.nudge(0., 0.);
@@ -1101,10 +1120,15 @@ impl Sheet {
         if let Some(h) = &mut self.host {
             h.push = push;
         }
-        // The veil lies within the shape, so it goes first.
-        self.canvas.unveil();
         self.canvas.whole_again(begun);
-        self.canvas.end();
+        self.canvas.squeeze(1., dot(0., 0.));
+        self.canvas.unveil();
+        // What it lies over goes only once this much of the page has really been drawn: the board is never half empty.
+        if self.canvas.end() {
+            crate::notch::paged(h.way.at);
+        } else {
+            crate::look::later(self.hwnd);
+        }
     }
 
     /// What is on the panel, whichever it is.
@@ -1199,7 +1223,7 @@ impl Sheet {
         let card = rect(l, y, r, y + 2. * pad + shown as f32 * APP);
         self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         if apps.is_empty() {
-            self.canvas.text_in("Tracking starts now, app by app", card, Font::Small, second, Align::Center, false);
+            self.canvas.text_in("Tracking starts today", card, Font::Small, second, Align::Center, false);
         }
         let wanted: Vec<String> = apps.iter().take(SCREEN_ROWS).map(|a| a.0.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
         if !wanted.is_empty() {
@@ -1368,10 +1392,10 @@ impl Sheet {
             if hot {
                 // Under the mouse: the chip that ends it. It asks once more before it does.
                 let sure = self.ending == app.path;
-                let words = if sure { "Sure?" } else { "End" };
+                let words = if sure { "Confirm" } else { "End" };
                 let w = self.canvas.measure(&crate::words::said(words), Font::Small) + 20.;
                 let chip = rect(right - w, row.t + 8., right, row.b - 8.);
-                self.canvas.fill(chip, if sure { look.danger } else { alpha(look.text, if self.hot == Some(Hit::End(n)) { 0.2 } else { 0.1 }) }, round(crate::rules::ROW));
+                self.canvas.fill(chip, if sure { crate::look::on_white(look.danger) } else { alpha(look.text, if self.hot == Some(Hit::End(n)) { 0.2 } else { 0.1 }) }, round(crate::rules::ROW));
                 self.canvas.text_in(words, chip, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
                 self.zones.push((chip, Hit::End(n)));
                 right = chip.l - 10.;
@@ -1646,7 +1670,7 @@ impl Sheet {
                 let name = self.facts.nets.iter().find(|n| n.connected).map(|n| n.name.clone());
                 tiles.push(("Wi-Fi", 0xE701, Some(on), name.unwrap_or_else(|| said(if on { "On" } else { "Off" })), Hit::Wifi, 4));
             }
-            None => tiles.push(("Network", 0xE839, None, said(if online { "Cable" } else { "Not connected" }), Hit::Page(4), 4)),
+            None => tiles.push(("Network", 0xE839, None, said(if online { "Ethernet" } else { "Not connected" }), Hit::Page(4), 4)),
         }
         if let Some(on) = self.facts.bluetooth {
             tiles.push(("Bluetooth", 0xE702, Some(on), said(if on { "On" } else { "Off" }), Hit::Bluetooth, 3));
@@ -1661,7 +1685,7 @@ impl Sheet {
             tiles.push(("Power", 0xE7E8, None, said(["Best power efficiency", "Balanced", "Best performance"][mode.min(2)]), Hit::Page(5), 5));
         }
         let settings = crate::settings::Settings::load();
-        let says = said(if settings.tiling { crate::tile::LAYOUTS[settings.layout] } else { "Off" });
+        let says = if settings.tiling { said(&crate::tile::name_of(settings.layout, &crate::tile::own_layouts())) } else { said("Off") };
         tiles.push(("Tiling", 0xF0E2, Some(settings.tiling), says, Hit::Tiling, 6));
         tiles
     }
@@ -1895,8 +1919,8 @@ impl Sheet {
             2 => ("Display", "Display settings"),
             3 => ("Bluetooth", "Bluetooth settings"),
             4 => ("Network", "Network settings"),
-            6 => ("Window layouts", "Tiling settings"),
-            7 => ("Quiet", "Notification settings"),
+            6 => ("Layouts", "Tiling settings"),
+            7 => ("Focus", "Notification settings"),
             8 => ("Keep awake", "Power settings"),
             9 => ("Timer", "Clock"),
             10 => ("", "Date and time settings"),
@@ -1917,20 +1941,47 @@ impl Sheet {
                 let ink = if settings.tiling { look.on_accent } else { look.text };
                 if self.square { self.canvas.fill(rect(knob.x - 7., knob.y - 7., knob.x + 7., knob.y + 7.), ink, 0.) } else { self.canvas.circle(knob, 7., ink) }
                 self.zones.push((rect(spot.l - 8., back.t, spot.r + 2., back.b), Hit::Tiling));
+                // The screens, when there are several: the layout is chosen for the one that is lit, or for all.
+                use crate::edit::tiles_page::{mini, stand};
+                let (screens, own) = (crate::tile::screens(), crate::tile::own_layouts());
+                let plan = |key: u32| if settings.tiling { settings.tile_screens.iter().find(|s| s.0 == key).map_or(Some(settings.layout), |s| s.1) } else { None };
+                if screens.len() > 1 {
+                    let room = rect(l, y, r, y + 76.);
+                    for (i, place) in stand(&screens, room.inset(4., 4.)).into_iter().enumerate() {
+                        let place = self.canvas.flip(place);
+                        let small = if self.square { 0. } else { 5. };
+                        self.canvas.fill(place, alpha(look.text, if self.hot == Some(Hit::Screen(i)) { 0.18 } else { 0.10 }), small);
+                        match plan(screens[i].1) {
+                            Some(n) => mini(&self.canvas, self.canvas.flip(place).inset(4., 4.), &crate::layout::build(n, crate::layout::shown(n, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
+                            None => self.canvas.text_in("Off", place, Font::Small, second, Align::Center, false),
+                        }
+                        if self.screen.is_none_or(|s| s == i) {
+                            self.canvas.stroke(place.inset(-1.5, -1.5), look.accent_edge, small + 1.5, 2.);
+                        }
+                        self.zones.push((place, Hit::Screen(i)));
+                    }
+                    y += 84.;
+                }
+                let chosen = self.screen.and_then(|s| screens.get(s)).map(|s| s.1);
+                let now = match chosen { Some(key) => plan(key), None => settings.tiling.then_some(settings.layout) };
+                let shape = screens.iter().find(|s| Some(s.1) == chosen).or(screens.first()).map_or(1.78, |s| (s.2[2] - s.2[0]) / (s.2[3] - s.2[1]).max(1.));
                 // Each layout as a small picture of itself, drawn from the same places the windows get.
                 let gap = crate::rules::GAP;
-                let wide = (r - l - gap * (crate::tile::LAYOUTS.len() - 1) as f32) / crate::tile::LAYOUTS.len() as f32;
-                for (n, name) in crate::tile::LAYOUTS.into_iter().enumerate() {
-                    let card = rect(l + n as f32 * (wide + gap), y, l + n as f32 * (wide + gap) + wide, y + 92.);
-                    let on = settings.tiling && settings.layout == n;
-                    self.plate(card, Some(Hit::Layout(n)), crate::rules::CARD, false);
-                    let mut small = Vec::new();
-                    crate::tile::places(&crate::tile::build(n, 5), [card.l + 9., card.t + 9., card.r - 9., card.b - 27.], 1.25, n, &Default::default(), &mut small);
-                    for (_, p) in small {
-                        self.canvas.fill(rect(p[0], p[1], p[2], p[3]), if on { look.accent } else { alpha(look.text, 0.28) }, if self.square { 0. } else { 2.5 });
-                    }
-                    self.canvas.text_in(name, rect(card.l + 2., card.b - 24., card.r - 2., card.b - 4.), Font::Small, if on { look.text } else { second }, Align::Center, false);
-                    self.zones.push((card, Hit::Layout(n)));
+                let wide = (r - l - 3. * gap) / 4.;
+                let mut cards: Vec<(usize, String)> = crate::layout::LAYOUTS.iter().enumerate().map(|(i, n)| (i, n.to_string())).collect();
+                cards.extend(own.iter().map(|o| (crate::layout::OWN + o.id, o.name.clone())));
+                for (n, (id, name)) in cards.into_iter().enumerate() {
+                    let (cl, ct) = (l + (n % 4) as f32 * (wide + gap), y + (n / 4) as f32 * (76. + gap));
+                    let card = rect(cl, ct, cl + wide, ct + 76.);
+                    let on = now == Some(id);
+                    self.plate(card, Some(Hit::Layout(id)), crate::rules::CARD, false);
+                    let (w, h) = { let w = (wide - 16.).min(38. * shape); (w, w / shape) };
+                    let (mx, my) = ((card.l + card.r) / 2., card.t + 28.);
+                    let tree = crate::layout::build(id, crate::layout::shown(id, &own), &own);
+                    let ink = if on { look.accent } else { alpha(look.text, 0.42) };
+                    mini(&self.canvas, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), &tree, ink, alpha(ink, ink.a * 0.6), self.square);
+                    self.canvas.text_in(&name, rect(card.l + 2., card.b - 24., card.r - 2., card.b - 4.), Font::Small, if on { look.text } else { second }, Align::Center, false);
+                    self.zones.push((card, Hit::Layout(id)));
                 }
             }
             1 => {
@@ -1996,7 +2047,7 @@ impl Sheet {
                 y += 26.;
                 match self.bright {
                     Some(now) => self.glow(l, r, y - 4., now, None),
-                    None => self.canvas.text("This screen does not let its brightness be set from the PC", rect(l + 2., y, r, y + 28.), Font::Body, second),
+                    None => self.canvas.text("Brightness can't be changed for this display", rect(l + 2., y, r, y + 28.), Font::Body, second),
                 }
                 y += 44.;
                 // The wide colours (HDR), where a screen can show them: on and off right here.
@@ -2054,7 +2105,7 @@ impl Sheet {
                         y += 38.;
                     }
                     if self.trial.is_some() {
-                        self.canvas.text("Keep this? It goes back in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
+                        self.canvas.text("Keep these settings? Reverting in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
                         let keep = rect(r - 142., y + 4., r - 74., y + 32.);
                         self.canvas.fill(keep, look.accent, crate::rules::ROW);
                         self.canvas.text_in("Keep", keep, Font::Strong, look.on_accent, Align::Center, false);
@@ -2079,7 +2130,7 @@ impl Sheet {
                 y += 40.;
                 match (&self.blues.clone(), on) {
                     (_, false) => {}
-                    (None, _) => self.canvas.text("Looking for your devices...", rect(l + 12., y, r, y + 34.), Font::Body, second),
+                    (None, _) => self.canvas.text("Searching for devices...", rect(l + 12., y, r, y + 34.), Font::Body, second),
                     (Some(list), _) if list.is_empty() => self.canvas.text("No paired devices", rect(l + 12., y, r, y + 34.), Font::Body, second),
                     (Some(list), _) => {
                         for (i, device) in list.iter().enumerate() {
@@ -2090,7 +2141,7 @@ impl Sheet {
                             let asked = self.sure == Some(i);
                             if self.hot == Some(Hit::Forget(i)) || asked {
                                 self.plate(remove, Some(Hit::Forget(i)), crate::rules::ROW, false);
-                                self.canvas.text_in(if asked { "Sure?" } else { "Remove" }, remove, Font::Small, if asked { look.danger } else { look.text }, Align::Center, false);
+                                self.canvas.text_in(if asked { "Confirm" } else { "Remove" }, remove, Font::Small, if asked { look.danger } else { look.text }, Align::Center, false);
                             } else {
                                 self.canvas.text_in(if device.connected { "Connected" } else { "Paired" }, rect(row.r - 150., row.t, row.r - 6., row.b), Font::Small, look.dim, Align::Right, false);
                             }
@@ -2121,7 +2172,7 @@ impl Sheet {
                     self.plate(row, Some(Hit::For(n)), crate::rules::ROW, false);
                     let says = if off { crate::words::said("Off").to_string() } else {
                         match LENGTHS[n] {
-                            0 => crate::words::said("Until I turn it off").to_string(),
+                            0 => crate::words::said("Until turned off").to_string(),
                             m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]),
                             60 => crate::words::said("1 hour").to_string(),
                             m => crate::words::with("{} hours", &[&(m / 60).to_string()]),
@@ -2185,7 +2236,7 @@ impl Sheet {
             11 => {
                 let notes = crate::notes::grouped();
                 if notes.is_empty() {
-                    self.canvas.text("You are all caught up", rect(l + 2., y, r, y + 30.), Font::Body, second);
+                    self.canvas.text("No new notifications", rect(l + 2., y, r, y + 30.), Font::Body, second);
                 } else {
                     let clear = rect(r - 82., back.t, r, back.b);
                     self.plate(clear, Some(Hit::Clear), 16., false);
@@ -2259,7 +2310,7 @@ impl Sheet {
             }
             4 => {
                 if self.facts.nets.is_empty() {
-                    let says = if self.facts.wifi.is_none() && glance.now.online { "Connected by cable" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
+                    let says = if self.facts.wifi.is_none() && glance.now.online { "Connected via Ethernet" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
                     self.canvas.icon(if glance.now.online { 0xE839 } else { 0xF384 }, rect(l, y, l + 32., y + 34.), 15., second);
                     self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
                     y += 38.;
@@ -2350,26 +2401,32 @@ impl Sheet {
 
         // ---- today, in both calendars
         self.group(0);
-        let card = rect(l, y, r, y + TODAY);
-        self.plate(card, None, crate::rules::CARD, false);
-        let (time, _) = crate::bar::clock_now(false);
-        // With a clock of twelve hours, the part after the figures is smaller and quieter, on the same line.
-        let (figures, half) = match time.rsplit_once(' ') {
-            Some((figures, half)) if !half.chars().any(|c| c.is_ascii_digit()) && figures.chars().any(|c| c.is_ascii_digit()) => (figures, half),
-            _ => (time.as_str(), ""),
-        };
-        let wide = self.canvas.measure(figures, Font::Title);
-        self.canvas.text(figures, rect(card.l + p, card.t + p - 4., card.l + p + wide + 2., card.t + p + 34.), Font::Title, look.text);
-        if !half.is_empty() {
-            // Lower by what the smaller letters are shorter, so both stand on one line.
-            self.canvas.text(half, rect(card.l + p + wide + 6., card.t + p + 2., card.r - p, card.t + p + 34.), Font::Small, second);
-        }
-        self.canvas.text(&written(year, month, today, names, w!("dddd d MMMM yyyy")), rect(card.l + p, card.t + p + 36., card.r - p, card.t + p + 58.), Font::Body, look.text);
         // The other calendar: day, month, year. The mark before the year keeps the two numbers from standing
         // together on one side of the month's name, whichever way the line is read.
         let hijri = crate::bar::hijri_of(Some(&SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: today as u16, ..Default::default() }));
-        self.canvas.text(&hijri, rect(card.l + p, card.t + p + 58., card.r - p, card.b - p + 2.), Font::Small, second);
-        y += TODAY + gap;
+        if self.host.is_some() {
+            // Within the notch the time and the day stand large right above: only the other calendar is new here.
+            self.canvas.text(&hijri, rect(l + 2., y - 4., r, y + OTHER - 4.), Font::Small, second);
+            y += OTHER;
+        } else {
+            let card = rect(l, y, r, y + TODAY);
+            self.plate(card, None, crate::rules::CARD, false);
+            let (time, _) = crate::bar::clock_now(false);
+            // With a clock of twelve hours, the part after the figures is smaller and quieter, on the same line.
+            let (figures, half) = match time.rsplit_once(' ') {
+                Some((figures, half)) if !half.chars().any(|c| c.is_ascii_digit()) && figures.chars().any(|c| c.is_ascii_digit()) => (figures, half),
+                _ => (time.as_str(), ""),
+            };
+            let wide = self.canvas.measure(figures, Font::Title);
+            self.canvas.text(figures, rect(card.l + p, card.t + p - 4., card.l + p + wide + 2., card.t + p + 34.), Font::Title, look.text);
+            if !half.is_empty() {
+                // Lower by what the smaller letters are shorter, so both stand on one line.
+                self.canvas.text(half, rect(card.l + p + wide + 6., card.t + p + 2., card.r - p, card.t + p + 34.), Font::Small, second);
+            }
+            self.canvas.text(&written(year, month, today, names, w!("dddd d MMMM yyyy")), rect(card.l + p, card.t + p + 36., card.r - p, card.t + p + 58.), Font::Body, look.text);
+            self.canvas.text(&hijri, rect(card.l + p, card.t + p + 58., card.r - p, card.b - p + 2.), Font::Small, second);
+            y += TODAY + gap;
+        }
 
         // ---- the month
         self.group(1);
@@ -2638,11 +2695,13 @@ impl Sheet {
             }
             Hit::Go if self.sub == 6 => {
                 self.hide();
-                crate::edit::open_at("Windows");
+                crate::notch::done();
+                crate::edit::open_at("Tiling");
             }
             Hit::Go => {
                 let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 7 | 11 => "ms-settings:notifications", 10 => "ms-settings:dateandtime", 9 => "ms-clock:", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
                 self.hide();
+                crate::notch::done();
                 open(page, "");
             }
             Hit::Mode(m) => {
@@ -2680,6 +2739,7 @@ impl Sheet {
             Hit::Pair => {
                 // The small window of Windows that finds devices near by and pairs them: no settings page.
                 self.hide();
+                crate::notch::done();
                 open("ms-settings-connectabledevices:devicediscovery", "");
             }
             Hit::MicOff => self.mic = crate::system::mic(None, true),
@@ -2724,7 +2784,15 @@ impl Sheet {
                     self.hide();
                 }
             }
-            Hit::Layout(n) => tiling(|s| (s.tiling, s.layout) = (true, n)),
+            Hit::Layout(n) => {
+                let screen = self.screen.and_then(|i| crate::tile::screens().get(i).map(|s| s.1));
+                tiling(|s| {
+                    // Pressed again on one screen: that screen is left alone.
+                    let same = screen.is_some_and(|key| s.tiling && s.tile_screens.iter().any(|t| *t == (key, Some(n))));
+                    s.lay_on(screen, if same { None } else { Some(n) });
+                });
+            }
+            Hit::Screen(i) => self.screen = if self.screen == Some(i) { None } else { Some(i) },
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
             Hit::Month(by) if self.kind == 0 => {
                 self.date += by as i64;
@@ -2751,6 +2819,7 @@ impl Sheet {
                 // The program of the notification comes to the front.
                 if let Some(note) = crate::notes::grouped().get(i).filter(|n| !n.from.is_empty()) {
                     self.hide();
+                    crate::notch::done();
                     // As a press on it would do in Windows: the program opens at what it was about.
                     note.answer(note.by, note.launch.clone(), None);
                     crate::notes::remove(note.id);
@@ -2764,6 +2833,7 @@ impl Sheet {
             }
             Hit::Allow => {
                 self.hide();
+                crate::notch::done();
                 open("ms-settings:privacy-notifications", "");
             }
             Hit::App(n) => {
@@ -2775,10 +2845,12 @@ impl Sheet {
                     match crate::tasks::open_windows().into_iter().find(|w| w.3.to_lowercase() == low) {
                         Some(window) => {
                             self.hide();
+                            crate::notch::done();
                             crate::tasks::show(window.0);
                         }
                         None if self.kind == 2 => {
                             self.hide();
+                            crate::notch::done();
                             open(&app.path, "");
                         }
                         None => {}
@@ -2800,6 +2872,7 @@ impl Sheet {
             }
             Hit::Manager => {
                 self.hide();
+                crate::notch::done();
                 open("taskmgr.exe", "");
             }
         }
@@ -2824,14 +2897,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
                 // It may still lie within the notch.
                 with(|s| {
-                    if s.host.take().is_some() {
-                        s.gone = 0;
+                    if s.host.is_some() {
+                        s.leave_notch();
                         _ = ShowWindow(hwnd, SW_HIDE);
                     }
                 });
@@ -2850,6 +2925,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_HAND => {
                 with(|s| {
+                    if s.host.is_some() {
+                        s.leave_notch();
+                    }
                     if s.ghost == 0 && IsWindowVisible(hwnd).as_bool() {
                         (s.ghost, s.gone, s.sliding, s.old, s.held) = (ticks(), 0, false, None, false);
                         _ = KillTimer(Some(hwnd), 2);
@@ -2973,7 +3051,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             // Windows did not take the password at all.
                             s.joining = None;
                         } else if w.0 == 2 && s.joining == Some("Connecting...") && s.facts.nets.iter().any(|n| n.name == asked && !n.connected) {
-                            s.joining = Some("Still trying...");
+                            s.joining = Some("Still connecting...");
                         }
                         if s.visible() && s.sub == 4 {
                             s.fit();
@@ -3172,7 +3250,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;
@@ -3197,6 +3275,12 @@ pub fn ask(kind: usize) {
     if !crate::notch::called(kind) {
         toggle(kind);
     }
+}
+
+/// Whether a page lies within the notch now.
+static WITHIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn within() -> bool {
+    WITHIN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Opens a small page within the notch: `at` is the part of the screen it may have, `from` the control it comes out of.

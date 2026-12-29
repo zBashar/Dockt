@@ -462,6 +462,21 @@ fn ramp(screen: &[u16], set: Option<&Ramp>) -> Option<Ramp> {
 /// Dockt's own night light: None where it cannot be (every screen has HDR on, where Windows ignores the ramp),
 /// else whether it is on now.
 pub fn warm() -> Option<bool> {
+    let now = look_warm();
+    WARM.store(now.map_or(2, |on| on as u8), std::sync::atomic::Ordering::Relaxed);
+    now
+}
+
+/// The same as it was found last: for what is drawn again and again.
+pub fn warm_known() -> Option<bool> {
+    match WARM.load(std::sync::atomic::Ordering::Relaxed) {
+        2 => None,
+        on => Some(on == 1),
+    }
+}
+static WARM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn look_warm() -> Option<bool> {
     let all = screens();
     if all.is_empty() || all.iter().all(|s| s.1) {
         return None;

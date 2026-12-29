@@ -5,17 +5,16 @@ use crate::base::*;
 use crate::look::*;
 use crate::settings::Settings;
 use std::cell::RefCell;
+use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 pub const CLASS: PCWSTR = w!("DocktLive");
-const WM_SET: u32 = WM_APP + 100;
-/// Writes how it stands into `live.txt`, for the tests.
-pub const WM_STATE: u32 = WM_APP + 101;
 const WM_AGAIN: u32 = WM_APP + 102;
 
 /// The scenes that are drawn here: the name in the settings, and what people read.
@@ -33,6 +32,8 @@ fn chance(n: u32) -> f32 {
 /// Draws a scene into `r` as it looks `t` seconds after its start.
 pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
     let (w, h) = (r.w(), r.h());
+    // Clouds of light grow with a wide screen too, so that every screen has the same colours and none stays black.
+    let big = h.max(w * 0.5625);
     c.push(r);
     match scene {
         "aurora" | "ember" => {
@@ -41,7 +42,7 @@ pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
             for (k, colour) in colours.into_iter().enumerate() {
                 let k1 = k as f32;
                 let at = dot(r.l + w * (0.5 + 0.42 * (t * (0.021 + 0.004 * k1) + k1 * 1.7).sin()), r.t + h * (0.5 + 0.36 * (t * (0.017 + 0.003 * k1) + k1 * 2.9).cos()));
-                let size = h.max(w * 0.3) * (0.55 + 0.2 * (t * 0.03 + k1).sin());
+                let size = big * (0.55 + 0.2 * (t * 0.03 + k1).sin());
                 c.glow(at, size, rgb(colour, 0.34));
             }
         }
@@ -105,7 +106,7 @@ pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
                 let k1 = k as f32;
                 let x = r.l + w * (0.5 + 0.38 * (t * 0.011 * (1. + k1 * 0.3) + k1 * 1.9).sin());
                 let y = r.t + h * (0.5 + 0.3 * (t * 0.009 * (1. + k1 * 0.2) + k1 * 2.7).cos());
-                c.glow(dot(x, y), h * (0.55 + 0.1 * (t * 0.02 + k1).sin()), rgb(colour, 0.3));
+                c.glow(dot(x, y), big * (0.55 + 0.1 * (t * 0.02 + k1).sin()), rgb(colour, 0.3));
             }
             let count = ((w * h) / 4200.).clamp(80., 1100.) as u32;
             for i in 0..count {
@@ -116,8 +117,8 @@ pub fn draw(c: &Canvas, r: Rect, scene: &str, t: f32) {
         }
         "drift" => {
             c.fill(r, rgb(0x02030A, 1.), 0.);
-            c.glow(dot(r.l + w * 0.72, r.t + h * 0.2), h * 0.9, rgb(0x1B2A6B, 0.35));
-            c.glow(dot(r.l + w * 0.2, r.t + h * 0.85), h * 0.7, rgb(0x4A1D6E, 0.25));
+            c.glow(dot(r.l + w * 0.72, r.t + h * 0.2), big * 0.9, rgb(0x1B2A6B, 0.35));
+            c.glow(dot(r.l + w * 0.2, r.t + h * 0.85), big * 0.7, rgb(0x4A1D6E, 0.25));
             let count = ((w * h) / 5200.).clamp(60., 900.) as u32;
             for i in 0..count {
                 let depth = 0.25 + 0.75 * chance(i + 7);
@@ -175,6 +176,8 @@ struct Long {
 struct Live {
     hwnd: HWND,
     canvas: Canvas,
+    /// The screen it covers, and how large that is in pixels.
+    place: RECT,
     scene: String,
     player: Option<IMFPMediaPlayer>,
     /// The video could not be played.
@@ -187,17 +190,30 @@ struct Live {
     count: u64,
     /// A program fills the screen: nothing is drawn or played.
     resting: bool,
+    /// A scene is drawn, not a video.
+    runs: bool,
     behind: bool,
     /// The window of the icons, when ours lies in the same window as it: ours goes right under it.
     under: Option<HWND>,
 }
 
 thread_local! {
-    static THE: RefCell<Option<Live>> = const { RefCell::new(None) };
+    /// One for each screen: the same scene on all of them, begun at the same moment.
+    static THE: RefCell<Vec<Live>> = const { RefCell::new(Vec::new()) };
 }
 
-fn with<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
-    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+/// The one of this window.
+fn with<R>(window: HWND, f: impl FnOnce(&mut Live) -> R) -> Option<R> {
+    THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.iter_mut().find(|l| l.hwnd == window).map(f)))
+}
+
+/// The windows are asked by a message each, never while one of them is held: Windows may call back in between.
+fn all() -> Vec<HWND> {
+    THE.with(|s| s.try_borrow().map(|s| s.iter().map(|l| l.hwnd).collect()).unwrap_or_default())
+}
+
+fn places() -> Vec<RECT> {
+    crate::tile::screens().iter().map(|s| RECT { left: s.2[0] as i32, top: s.2[1] as i32, right: s.2[2] as i32, bottom: s.2[3] as i32 }).collect()
 }
 
 /// The window of the desktop that lies behind its icons. Windows only makes it when asked to.
@@ -224,17 +240,21 @@ fn behind_the_icons() -> Option<HWND> {
 }
 
 impl Live {
+    fn size(&self) -> (i32, i32) {
+        (self.place.right - self.place.left, self.place.bottom - self.place.top)
+    }
+
     fn set(&mut self) {
         let scene = Settings::load().live;
         if scene == self.scene && (scene.is_empty() || self.behind) {
             return;
         }
         self.scene = scene;
-        (self.began, self.count, self.refused) = (ticks(), 0, false);
+        (self.count, self.refused) = (0, false);
         if let Some(p) = self.player.take() {
             unsafe { _ = p.Shutdown() }
         }
-        crate::beat::off(self.hwnd, 1);
+        self.runs = false;
         unsafe {
             if self.scene.is_empty() {
                 _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -254,14 +274,17 @@ impl Live {
                 _ = ShowWindow(self.hwnd, SW_HIDE);
                 return;
             }
-            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (w, h) = self.size();
+            // Inside the desktop's window, which begins at the corner of the screen furthest left and up.
+            let mut corner = [POINT { x: self.place.left, y: self.place.top }];
+            MapWindowPoints(None, GetParent(self.hwnd).ok(), &mut corner);
             // Under the icons, where they are in the same window, and over the picture of the desktop.
-            _ = SetWindowPos(self.hwnd, self.under, 0, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW | if self.under.is_some() { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOZORDER });
+            _ = SetWindowPos(self.hwnd, self.under, corner[0].x, corner[0].y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW | if self.under.is_some() { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOZORDER });
             self.canvas.resize();
         }
         match self.scene.strip_prefix("video:").map(String::from) {
             Some(path) => self.play(&path),
-            None => crate::beat::on(self.hwnd, 1),
+            None => self.runs = true,
         }
         self.redraw();
     }
@@ -301,7 +324,7 @@ impl Live {
                     let (mut size, mut shape) = (SIZE::default(), SIZE::default());
                     if player.GetNativeVideoSize(Some(&mut size), Some(&mut shape)).is_ok() && size.cx > 0 && size.cy > 0 {
                         let video = size.cx as f32 / size.cy as f32;
-                        let screen = GetSystemMetrics(SM_CXSCREEN) as f32 / GetSystemMetrics(SM_CYSCREEN).max(1) as f32;
+                        let screen = self.size().0 as f32 / self.size().1.max(1) as f32;
                         let (w, h) = if video > screen { (screen / video, 1.) } else { (1., video / screen) };
                         let part = MFVideoNormalizedRect { left: (1. - w) / 2., top: (1. - h) / 2., right: (1. + w) / 2., bottom: (1. + h) / 2. };
                         _ = player.SetVideoSourceRect(&part);
@@ -327,11 +350,15 @@ impl Live {
         }
     }
 
-    /// One beat of the screen. The scenes are slow, so thirty pictures a second are plenty for them.
+    /// In how many thousandths of a second the next picture is due. A picture never takes more than a quarter of the
+    /// time: on a PC that draws slowly there are fewer of them, and everything else stays quick.
+    fn due(&self) -> Option<u64> {
+        (self.runs && !self.resting).then(|| (self.cost * 4).clamp(33, 250).saturating_sub(ticks() - self.drawn))
+    }
+
+    /// The next picture, if it is time for it. The scenes are slow, so thirty pictures a second are plenty for them.
     fn step(&mut self) {
-        // A picture never takes more than a quarter of the time: on a PC that draws slowly there are fewer of them,
-        // and everything else stays quick.
-        if self.resting || self.player.is_some() || ticks() - self.drawn < (self.cost * 4).clamp(33, 250) {
+        if self.due() != Some(0) {
             return;
         }
         self.drawn = ticks();
@@ -348,16 +375,16 @@ impl Live {
             return;
         }
         let scale = self.canvas.scale();
-        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32 / scale, GetSystemMetrics(SM_CYSCREEN) as f32 / scale) };
+        let (w, h) = (self.size().0 as f32 / scale, self.size().1 as f32 / scale);
         draw(&self.canvas, rect(0., 0., w, h), &self.scene, (ticks() - self.began) as f32 / 1000. + 40.);
         self.canvas.end();
         self.count += 1;
     }
 
-    fn state(&self) {
+    fn state(&self) -> String {
         let mut name = [0u16; 64];
         let n = unsafe { GetClassNameW(GetParent(self.hwnd).unwrap_or_default(), &mut name) }.max(0) as usize;
-        let out = format!(
+        format!(
             "scene {}\r\nvisible {}\r\nbehind {}\r\ninside {}\r\ndrawn {}\r\nresting {}\r\nplayer {}\r\nrefused {}\r\n",
             self.scene,
             unsafe { IsWindowVisible(self.hwnd).as_bool() } as u8,
@@ -367,8 +394,7 @@ impl Live {
             self.resting as u8,
             self.player.is_some() as u8,
             self.refused as u8
-        );
-        _ = std::fs::write(join(&crate::settings::folder(), "live.txt"), out);
+        ) + &format!("on {} {} {} {}\r\n", self.place.left, self.place.top, self.place.right, self.place.bottom)
     }
 }
 
@@ -376,21 +402,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     unsafe {
         match message {
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(hwnd, |s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_ERASEBKGND => return LRESULT(1),
-            WM_TIMER => {
-                with(|s| s.step());
-            }
-            WM_SET => {
-                with(|s| s.set());
-            }
             WM_AGAIN => {
-                with(|s| s.heard(w.0));
-            }
-            WM_STATE => {
-                with(|s| s.state());
+                with(hwnd, |s| s.heard(w.0));
             }
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
@@ -398,44 +417,145 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     }
 }
 
-/// Makes the window and shows the moving wallpaper that is set. On the thread that handles the messages.
+/// What the thread of the moving wallpaper is told.
+const READ: u32 = WM_APP + 110;
+const TELL: u32 = WM_APP + 111;
+const REST: u32 = WM_APP + 112;
+const LEAVE: u32 = WM_APP + 113;
+
+/// The thread that draws, once there is something to draw. It is one of its own: a picture as large as the screen,
+/// thirty times a second, may never make the notch or the dock wait. And a window inside the desktop's window ties
+/// its thread to that of Windows Explorer, which may not hold up the rest of the program either.
+static THREAD: Mutex<Option<(u32, std::thread::JoinHandle<()>)>> = Mutex::new(None);
+
+fn told(what: u32, with: usize) -> bool {
+    let thread = THREAD.lock().unwrap_or_else(|e| e.into_inner());
+    thread.as_ref().is_some_and(|t| unsafe { PostThreadMessageW(t.0, what, WPARAM(with), LPARAM(0)) }.is_ok())
+}
+
+/// Shows the moving wallpaper that is set, if one is.
 pub fn start() {
-    unsafe {
-        let instance = GetModuleHandleW(None).unwrap_or_default();
-        let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, ..Default::default() };
-        RegisterClassW(&class);
-        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Moving wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
-        let Ok(canvas) = Canvas::plainly(hwnd, &theme) else { return };
-        let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, cost: 0, count: 0, resting: false, behind: false, under: None };
-        THE.with(|s| *s.borrow_mut() = Some(live));
-        with(|s| s.set());
+    read();
+}
+
+/// The setting was changed, or the screens were: show what it says now.
+pub fn read() {
+    if told(READ, 0) || Settings::load().live.is_empty() {
+        return;
+    }
+    let (tell, hear) = std::sync::mpsc::channel();
+    let hand = std::thread::spawn(move || {
+        unsafe {
+            // It is only what lies behind everything else.
+            _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            // Asking once makes the queue that the others post to.
+            _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            _ = tell.send(GetCurrentThreadId());
+            let _com = Com::start();
+            let instance = GetModuleHandleW(None).unwrap_or_default();
+            let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, ..Default::default() };
+            RegisterClassW(&class);
+        }
+        read_here();
+        run();
+    });
+    if let Ok(id) = hear.recv() {
+        *THREAD.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, hand));
     }
 }
 
-/// The setting was changed: show what it says now.
-pub fn read() {
-    with(|s| s.set());
+fn run() {
+    let mut m = MSG::default();
+    loop {
+        while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            match m.message {
+                READ if m.hwnd.is_invalid() => read_here(),
+                TELL if m.hwnd.is_invalid() => state_here(),
+                REST if m.hwnd.is_invalid() => all().into_iter().for_each(|w| _ = with(w, |s| s.rest(m.wParam.0 != 0))),
+                LEAVE if m.hwnd.is_invalid() => return leave_here(),
+                _ => unsafe {
+                    _ = DispatchMessageW(&m);
+                },
+            }
+        }
+        // How long until the next picture is due; without one, until something is said.
+        let next = THE.with(|s| s.borrow().iter().filter_map(|l| l.due()).min());
+        if next == Some(0) {
+            for window in all() {
+                with(window, |s| s.step());
+            }
+            continue;
+        }
+        unsafe { MsgWaitForMultipleObjects(None, false, next.map_or(u32::MAX, |n| n as u32), QS_ALLINPUT) };
+    }
 }
 
-/// Writes how it stands into `live.txt`, for the tests. (The window lies inside the desktop, so it cannot be found
-/// from outside to be asked itself.)
+fn make(place: RECT, began: u64) -> Option<Live> {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Live wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None).ok()?;
+        let Ok(canvas) = Canvas::plainly(hwnd, &Settings::load().theme()) else {
+            _ = DestroyWindow(hwnd);
+            return None;
+        };
+        Some(Live { hwnd, canvas, place, scene: String::new(), player: None, refused: false, began, drawn: 0, cost: 0, count: 0, resting: false, runs: false, behind: false, under: None })
+    }
+}
+
+/// Without a moving wallpaper there is no window at all.
+fn read_here() {
+    let wanted = if Settings::load().live.is_empty() { Vec::new() } else { places() };
+    let same = THE.with(|s| s.try_borrow().is_ok_and(|s| s.iter().map(|l| l.place).eq(wanted.iter().copied())));
+    if !same {
+        leave_here();
+        let began = ticks();
+        let made: Vec<Live> = wanted.into_iter().filter_map(|p| make(p, began)).collect();
+        THE.with(|s| *s.borrow_mut() = made);
+    }
+    for window in all() {
+        with(window, |s| s.set());
+    }
+}
+
+/// Writes how it stands into `live.txt`, for the tests, the main screen first. (The windows lie inside the desktop,
+/// so they cannot be found from outside to be asked themselves.)
 pub fn state() {
-    with(|s| s.state());
+    if !told(TELL, 0) {
+        state_here();
+    }
+}
+
+fn state_here() {
+    let mut out: String = all().into_iter().filter_map(|w| with(w, |s| s.state())).collect();
+    if out.is_empty() {
+        out = "scene \r\nvisible 0\r\n".into();
+    }
+    _ = std::fs::write(join(&crate::settings::folder(), "live.txt"), out);
 }
 
 /// A program fills the screen, or stopped doing so.
 pub fn rest(rest: bool) {
-    with(|s| s.rest(rest));
+    told(REST, rest as usize);
 }
 
-/// The window leaves the desktop, so that nothing of it is left when the program ends.
+/// The windows leave the desktop, so that nothing of them is left when the program ends.
 pub fn leave() {
-    with(|s| {
-        if let Some(p) = s.player.take() {
+    if !told(LEAVE, 0) {
+        return;
+    }
+    let Some((_, hand)) = THREAD.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    // Windows takes the windows away in any case once the program is over, so a stuck desktop is not waited for.
+    let since = std::time::Instant::now();
+    while !hand.is_finished() && since.elapsed().as_millis() < 600 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn leave_here() {
+    for mut one in THE.with(|s| s.try_borrow_mut().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()) {
+        if let Some(p) = one.player.take() {
             unsafe { _ = p.Shutdown() }
         }
-        crate::beat::off(s.hwnd, 1);
-        unsafe { _ = DestroyWindow(s.hwnd) }
-    });
+        unsafe { _ = DestroyWindow(one.hwnd) }
+    }
 }

@@ -1,5 +1,5 @@
 //! The mouse cursors of the chosen style (drawn in `arrows.rs`) in the place of Windows' own, and their moods: calm at
-//! rest, a small press and spring at a click, a lively wait.
+//! rest, a small press at a click, a lively wait.
 //!
 //! The person's own cursors are never lost: Windows reads its cursors from the registry once and keeps them until the
 //! next sign-in. So the addresses are set to our files only for the moment of that reading and set back at once. A copy
@@ -551,9 +551,9 @@ fn sign() -> u64 {
     all.finish()
 }
 
-/// The steps of a press going in and springing out, and the last of them at rest.
+/// The steps of a press going in and coming out, and the last of them at rest.
 const IN: [f32; 3] = [0.45, 0.85, 1.];
-const OUT: [f32; 6] = [0.55, 0.1, -0.3, -0.38, -0.18, 0.];
+const OUT: [f32; 4] = [0.65, 0.35, 0.12, 0.];
 
 /// The pictures of a press for the arrow and the hand, made for one size.
 struct Presses {

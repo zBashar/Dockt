@@ -1,9 +1,12 @@
 //! The look: colours, sizes, fonts and drawing. Shared with Kept, so a look means the same in both.
+use crate::ruler;
 use crate::base::*;
 
 use crate::kit::Shape;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -20,6 +23,10 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
+
+#[path = "look/stage.rs"]
+mod stage;
+pub use stage::{Lies, Moment, Stand};
 
 pub type Color = D2D1_COLOR_F;
 pub type Dot = Vector2;
@@ -141,6 +148,133 @@ fn water(dark: bool) -> &'static crate::kit::Tints {
 
 /// A pane that was made: how big, how round, light or dark, where on the ground and which ground.
 type Made = (usize, usize, u32, bool, i32, i32, u64);
+
+/// A part of the screen, taken and made soft for what will lie over it.
+struct Taken {
+    at: RECT,
+    by: f32,
+    light: f32,
+    along: Vec<f32>,
+    picture: Picture,
+    seen: Option<Seen>,
+    panes: Vec<(Made, Picture)>,
+    raw: Vec<u8>,
+}
+
+/// Takes a picture of a part of the screen. Knows nothing of any window, so that it can be done beside the drawing.
+fn take(at: RECT, scale: f32, own: usize, drops: bool, kept: Option<Vec<u8>>, first: &[Made]) -> Option<Taken> {
+    use crate::glass::{smaller, smear};
+    let (w, h) = (at.right - at.left, at.bottom - at.top);
+    if w <= 0 || h <= 0 || w > 8000 || h > 4000 {
+        return None;
+    }
+    let mut raw = match kept {
+        Some(kept) => kept,
+        None => grab(at)?,
+    };
+    let (w, h) = (w as usize, h as usize);
+    if own > 0 && own * 2 <= h {
+        let row = w * 4;
+        for y in 0..own {
+            raw.copy_within((2 * own - 1 - y) * row..(2 * own - y) * row, y * row);
+        }
+    }
+    let soften = |pixels: &mut [u8], w: usize, h: usize, reach: usize, times: usize| {
+        for _ in 0..times {
+            smear(pixels, w, h, reach, false);
+            smear(pixels, w, h, reach, true);
+        }
+    };
+    // A big panel blurs more than a small one, as glass does that lies further from what is behind: a bright window
+    // behind it becomes a soft glow, not a block with edges. All of it is blurred at a part of its size and stretched
+    // again when drawn: the same to the eye, and many times quicker.
+    let big = h as f32 / scale > 260.;
+    let half = smaller(&raw, w, h, 2);
+    let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
+    let (by, mut soft, sw, sh) = if big { (4usize, smaller(&half, hw, hh, 2), (hw / 2).max(1), (hh / 2).max(1)) } else { (2, half.clone(), hw, hh) };
+    let mut seen = None;
+    if drops {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let reach = (if big { crate::lens::SOFT } else { crate::lens::SOFT * 0.7 } * scale / by as f32).round().max(1.) as usize;
+        soften(&mut soft, sw, sh, reach, 2);
+        // Only so soft that the bent rim reads as thick glass and not as letters. A big part is kept at half its size:
+        // at the rim that cannot be told.
+        let (near, mut edge, ew, eh) = if w * h > 300_000 { (2., half, hw, hh) } else { (1., raw.clone(), w, h) };
+        soften(&mut edge, ew, eh, (crate::lens::EDGE * scale / near).round().max(1.) as usize, 2);
+        seen = Some(Seen {
+            // Odd, and far from the numbers of the desktop's pictures.
+            id: (1 << 40) + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            sharp: std::sync::Arc::new(Picture { key: String::new(), width: ew as i32, height: eh as i32, pixels: edge }),
+            soft: std::sync::Arc::new(Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft.clone() }),
+            by: ((near, near), (by as f32, by as f32)),
+        });
+    } else {
+        soften(&mut soft, sw, sh, ((if big { 16. } else { 7. } * scale) as usize / by).max(2), if big { 3 } else { 2 });
+    }
+    let bright = |p: &[u8]| (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10;
+    let mean = |(sum, n): (u64, u64)| sum as f32 / n.max(1) as f32 / 255.;
+    let light = mean(soft.chunks_exact(4).step_by(23).fold((0, 0), |m, p| (m.0 + bright(p), m.1 + 1)));
+    let along = (0..64usize).map(|c| {
+        let from = c * sw / 64;
+        let to = ((c + 1) * sw / 64).max(from + 1).min(sw);
+        let mut all = (0, 0);
+        for y in (0..sh).step_by(5) {
+            for x in (from..to).step_by(3) {
+                all = (all.0 + bright(&soft[(y * sw + x) * 4..]), all.1 + 1);
+            }
+        }
+        mean(all)
+    }).collect();
+    let panes = seen.as_ref().map_or_else(Vec::new, |seen| first.iter().map(|key| {
+        let key: Made = (key.0, key.1, key.2, key.3, key.4, key.5, seen.id);
+        (key, poured(&key, seen, scale))
+    }).collect());
+    Some(Taken { at, by: by as f32, light, along, picture: Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft }, seen, panes, raw })
+}
+
+/// The points of the screen in this box, as they are right now.
+fn grab(at: RECT) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::*;
+    let (w, h) = (at.right - at.left, at.bottom - at.top);
+    let mut made = None;
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        if let Ok(bitmap) = CreateDIBSection(Some(memory), &about, DIB_RGB_COLORS, &mut bits, None, 0)
+            && !bits.is_null()
+        {
+            let old = SelectObject(memory, bitmap.into());
+            if BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
+                _ = GdiFlush();
+                let mut pixels = std::slice::from_raw_parts(bits as *const u8, w as usize * h as usize * 4).to_vec();
+                for p in pixels.chunks_exact_mut(4) {
+                    p[3] = 255;
+                }
+                made = Some(pixels);
+            }
+            SelectObject(memory, old);
+            _ = DeleteObject(bitmap.into());
+        }
+        _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+    }
+    made
+}
+
+/// The pane of liquid glass that belongs to this key, over what was seen.
+fn poured(key: &Made, seen: &Seen, scale: f32) -> Picture {
+    use crate::liquid::*;
+    let ground = |p: &'_ Picture, by| -> (usize, usize, (f32, f32)) { (p.width as usize, p.height as usize, by) };
+    let ((ew, eh, eb), (sw, sh, sb)) = (ground(&seen.sharp, seen.by.0), ground(&seen.soft, seen.by.1));
+    let under = Under {
+        sharp: Ground { pixels: &seen.sharp.pixels, wide: ew, tall: eh, by: eb },
+        soft: Ground { pixels: &seen.soft.pixels, wide: sw, tall: sh, by: sb },
+        at: (key.4 as f32, key.5 as f32),
+    };
+    Picture { key: String::new(), width: key.0 as i32, height: key.1 as i32, pixels: pane(&under, key.0, key.1, key.2 as f32 / 4., scale, water(key.3)) }
+}
 
 /// How a sign stands: turned (in rounds) about a point above or below its middle, how large, and moved, both counted in
 /// its own size.
@@ -515,7 +649,41 @@ struct Composed {
     swap: IDXGISwapChain1,
     context: ID2D1DeviceContext,
     _keep: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
+    /// How large and how clear the finished picture is shown: Windows itself moves these, see `carry`.
+    sized: IDCompositionScaleTransform,
+    clear: IDCompositionEffectGroup,
+    /// What holds the picture of the window and, while there is one, the stage over it.
+    root: IDCompositionVisual,
+    stage: RefCell<Option<stage::Stage>>,
 }
+
+/// A finished picture on its way in or out, moved by Windows' own compositor and not drawn anew for it.
+#[derive(Clone, Copy)]
+struct Carried {
+    /// What the way belongs to: when the window came and when it went. A new pair is a new way.
+    key: (u64, u64),
+    /// From and to: size and clearness. When it began, and how long it takes.
+    from: (f32, f32),
+    to: (f32, f32),
+    began: std::time::Instant,
+    long: f32,
+}
+
+impl Carried {
+    /// Where it stands now, by the same curves the compositor has.
+    fn now(&self) -> (f32, f32) {
+        let u = (self.began.elapsed().as_secs_f32() / self.long).clamp(0., 1.);
+        if self.key.1 == 0 {
+            let part = |u: f32| 1. - (1. - u).powi(3);
+            (self.from.0 + (self.to.0 - self.from.0) * part(u), self.from.1 + (self.to.1 - self.from.1) * part((u / CLEARS).min(1.)))
+        } else {
+            (self.from.0 + (self.to.0 - self.from.0) * u * u, self.from.1 + (self.to.1 - self.from.1) * u * u)
+        }
+    }
+}
+
+/// A surface is fully clear after this part of its way in: its growing is seen, and not only a fade.
+const CLEARS: f32 = 0.5;
 
 enum Surface {
     None,
@@ -528,7 +696,95 @@ thread_local! {
     static ASIDE: RefCell<Option<(RECT, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
+/// A picture could not be drawn because the window was busy with itself: it is asked for again in a moment.
+pub fn later(window: HWND) {
+    unsafe extern "system" fn again(window: HWND, _: u32, id: usize, _: u32) {
+        unsafe {
+            _ = KillTimer(Some(window), id);
+            _ = InvalidateRect(Some(window), None, false);
+        }
+    }
+    unsafe { SetTimer(Some(window), 0x70BF, 15, Some(again)) };
+}
+
+/// Hands a way to the compositor: the same curves as `Carried::now`, which it then follows by itself.
+fn set_off(c: &Composed, way: &Carried, at: (f32, f32)) -> Result<()> {
+    unsafe {
+        let device = &c._keep.0;
+        let long = way.long as f64;
+        let run = |from: f32, to: f32, part: f64| -> Result<IDCompositionAnimation> {
+            let (a, far, t) = (device.CreateAnimation()?, to - from, (long * part) as f32);
+            if way.key.1 == 0 {
+                a.AddCubic(0., from, 3. * far / t, -3. * far / (t * t), far / (t * t * t))?;
+            } else {
+                a.AddCubic(0., from, 0., far / (t * t), 0.)?;
+            }
+            a.End(long * part, to)?;
+            Ok(a)
+        };
+        c.sized.SetCenterX2(at.0)?;
+        c.sized.SetCenterY2(at.1)?;
+        let size = run(way.from.0, way.to.0, 1.)?;
+        c.sized.SetScaleX(&size)?;
+        c.sized.SetScaleY(&size)?;
+        c.clear.SetOpacity(&run(way.from.1, way.to.1, if way.key.1 == 0 { CLEARS as f64 } else { 1. })?)?;
+        device.Commit()
+    }
+}
+
+/// How the pictures of a window went: how many, how long drawing and handing over took together and at most, in
+/// thousandths of a millisecond.
+type Went = (isize, u64, u64, u64, u64, u64);
+static WENT: Mutex<Vec<Went>> = Mutex::new(Vec::new());
+/// The same for taking what is behind a window before it opens: how many, together, at most.
+static SNAPS: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
+
+fn note(window: HWND, drawing: u64, handing: u64) {
+    crate::pace::step(drawing, || format!("draw {}", crate::tasks::class_of(window)));
+    crate::pace::step(handing, || format!("hand over {}", crate::tasks::class_of(window)));
+    let mut all = WENT.lock().unwrap_or_else(|e| e.into_inner());
+    let at = all.iter().position(|w| w.0 == window.0 as isize).unwrap_or_else(|| {
+        all.push((window.0 as isize, 0, 0, 0, 0, 0));
+        all.len() - 1
+    });
+    let w = &mut all[at];
+    *w = (w.0, w.1 + 1, w.2 + drawing, w.3.max(drawing), w.4 + handing, w.5.max(handing));
+}
+
+/// A line for each window, for the tests, and it begins anew.
+pub fn drawn() -> String {
+    let mut lines = String::new();
+    for w in WENT.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        let mut name = [0u16; 64];
+        let n = unsafe { GetClassNameW(HWND(w.0 as _), &mut name) }.max(0) as usize;
+        let ms = |v: u64| v as f64 / 1000.;
+        lines += &format!("{} pictures {} drawing {:.2} longest {:.2} handing over {:.2} longest {:.2}\r\n", String::from_utf16_lossy(&name[..n]), w.1, ms(w.2) / w.1 as f64, ms(w.3), ms(w.4) / w.1 as f64, ms(w.5));
+    }
+    let s = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
+    if s.0 > 0 {
+        lines += &format!("behind {} taking {:.2} longest {:.2}\r\n", s.0, s.1 as f64 / s.0 as f64 / 1000., s.2 as f64 / 1000.);
+    }
+    lines
+}
+
+/// A picture of its own that is being drawn: see `Canvas::set_aside`.
+pub struct Aside {
+    made: ID2D1BitmapRenderTarget,
+    main: ID2D1RenderTarget,
+    was: (f32, f32),
+    r: Rect,
+}
+
+/// What tells one laid out line from another: the text, its letters, how wide and tall, and how it stands.
+type Line = (String, Font, u32, u32, u8);
+
 pub struct Canvas {
+    carried: Cell<Option<Carried>>,
+    /// The way that begins with the picture that is being drawn, and the point it grows out of, in points of the screen.
+    carries: Cell<Option<(Carried, (f32, f32))>>,
+    /// This picture is moved by the compositor: it is drawn whole and at its full size.
+    whole: Cell<bool>,
+    begun: Cell<Option<std::time::Instant>>,
     window: HWND,
     dpi: Cell<f32>,
     composed: Cell<bool>,
@@ -538,15 +794,23 @@ pub struct Canvas {
     icon_font: String,
     icons: RefCell<HashMap<i32, IDWriteTextFormat>>,
     widths: RefCell<HashMap<(Font, String), f32>>,
+    /// The lines of text as they were laid out for the last pictures: what only moves is not laid out again. With the
+    /// number of the picture each was last used for.
+    lines: Rc<RefCell<HashMap<Line, (IDWriteTextLayout, u32)>>>,
+    picture_no: Cell<u32>,
+    /// Things drawn once and only moved and faded for as long as everything moves; and where the one that is being
+    /// drawn begins.
+    asides: Rc<RefCell<HashMap<usize, (ID2D1Bitmap, Rect)>>>,
+    away: Cell<(f32, f32)>,
     /// The moons already made for this window, by their size and how far the moon is on its round.
-    moons: RefCell<HashMap<(u32, u32), ID2D1Bitmap>>,
+    moons: Rc<RefCell<HashMap<(u32, u32), ID2D1Bitmap>>>,
     /// The letters the fonts were last made for: making them again asks Windows for its whole list of fonts.
     fonts_for: RefCell<Option<(String, u32)>>,
-    surface: RefCell<Surface>,
-    target: RefCell<Option<ID2D1RenderTarget>>,
-    brush: RefCell<Option<ID2D1SolidColorBrush>>,
+    surface: Rc<RefCell<Surface>>,
+    target: Rc<RefCell<Option<ID2D1RenderTarget>>>,
+    brush: Rc<RefCell<Option<ID2D1SolidColorBrush>>>,
     /// The screen driver restarted: every bitmap is worth nothing.
-    pub lost: Cell<bool>,
+    pub lost: Rc<Cell<bool>>,
     /// Arabic: everything is drawn mirrored, in a window this wide.
     rtl: Cell<bool>,
     wide: Cell<f32>,
@@ -563,9 +827,11 @@ pub struct Canvas {
     /// How much smaller than the screen's scale all is drawn, for a window that has less room than it wants.
     fit: Cell<f32>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
-    wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
+    wall: Rc<RefCell<Option<(u64, ID2D1Bitmap)>>>,
     /// What really was on the screen where the window is, taken just before it showed: for glass over open windows.
-    behind: RefCell<Option<ID2D1Bitmap>>,
+    behind: Rc<RefCell<Option<ID2D1Bitmap>>>,
+    /// A picture that is being taken beside the drawing, and since when.
+    coming: RefCell<Option<(std::sync::mpsc::Receiver<Taken>, u64)>>,
     /// How bright that picture is, 0 to 1: bright things behind call for more tint, so that words stay readable.
     behind_light: std::cell::Cell<f32>,
     behind_by: std::cell::Cell<f32>,
@@ -590,11 +856,11 @@ pub struct Canvas {
     pub own_light: Cell<bool>,
     /// The style this canvas draws in: it says how round things are.
     shape_now: Cell<Shape>,
-    grain: RefCell<Option<ID2D1Bitmap>>,
-    seen: RefCell<Option<Seen>>,
-    panes: RefCell<Vec<(Made, ID2D1Bitmap)>>,
-    shapes: RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>,
-    knobs: RefCell<HashMap<(i32, i32, i32), Knob>>,
+    grain: Rc<RefCell<Option<ID2D1Bitmap>>>,
+    seen: Rc<RefCell<Option<Seen>>>,
+    panes: Rc<RefCell<Vec<(Made, ID2D1Bitmap)>>>,
+    shapes: Rc<RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>>,
+    knobs: Rc<RefCell<HashMap<(i32, i32, i32), Knob>>>,
     /// Something of the canvas itself still moves (the knob of a slider): the window goes on drawing.
     pub moving: Cell<bool>,
     /// What is pressed on liquid glass: its place, how round, where the finger is, since when, and when it was let go.
@@ -618,6 +884,84 @@ fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
     "Segoe UI".into()
 }
 
+/// The one Direct2D of a thread, and its one device: each holds its own store of drawn letters and pictures, so one for
+/// every window would keep the same things many times over.
+fn shared_factory() -> Result<ID2D1Factory1> {
+    thread_local! {
+        static ONE: RefCell<Option<ID2D1Factory1>> = const { RefCell::new(None) };
+    }
+    if let Some(f) = ONE.with(|o| o.borrow().clone()) {
+        return Ok(f);
+    }
+    let made: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+    ONE.with(|o| *o.borrow_mut() = Some(made.clone()));
+    Ok(made)
+}
+
+/// What empties a hidden window: its handle, since when it is hidden, and the way to do it.
+type Known = (isize, u64, Box<dyn Fn() -> bool>);
+
+thread_local! {
+    static DEVICE: RefCell<Option<(ID3D11Device, ID2D1Device)>> = const { RefCell::new(None) };
+    static KNOWN: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One device for all the windows of a thread. One that the graphics card took away is made anew.
+fn shared_device(factory: &ID2D1Factory1) -> Result<(ID3D11Device, ID2D1Device)> {
+    unsafe {
+        if let Some(d) = DEVICE.with(|d| d.borrow().clone()).filter(|d| d.0.GetDeviceRemovedReason().is_ok()) {
+            return Ok(d);
+        }
+        let mut d3d: Option<ID3D11Device> = None;
+        for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+            if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
+                break;
+            }
+        }
+        let d3d = d3d.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+        let dxgi: IDXGIDevice1 = d3d.cast()?;
+        let made = (d3d, factory.CreateDevice(&dxgi)?);
+        DEVICE.with(|d| *d.borrow_mut() = Some(made.clone()));
+        Ok(made)
+    }
+}
+
+/// Now and then: a window that has been hidden for a while gives back everything it keeps for drawing. It is made anew
+/// when the window is next shown, within its first picture.
+pub fn rest() {
+    const HIDDEN: u64 = 12_000;
+    let now = ticks();
+    let mut emptied = false;
+    KNOWN.with(|k| {
+        let Ok(mut k) = k.try_borrow_mut() else { return };
+        k.retain(|k| unsafe { IsWindow(Some(HWND(k.0 as _))) }.as_bool());
+        for (window, since, empty) in k.iter_mut() {
+            if unsafe { IsWindowVisible(HWND(*window as _)) }.as_bool() {
+                *since = 0;
+            } else if *since == 0 {
+                *since = now;
+            } else if now - *since > HIDDEN {
+                emptied |= empty();
+            }
+        }
+    });
+    if !emptied {
+        return;
+    }
+    if let Some((d3d, d2d)) = DEVICE.with(|d| d.borrow().clone()) {
+        unsafe {
+            d2d.ClearResources(0);
+            if let Ok(context) = d3d.GetImmediateContext() {
+                // What was let go is only really given back once the card has been told.
+                context.Flush();
+            }
+            if let Ok(dxgi) = d3d.cast::<IDXGIDevice3>() {
+                dxgi.Trim();
+            }
+        }
+    }
+}
+
 impl Canvas {
     pub fn new(window: HWND, theme: &Theme) -> Result<Canvas> {
         Canvas::made(window, theme, false)
@@ -630,10 +974,14 @@ impl Canvas {
 
     fn made(window: HWND, theme: &Theme, plain: bool) -> Result<Canvas> {
         unsafe {
-            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let factory = shared_factory()?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let icon_font = installed(&write, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]);
             let canvas = Canvas {
+                carried: Cell::new(None),
+                carries: Cell::new(None),
+                whole: Cell::new(false),
+                begun: Cell::new(None),
                 window,
                 dpi: Cell::new(GetDpiForWindow(window) as f32),
                 composed: Cell::new(true),
@@ -643,12 +991,16 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
-                moons: RefCell::default(),
+                lines: Default::default(),
+                picture_no: Cell::new(0),
+                asides: Default::default(),
+                away: Cell::new((0., 0.)),
+                moons: Default::default(),
                 fonts_for: RefCell::default(),
-                surface: RefCell::new(Surface::None),
-                target: RefCell::default(),
-                brush: RefCell::default(),
-                lost: Cell::new(false),
+                surface: Rc::new(RefCell::new(Surface::None)),
+                target: Default::default(),
+                brush: Default::default(),
+                lost: Rc::new(Cell::new(false)),
                 rtl: Cell::new(false),
                 veiled: Cell::new(false),
                 nudge: Cell::new((0., 0.)),
@@ -657,11 +1009,11 @@ impl Canvas {
                 from_x: Cell::new(None),
                 arriving: Cell::new((1., 0.)),
                 fit: Cell::new(1.),
-                wall: RefCell::new(None),
-                behind: RefCell::new(None),
+                wall: Default::default(),
+                behind: Default::default(),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
-                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0), aside: Cell::new(0), floats: Cell::new(false),
+                behind_at: std::cell::Cell::new(None), coming: RefCell::new(None), own_rows: Cell::new(0), aside: Cell::new(0), floats: Cell::new(false),
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
@@ -670,15 +1022,16 @@ impl Canvas {
                 grounds: RefCell::default(),
                 own_light: Cell::new(false),
                 shape_now: Cell::new(Shape::Windows),
-                grain: RefCell::default(),
-                seen: RefCell::default(),
-                panes: RefCell::default(),
-                shapes: RefCell::default(),
-                knobs: RefCell::default(),
+                grain: Default::default(),
+                seen: Default::default(),
+                panes: Default::default(),
+                shapes: Default::default(),
+                knobs: Default::default(),
                 moving: Cell::new(false),
                 pressed: Cell::new(None),
             };
             canvas.set_fonts(theme)?;
+            canvas.known();
             if plain || canvas.compose().is_err() {
                 canvas.composed.set(false);
                 canvas.drop_all();
@@ -696,6 +1049,7 @@ impl Canvas {
         }
         // What was measured in the old letters, or in another language, no longer holds.
         self.widths.borrow_mut().clear();
+        self.lines.borrow_mut().clear();
         // The same letters as last time: nothing to make. A panel opens at once, not a quarter of a second later.
         // On liquid glass the words and the signs are a step heavier.
         self.shape_now.set(theme.shape());
@@ -703,8 +1057,16 @@ impl Canvas {
         if *self.fonts_for.borrow() == wanted {
             return Ok(());
         }
-        *self.fonts_for.borrow_mut() = wanted;
+        *self.fonts_for.borrow_mut() = wanted.clone();
         self.icons.borrow_mut().clear();
+        // Another window has made the same letters: each making asks Windows for its whole list of fonts.
+        thread_local! {
+            static MADE: RefCell<Vec<(Option<(String, u32)>, Vec<IDWriteTextFormat>)>> = const { RefCell::new(Vec::new()) };
+        }
+        if let Some(fonts) = MADE.with(|m| m.borrow().iter().find(|m| m.0 == wanted).map(|m| m.1.clone())) {
+            *self.fonts.borrow_mut() = fonts;
+            return Ok(());
+        }
         let own = theme.font.as_str();
         let style = theme.own.style();
         let [plain, strong] = style.weights.map(|w| DWRITE_FONT_WEIGHT(w as i32));
@@ -725,6 +1087,13 @@ impl Canvas {
             make(&[own, "Segoe UI Variable Small"], 12., plain)?,
             make(&[own, "Segoe UI Variable Display"], title, strong)?,
         ];
+        MADE.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() > 9 {
+                m.remove(0);
+            }
+            m.push((wanted, self.fonts.borrow().clone()));
+        });
         self.widths.borrow_mut().clear();
         Ok(())
     }
@@ -769,25 +1138,11 @@ impl Canvas {
     /// A picture that can be see-through, so that Mica shows behind it.
     fn compose(&self) -> Result<()> {
         unsafe {
-            // One device for all the windows of the program: making one takes a moment and a good deal of memory,
-            // and there are many windows. A device that the graphics card took away is made anew.
-            thread_local! {
-                static SHARED: RefCell<Option<ID3D11Device>> = const { RefCell::new(None) };
-            }
-            let mut d3d: Option<ID3D11Device> = SHARED.with(|s| s.borrow().clone()).filter(|d| d.GetDeviceRemovedReason().is_ok());
-            if d3d.is_none() {
-                for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                    if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
-                        break;
-                    }
-                }
-                SHARED.with(|s| *s.borrow_mut() = d3d.clone());
-            }
-            let d3d = d3d.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+            let (d3d, on_device) = shared_device(&self.factory)?;
             let dxgi: IDXGIDevice1 = d3d.cast()?;
             _ = dxgi.SetMaximumFrameLatency(1);
             let makes: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let context = self.factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let context = on_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let (width, height) = self.size();
             let about = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
@@ -795,7 +1150,7 @@ impl Canvas {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                BufferCount: 3,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
@@ -805,12 +1160,18 @@ impl Canvas {
             let on = device.CreateTargetForHwnd(self.window, true)?;
             let visual = device.CreateVisual()?;
             visual.SetContent(&swap)?;
-            on.SetRoot(&visual)?;
+            let (sized, clear) = (device.CreateScaleTransform()?, device.CreateEffectGroup()?);
+            visual.SetTransform(&sized)?;
+            visual.SetEffect(&clear)?;
+            visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
+            let root = device.CreateVisual()?;
+            root.AddVisual(&visual, false, None::<&IDCompositionVisual>)?;
+            on.SetRoot(&root)?;
             device.Commit()?;
             self.moons.borrow_mut().clear();
-        *self.grain.borrow_mut() = None;
+            *self.grain.borrow_mut() = None;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap, context, _keep: (device, on, visual) };
+            let c = Composed { swap, context, _keep: (device, on, visual), sized, clear, root, stage: RefCell::new(None) };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -836,8 +1197,39 @@ impl Canvas {
         Ok(())
     }
 
+    /// Lets `rest` find what this window keeps for drawing.
+    fn known(&self) {
+        let (surface, target, brush, wall, behind, seen) = (self.surface.clone(), self.target.clone(), self.brush.clone(), self.wall.clone(), self.behind.clone(), self.seen.clone());
+        let (lines, asides) = (self.lines.clone(), self.asides.clone());
+        let (panes, moons, grain, shapes, knobs, lost) = (self.panes.clone(), self.moons.clone(), self.grain.clone(), self.shapes.clone(), self.knobs.clone(), self.lost.clone());
+        let empty = move || {
+            // It is being drawn right now: another time.
+            let (Ok(mut s), Ok(mut t)) = (surface.try_borrow_mut(), target.try_borrow_mut()) else { return false };
+            if t.is_none() {
+                return false;
+            }
+            *brush.borrow_mut() = None;
+            *wall.borrow_mut() = None;
+            *behind.borrow_mut() = None;
+            *seen.borrow_mut() = None;
+            *grain.borrow_mut() = None;
+            panes.borrow_mut().clear();
+            lines.borrow_mut().clear();
+            asides.borrow_mut().clear();
+            moons.borrow_mut().clear();
+            shapes.borrow_mut().clear();
+            knobs.borrow_mut().clear();
+            *t = None;
+            *s = Surface::None;
+            lost.set(true);
+            true
+        };
+        KNOWN.with(|k| k.borrow_mut().push((self.window.0 as isize, 0, Box::new(empty))));
+    }
+
     fn drop_all(&self) {
         *self.brush.borrow_mut() = None;
+        self.asides.borrow_mut().clear();
         *self.wall.borrow_mut() = None;
         self.panes.borrow_mut().clear();
         self.moons.borrow_mut().clear();
@@ -881,6 +1273,15 @@ impl Canvas {
                 return false;
             }
         }
+        ruler::begin();
+        self.begun.set(Some(std::time::Instant::now()));
+        let no = self.picture_no.get().wrapping_add(1);
+        self.picture_no.set(no);
+        let mut lines = self.lines.borrow_mut();
+        if lines.len() > 80 {
+            lines.retain(|_, l| no.wrapping_sub(l.1) < 4);
+        }
+        drop(lines);
         let t = self.t();
         unsafe {
             t.BeginDraw();
@@ -904,7 +1305,7 @@ impl Canvas {
 
     /// Everything drawn from now until `end` is this much there: 0 not at all, 1 fully. For windows that come and go.
     pub fn veil(&self, much: f32) {
-        if much >= 1. || self.veiled.get() {
+        if much >= 1. || self.veiled.get() || self.whole.get() {
             return;
         }
         let t = self.t();
@@ -1031,6 +1432,11 @@ impl Canvas {
     }
 
     pub fn end(&self) -> bool {
+        if ruler::on() {
+            let mut name = [0u16; 64];
+            let n = unsafe { GetClassNameW(self.window, &mut name) }.max(0) as usize;
+            ruler::done(&String::from_utf16_lossy(&name[..n]));
+        }
         self.lights();
         self.cooled();
         self.arriving.set((1., 0.));
@@ -1038,8 +1444,19 @@ impl Canvas {
             unsafe { self.t().PopLayer() }
         }
         let mut ok = unsafe { self.t().EndDraw(None, None) }.is_ok();
+        let drew = std::time::Instant::now();
         if let Surface::Composed(c) = &*self.surface.borrow() {
-            ok = ok && unsafe { c.swap.Present(1, DXGI_PRESENT(0)) }.is_ok();
+            ok = ok && unsafe { // The beat has waited for the screen already: waiting here once more would hold up every other window.
+                c.swap.Present(0, DXGI_PRESENT(0)) }.is_ok();
+            if let Some((way, at)) = self.carries.take().filter(|_| ok) {
+                self.carried.set(Some(way));
+                _ = set_off(c, &way, at);
+            }
+        }
+        self.whole.set(false);
+        crate::rules::whole(false);
+        if let Some(begun) = self.begun.take() {
+            note(self.window, drew.duration_since(begun).as_micros() as u64, drew.elapsed().as_micros() as u64);
         }
         if !ok {
             self.drop_all();
@@ -1155,7 +1572,7 @@ impl Canvas {
         let (x, y) = self.nudge.get();
         let (s, ox, oy) = self.grown.get();
         let (k, kx, ky) = self.squeezed.get();
-        Matrix3x2 { m11: s * k, m12: 0., m21: 0., m22: s * k, m31: x + ox * (1. - s) + kx * (1. - k) * s, m32: y + oy * (1. - s) + (ky * (1. - k) + self.arriving.get().1 * k) * s }
+        Matrix3x2 { m11: s * k, m12: 0., m21: 0., m22: s * k, m31: x - self.away.get().0 + ox * (1. - s) + kx * (1. - k) * s, m32: y - self.away.get().1 + oy * (1. - s) + (ky * (1. - k) + self.arriving.get().1 * k) * s }
     }
     /// What is drawn from now on is `k` times its size around this place: what stands on a drop that still grows. 1 ends it.
     pub fn squeeze(&self, k: f32, about: Dot) {
@@ -1174,6 +1591,101 @@ impl Canvas {
             unsafe { self.t().SetTransform(&self.home()) }
         }
     }
+    /// What is drawn from now on goes onto a picture of its own, as large as `r`, until `put_aside`. False: it could not
+    /// be made and nothing changed.
+    pub fn set_aside(&self, r: Rect) -> Option<Aside> {
+        let scale = self.scale();
+        let r = self.flip(r);
+        // On whole points of the screen: put back at its place it is as sharp as drawn there.
+        let on = |v: f32| (v * scale).floor() / scale;
+        let r = rect(on(r.l), on(r.t), on(r.r) + 1. / scale, on(r.b) + 1. / scale);
+        let main = self.t();
+        let made = unsafe { main.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: r.w(), height: r.h() }), None, None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE) }.ok()?;
+        let own: ID2D1RenderTarget = made.cast().ok()?;
+        let was = self.arriving.replace((1., 0.));
+        self.away.set((r.l, r.t));
+        unsafe {
+            own.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            own.BeginDraw();
+            own.Clear(None);
+            own.SetTransform(&self.home());
+        }
+        *self.target.borrow_mut() = Some(own);
+        Some(Aside { made, main, was, r })
+    }
+
+    /// Ends what `set_aside` began, and keeps the picture under this number until `forget`.
+    pub fn put_aside(&self, id: usize, aside: Aside) {
+        unsafe { _ = aside.made.EndDraw(None, None) };
+        *self.target.borrow_mut() = Some(aside.main);
+        self.away.set((0., 0.));
+        self.arriving.set(aside.was);
+        if let Ok(bitmap) = unsafe { aside.made.GetBitmap() } {
+            self.asides.borrow_mut().insert(id, (bitmap, aside.r));
+        }
+    }
+
+    pub fn has_aside(&self, id: usize) -> bool {
+        self.asides.borrow().contains_key(&id)
+    }
+
+    /// Shows a kept picture at its place: this much of it, and `(1 - much) * rise` lower, as `part` has it.
+    pub fn show_aside(&self, id: usize, much: f32, rise: f32) {
+        let much = much.clamp(0., 1.);
+        if let Some((bitmap, r)) = self.asides.borrow().get(&id) {
+            self.part(1., 0.);
+            let low = (1. - much) * rise;
+            unsafe { self.t().DrawBitmap(bitmap, Some(&rect(r.l, r.t + low, r.r, r.b + low).d2d()), much, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        }
+    }
+
+    pub fn forget(&self) {
+        self.asides.borrow_mut().clear();
+    }
+
+    /// The window comes (`gone` 0, since `born`) or goes (since `gone`): from the next picture on it is drawn whole and at
+    /// its full size, and Windows' compositor lets it grow and fade by itself, at the pace of the screen it is on, even
+    /// while this program is busy. Sent back half way it goes on from where it stands. `edge` 0 grows from the top, 1 from
+    /// the foot, 2 about the middle.
+    pub fn carry(&self, born: u64, gone: u64, edge: usize, long: f32) {
+        if !self.carried_here() {
+            let much = if gone > 0 { crate::rules::left(ticks() - gone) } else { crate::rules::ease((ticks() - born) as f32 / long) };
+            return if edge == 2 { self.grow_mid(much) } else { self.grow_from(much, edge == 0) };
+        }
+        self.grown.set((1., 0., 0.));
+        self.whole.set(true);
+        crate::rules::whole(true);
+        let key = (born, gone);
+        let was = self.carried.get();
+        if was.is_some_and(|w| w.key == key) {
+            return;
+        }
+        let small = if edge == 2 { 0.88 } else if self.from_x.get().is_some() { 0.3 } else { 0.8 };
+        // One that only vanished, without a way out, comes from the beginning.
+        let from = match was {
+            Some(w) if gone > 0 || w.key.1 > 0 => w.now(),
+            _ if gone > 0 => (1., 1.),
+            _ => (small, 0.),
+        };
+        let from = if gone == 0 && from.1 <= 0.01 { (small, 0.) } else { from };
+        let (w, h) = self.size();
+        let x = self.from_x.get().map_or(w as f32 / 2., |x| (x * self.scale()).clamp(0., w as f32));
+        let y = match edge { 0 => 0., 1 => h as f32, _ => h as f32 / 2. };
+        let long = long * crate::base::slowness() / 1000.;
+        let way = Carried { key, from, to: if gone > 0 { (1. - (1. - small) * 0.6, 0.) } else { (1., 1.) }, began: std::time::Instant::now(), long };
+        self.carries.set(Some((way, (x, y))));
+    }
+
+    /// Whether ways in and out are the compositor's here, and nothing else has to move the window for them.
+    pub fn carried_here(&self) -> bool {
+        self.composed.get() && !crate::base::filmed() && !crate::rules::still()
+    }
+
+    /// Whether the compositor carries this very way right now: nothing has to be drawn anew for it.
+    pub fn flows(&self, born: u64, gone: u64) -> bool {
+        self.carried.get().is_some_and(|w| w.key == (born, gone) && self.composed.get())
+    }
+
     /// From the next picture on the pane is drawn a little smaller the less of it is there (0 to 1), around the middle
     /// of the edge it comes from: its top or its bottom.
     pub fn grow_from(&self, much: f32, top: bool) {
@@ -1245,6 +1757,9 @@ impl Canvas {
     /// The same with exactly this corner.
     fn filled_box(&self, r: Rect, color: Color, radius: f32) {
         let r = self.flip(r);
+        if color.a > 0.02 {
+            ruler::note(ruler::Kind::Box, r, radius, String::new);
+        }
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
@@ -1312,59 +1827,59 @@ impl Canvas {
         }
     }
 
-    /// A pane of liquid glass over what is really behind the window, or over the desktop's picture. False: it could not
-    /// be made.
-    fn sheet(&self, r: Rect, radius: f32, dark: bool) -> bool {
-        use crate::liquid::*;
+    /// What tells one pane from another, and where it lies in the window. `from`: where the ground begins on the screen.
+    fn keyed(&self, r: Rect, radius: f32, dark: bool, from: (i32, i32), id: u64) -> (Made, Rect) {
         let r = self.flip(r);
         let scale = self.scale();
         let (x, y) = ((r.l * scale).round() as i32, (r.t * scale).round() as i32);
-        let (w, h) = (((r.r * scale).round() as i32 - x).max(0) as usize, ((r.b * scale).round() as i32 - y).max(0) as usize);
-        if w == 0 || h == 0 || w * h > 12_000_000 {
-            return false;
-        }
+        let (w, h) = (((r.r * scale).round() as i32 - x).max(0), ((r.b * scale).round() as i32 - y).max(0));
         let mut at = RECT::default();
         unsafe { _ = GetWindowRect(self.window, &mut at) };
+        let there = Rect { l: x as f32 / scale, t: y as f32 / scale, r: (x + w) as f32 / scale, b: (y + h) as f32 / scale };
+        ((w as usize, h as usize, (radius * scale * 4.) as u32, dark, at.left + x - from.0, at.top + y - from.1, id), there)
+    }
+
+    /// A pane of liquid glass over what is really behind the window, or over the desktop's picture, and its place.
+    fn pane_of(&self, r: Rect, radius: f32, dark: bool) -> Option<(ID2D1Bitmap, Rect)> {
         let seen = self.seen.borrow().clone();
         // Where the pane lies on the picture: on the part of the screen that was taken, or on the whole screen.
-        let from = if seen.is_some() { self.behind_at.get().unwrap_or((at.left, at.top)) } else { (0, 0) };
+        let from = if seen.is_some() {
+            self.behind_at.get().unwrap_or_else(|| {
+                let mut at = RECT::default();
+                unsafe { _ = GetWindowRect(self.window, &mut at) };
+                (at.left, at.top)
+            })
+        } else {
+            (0, 0)
+        };
         let seen = seen.unwrap_or_else(|| {
             let ((id, soft), (_, sharp)) = (crate::glass::wall_of(crate::glass::SOFT), crate::glass::wall_of(crate::glass::SHARP));
             let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32) };
             let by = |p: &Picture| (screen.0 / p.width.max(1) as f32, screen.1 / p.height.max(1) as f32);
             Seen { id, by: (by(&sharp), by(&soft)), sharp, soft }
         });
-        let place = (at.left + x - from.0, at.top + y - from.1);
-        let key: Made = (w, h, (radius * scale * 4.) as u32, dark, place.0, place.1, seen.id);
-        let there = Rect { l: x as f32 / scale, t: y as f32 / scale, r: (x + w as i32) as f32 / scale, b: (y + h as i32) as f32 / scale };
+        let (key, there) = self.keyed(r, radius, dark, from, seen.id);
+        if key.0 == 0 || key.1 == 0 || key.0 * key.1 > 12_000_000 {
+            return None;
+        }
         let mut panes = self.panes.borrow_mut();
-        let bitmap = match panes.iter().position(|p| p.0 == key) {
-            Some(n) => {
-                let pane = panes.remove(n);
-                panes.push(pane);
-                panes.last().map(|p| p.1.clone())
-            }
-            None => {
-                let ground = |p: &'_ std::sync::Arc<Picture>, by| (p.clone(), by);
-                let ((sharp, sharp_by), (soft, soft_by)) = (ground(&seen.sharp, seen.by.0), ground(&seen.soft, seen.by.1));
-                let under = Under {
-                    sharp: Ground { pixels: &sharp.pixels, wide: sharp.width as usize, tall: sharp.height as usize, by: sharp_by },
-                    soft: Ground { pixels: &soft.pixels, wide: soft.width as usize, tall: soft.height as usize, by: soft_by },
-                    at: (place.0 as f32, place.1 as f32),
-                };
-                let pixels = pane(&under, w, h, radius * scale, scale, water(dark));
-                let made = self.bitmap(&Picture { key: String::new(), width: w as i32, height: h as i32, pixels });
-                if let Some(b) = &made {
-                    if panes.len() > 24 {
-                        panes.remove(0);
-                    }
-                    panes.push((key, b.clone()));
-                }
-                made
-            }
-        };
-        let Some(bitmap) = bitmap else { return false };
-        unsafe { self.t().DrawBitmap(&bitmap, Some(&there.d2d()), 1., D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        if let Some(n) = panes.iter().position(|p| p.0 == key) {
+            let pane = panes.remove(n);
+            panes.push(pane.clone());
+            return Some((pane.1, there));
+        }
+        let made = self.bitmap(&poured(&key, &seen, self.scale()))?;
+        if panes.len() > 24 {
+            panes.remove(0);
+        }
+        panes.push((key, made.clone()));
+        Some((made, there))
+    }
+
+    /// Draws such a pane, this much there. False: it could not be made.
+    fn sheet(&self, r: Rect, radius: f32, dark: bool, much: f32) -> bool {
+        let Some((bitmap, there)) = self.pane_of(r, radius, dark) else { return false };
+        unsafe { self.t().DrawBitmap(&bitmap, Some(&there.d2d()), much, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
         true
     }
 
@@ -1449,137 +1964,78 @@ impl Canvas {
 
     /// The same for a part of the screen the window will move about in.
     pub fn snap_of(&self, at: RECT) {
-        use windows::Win32::Graphics::Gdi::*;
+        let began = std::time::Instant::now();
         *self.behind.borrow_mut() = None;
         self.behind_light.set(0.);
         self.behind_at.set(Some((at.left, at.top)));
-        unsafe {
-            let (w, h) = (at.right - at.left, at.bottom - at.top);
-            if w <= 0 || h <= 0 || w > 8000 || h > 4000 {
-                return;
-            }
-            let screen = GetDC(None);
-            let memory = CreateCompatibleDC(Some(screen));
-            let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            if let Ok(bitmap) = CreateDIBSection(Some(memory), &about, DIB_RGB_COLORS, &mut bits, None, 0)
-                && !bits.is_null()
-            {
-                let old = SelectObject(memory, bitmap.into());
-                let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
-                if kept.is_some() || BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
-                    let mut pixels = kept.unwrap_or_else(|| std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec());
-                    if self.aside.get() == 1 {
-                        ASIDE.with(|k| *k.borrow_mut() = Some((at, pixels.clone())));
-                    }
-                    for p in pixels.chunks_exact_mut(4) {
-                        p[3] = 255;
-                    }
-                    let (row, own) = (w as usize * 4, self.own_rows.get());
-                    if own > 0 && own * 2 <= h as usize {
-                        for y in 0..own {
-                            pixels.copy_within((2 * own - 1 - y) * row..(2 * own - y) * row, y * row);
-                        }
-                    }
-                    if self.drops.get() {
-                        self.see(&pixels, w as usize, h as usize);
-                    }
-                    // A big panel blurs more than a small one, as glass does that lies further from what is behind:
-                    // a bright window behind it becomes a soft glow, not a block with edges.
-                    let big = h as f32 / self.scale() > 260.;
-                    // Blurred at a part of its size and stretched again when drawn: the same to the eye, and many
-                    // times quicker, so that the panel is there at once after the press.
-                    let by = if big { 4usize } else { 2 };
-                    let (sw, sh) = ((w as usize / by).max(1), (h as usize / by).max(1));
-                    let mut small = vec![0u8; sw * sh * 4];
-                    for y in 0..sh {
-                        for x in 0..sw {
-                            let mut sum = [0u32; 3];
-                            for dy in 0..by {
-                                let from = ((y * by + dy) * w as usize + x * by) * 4;
-                                for dx in 0..by {
-                                    for c in 0..3 {
-                                        sum[c] += pixels[from + dx * 4 + c] as u32;
-                                    }
-                                }
-                            }
-                            let to = (y * sw + x) * 4;
-                            for c in 0..3 {
-                                small[to + c] = (sum[c] / (by * by) as u32) as u8;
-                            }
-                            small[to + 3] = 255;
-                        }
-                    }
-                    let (pixels, w, h) = (&mut small, sw as i32, sh as i32);
-                    self.behind_by.set(by as f32);
-                    let reach = ((if big { 16. } else { 7. } * self.scale()) as usize / by).max(2);
-                    for _ in 0..if big { 3 } else { 2 } {
-                        crate::glass::smear(pixels, w as usize, h as usize, reach, false);
-                        crate::glass::smear(pixels, w as usize, h as usize, reach, true);
-                    }
-                    let pixels = small;
-                    let (mut sum, mut n) = (0u64, 0u64);
-                    for p in pixels.chunks_exact(4).step_by(23) {
-                        (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
-                    }
-                    self.behind_light.set(sum as f32 / n.max(1) as f32 / 255.);
-                    *self.behind_along.borrow_mut() = (0..64usize).map(|c| {
-                        let (from, to) = (c * w as usize / 64, ((c + 1) * w as usize / 64).max(c * w as usize / 64 + 1).min(w as usize));
-                        let (mut sum, mut n) = (0u64, 0u64);
-                        for y in (0..h as usize).step_by(5) {
-                            for x in (from..to).step_by(3) {
-                                let p = &pixels[(y * w as usize + x) * 4..];
-                                (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
-                            }
-                        }
-                        sum as f32 / n.max(1) as f32 / 255.
-                    }).collect();
-                    let picture = Picture { key: String::new(), width: w, height: h, pixels };
-                    *self.behind.borrow_mut() = self.bitmap(&picture);
-                    if let Ok(mut strip) = STRIP.lock() {
-                        *strip = Some(((at.left, at.top), by as f32, self.behind_light.get(), self.behind_along.borrow().clone(), picture));
-                    }
-                }
-                SelectObject(memory, old);
-                _ = DeleteObject(bitmap.into());
-            }
-            _ = DeleteDC(memory);
-            ReleaseDC(None, screen);
+        *self.coming.borrow_mut() = None;
+        let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
+        if let Some(taken) = take(at, self.scale(), self.own_rows.get(), self.drops.get(), kept, &[]) {
+            self.put(taken);
         }
+        let took = began.elapsed().as_micros() as u64;
+        crate::pace::step(took, || "glass".into());
+        let mut s = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+        *s = (s.0 + 1, s.1 + took, s.2.max(took));
     }
 
-    /// Keeps what is behind for liquid glass: nearly sharp for the rim, and soft for the middle.
-    fn see(&self, pixels: &[u8], w: usize, h: usize) {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        // A big part of the screen is kept at half its size: at the rim that cannot be told.
-        let by = if w * h > 1_200_000 { 2 } else { 1 };
-        let (ew, eh) = ((w / by).max(1), (h / by).max(1));
-        let mut edge = crate::glass::smaller(pixels, w, h, by);
-        // Only so soft that the bent rim reads as thick glass and not as letters.
-        let reach = (crate::lens::EDGE * self.scale() / by as f32).round().max(1.) as usize;
-        for _ in 0..2 {
-            crate::glass::smear(&mut edge, ew, eh, reach, false);
-            crate::glass::smear(&mut edge, ew, eh, reach, true);
+    /// The same beside the drawing, so that nothing that moves stands still for it. The panes that will be needed first
+    /// (their place, how round) are made there too. `awaits` tells when it is there.
+    pub fn snap_soon(&self, at: RECT, first: &[(Rect, f32)], dark: bool) {
+        let (scale, own, drops) = (self.scale(), self.own_rows.get(), self.drops.get());
+        let first: Vec<Made> = if drops { first.iter().map(|(r, round)| self.keyed(*r, *round, dark, (at.left, at.top), 0).0).collect() } else { Vec::new() };
+        let (give, get) = std::sync::mpsc::channel();
+        *self.coming.borrow_mut() = Some((get, ticks()));
+        std::thread::spawn(move || {
+            if let Some(taken) = take(at, scale, own, drops, None, &first) {
+                _ = give.send(taken);
+            }
+        });
+    }
+
+    /// One was asked for a moment ago and is still good.
+    pub fn snapping(&self) -> bool {
+        self.coming.borrow().as_ref().is_some_and(|c| ticks() - c.1 < 700)
+    }
+
+    /// What `snap_soon` was asked for is not there yet. Once it is, it is taken over; what takes too long is left.
+    pub fn awaits(&self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let mut coming = self.coming.borrow_mut();
+        let Some((get, since)) = coming.as_ref() else { return false };
+        match get.try_recv() {
+            Ok(taken) => self.put(taken),
+            Err(TryRecvError::Empty) if ticks() - since < 220 => return true,
+            Err(_) => {}
         }
-        let sharp = Picture { key: String::new(), width: ew as i32, height: eh as i32, pixels: edge };
-        let (sw, sh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut soft = crate::glass::smaller(pixels, w, h, 2);
-        let reach = ((if h as f32 / self.scale() > 260. { crate::lens::SOFT } else { crate::lens::SOFT * 0.7 }) * self.scale() / 2.).round().max(1.) as usize;
-        for _ in 0..2 {
-            crate::glass::smear(&mut soft, sw, sh, reach, false);
-            crate::glass::smear(&mut soft, sw, sh, reach, true);
+        *coming = None;
+        false
+    }
+
+    fn put(&self, taken: Taken) {
+        self.behind_at.set(Some((taken.at.left, taken.at.top)));
+        self.behind_by.set(taken.by);
+        self.behind_light.set(taken.light);
+        *self.behind_along.borrow_mut() = taken.along.clone();
+        *self.behind.borrow_mut() = self.bitmap(&taken.picture);
+        if self.aside.get() == 1 {
+            ASIDE.with(|k| *k.borrow_mut() = Some((taken.at, taken.raw)));
         }
-        let seen = Seen {
-            // Odd, and far from the numbers of the desktop's pictures.
-            id: (1 << 40) + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            sharp: std::sync::Arc::new(sharp),
-            soft: std::sync::Arc::new(Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft }),
-            by: ((by as f32, by as f32), (2., 2.)),
-        };
-        if let Ok(mut last) = SEEN.lock() {
-            *last = Some(seen.clone());
+        if let Some(seen) = taken.seen {
+            let mut panes = self.panes.borrow_mut();
+            for (key, picture) in taken.panes {
+                if let Some(b) = self.bitmap(&picture) {
+                    panes.push((key, b));
+                }
+            }
+            if let Ok(mut last) = SEEN.lock() {
+                *last = Some(seen.clone());
+            }
+            *self.seen.borrow_mut() = Some(seen);
         }
-        *self.seen.borrow_mut() = Some(seen);
+        if let Ok(mut strip) = STRIP.lock() {
+            *strip = Some(((taken.at.left, taken.at.top), taken.by, taken.light, taken.along, taken.picture));
+        }
     }
 
     /// Takes over what another of our windows took of the same part of the screen: that window still stands there, and a
@@ -1600,6 +2056,7 @@ impl Canvas {
 
     /// Forgets the picture taken by `snap`.
     pub fn unsnap(&self) {
+        *self.coming.borrow_mut() = None;
         *self.seen.borrow_mut() = None;
         *self.behind.borrow_mut() = None;
     }
@@ -1831,6 +2288,7 @@ impl Canvas {
     /// The ground of a card, a bar or a shelf, in the material of the style.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
         let radius = look.corner(radius, r.h());
+        ruler::note(ruler::Kind::Ground, self.flip(r), radius, String::new);
         let solid = rgb(look.kit.ground, 1.);
         if look.contrast {
             self.filled_box(r, look.base, radius);
@@ -1876,7 +2334,7 @@ impl Canvas {
             }
             Shape::Liquid => {
                 // Windows' "Transparency effects" are off, or the picture is not there: the same shape, solid.
-                if !look.glass || !self.sheet(r, radius, look.dark) {
+                if !look.glass || !self.sheet(r, radius, look.dark, 1.) {
                     self.filled_box(r, solid, radius);
                     self.outlined(r, look.panel_line, radius, 1.);
                 }
@@ -1971,29 +2429,88 @@ impl Canvas {
     /// A shape on its way to `whole`. Liquid glass is made once, for the whole, and seen through the shape: making it
     /// anew for every size on the way would cost far more time than a picture of the screen has.
     pub fn through(&self, r: Rect, radius: f32, whole: Rect, round: f32, look: &Look) {
+        self.through_to(r, radius, whole, round, look, true);
+    }
+
+    /// The ground of a shape alone, without the line around it: `rim` draws that.
+    pub fn bare(&self, r: Rect, radius: f32, look: &Look) {
+        if self.drops.get() && !look.square && look.glass {
+            return self.through_to(r, radius, r, radius, look, false);
+        }
+        // Its own line lies just outside of what is seen of it.
+        let out = if look.shape == Shape::Linux { look.edge() + 0.5 } else { 2. };
+        self.surface(r.inset(-out, -out), radius + out, look);
+    }
+
+    fn through_to(&self, r: Rect, radius: f32, whole: Rect, round: f32, look: &Look, rim: bool) {
         if !self.drops.get() || look.square || !look.glass {
             return self.surface(r, radius, look);
         }
+        ruler::note(ruler::Kind::Ground, self.flip(r), radius, String::new);
         let t = self.t();
-        let begun = self.within(r, radius);
-        // Larger than what it becomes: the glass reaches as far as the shape, and turns into the last one on the way.
-        // The same one all the way, so that not every picture asks for another glass.
+        // How far the shape reaches beyond what it becomes. A little, as when it swings past its end: the same glass is
+        // drawn out with it. More: glass that reaches as far as the shape, the same one all the way, so that not every
+        // picture asks for another.
         let more = (whole.l - r.l).max(r.r - whole.r).max(r.b - whole.b).max(0.);
-        if more > 1. {
-            let (far, deep) = (if whole.l - r.l > 280. { 460. } else { 300. }, if r.b > whole.b { 240. } else { 0. });
-            self.surface(rect(whole.l - far, whole.t, whole.r + far, whole.b + deep), round, look);
+        let of = if more > 40. { rect(whole.l - if whole.l - r.l > 280. { 460. } else { 300. }, whole.t, whole.r + if whole.l - r.l > 280. { 460. } else { 300. }, whole.b + 240.) } else { whole };
+        let Some((pane, there)) = self.pane_of(of, look.corner(round, of.h()), look.dark) else { return self.surface(r, radius, look) };
+        let shape = self.flip(rect(r.l, r.t, r.r.max(r.l), r.b.max(r.t)));
+        let (corner, onto) = (self.panel_corner(r, radius), rect(there.l.min(shape.l), there.t.min(shape.t), there.r.max(shape.r), there.b.max(shape.b)));
+        // Filled with the pane instead of cut out of it: a cut needs a second picture as large as the window every time.
+        unsafe {
+            let size = pane.GetSize();
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: onto.w() / size.width.max(1.), m12: 0., m21: 0., m22: onto.h() / size.height.max(1.), m31: onto.l, m32: onto.t } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            if let Ok(brush) = t.CreateBitmapBrush(&pane, Some(&how), Some(&lay)) {
+                t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: shape.d2d(), radiusX: corner, radiusY: corner }, &brush);
+            }
         }
-        // The last one has a rim of its own: it comes only where the two rims lie on each other.
-        let last = self.faint(1. - (more / 8.).min(1.));
-        if more < 8. {
-            self.surface(whole, round, look);
+        if rim {
+            self.lit_rim(r, radius, look);
         }
-        self.whole_again(last);
-        self.whole_again(begun);
+    }
+
+    /// The light along the edge of liquid glass.
+    fn lit_rim(&self, r: Rect, radius: f32, look: &Look) {
         let r = self.flip(r).inset(0.5, 0.5);
         let ink = |a: f32| rgb(0xFFFFFF, if look.dark { a } else { a * 2.2 });
         if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.b), &[(0., ink(0.34)), (0.4, ink(0.08)), (1., ink(0.2))]) {
-            unsafe { t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius - 0.5, radiusY: radius - 0.5 }, &b, 1., None) }
+            unsafe { self.t().DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius - 0.5, radiusY: radius - 0.5 }, &b, 1., None) }
+        }
+    }
+
+    /// The ground of a long thing that grows and shrinks along its length or slides: liquid glass is made for `rest` and
+    /// its middle drawn out, while both ends stay as they are.
+    pub fn drawn_out(&self, r: Rect, radius: f32, rest: Rect, look: &Look) {
+        let still = [r.l - rest.l, r.t - rest.t, r.r - rest.r, r.b - rest.b].iter().all(|d| d.abs() < 0.05);
+        if still || !self.drops.get() || look.square || !look.glass || (r.h() - rest.h()).abs() > 0.05 {
+            return self.surface(if still { rest } else { r }, radius, look);
+        }
+        let Some((pane, _)) = self.pane_of(rest, look.corner(radius, rest.h()), look.dark) else { return self.surface(r, radius, look) };
+        let (t, r) = (self.t(), self.flip(r));
+        unsafe {
+            let size = pane.GetSize();
+            let k = rest.w() / size.width.max(1.);
+            let end = (rest.h() / 2. + 24.).min(rest.w() / 2.).min(r.w() / 2.);
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let was = t.GetAntialiasMode();
+            // Where two of the three parts meet each point of the screen belongs to one of them: no line between them.
+            t.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            let pull = (r.w() - 2. * end) / (rest.w() - 2. * end).max(1.);
+            for (l, to, across, begins) in [(r.l, r.l + end, 1., r.l), (r.l + end, r.r - end, pull, r.l + end - end * pull), (r.r - end, r.r, 1., r.r - rest.w())] {
+                let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: k * across, m12: 0., m21: 0., m22: r.h() / size.height.max(1.), m31: begins, m32: r.t } };
+                if let Ok(brush) = t.CreateBitmapBrush(&pane, Some(&how), Some(&lay)) {
+                    t.FillRectangle(&D2D_RECT_F { left: l, top: r.t, right: to, bottom: r.b }, &brush);
+                }
+            }
+            t.SetAntialiasMode(was);
+        }
+    }
+
+    /// The ground of a shape that has just become another one, on its way out: this much of it is still there.
+    pub fn parting(&self, r: Rect, radius: f32, much: f32, look: &Look) {
+        if self.drops.get() && !look.square && look.glass && much > 0. {
+            self.sheet(r, look.corner(radius, r.h()), look.dark, much);
         }
     }
 
@@ -2242,22 +2759,41 @@ impl Canvas {
             Align::Right if mirrored && !arabic => Align::Left,
             other => other,
         };
-        let Some(layout) = self.layout(text, font, r.w(), r.h()) else { return };
-        if arabic {
-            unsafe { _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) }
+        // A box that slides is a hair wider or narrower at each step by the way numbers are kept: that is the same line.
+        let (w, h) = ((r.w().max(0.) * 16.).round(), (r.h().max(0.) * 16.).round());
+        let stands = arabic as u8 | (wrap as u8) << 1 | match align { Align::Left => 0, Align::Center => 4, Align::Right => 8 };
+        let key: Line = (text.to_string(), font, w as u32, h as u32, stands);
+        let mut lines = self.lines.borrow_mut();
+        if !lines.contains_key(&key) {
+            let Some(layout) = self.layout(text, font, w / 16., h / 16.) else { return };
+            unsafe {
+                if arabic {
+                    _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                }
+                _ = layout.SetTextAlignment(match align {
+                    Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                    Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                    Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                });
+                if wrap {
+                    _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); // a word longer than the line is broken too
+                    _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                }
+            }
+            lines.insert(key.clone(), (layout, 0));
+        }
+        let Some(line) = lines.get_mut(&key) else { return };
+        line.1 = self.picture_no.get();
+        let layout = line.0.clone();
+        drop(lines);
+        if ruler::on() {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            _ = unsafe { layout.GetMetrics(&mut m) };
+            ruler::note(ruler::Kind::Words, rect(r.l + m.left, r.t + m.top, r.l + m.left + m.width, r.t + m.top + m.height), 0., || text.to_string());
         }
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
-            _ = layout.SetTextAlignment(match align {
-                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-            });
-            if wrap {
-                _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); // a word longer than the line is broken too
-                _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            }
             t.DrawTextLayout(dot(r.l, r.t), &layout, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
@@ -2289,6 +2825,7 @@ impl Canvas {
         let t = self.t();
         let b = self.brush(&t, color);
         let r = self.flip(r);
+        ruler::note(ruler::Kind::Sign, ruler::square(r, size), 0., || format!("{glyph:x}"));
         // Arrows that point along the reading direction point the other way in Arabic.
         let turn = self.rtl.get() && matches!(glyph, glyph::BACK | glyph::FORWARD | glyph::CHEVRON_LEFT | glyph::CHEVRON_RIGHT);
         unsafe {
@@ -2348,12 +2885,14 @@ impl Canvas {
         let (more, up) = (r.w() * 0.045 * warm, r.w() * 0.04 * warm);
         let r = rect(r.l - more, r.t - more - up, r.r + more, r.b + more - up);
         let r = self.flip(r);
+        ruler::note(ruler::Kind::Picture, r, 0., String::new);
         unsafe { self.t().DrawBitmap(bitmap, Some(&r.d2d()), opacity * self.arriving.get().0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
     /// A picture that fills a rounded shape: made as large as the shape needs, what does not fit is cut off evenly.
     pub fn picture(&self, bitmap: &ID2D1Bitmap, r: Rect, radius: f32, opacity: f32) {
         let r = self.flip(r);
+        ruler::note(ruler::Kind::Picture, r, radius, String::new);
         let t = self.t();
         unsafe {
             let size = bitmap.GetSize();
@@ -2440,6 +2979,10 @@ impl Canvas {
     }
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap> {
+        // The window rested and gave everything back: a picture for it needs what it is drawn with.
+        if self.target.borrow().is_none() && self.composed.get() {
+            _ = self.compose();
+        }
         let target = self.target.borrow();
         let t = target.as_ref()?;
         if p.pixels.is_empty() {
@@ -2452,3 +2995,12 @@ impl Canvas {
 
 /// The tags a file or folder can carry. They are kept by Kept and show only in Kept.
 pub const TAGS: [(&str, u32); 7] = [("Red", 0xE5484D), ("Orange", 0xF08C2E), ("Yellow", 0xE9B824), ("Green", 0x46A758), ("Blue", 0x3E8BF0), ("Purple", 0x9A63D9), ("Grey", 0x8B8D98)];
+
+/// What the pictures of the screen behind opened windows take.
+pub fn weigh() -> Vec<(&'static str, usize)> {
+    vec![
+        ("screen behind the notch", ASIDE.with(|a| a.borrow().as_ref().map_or(0, |a| a.1.len()))),
+        ("screen behind the last panel", STRIP.lock().ok().and_then(|s| s.as_ref().map(|s| s.4.pixels.len())).unwrap_or(0)),
+        ("screen behind the last panel, for liquid glass", SEEN.lock().ok().and_then(|s| s.as_ref().map(|s| s.sharp.pixels.len() + s.soft.pixels.len())).unwrap_or(0)),
+    ]
+}

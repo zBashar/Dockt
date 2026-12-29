@@ -219,7 +219,40 @@ fn use_screens(which: usize) {
     std::thread::spawn(move || unsafe { _ = SetDisplayConfig(None, None, SDC_APPLY | way) });
 }
 
+/// What shows itself on another screen than the first has the notch there with it.
+fn follow(stays: u64) {
+    // The volume of what is used on another screen shows there, and the notch goes there for it.
+    unsafe {
+        let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let front = GetForegroundWindow();
+        let on = if front.is_invalid() { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY) };
+        _ = GetMonitorInfoW(on, &mut about);
+        if about.dwFlags & 1 != 0 || !crate::tasks::filled(front) {
+            crate::notch::lean((about.dwFlags & 1 == 0).then_some(about.rcMonitor), stays + 900);
+        }
+    }
+}
+
 impl Pop {
+    /// Shows the sound that was just changed, where it belongs.
+    fn heard(&mut self) {
+        // On the open board it has its own place.
+        if crate::notch::opened() {
+            return;
+        }
+        if !self.there() {
+            follow(STAYS);
+        }
+        // While a song plays its own pill grows for it.
+        if crate::notch::loud(self.aim as u32, self.off, STAYS) {
+            if self.there() {
+                self.leave();
+            }
+            return;
+        }
+        self.come(Kind::Sound, STAYS);
+    }
+
     fn song(&self) -> Option<crate::media::Song> {
         (self.kind == Kind::Sound).then(|| crate::bar::glance().and_then(|g| g.song)).flatten()
     }
@@ -252,10 +285,7 @@ impl Pop {
                 if self.kind != Kind::Sound || !self.there() {
                     self.level = self.aim;
                 }
-                // On the open board the sound has its own place.
-                if !crate::notch::opened() {
-                    self.come(Kind::Sound, STAYS);
-                }
+                self.heard();
             }
             LANGUAGE => {
                 let all = crate::system::languages();
@@ -318,6 +348,7 @@ impl Pop {
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.cover = None;
+            follow(stays);
             (self.spout, self.way) = (crate::notch::spout().map(|_| Rect::default()), Way::default());
         }
         if kind != self.kind || !there {
@@ -326,6 +357,7 @@ impl Pop {
         }
         self.kind = kind;
         self.until = now + stays;
+        crate::notch::stay(stays + 900);
         if self.gone > 0 {
             // It was going: it comes back from where it is.
             let risen = 1. - (1. - crate::rules::left(now - self.gone).clamp(0., 1.)).cbrt();
@@ -493,13 +525,15 @@ impl Pop {
 
     fn level(&mut self, whole: Rect, _: f32) {
         let look = self.look;
-        let (l, r) = (whole.l + PAD, whole.r - PAD);
         let sound = self.kind == Kind::Sound;
+        // Alone it is a capsule, whose round ends want a little more room; under a song it stands on the edge of that.
+        let edge = if self.song().is_some() { PAD } else { 20. };
+        let (l, r) = (whole.l + edge, whole.r - edge);
         self.part(0);
         // The level lies at the foot, so that it stays where it is when a song comes above it.
         let y = whole.b - 4. - LINE;
         let sign = if !sound { 0xE706 } else if self.off { 0xE74F } else { match self.aim as u32 { 0..33 => 0xE993, 33..66 => 0xE994, _ => 0xE995 } };
-        let spot = rect(l - 6., y + 8., l + 26., y + 40.);
+        let spot = rect(l - 8., y + 8., l + 24., y + 40.);
         if sound {
             if self.hot == Some(Hit::Mute) {
                 self.canvas.fill(spot, look.hover, if self.square { 0. } else { crate::rules::ROW });
@@ -507,7 +541,9 @@ impl Pop {
             self.zones.push((spot, Hit::Mute));
         }
         self.canvas.icon(sign, spot, 16., look.text);
-        let track = rect(l + 38., y + LINE / 2. - 3., r - 38., y + LINE / 2. + 3.);
+        // Sign, line and number stand 12 apart, whatever the number is.
+        let figures = self.canvas.measure(if self.aim > 99.5 { "100" } else if self.aim > 9.5 { "00" } else { "0" }, Font::Strong);
+        let track = rect(l + 28., y + LINE / 2. - 3., r - figures - 12., y + LINE / 2. + 3.);
         self.track = (track.l, track.r);
         let at = track.l + track.w() * self.level / 100.;
         let colour = if self.off { look.dim } else { look.accent };
@@ -522,13 +558,12 @@ impl Pop {
             self.canvas.circle(dot(at, y + LINE / 2.), if self.held { 9. } else { 7. }, colour);
         }
         self.zones.push((rect(track.l - 8., y, track.r + 8., y + LINE), Hit::Track));
-        self.canvas.text_in(&format!("{:.0}", self.aim), rect(track.r + 4., y, r, y + LINE), Font::Strong, look.text, Align::Right, false);
+        self.canvas.text_in(&format!("{:.0}", self.aim), rect(track.r + 2., y, r, y + LINE), Font::Strong, look.text, Align::Right, false);
         let Some(song) = self.song() else { return };
         // ---- what plays
         self.part(1);
         let card = rect(whole.l + 8., whole.t + 8., whole.r - 8., whole.t + 8. + SONG);
         let round = if self.square { 0. } else { crate::rules::inner(crate::rules::PANEL, 8.) };
-        self.canvas.fill(card, look.plate(), round);
         let cover = crate::bar::cover();
         let size = cover.as_ref().map_or(0, |c| c.pixels.len() + c.width as usize);
         if self.cover.as_ref().map(|c| c.0) != Some(size) {
@@ -545,7 +580,7 @@ impl Pop {
         self.canvas.text(&song.title, rect(art.r + 12., card.t + 11., card.r - 112., card.t + 31.), Font::Strong, look.text);
         self.canvas.text(&song.artist, rect(art.r + 12., card.t + 30., card.r - 112., card.t + 48.), Font::Small, look.dim);
         for (n, sign) in [0xE892u16, if song.playing { 0xE769 } else { 0xE768 }, 0xE893].into_iter().enumerate() {
-            let l = card.r - 108. + n as f32 * 34.;
+            let l = card.r - 98.5 + n as f32 * 34.;
             let key = rect(l, card.t + 14., l + 32., card.t + 46.);
             if self.hot == Some(Hit::Song(n)) {
                 self.canvas.fill(key, look.hover, if self.square { 0. } else { 16. });
@@ -666,7 +701,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|p| p.paint());
+                if with(|p| p.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_DO => _ = with(|p| p.press(w.0)),
@@ -678,7 +715,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if p.kind != kind || !p.there() {
                         p.level = p.aim;
                     }
-                    p.come(kind, STAYS);
+                    if kind == Kind::Sound { p.heard() } else { p.come(kind, STAYS) }
                 });
             }
             WM_STATE => {

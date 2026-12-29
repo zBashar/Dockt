@@ -55,16 +55,22 @@ pub fn smaller(pixels: &[u8], wide: usize, tall: usize, by: usize) -> Vec<u8> {
     }
     let (w, h) = ((wide / by).max(1), (tall / by).max(1));
     let mut small = vec![255u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            for c in 0..3 {
-                let mut sum = 0u32;
-                for dy in 0..by {
-                    for dx in 0..by {
-                        sum += pixels[((y * by + dy).min(tall - 1) * wide + (x * by + dx).min(wide - 1)) * 4 + c] as u32;
+    let mut sums = vec![0u32; w * 3];
+    for (y, to) in small.chunks_exact_mut(w * 4).enumerate() {
+        sums.fill(0);
+        for dy in 0..by {
+            let from = (y * by + dy).min(tall - 1) * wide * 4;
+            for (group, sum) in pixels[from..from + wide * 4].chunks(by * 4).zip(sums.chunks_exact_mut(3)) {
+                for p in group.chunks_exact(4) {
+                    for c in 0..3 {
+                        sum[c] += p[c] as u32;
                     }
                 }
-                small[(y * w + x) * 4 + c] = (sum / (by * by) as u32) as u8;
+            }
+        }
+        for (to, sum) in to.chunks_exact_mut(4).zip(sums.chunks_exact(3)) {
+            for c in 0..3 {
+                to[c] = (sum[c] / (by * by) as u32) as u8;
             }
         }
     }
@@ -170,11 +176,12 @@ fn another(a: &Picture, b: &Picture) -> bool {
     (a.width, a.height) != (b.width, b.height) || means(a).iter().zip(means(b)).any(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 14))
 }
 
-/// Looks at the desktop anew when the last look is older than half a minute, or `now`. Never from a window's own thread:
+/// Looks at the desktop anew when the last look is older than three minutes, or `now`. It is not done more often, since
+/// Windows can only draw all of it at full size, which takes much memory for a moment on large screens. Never from a window's own thread:
 /// Dockt's moving wallpaper is part of what is looked at.
 fn look_again(now: bool) -> u64 {
     let Ok(mut shown) = SHOWN.lock() else { return 0 };
-    if !now && let Some(s) = shown.as_mut() && ticks() - s.0 < 30_000 {
+    if !now && let Some(s) = shown.as_mut() && ticks() - s.0 < 180_000 {
         return s.1;
     }
     let had = shown.as_ref().map_or(0, |s| s.1);
@@ -332,4 +339,10 @@ pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
             (k.id, k.picture.clone())
         }
     }
+}
+
+/// What the pictures of the desktop take.
+pub fn weigh() -> Vec<(&'static str, usize)> {
+    let kept = KEPT.iter().filter_map(|k| k.lock().ok().and_then(|k| k.as_ref().map(|k| k.picture.pixels.len()))).sum();
+    vec![("desktop as it is seen", SHOWN.lock().ok().and_then(|s| s.as_ref().map(|s| s.2.pixels.len())).unwrap_or(0)), ("desktop blurred for the glass", kept)]
 }

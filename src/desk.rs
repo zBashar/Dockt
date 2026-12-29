@@ -399,7 +399,7 @@ impl Widget {
                 if glance.weather.town.is_empty() {
                     self.canvas.icon(0xE753, rect(inner.l, inner.t + 6., inner.l + 56., inner.t + 62.), 40., look.faint);
                     self.canvas.large(&crate::words::said("Weather"), rect(inner.l + 70., inner.t + 6., inner.r, inner.t + 62.), 24., true, look.text, Align::Left);
-                    self.canvas.text_in("Choose your city in the dashboard's weather card", rect(inner.l, inner.t + 74., inner.r, inner.b), Font::Body, look.dim, Align::Left, true);
+                    self.canvas.text_in("Choose a city", rect(inner.l, inner.t + 74., inner.r, inner.b), Font::Body, look.dim, Align::Left, true);
                 } else {
                     let (sky, sign) = crate::weather::sky(glance.weather.code);
                     self.canvas.large(&format!("{:.0}°", glance.weather.degrees), rect(inner.l, inner.t, inner.r, inner.t + 86.), 72., true, look.text, Align::Left);
@@ -439,7 +439,7 @@ impl Widget {
                         self.cover = None;
                         self.canvas.fill(art, alpha(look.text, 0.08), round(crate::rules::inner(26., 14.)));
                         self.canvas.icon(0xE8D6, art, 40., look.faint);
-                        self.canvas.large(&crate::words::said("Nothing plays"), rect(art.r + 18., art.t, inner.r, art.b), 20., true, look.dim, Align::Left);
+                        self.canvas.large(&crate::words::said("Nothing playing"), rect(art.r + 18., art.t, inner.r, art.b), 20., true, look.dim, Align::Left);
                     }
                 }
             }

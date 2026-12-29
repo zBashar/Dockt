@@ -60,7 +60,8 @@ pub const TALL: f32 = 456.;
 pub const MIDDLE: f32 = 256.;
 /// What the clock with its date takes at the top of the middle column.
 const HEAD: f32 = 106.;
-const EDGE: f32 = 30.;
+/// From the rim to what stands nearest to it, the same on all four sides.
+const EDGE: f32 = 24.;
 /// Between the middle and what stands beside it, between two columns, and the least of both.
 const BESIDE: f32 = 60.;
 const BETWEEN: f32 = 52.;
@@ -180,7 +181,7 @@ impl Board {
 
     /// The narrowest this board can be.
     fn least(&self) -> f32 {
-        MIDDLE + 2. * (self.least_of(0).max(self.least_of(2)) + 20.)
+        MIDDLE + 2. * (self.least_of(0).max(self.least_of(2)) + EDGE)
     }
 
     /// Where everything stands on a board of at most this width. On a narrow screen what stands next to the middle
@@ -196,12 +197,12 @@ impl Board {
                 let (least, wide) = c.iter().fold((0f32, 0f32), |a, &p| (a.0.max(PARTS[p].least), a.1.max(PARTS[p].wide)));
                 least + (wide - least) * k
             }).collect();
-            let (beside, between, pad) = (LEAST + (BESIDE - LEAST) * k, LEAST + (BETWEEN - LEAST) * k, 20. + 12. * k);
+            let (beside, between, pad) = (LEAST + (BESIDE - LEAST) * k, LEAST + (BETWEEN - LEAST) * k, EDGE);
             let gaps = if columns.is_empty() { 0. } else { beside + between * (columns.len() - 1) as f32 };
             let all = columns.iter().sum::<f32>() + gaps;
             (columns, all, between, pad)
         };
-        let whole = |k: f32| MIDDLE + 2. * (likes(0, k).1.max(likes(2, k).1) + 20. + 12. * k);
+        let whole = |k: f32| MIDDLE + 2. * (likes(0, k).1.max(likes(2, k).1) + EDGE);
         let mut k = 1.;
         while k > 0. && whole(k) > most {
             k = f32::max(k - 0.02, 0.);
@@ -222,9 +223,19 @@ impl Board {
         stand(1, 0, &board.middle, from, MIDDLE);
         for side in [0, 2] {
             let (columns, all, between, pad) = likes(side, k);
-            // What the other side needs more is shared out between the columns.
-            let spare = (from - pad - all) / (columns.len() + 1) as f32;
-            let mut x = if side == 0 { pad + spare } else { from + MIDDLE + all - columns.iter().sum::<f32>() - between * columns.len().saturating_sub(1) as f32 + spare };
+            // What the other side needs more goes to the columns first, up to what they like, and the rest between them.
+            let mut spare = from - pad - all;
+            let likes: Vec<f32> = board.side(side).iter().map(|c| c.iter().map(|&p| PARTS[p].wide).fold(0., f32::max)).collect();
+            let lacks: f32 = likes.iter().zip(&columns).map(|(a, b)| a - b).sum();
+            let more = if lacks > 0. { (spare / lacks).clamp(0., 1.) } else { 0. };
+            // Both sides end the same way from the rim: what is left makes the columns a little wider still, and only
+            // then the room between them.
+            spare -= lacks * more;
+            let wider = (spare / columns.len().max(1) as f32).clamp(0., 60.);
+            let columns: Vec<f32> = likes.iter().zip(&columns).map(|(a, b)| b + (a - b) * more + wider).collect();
+            let all = all + lacks * more + wider * columns.len() as f32;
+            spare = (spare - wider * columns.len() as f32) / columns.len().max(1) as f32;
+            let mut x = if side == 0 { pad } else { from + MIDDLE + all - columns.iter().sum::<f32>() - between * columns.len().saturating_sub(1) as f32 + spare };
             for (n, w) in columns.iter().enumerate() {
                 stand(side, n, &board.side(side)[n], x, *w);
                 x += w + between + spare;
@@ -279,14 +290,25 @@ mod tests {
         let b = Board::read(USUAL);
         assert_eq!(b.text(), USUAL);
         let laid = b.lay(1440.);
-        assert_eq!(laid.wide, 1200.);
+        assert_eq!(laid.wide, 1184.);
         let of = |n: &str| laid.places.iter().find(|p| p.0 == number(n).unwrap()).unwrap().1;
-        assert_eq!(of("music"), [32., 30., 380., 68.]);
-        assert_eq!(of("calendar")[0], 472.);
-        assert_eq!(of("weather")[0], 788.);
-        assert_eq!(of("chip")[0], 980.);
+        assert_eq!(of("music"), [24., 24., 380., 68.]);
+        assert_eq!(of("calendar")[0], 464.);
+        assert_eq!(of("weather")[0], 780.);
+        assert_eq!(of("chip")[0], 972.);
         for most in [1440., 1200., 976., 800., 640.] {
             sound(&b, most);
+        }
+    }
+
+    /// Where the other side needs the room, the switches still take what is free: their names and arrows need it.
+    #[test]
+    fn the_switches_use_what_is_free() {
+        for (text, most) in [(USUAL, 1060.), (USUAL, 1016.), ("music+switches|calendar+notes|weather+moon/chip+memory/graphics+lines", 1440.)] {
+            let b = Board::read(text);
+            sound(&b, most);
+            let w = b.lay(most).places.iter().find(|p| p.0 == 1).unwrap().1[2];
+            assert!(w >= 310., "{w} at {most}");
         }
     }
 

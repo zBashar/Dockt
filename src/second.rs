@@ -1,13 +1,10 @@
-//! A slim bar on every other screen: the programs whose windows are there, the song, and the time. It does not repeat
-//! the bar or the dock; it gives each extra screen what belongs to it. One switch turns it off.
+//! What stands on every other screen: only the clock at the top. The dock and the opened programs are on the main
+//! screen alone, wherever their windows are. One switch turns it off.
 use crate::base::*;
 use crate::look::*;
 use crate::settings::Settings;
-use crate::tasks::Task;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -19,7 +16,6 @@ use windows::core::*;
 pub const CLASS: PCWSTR = w!("DocktSecond");
 /// Writes what each strip shows into `second.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 115;
-const WM_ICON: u32 = WM_APP + 116;
 const WM_APPBAR: u32 = WM_APP + 117;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// How tall a strip is, and the room around what stands on it.
@@ -28,8 +24,6 @@ const EDGE: f32 = 8.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
-    Window(isize),
-    Song,
     Clock,
 }
 
@@ -42,7 +36,6 @@ struct Strip {
     registered: bool,
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
-    icons: HashMap<String, ID2D1Bitmap>,
     born: u64,
     /// The first screen has the notch: here its clock stands in the middle too.
     notch: bool,
@@ -53,7 +46,6 @@ struct Second {
     square: bool,
     top: bool,
     strips: Vec<Strip>,
-    pictures: HashMap<String, Picture>,
 }
 
 thread_local! {
@@ -121,36 +113,18 @@ impl Strip {
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
     }
 
-    /// The programs with a window on this screen: the window to bring forward, the program's path, its name.
-    fn programs(&self, tasks: &[Task]) -> Vec<(isize, String, String)> {
-        let mut found = Vec::new();
-        for t in tasks {
-            for w in &t.windows {
-                let on = unsafe { MonitorFromWindow(HWND(*w as *mut _), MONITOR_DEFAULTTONULL) };
-                if on.0 as isize == self.screen {
-                    found.push((*w, t.path.clone(), t.name.clone()));
-                    break;
-                }
-            }
-        }
-        found
-    }
-
     fn at(&self, l: LPARAM) -> Option<Hit> {
         let s = self.canvas.scale();
         let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / s), (l.0 >> 16 & 0xFFFF) as i16 as f32 / s);
         self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1)
     }
 
-    fn paint(&mut self, look: &Look, square: bool, pictures: &HashMap<String, Picture>) -> Vec<String> {
-        let mut wanted = Vec::new();
+    fn paint(&mut self, look: &Look, square: bool) {
         if !self.canvas.begin(rgb(0, 0.)) {
-            return wanted;
+            return;
         }
         self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| z.0)));
-        if self.canvas.lost.replace(false) {
-            self.icons.clear();
-        }
+        self.canvas.lost.set(false);
         let mut client = RECT::default();
         unsafe { _ = GetClientRect(self.hwnd, &mut client) };
         let wide = client.right as f32 / self.canvas.scale();
@@ -159,7 +133,6 @@ impl Strip {
         let (top, bottom) = if self.notch { (crate::notch::TOP, crate::notch::TOP + crate::notch::SMALL) } else { (3., SLIM - 3.) };
         let round = if square { 0. } else { (bottom - top) / 2. };
         let mut zones = Vec::new();
-        let glance = crate::bar::glance().unwrap_or_default();
 
         // ---- at the end: the time and the date
         let (time, date) = crate::bar::clock_now(false);
@@ -183,61 +156,8 @@ impl Strip {
         // Up to the very edge of the screen: the air over it is no gap for the mouse.
         zones.push((rect(clock.l, 0., clock.r, clock.b), Hit::Clock));
 
-        // ---- at the start: the programs with a window on this screen
-        let programs = self.programs(&crate::bar::tasks());
-        let mut left = EDGE;
-        if !programs.is_empty() {
-            let each = 30.;
-            let room = ((clock.l - 240. - EDGE) / each).max(1.) as usize;
-            let shown = programs.len().min(room);
-            let island = rect(EDGE, top, EDGE + shown as f32 * each + 8., bottom);
-            self.canvas.surface(island, round, look);
-            let front = unsafe { GetForegroundWindow().0 as isize };
-            for (n, (window, path, _)) in programs.iter().take(shown).enumerate() {
-                let cell = rect(island.l + 4. + n as f32 * each, top, island.l + 4. + (n + 1) as f32 * each, bottom);
-                if self.hot == Some(Hit::Window(*window)) {
-                    self.canvas.fill(cell.inset(2., 2.), look.selected, if square { 0. } else { 9. });
-                }
-                if !self.icons.contains_key(path) {
-                    match pictures.get(path).filter(|p| !p.pixels.is_empty()).and_then(|p| self.canvas.bitmap(&crate::tasks::adapted(p, look.dark))) {
-                        Some(made) => _ = self.icons.insert(path.clone(), made),
-                        None if !pictures.contains_key(path) => wanted.push(path.clone()),
-                        None => {}
-                    }
-                }
-                let (cx, cy) = ((cell.l + cell.r) / 2., (cell.t + cell.b) / 2.);
-                match self.icons.get(path) {
-                    Some(icon) => self.canvas.image(icon, rect(cx - 9., cy - 9., cx + 9., cy + 9.), 1.),
-                    None => self.canvas.fill(rect(cx - 8., cy - 8., cx + 8., cy + 8.), look.line, 4.),
-                }
-                // The one in front has its small line.
-                if *window == front {
-                    self.canvas.fill(rect(cx - 5., bottom - 3.5, cx + 5., bottom - 1.5), look.accent, 1.);
-                }
-                zones.push((cell, Hit::Window(*window)));
-            }
-            left = island.r + EDGE;
-        }
-
-        // ---- in the middle: the song that plays
-        if let Some(song) = glance.song.filter(|s| s.playing) {
-            let says = if song.artist.is_empty() { song.title.clone() } else { format!("{}  ·  {}", song.title, song.artist) };
-            let w = (self.canvas.measure(&says, Font::Small) + 48.).min(420.).min(clock.l - left - 2. * EDGE);
-            if w > 90. {
-                let l = if self.notch { clock.l - EDGE - w } else { (wide / 2. - w / 2.).max(left) };
-                let pill = rect(l, top, l + w, bottom);
-                self.canvas.surface(pill, round, look);
-                if self.hot == Some(Hit::Song) {
-                    self.canvas.fill(pill, look.hover, round);
-                }
-                self.canvas.icon(0xE8D6, rect(pill.l + 6., top, pill.l + 30., bottom), 12., look.dim);
-                self.canvas.text_in(&says, rect(pill.l + 32., top, pill.r - 12., bottom), Font::Small, look.text, Align::Left, false);
-                zones.push((rect(pill.l, 0., pill.r, pill.b), Hit::Song));
-            }
-        }
         self.zones = zones;
         self.canvas.end();
-        wanted
     }
 }
 
@@ -251,8 +171,6 @@ impl Second {
         if settings.notched() {
             self.look = self.look.floating();
         }
-        // Signs drawn for the other ground (light on dark, dark on light) are made anew.
-        self.strips.iter_mut().for_each(|s| s.icons.clear());
         self.square = theme.square();
         self.top = settings.top;
         let wanted = if settings.second { screens() } else { Vec::new() };
@@ -278,7 +196,7 @@ impl Second {
                 let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
                 let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, area.left, area.top, 100, 32, None, None, Some(instance.into()), None) else { continue };
                 let Ok(canvas) = Canvas::new(hwnd, &theme) else { continue };
-                let mut strip = Strip { hwnd, screen, area, canvas, registered: false, zones: Vec::new(), hot: None, icons: HashMap::new(), born: ticks(), notch: settings.notched() };
+                let mut strip = Strip { hwnd, screen, area, canvas, registered: false, zones: Vec::new(), hot: None, born: ticks(), notch: settings.notched() };
                 strip.place(self.top);
                 SetTimer(Some(hwnd), 2, 1000, None);
                 crate::beat::on(hwnd, 1);
@@ -332,31 +250,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                let wanted = with(|s| {
-                    let (look, square) = (s.look, s.square);
-                    let pictures = &s.pictures;
-                    s.strips.iter_mut().find(|x| x.hwnd == hwnd).map(|x| x.paint(&look, square, pictures)).unwrap_or_default()
-                })
-                .unwrap_or_default();
-                _ = ValidateRect(Some(hwnd), None);
-                if !wanted.is_empty() {
-                    with(|s| {
-                        for p in &wanted {
-                            s.pictures.insert(p.clone(), Picture::default());
-                        }
-                    });
-                    let size = (18. * GetDpiForWindow(hwnd) as f32 / 96.).round() as i32;
-                    crate::tasks::want_icons(Win::of(hwnd), WM_ICON, wanted, size);
-                }
-            }
-            WM_ICON => {
-                let picture = take::<Picture>(l);
                 with(|s| {
-                    s.pictures.insert(picture.key.clone(), *picture);
-                    for x in &s.strips {
-                        x.redraw();
+                    let (look, square) = (s.look, s.square);
+                    if let Some(x) = s.strips.iter_mut().find(|x| x.hwnd == hwnd) {
+                        x.paint(&look, square);
                     }
                 });
+                _ = ValidateRect(Some(hwnd), None);
             }
             WM_TIMER if w.0 == 3 => {
                 _ = KillTimer(Some(hwnd), 3);
@@ -411,11 +311,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 {
                     crate::notch::visit(area, true);
                 }
-                match hit {
-                    Some(Hit::Window(window)) => crate::tasks::show(window),
-                    Some(Hit::Song) => crate::bar::play_pause(),
-                    Some(Hit::Clock) | None => {}
-                }
             }
             WM_RBUTTONUP => crate::edit::open(),
             WM_APPBAR if w.0 as u32 == ABN_POSCHANGED => {
@@ -437,7 +332,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     for x in &s.strips {
                         let mut at = RECT::default();
                         _ = GetWindowRect(x.hwnd, &mut at);
-                        out += &format!("strip {} {} {} {} programs {}\r\n", at.left, at.top, at.right, at.bottom, x.programs(&crate::bar::tasks()).len());
+                        out += &format!("strip {} {} {} {} things {}\r\n", at.left, at.top, at.right, at.bottom, x.zones.len());
                     }
                     _ = std::fs::write(join(&crate::settings::folder(), "second.txt"), out);
                 });
@@ -456,7 +351,7 @@ pub fn start() {
         RegisterClassW(&class);
     }
     let theme = Settings::load().theme();
-    let second = Second { look: Look::read(&theme), square: theme.square(), top: true, strips: Vec::new(), pictures: HashMap::new() };
+    let second = Second { look: Look::read(&theme), square: theme.square(), top: true, strips: Vec::new() };
     THE.with(|s| *s.borrow_mut() = Some(second));
     read();
 }

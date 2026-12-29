@@ -1,43 +1,127 @@
-//! Window tiling: with it on, the open windows lie side by side in a layout and make room for each other. A new
-//! window takes its place among them, a window pulled over another changes places with it, a gap pulled with the mouse
-//! moves both its sides, and with tiling off every window goes back to where it was.
+//! Window tiling, the desktop shown by moving the windows aside, and a window that goes down into its icon: everything
+//! that moves the windows of other programs. With tiling on, the open windows lie side by side in a layout and make
+//! room for each other: every screen in its own, or left alone. A new window takes its place among them, a window
+//! pulled over another changes places with it, a gap pulled with the mouse moves both its sides, and with tiling off
+//! every window goes back to where it was.
 //!
-//! All of it runs on a thread of its own, so that the bar never waits for the window of another program.
+//! All of it runs on a thread of its own, so that the bar never waits for the window of another program. What is seen
+//! while they move is `glide`; where they go is `layout`.
 use crate::base::ticks;
-use std::collections::HashMap;
+use crate::glide::{Stage, four, hwnd, monitor, plain, seen};
+use crate::layout::*;
+use crate::settings::Settings;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// The layouts, by what people read.
-pub const LAYOUTS: [&str; 3] = ["Desk", "Centre and rails", "Rows"];
-/// The room between windows and to the edges of the screen, in units that Windows scales with the screen.
-const GAP: f32 = 10.;
 /// How long a window is on its way, a new one on its way in, and how much later each next one sets out.
 const TIME: f32 = 650.;
 const COMES: f32 = 350.;
 const NEXT: u64 = 40;
+/// How long the windows take to the edges of the screen and back, and one into its icon.
+const ASIDE: f32 = 420.;
+/// How closely a line in the hand follows it, in thousandths of a second.
+const FOLLOWS: f32 = 13.;
+/// How long a program that draws in a second step (Chrome, Electron) needs for a picture of a new size.
+const DRAWS: u64 = 48;
+const DOWN: f32 = 320.;
+/// How long the pictures stay after the last window has arrived, so that it has drawn itself.
+const SETTLE: u64 = 90;
+/// How much of each window still shows at the edge while the desktop is in sight, in units that grow with the screen.
+const STRIP: f32 = 12.;
 
-/// What is wanted: 0 off, else the layout and 1.
-static WANTED: AtomicUsize = AtomicUsize::new(0);
+/// What the person wants of tiling.
+#[derive(Clone, PartialEq, Default)]
+pub struct Plan {
+    pub on: bool,
+    pub layout: usize,
+    /// Screens that have a layout of their own, or none (`None`).
+    pub screens: Vec<(u32, Option<usize>)>,
+    /// Between two windows, and to the top, right, bottom and left of the room, for each screen; 0: for all others.
+    pub pads: Vec<(u32, [u32; 5])>,
+    /// What a pulled window does: the others make room at once, only when it is let go, or it stays where it is put.
+    pub drag: usize,
+    /// Nought: no movement; quick, usual, slow.
+    pub speed: usize,
+    /// Where a new window goes: last, to the big place, beside the one in front.
+    pub join_at: usize,
+    /// The others take the room of a window that is closed or put away.
+    pub fill: bool,
+    /// Programs that are never tiled, and the one that gets the big place.
+    pub float: Vec<String>,
+    pub big: String,
+    /// New windows take a place by themselves.
+    pub join: bool,
+    /// A window alone on a very wide screen stays in the middle.
+    pub alone: bool,
+    pub own: Vec<Own>,
+    pub keys: Vec<(u32, u32)>,
+}
+
+impl Plan {
+    pub fn of(s: &Settings) -> Plan {
+        Plan { on: s.tiling, layout: s.layout, screens: s.tile_screens.clone(), pads: s.tile_pads.clone(), drag: s.tile_drag, speed: s.tile_speed, join_at: s.tile_join_at, fill: s.tile_fill, float: s.tile_float.clone(), big: s.tile_big.clone(), join: s.tile_join, alone: s.tile_alone, own: own_layouts(), keys: if s.tile_keys_on && s.tile_used { s.tile_keys.clone() } else { Vec::new() } }
+    }
+
+    /// The layout of a screen. None: its windows are left alone.
+    pub fn on_screen(&self, key: u32) -> Option<usize> {
+        if !self.on {
+            return None;
+        }
+        self.screens.iter().find(|s| s.0 == key).map_or(Some(self.layout), |s| s.1)
+    }
+}
+
+/// What each key of tiling does, by what people read, and the keys it has at first: Ctrl, Alt and Shift as Windows
+/// counts them (2, 1, 4), and the key.
+pub const KEYS: [(&str, u32, u32); 14] = [
+    ("Focus left", 3, 0x25),
+    ("Focus up", 3, 0x26),
+    ("Focus right", 3, 0x27),
+    ("Focus down", 3, 0x28),
+    ("Move left", 7, 0x25),
+    ("Move up", 7, 0x26),
+    ("Move right", 7, 0x27),
+    ("Move down", 7, 0x28),
+    ("Float or tile", 3, 0x46),
+    ("Next layout", 3, 0x4C),
+    ("Tiling on or off", 3, 0x54),
+    ("Make main", 3, 0x0D),
+    ("Main window wider", 3, 0xBB),
+    ("Main window narrower", 3, 0xBD),
+];
+
+enum Ask {
+    /// The windows go aside, or come back.
+    Desktop,
+    /// A window into its icon, or out of it.
+    Down(isize, Four),
+    Up(isize, Four),
+    /// The lines pulled by hand go back to where the layouts have them.
+    Even,
+}
+
+static PLAN: Mutex<Option<Plan>> = Mutex::new(None);
+static ASKS: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// The desktop is in sight because the windows went aside.
+static AWAY: AtomicBool = AtomicBool::new(false);
+/// The windows that Dockt has put aside, the hindmost first.
+static GONE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+static QUIET: AtomicBool = AtomicBool::new(false);
 /// What the thread last said about itself, for the tests.
 static TOLD: Mutex<String> = Mutex::new(String::new());
 const WM_WAKE: u32 = WM_APP + 1;
 const WM_EVENT: u32 = WM_APP + 2;
 
-/// Turns tiling on or off, or to another layout.
-pub fn set(on: bool, layout: usize) {
-    let wanted = if on { layout.min(LAYOUTS.len() - 1) + 1 } else { 0 };
-    if WANTED.swap(wanted, Ordering::Relaxed) == wanted {
-        return;
-    }
+fn wake() {
     if THREAD.load(Ordering::Relaxed) == 0 {
         let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || run(tell));
@@ -46,179 +130,243 @@ pub fn set(on: bool, layout: usize) {
     unsafe { _ = PostThreadMessageW(THREAD.load(Ordering::Relaxed), WM_WAKE, WPARAM(0), LPARAM(0)) };
 }
 
+/// Takes over what the settings say.
+pub fn set(settings: &Settings) {
+    let plan = Plan::of(settings);
+    sides(!plan.on);
+    let wanted = {
+        let mut now = PLAN.lock().unwrap_or_else(|e| e.into_inner());
+        let new = now.as_ref() != Some(&plan);
+        let was = now.as_ref().is_some_and(|p| p.on || !p.keys.is_empty());
+        let on = plan.on || !plan.keys.is_empty();
+        *now = Some(plan);
+        new && (on || was)
+    };
+    if wanted {
+        wake();
+    }
+}
+
+/// Another program that puts windows into places of its own is running: its name, and the file that opens its settings.
+pub fn other_arranger() -> Option<(&'static str, String)> {
+    const FILES: [&str; 7] = ["powertoys.fancyzones.exe", "komorebi.exe", "glazewm.exe", "aquasnap.daemon.exe", "displayfusion.exe", "maxto.exe", "divvy.exe"];
+    const NAMES: [&str; 7] = ["FancyZones", "komorebi", "GlazeWM", "AquaSnap", "DisplayFusion", "MaxTo", "Divvy"];
+    let (n, file) = crate::procs::running(&FILES)?;
+    // FancyZones is a part of PowerToys, which has the settings.
+    let file = if n == 0 { crate::procs::running(&["powertoys.exe"]).map_or(file, |f| f.1) } else { file };
+    Some((NAMES[n], file))
+}
+
+/// The gaps of a screen: its own, or those of all.
+pub fn pads_of(all: &[(u32, [u32; 5])], key: u32) -> [u32; 5] {
+    all.iter().find(|p| p.0 == key).or(all.iter().find(|p| p.0 == 0)).map_or([crate::settings::PAD_USUAL; 5], |p| p.1)
+}
+
+/// Takes gaps over at once, while a slider is pulled: they are saved when it is let go.
+pub fn try_pads(pads: &[(u32, [u32; 5])]) {
+    if let Some(plan) = PLAN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        plan.pads = pads.to_vec();
+    }
+    wake();
+}
+
+fn sides_file() -> String {
+    crate::base::join(&crate::settings::folder(), "sides-off")
+}
+
+/// While Dockt lays out the windows, Windows' own way of doing it by hand is off: the strip that comes out of the top
+/// edge as soon as a window is pulled, and the halves at the edges. Only for this sign-in, and put back when the
+/// tiling is turned off or Dockt ends. The keys of Windows stay.
+pub fn sides(theirs: bool) {
+    let file = sides_file();
+    let put = |on: bool| unsafe { _ = SystemParametersInfoW(SPI_SETDOCKMOVING, on as u32, Some(on as usize as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    if theirs {
+        if std::fs::remove_file(&file).is_ok() {
+            put(true);
+        }
+        return;
+    }
+    let mut on = windows::core::BOOL(0);
+    unsafe { _ = SystemParametersInfoW(SPI_GETDOCKMOVING, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    if on.as_bool() && std::fs::write(&file, "").is_ok() {
+        put(false);
+    }
+}
+
+fn ask(what: Ask) {
+    ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(what);
+    wake();
+}
+
+/// Shows the desktop, or brings the windows back.
+pub fn desktop() {
+    ask(Ask::Desktop);
+}
+
+/// Every column and row has its first share again.
+pub fn even() {
+    ask(Ask::Even);
+}
+
+/// Whether the windows are aside.
+pub fn away() -> bool {
+    AWAY.load(Ordering::Relaxed)
+}
+
+/// A window goes down into its icon, which lies at `icon` on the screen.
+pub fn down(window: isize, icon: Four) {
+    ask(Ask::Down(window, icon));
+}
+
+/// A window comes up out of its icon.
+pub fn up(window: isize, icon: Four) {
+    ask(Ask::Up(window, icon));
+}
+
+/// Dockt ends: Windows' own movements are on again for every window.
+pub fn leave() {
+    sides(true);
+    // Those that are aside come back first, the hindmost before the others.
+    for w in GONE.lock().map(|g| g.clone()).unwrap_or_default() {
+        if unsafe { IsIconic(hwnd(w)) }.as_bool() {
+            unsafe { _ = ShowWindowAsync(hwnd(w), SW_SHOWNOACTIVATE) };
+        }
+    }
+    crate::tasks::windows().into_iter().for_each(|w| plain(w, false));
+}
+
+/// The settings wait for a new key: none of ours may take it.
+pub fn hush(on: bool) {
+    if QUIET.swap(on, Ordering::Relaxed) != on {
+        wake();
+    }
+}
+
 pub fn told() -> String {
     TOLD.lock().map(|t| t.clone()).unwrap_or_default()
 }
 
-// ---------------------------------------------------------------- the layouts
+// ---------------------------------------------------------------- screens and own layouts
 
-/// A place for one window, or a line that parts two of these. `at` is how much of the room the first one has.
-pub enum Node {
-    Leaf(usize),
-    Split { down: bool, id: u32, at: f32, kids: Box<(Node, Node)> },
-}
-
-/// Lines moved by hand: the layout, the line, and where it is.
-type Moved = HashMap<(usize, u32), f32>;
-
-fn split(down: bool, id: u32, at: f32, a: Node, b: Node) -> Node {
-    Node::Split { down, id, at, kids: Box::new((a, b)) }
-}
-
-/// Several in a row or a column, all of the same size.
-fn share(all: &[usize], down: bool, id: u32) -> Node {
-    match all {
-        [one] => Node::Leaf(*one),
-        _ => split(down, id * 100 + all.len() as u32, 1. / all.len() as f32, Node::Leaf(all[0]), share(&all[1..], down, id)),
+/// A number for a screen that stays the same when it is plugged in again.
+pub fn key_of(screen: isize) -> u32 {
+    unsafe {
+        let mut about = MONITORINFOEXW::default();
+        about.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        _ = GetMonitorInfoW(HMONITOR(screen as *mut _), &mut about as *mut _ as *mut MONITORINFO);
+        let mut device = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        // 1: the name of the screen itself, not only of the kind.
+        let found = EnumDisplayDevicesW(windows::core::PCWSTR(about.szDevice.as_ptr()), 0, &mut device, 1).as_bool();
+        let name = if found && device.DeviceID[0] != 0 { crate::base::text(&device.DeviceID) } else { crate::base::text(&about.szDevice) };
+        name.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
     }
 }
 
-/// The places of `n` windows; the first is the big one.
-pub fn build(layout: usize, n: usize) -> Node {
-    let all: Vec<usize> = (0..n.max(1)).collect();
-    if n < 2 {
-        return Node::Leaf(0);
+/// Every screen: its handle, its number and where it lies; the main one first, then from left to right.
+pub fn screens() -> Vec<(isize, u32, Four)> {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> windows::core::BOOL {
+        unsafe { (*(l.0 as *mut Vec<isize>)).push(m.0 as isize) };
+        true.into()
     }
-    match layout {
-        1 => {
-            // One big in the middle, the others in a column at each side.
-            let left: Vec<usize> = all.iter().copied().skip(1).step_by(2).collect();
-            let right: Vec<usize> = all.iter().copied().skip(2).step_by(2).collect();
-            if right.is_empty() {
-                return split(false, 1, 0.3, share(&left, true, 3), Node::Leaf(0));
-            }
-            split(false, 1, 0.235, share(&left, true, 3), split(false, 2, 0.695, Node::Leaf(0), share(&right, true, 4)))
-        }
-        2 => {
-            let (top, foot) = all.split_at(n / 2);
-            split(true, 1, 0.55, share(top, false, 2), share(foot, false, 3))
-        }
-        _ => {
-            // One big at the left, one at the top right, two under it; the fifth halves the big one's place.
-            let (mut left, mut top, mut foot) = (vec![0], Vec::new(), Vec::new());
-            for i in all.into_iter().skip(1) {
-                match i {
-                    1 => top.push(i),
-                    2 | 3 => foot.push(i),
-                    _ => match i % 3 {
-                        1 => left.push(i),
-                        2 => foot.push(i),
-                        _ => top.push(i),
-                    },
-                }
-            }
-            let right = if foot.is_empty() { share(&top, false, 3) } else { split(true, 2, 0.55, share(&top, false, 3), share(&foot, false, 4)) };
-            split(false, 1, 0.5, share(&left, true, 5), right)
-        }
-    }
+    let mut all: Vec<isize> = Vec::new();
+    unsafe { _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize)) };
+    let mut out: Vec<(isize, u32, Four)> = all.into_iter().map(|m| (m, key_of(m), monitor(m).0)).collect();
+    out.sort_by_key(|s| (s.2[0] != 0. || s.2[1] != 0., s.2[0] as i32, s.2[1] as i32));
+    out
 }
 
-/// Left, top, right and bottom, as the eye sees the window.
-pub type Four = [f32; 4];
-
-fn parts(node: &Node, r: Four, layout: usize, moved: &Moved) -> Option<(Four, Four)> {
-    let Node::Split { down, id, at, .. } = node else { return None };
-    let at = moved.get(&(layout, *id)).copied().unwrap_or(*at);
-    let i = *down as usize;
-    let line = r[i] + (r[i + 2] - r[i]) * at;
-    let (mut a, mut b) = (r, r);
-    (a[i + 2], b[i]) = (line, line);
-    Some((a, b))
+fn own_file() -> String {
+    crate::base::join(&crate::settings::folder(), "layouts.txt")
 }
 
-/// Where each window lies, with half the gap taken off all around.
-pub fn places(node: &Node, r: Four, half: f32, layout: usize, moved: &Moved, out: &mut Vec<(usize, Four)>) {
-    match (node, parts(node, r, layout, moved)) {
-        (Node::Split { kids, .. }, Some((a, b))) => {
-            places(&kids.0, a, half, layout, moved, out);
-            places(&kids.1, b, half, layout, moved, out);
-        }
-        (Node::Leaf(i), _) => out.push((*i, [r[0] + half, r[1] + half, r[2] - half, r[3] - half])),
-        _ => {}
-    }
+/// The layouts drawn by the person: a line for each, its number, the drawing and the name.
+pub fn own_layouts() -> Vec<Own> {
+    let text = std::fs::read_to_string(own_file()).unwrap_or_default();
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.splitn(3, '\t');
+            Some(Own { id: parts.next()?.trim().parse().ok()?, tree: read(parts.next()?)?, name: parts.next()?.trim().to_string() })
+        })
+        .collect()
 }
 
-fn holds(node: &Node, leaf: usize) -> bool {
-    match node {
-        Node::Leaf(i) => *i == leaf,
-        Node::Split { kids, .. } => holds(&kids.0, leaf) || holds(&kids.1, leaf),
-    }
+pub fn keep_layouts(all: &[Own]) {
+    let text: String = all.iter().map(|o| format!("{}\t{}\t{}\r\n", o.id, write(&o.tree), o.name.replace(['\t', '\r', '\n'], " "))).collect();
+    _ = std::fs::write(own_file(), text);
 }
 
-/// The line that a window's edge lies on (0 left, 1 top, 2 right, 3 bottom): which, and the room it parts.
-fn line_at(node: &Node, r: Four, leaf: usize, edge: usize, layout: usize, moved: &Moved) -> Option<(u32, Four)> {
-    let Node::Split { down, id, kids, .. } = node else { return None };
-    let (a, b) = parts(node, r, layout, moved)?;
-    let first = holds(&kids.0, leaf);
-    if !first && !holds(&kids.1, leaf) {
-        return None;
-    }
-    let deeper = if first { line_at(&kids.0, a, leaf, edge, layout, moved) } else { line_at(&kids.1, b, leaf, edge, layout, moved) };
-    deeper.or((*down as usize == edge % 2 && first == (edge >= 2)).then_some((*id, r)))
-}
-
-/// How far a window has come on its way, both from 0 to 1. Taken from the video Bashar chose, picture by picture:
-/// it gets going softly, is fastest before the middle and has a long soft end, without going too far.
-pub fn way(part: f32) -> f32 {
-    let part = part.clamp(0., 1.);
-    let curve = |s: f32, a: f32, b: f32| 3. * (1. - s) * (1. - s) * s * a + 3. * (1. - s) * s * s * b + s * s * s;
-    let (mut low, mut high) = (0f32, 1f32);
-    for _ in 0..16 {
-        let s = (low + high) / 2.;
-        if curve(s, 0.4, 0.4) < part { low = s } else { high = s }
-    }
-    if part >= 1. { 1. } else { curve((low + high) / 2., 0., 0.95) }
+/// What a layout is called.
+pub fn name_of(layout: usize, own: &[Own]) -> String {
+    if layout >= OWN { own.iter().find(|o| o.id == layout - OWN).map_or_else(|| LAYOUTS[0].into(), |o| o.name.clone()) } else { LAYOUTS[layout.min(LAYOUTS.len() - 1)].into() }
 }
 
 // ---------------------------------------------------------------- the windows
 
 struct Tile {
     window: isize,
+    /// The file of its program, in small letters.
+    program: String,
     /// The screen it belongs to.
     screen: isize,
     /// Where it was before tiling, and whether it filled the screen.
     before: Four,
     full: bool,
-    /// It is on the desktop in use, neither put away nor filling the screen.
+    /// It is on the desktop in use and not put away. One that fills the screen for now keeps its place.
     here: bool,
-    /// Where it should lie, and how it gets there: from where, since when and for how long.
+    large: bool,
+    /// It lies in a layout, or the person took it out of all of them.
+    tiled: bool,
+    float: bool,
+    /// The smallest it can be, as the eye sees it.
+    least: [f32; 2],
+    /// The room of the screen where it showed that it cannot be smaller: elsewhere, or once that room is another one, it
+    /// counts no more.
+    learnt: Option<Four>,
+    /// It was not where it was sent, and has been asked once more.
+    doubt: bool,
+    /// Where it should lie, and how it gets there: from where, how fast it was, since when and for how long.
     aim: Option<Four>,
+    at: Four,
     from: Four,
+    speed: Four,
     since: u64,
     time: f32,
     moving: bool,
+    /// It has just opened: it grows, and comes into sight on the way.
+    new: bool,
+    /// A program has just opened it, and Windows has shown it already: it goes on from there and never leaves sight.
+    born: bool,
     /// What was last asked of it, and when: the next step waits until it is done, so that a slow program is never
     /// flooded and always shows its newest place.
     asked: Option<(RECT, u64)>,
     /// How often it was put back after it had moved by itself.
     again: u8,
-}
-
-fn hwnd(window: isize) -> HWND {
-    HWND(window as *mut _)
-}
-
-fn four(r: RECT) -> Four {
-    [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32]
-}
-
-/// Where the window is as the eye sees it, and how much its own rectangle is larger at each side.
-fn seen(window: isize) -> (Four, Four) {
-    let (mut own, mut eye) = (RECT::default(), RECT::default());
-    unsafe {
-        _ = GetWindowRect(hwnd(window), &mut own);
-        if DwmGetWindowAttribute(hwnd(window), DWMWA_EXTENDED_FRAME_BOUNDS, &mut eye as *mut _ as *mut _, size_of::<RECT>() as u32).is_err() {
-            eye = own;
-        }
-    }
-    let (own, eye) = (four(own), four(eye));
-    // While a window comes or goes the two do not fit together: then it has the thin edge every window has.
-    let edge = [0, 1, 2, 3].map(|i| own[i] - eye[i]);
-    (eye, if edge.iter().all(|e| e.abs() <= 40.) { edge } else { [0.; 4] })
+    /// When it should have arrived.
+    late: u64,
+    /// See `slow`; looked up once.
+    late_drawer: std::cell::OnceCell<bool>,
+    /// How long it lately took from being asked for a size to having it, in thousandths of a second.
+    pace: std::cell::Cell<f32>,
+    come: std::cell::Cell<bool>,
 }
 
 fn near(a: Four, b: Four, by: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= by)
+}
+
+impl Tile {
+    /// Its contents come from another process than its window: they follow a new size a moment later.
+    fn slow(&self) -> bool {
+        *self.late_drawer.get_or_init(|| crate::tasks::class_of(hwnd(self.window)).starts_with("Chrome_WidgetWin"))
+    }
+
+    /// It has had the time it needs to draw itself at its last size. A heavy program (150 ms for a size) is asked as
+    /// seldom as it can follow; its picture glides on meanwhile.
+    fn rested(&self, now: u64) -> bool {
+        let needs = (self.pace.get() * 1.25).max(if self.slow() { DRAWS as f32 } else { 0. });
+        self.asked.is_none_or(|a| now.saturating_sub(a.1) as f32 >= needs)
+    }
 }
 
 /// Asks a window to go there. False: Windows does not let this program move it.
@@ -229,6 +377,7 @@ fn put(tile: &mut Tile, to: Four) -> bool {
         return true;
     }
     tile.asked = Some((r, ticks()));
+    tile.come.set(false);
     unsafe { SetWindowPos(hwnd(tile.window), None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }.is_ok()
 }
 
@@ -237,7 +386,13 @@ fn ready(tile: &Tile) -> bool {
     let Some((asked, at)) = tile.asked else { return true };
     let mut now = RECT::default();
     unsafe { _ = GetWindowRect(hwnd(tile.window), &mut now) };
-    now == asked || ticks().saturating_sub(at) > 60
+    let took = ticks().saturating_sub(at);
+    if now == asked && !tile.come.replace(true) {
+        // Slower counts at once, quicker only bit by bit.
+        tile.pace.set((took as f32).max(tile.pace.get() * 0.8));
+    }
+    // One that never takes the size it was given is not waited for without end.
+    now == asked || took > 400
 }
 
 /// Windows that can lie in a layout: ordinary ones whose size can be changed.
@@ -251,58 +406,270 @@ fn fits(window: isize) -> bool {
     }
 }
 
-/// The room for windows on a screen, and half the gap there.
-fn room(screen: isize, scale: f32) -> (Four, f32) {
-    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe { _ = GetMonitorInfoW(HMONITOR(screen as *mut _), &mut about) };
-    let half = (GAP * scale / 2.).round();
-    let r = four(about.rcWork);
-    ([r[0] + half, r[1] + half, r[2] - half, r[3] - half], half)
+/// The smallest a window says it can be, without its unseen edges.
+fn least(window: isize) -> [f32; 2] {
+    let mut about = MINMAXINFO::default();
+    unsafe {
+        let mut out = 0usize;
+        if SendMessageTimeoutW(hwnd(window), WM_GETMINMAXINFO, WPARAM(0), LPARAM(&mut about as *mut _ as isize), SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, Some(&mut out)).0 == 0 {
+            return [0.; 2];
+        }
+    }
+    let (_, edge) = seen(window);
+    [(about.ptMinTrackSize.x as f32 + edge[0] - edge[2]).clamp(0., 4000.), (about.ptMinTrackSize.y as f32 + edge[1] - edge[3]).clamp(0., 3000.)]
+}
+
+/// The scale of a screen itself. A window can be older than the scale of its screen and tell another one.
+fn scale_of(screen: isize) -> f32 {
+    let (mut x, mut y) = (96, 96);
+    unsafe { _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(HMONITOR(screen as _), windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    x.max(96) as f32 / 96.
 }
 
 fn screen_of(window: isize) -> isize {
     unsafe { MonitorFromWindow(hwnd(window), MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
-/// A window in the hand: which, where it began, and whether one of its edges is pulled (else all of it).
+/// A window in the hand: which, where it and the mouse began, and which of its edges are pulled (none: all of it).
 struct Held {
     window: isize,
     from: Four,
-    edge: Option<bool>,
+    mouse: [f32; 2],
+    edges: Option<[bool; 4]>,
+    /// The mouse as the line follows it: a hair softer than the hand, so that no single step of the mouse is seen.
+    soft: [f32; 2],
+    seen: Option<std::time::Instant>,
+    /// Every window and its screen in the order they had before, to go back to.
+    base: Vec<(isize, isize)>,
+    /// The place it would take now: which screen, and which place there (none: a screen without tiling, or an empty
+    /// one). The others have made room for it already. And the place the hand is over, since when.
+    place: Option<Place>,
+    want: Option<(Place, u64)>,
+    /// It filled its screen when it was taken.
+    filled: bool,
+}
+
+type Place = (isize, Option<usize>);
+
+/// The windows gone aside: where each was and where it is now, and for how long it has been going which way.
+struct Gone {
+    /// Window, home, aside, where it set out from, how fast it was then.
+    all: Vec<(isize, Four, Four, Four, Four)>,
+    /// True: to the edges; false: home.
+    out: bool,
+    since: u64,
+    moving: bool,
+    /// One window would not be put away by us: Windows itself was asked to show the desktop then.
+    shown: bool,
+    /// The windows themselves have been put away, under their pictures.
+    down: bool,
+    /// The window that was in front, to be there again.
+    front: isize,
+    /// The windows that were already put away before.
+    iconic: Vec<isize>,
+    /// To the front once all are back.
+    then: Option<isize>,
+}
+
+/// One window into its icon or out of it.
+struct Flight {
+    window: isize,
+    from: Four,
+    to: Four,
+    since: u64,
+    down: bool,
+    /// The window itself has been told.
+    told: u64,
 }
 
 #[derive(Default)]
 struct Tiles {
-    /// 0: off, else the layout and 1.
-    on: usize,
+    /// A line between windows was pulled, for the count of pictures.
+    pulled: bool,
+    plan: Plan,
     /// Every window known, in the order of their places.
     all: Vec<Tile>,
     moved: Moved,
     held: Option<Held>,
     /// Windows that would not be moved: they are left alone.
     left: Vec<isize>,
-    rooms: Vec<Four>,
+    rooms: Vec<(isize, Four)>,
+    /// Places kept free for windows that were closed or put away: the screen, which place, and the window.
+    holes: Vec<(isize, usize, isize)>,
+    /// The windows that were open when it was turned on are taken in already.
+    settled: bool,
+    stage: Stage,
+    /// The one-window pictures of windows that go into their icon.
+    air: Stage,
+    flights: Vec<Flight>,
+    gone: Option<Gone>,
+    /// Since when every window has been where it should be.
+    landed: u64,
+    /// For the numbers: the time of every picture of the movement now on, and what the last ones came to.
+    pictures: Vec<f32>,
+    before: Option<std::time::Instant>,
+    log: String,
+}
+
+/// A window that fills the screen gets its ordinary size back, without coming to the front.
+fn open_up(window: isize) {
+    let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe {
+        if GetWindowPlacement(hwnd(window), &mut place).is_ok() {
+            place.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+            place.flags = WPF_ASYNCWINDOWPLACEMENT;
+            if SetWindowPlacement(hwnd(window), &place).is_ok() {
+                return;
+            }
+        }
+        _ = ShowWindowAsync(hwnd(window), SW_RESTORE);
+    }
+}
+
+/// For the numbers of before: the windows themselves move, as they did at first.
+fn bare() -> bool {
+    static BARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BARE.get_or_init(|| std::env::var("DOCKT_BARE").is_ok())
+}
+
+/// The way of the windows to the edges: off at once, and a long soft end.
+fn swing(part: f32) -> f32 {
+    let left = 1. - part.clamp(0., 1.);
+    1. - left * left * left * (1. + 3. * part.clamp(0., 1.) * 0.35)
+}
+
+
+fn mouse() -> [f32; 2] {
+    let mut p = POINT::default();
+    unsafe { _ = GetCursorPos(&mut p) };
+    [p.x as f32, p.y as f32]
+}
+
+/// Windows' own way to show the desktop and to bring everything back: so whatever happens to this program, every window
+/// is one press of Windows+D away, with its place and its order.
+fn toggle_desktop() {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::{IShellDispatch4, Shell};
+    unsafe {
+        let _com = crate::base::Com::start();
+        if let Ok(shell) = CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER) {
+            _ = shell.ToggleDesktop();
+        }
+    }
+}
+
+/// Whether Windows shows the desktop above the windows now.
+fn desktop_is_up() -> bool {
+    unsafe {
+        let mut at = GetTopWindow(None).ok();
+        while let Some(w) = at.filter(|w| !w.is_invalid()) {
+            if IsWindowVisible(w).as_bool() {
+                let class = crate::tasks::class_of(w);
+                if class == "Progman" || class == "WorkerW" {
+                    return true;
+                }
+                if crate::tasks::windows().contains(&(w.0 as isize)) && !IsIconic(w).as_bool() {
+                    return false;
+                }
+            }
+            at = GetWindow(w, GW_HWNDNEXT).ok();
+        }
+        true
+    }
 }
 
 impl Tiles {
-    fn scale(&self) -> f32 {
-        self.all.iter().find(|t| t.here).map_or(1., |t| unsafe { GetDpiForWindow(hwnd(t.window)) }.max(96) as f32 / 96.)
+    /// The room for windows on a screen, and half the gap there.
+    fn room(&self, screen: isize) -> (Four, f32) {
+        let s = scale_of(screen);
+        let [between, top, right, bottom, left] = pads_of(&self.plan.pads, key_of(screen)).map(|p| p as f32 * s);
+        let half = (between / 2.).round();
+        // The strips of the notch and of the dock end a little beyond what is seen of them. That air is part of the gap, or
+        // it would be wider there than at the sides.
+        let (all, r) = monitor(screen);
+        let top = if r[1] > all[1] { (top - crate::kit::NOTCH_GAP * s).max(0.) } else { top };
+        let bottom = if r[3] < all[3] { (bottom - crate::dock::OVER * s).max(0.) } else { bottom };
+        // Every window keeps half the gap at each of its sides, also at the edge: so there it is taken off again.
+        ([r[0] + left.round() - half, r[1] + top.round() - half, r[2] - right.round() + half, r[3] - bottom.round() + half], half)
+    }
+
+    /// How long a movement takes at the speed that was chosen.
+    fn long(&self, time: f32) -> f32 {
+        if crate::rules::still() { 0. } else { time * [0., 0.6, 1., 1.6][self.plan.speed.min(3)] }
+    }
+
+    /// Which place of the layout each of these windows of a screen has: the free ones are left out.
+    fn slots(&self, screen: isize, count: usize) -> Vec<usize> {
+        let free = |n: &usize| !self.holes.iter().any(|h| h.0 == screen && h.1 == *n);
+        (0..).filter(free).take(count).collect()
+    }
+
+    /// How many places the layout of a screen has with so many windows.
+    fn places(&self, screen: isize, count: usize) -> usize {
+        self.slots(screen, count).last().map_or(0, |l| l + 1).max(count + self.holes.iter().filter(|h| h.0 == screen).count())
+    }
+
+    fn rule(&self, screen: isize) -> Option<usize> {
+        self.plan.on_screen(key_of(screen))
+    }
+
+    fn float(&self, program: &str) -> bool {
+        self.plan.float.iter().any(|f| f == program)
     }
 
     /// Looks which windows there are now. True: something is another way than before.
     fn look(&mut self) -> bool {
         let open: Vec<isize> = crate::tasks::windows().into_iter().filter(|w| fits(*w) && !self.left.contains(w)).collect();
         let mut changed = false;
-        self.all.retain(|t| unsafe { IsWindow(Some(hwnd(t.window))) }.as_bool());
+        // Where each one lay, for the places that are to stay free.
+        let mut was: Vec<(isize, isize, usize)> = Vec::new();
+        if self.plan.fill {
+            self.holes.clear();
+        } else {
+            let mut screens: Vec<isize> = self.all.iter().map(|t| t.screen).collect();
+            screens.sort();
+            screens.dedup();
+            for s in screens {
+                let mine = self.on_screen(s);
+                was.extend(mine.iter().zip(self.slots(s, mine.len())).filter(|(i, _)| self.all[**i].tiled).map(|(i, slot)| (self.all[*i].window, s, slot)));
+            }
+        }
+        self.all.retain(|t| {
+            let there = unsafe { IsWindow(Some(hwnd(t.window))) }.as_bool();
+            changed |= !there && t.here;
+            there
+        });
         for t in &mut self.all {
-            let here = open.contains(&t.window) && unsafe { !IsIconic(hwnd(t.window)).as_bool() && !IsZoomed(hwnd(t.window)).as_bool() };
+            let here = open.contains(&t.window) && unsafe { !IsIconic(hwnd(t.window)).as_bool() };
+            let large = here && unsafe { IsZoomed(hwnd(t.window)) }.as_bool();
             if here != t.here {
                 changed = true;
                 t.here = here;
+                // It may have come back on another screen.
+                if here {
+                    t.screen = screen_of(t.window);
+                }
                 // Back from the taskbar it goes to its place from where it comes up.
-                (t.asked, t.moving, t.aim) = (None, false, None);
+                (t.asked, t.moving, t.aim, t.at) = (None, false, None, seen(t.window).0);
+            }
+            if large != t.large {
+                t.large = large;
+                if !large && t.tiled {
+                    // Small again: back to its place, which was kept for it.
+                    changed = true;
+                    (t.asked, t.moving, t.aim, t.at) = (None, false, None, seen(t.window).0);
+                } else if large {
+                    t.moving = false;
+                }
             }
         }
+        for (window, screen, slot) in was {
+            if !self.all.iter().any(|t| t.window == window && t.here) {
+                self.holes.push((screen, slot, window));
+            }
+        }
+        let back: Vec<isize> = self.all.iter().filter(|t| t.here).map(|t| t.window).collect();
+        self.holes.retain(|h| !back.contains(&h.2));
         for window in open {
             if self.all.iter().any(|t| t.window == window) || unsafe { IsIconic(hwnd(window)).as_bool() } {
                 continue;
@@ -310,8 +677,37 @@ impl Tiles {
             let full = unsafe { IsZoomed(hwnd(window)) }.as_bool();
             let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             unsafe { _ = GetWindowPlacement(hwnd(window), &mut place) };
-            let before = if full { four(place.rcNormalPosition) } else { seen(window).0 };
-            self.all.push(Tile { window, screen: screen_of(window), before, full, here: !full, aim: None, from: before, since: 0, time: TIME, moving: false, asked: None, again: 0 });
+            let at = seen(window).0;
+            let before = if full { four(place.rcNormalPosition) } else { at };
+            let (screen, program) = (screen_of(window), crate::base::leaf(&crate::tasks::program_of(hwnd(window))).to_lowercase());
+            let float = self.float(&program) || (self.settled && !self.plan.join);
+            // One that opens as large as the screen joins the others too, once tiling is on.
+            let joins = full && self.settled && !float && self.rule(screen).is_some();
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            if joins {
+                open_up(window);
+            }
+            // The program for the big place goes first on its screen.
+            let hole = (0..self.holes.len()).filter(|&i| self.holes[i].0 == screen && !float).min_by_key(|&i| self.holes[i].1);
+            let place = if !self.plan.big.is_empty() && t.program == self.plan.big {
+                0
+            } else if let Some(hole) = hole {
+                // A place that was kept free is taken first.
+                let slot = self.holes.remove(hole).1;
+                let mine = self.on_screen(screen);
+                let before = slot - self.holes.iter().filter(|h| h.0 == screen && h.1 < slot).count().min(slot);
+                mine.get(before).copied().unwrap_or(self.all.len())
+            } else if !self.settled {
+                self.all.len()
+            } else {
+                match self.plan.join_at {
+                    1 => 0,
+                    // Beside the one that was in front before it came.
+                    2 => crate::tasks::windows().iter().filter(|w| **w != window).find_map(|w| self.all.iter().position(|t| t.window == *w && t.here && t.tiled && t.screen == screen)).map_or(self.all.len(), |i| i + 1),
+                    _ => self.all.len(),
+                }
+            };
+            self.all.insert(place, t);
             changed = true;
         }
         changed
@@ -319,226 +715,1093 @@ impl Tiles {
 
     /// Every window on this screen that has a place, in order.
     fn on_screen(&self, screen: isize) -> Vec<usize> {
-        (0..self.all.len()).filter(|&i| self.all[i].here && self.all[i].screen == screen).collect()
+        (0..self.all.len()).filter(|&i| self.all[i].here && !self.all[i].float && self.all[i].screen == screen).collect()
     }
 
-    /// Sends every window to its place. `fresh`: windows that were not there before grow into theirs. `live`: at
-    /// once, without a way, as when a gap is pulled.
-    fn lay(&mut self, fresh: bool, live: bool) {
-        if self.on == 0 {
+    /// The places of the windows of a screen.
+    fn plan_of(&self, screen: isize, layout: usize, mine: &[usize]) -> Vec<(usize, Four)> {
+        let (area, half) = self.room(screen);
+        let (slots, count) = (self.slots(screen, mine.len()), self.places(screen, mine.len()));
+        let sizes: Vec<[f32; 2]> = (0..count).map(|n| slots.iter().position(|s| *s == n).map_or([0.; 2], |k| self.all[mine[k]].least)).collect();
+        let key = key_of(screen);
+        let mut out = Vec::new();
+        lay(&build(layout, count, &self.plan.own), area, half, &|id, at| self.moved.get(&(key, layout, id)).copied().unwrap_or(at), &sizes, &mut out);
+        out = out.into_iter().filter_map(|(n, r)| Some((slots.iter().position(|s| *s == n)?, r))).collect();
+        let (w, h) = (area[2] - area[0], area[3] - area[1]);
+        if count == 1 && self.plan.alone && w / h.max(1.) > 2.2 {
+            // Alone on a very wide screen: in the middle, not stretched over all of it.
+            let wide = (h * 1.6).max(sizes[0][0]).min(w);
+            out[0].1 = [area[0] + (w - wide) / 2., out[0].1[1], area[0] + (w + wide) / 2., out[0].1[3]];
+        }
+        // None of them reaches over the edge, even when there is not enough room for all.
+        for (_, r) in &mut out {
+            for i in 0..2 {
+                let over = (r[i + 2] - (area[i + 2] - half)).max(0.).min(r[i] - area[i] - half).max(0.);
+                (r[i], r[i + 2]) = (r[i] - over, r[i + 2] - over);
+            }
+        }
+        out.sort_by_key(|o| o.0);
+        out
+    }
+
+    /// Sends a window on its way.
+    fn send(&mut self, i: usize, to: Four, time: f32, wait: u64) {
+        let smooth = self.stage.up();
+        let t = &mut self.all[i];
+        let now = ticks();
+        if !t.moving {
+            t.speed = [0.; 4];
+            if !smooth || self.landed == 0 && self.stage.since == now.max(1) {
+                t.at = seen(t.window).0;
+            }
+        } else if now >= t.since && t.time > 0. {
+            // Still on its way: it goes on from where it is, as fast as it is.
+            let (p, step) = ((now - t.since) as f32 / t.time, 8. / t.time);
+            if let Some(aim) = t.aim {
+                t.speed = [0, 1, 2, 3].map(|i| (bent(t.from[i], aim[i], t.speed[i], p + step, t.time) - bent(t.from[i], aim[i], t.speed[i], p, t.time)) / 8.);
+            }
+        }
+        (t.from, t.aim, t.time, t.since) = (t.at, Some(to), time, now + wait);
+        (t.moving, t.asked, t.again, t.late) = (true, None, 0, 0);
+        self.landed = 0;
+    }
+
+    /// Covers the screens on which something is about to move with live pictures. Without them (switched off, or a
+    /// window has none) the windows themselves move.
+    fn cover(&mut self, screens: &[isize]) {
+        if bare() || self.long(1.) == 0. || screens.is_empty() {
             return;
         }
-        let (layout, scale, now) = (self.on - 1, self.scale(), ticks());
+        let fresh = !self.stage.up();
+        let mut all: Vec<isize> = screens.to_vec();
+        all.extend(self.all.iter().filter(|t| t.moving && t.here).map(|t| t.screen));
+        all.sort();
+        all.dedup();
+        if self.stage.cover(&all) && fresh {
+            self.pictures.clear();
+            self.before = None;
+            for t in &self.all {
+                if t.here {
+                    plain(t.window, true);
+                }
+            }
+        }
+    }
+
+    /// Sends every window to its place. `live`: at once, without a way, as when a gap is pulled.
+    fn lay(&mut self, live: bool) {
         let mut screens: Vec<isize> = self.all.iter().filter(|t| t.here).map(|t| t.screen).collect();
         screens.sort();
         screens.dedup();
-        self.rooms = screens.iter().map(|s| room(*s, scale).0).collect();
-        let mut turn = 0;
-        for screen in screens {
-            let mine = self.on_screen(screen);
-            let (area, half) = room(screen, scale);
-            let mut out = Vec::new();
-            places(&build(layout, mine.len()), area, half, layout, &self.moved, &mut out);
-            out.sort_by_key(|o| o.0);
-            for (n, to) in out {
-                let Some(t) = mine.get(n).map(|&i| &mut self.all[i]) else { continue };
-                if t.aim.is_some_and(|a| near(a, to, 0.5)) {
-                    continue;
-                }
-                let new = t.aim.is_none() && fresh;
-                t.aim = Some(to);
-                t.again = 0;
-                if self.held.as_ref().is_some_and(|h| h.window == t.window) {
-                    continue;
-                }
-                t.from = if new {
-                    // It grows out of the lower middle of its place, from where the dock is.
-                    let (w, h) = ((to[2] - to[0]) * 0.72, (to[3] - to[1]) * 0.72);
-                    let middle = (to[0] + to[2]) / 2.;
-                    [middle - w / 2., to[3] - h, middle + w / 2., to[3]]
-                } else {
-                    seen(t.window).0
-                };
-                t.time = if live || crate::rules::still() { 0. } else if new { COMES } else { TIME };
-                t.since = now + if live || new { 0 } else { turn * NEXT };
-                turn += 1;
-                t.moving = true;
+        let mut go: Vec<(usize, Four)> = Vec::new();
+        let mut home: Vec<usize> = Vec::new();
+        self.rooms.clear();
+        for &screen in &screens {
+            let room = self.room(screen).0;
+            for t in self.all.iter_mut().filter(|t| t.here && t.screen == screen && t.learnt.is_some_and(|r| r != room)) {
+                (t.least, t.learnt) = (least(t.window), None);
             }
+            self.rooms.push((screen, room));
+            let Some(layout) = self.rule(screen) else {
+                home.extend((0..self.all.len()).filter(|&i| self.all[i].here && self.all[i].tiled && self.all[i].screen == screen));
+                continue;
+            };
+            home.extend((0..self.all.len()).filter(|&i| self.all[i].here && self.all[i].tiled && self.all[i].float && self.all[i].screen == screen));
+            let mine = self.on_screen(screen);
+            for (n, to) in self.plan_of(screen, layout, &mine) {
+                if let Some(&i) = mine.get(n) {
+                    go.push((i, to));
+                }
+            }
+        }
+        let held = self.held.as_ref().map(|h| h.window);
+        home.retain(|&i| held != Some(self.all[i].window));
+        go.retain(|(i, to)| {
+            let t = &mut self.all[*i];
+            t.tiled = true;
+            !(t.large && t.aim.is_some()) && !t.aim.is_some_and(|a| near(a, *to, 0.5))
+        });
+        if go.is_empty() && home.is_empty() {
+            return;
+        }
+        let mut touched: Vec<isize> = go.iter().map(|g| self.all[g.0].screen).chain(home.iter().map(|h| self.all[*h].screen)).collect();
+        // Where it comes from can be another screen than where it goes.
+        touched.extend(go.iter().map(|g| screen_of(self.all[g.0].window)));
+        self.cover(&touched);
+        // Both sides of a line that was let go settle together, else the gap between them would open for a moment.
+        let next = if self.pulled { 0 } else { NEXT };
+        let mut turn = 0;
+        for (i, to) in go {
+            if self.all[i].large {
+                // It fills the screen for now: only its place is known.
+                self.all[i].aim = Some(to);
+                continue;
+            }
+            if held == Some(self.all[i].window) {
+                (self.all[i].aim, self.all[i].at) = (Some(to), if live { to } else { self.all[i].at });
+                continue;
+            }
+            if live && self.all[i].aim.is_some() {
+                let t = &mut self.all[i];
+                (t.aim, t.at, t.from, t.time, t.since, t.moving, t.speed) = (Some(to), to, to, 0., ticks(), true, [0.; 4]);
+                self.landed = 0;
+                continue;
+            }
+            let new = std::mem::take(&mut self.all[i].new);
+            if new {
+                // Brought up from the dock it grows out of its icon, else out of the lower middle of its place.
+                let stands = self.all[i].born.then(|| seen(self.all[i].window).0).filter(|s| s[2] - s[0] > 60. && s[3] - s[1] > 40.);
+                self.all[i].born = stands.is_some();
+                let from = stands.or_else(|| icon_of(self.all[i].window)).unwrap_or_else(|| {
+                    let (w, h, middle) = ((to[2] - to[0]) * 0.72, (to[3] - to[1]) * 0.72, (to[0] + to[2]) / 2.);
+                    [middle - w / 2., to[3] - h, middle + w / 2., to[3]]
+                });
+                self.send(i, to, self.long(COMES), 0);
+                let t = &mut self.all[i];
+                (t.at, t.from, t.new) = (from, from, true);
+                continue;
+            }
+            self.send(i, to, self.long(TIME), turn * next);
+            turn += 1;
+        }
+        for i in home {
+            // Out of the layout: back to where it was before, one a little after the other.
+            self.all[i].tiled = false;
+            let to = if self.all[i].full { monitor(self.all[i].screen).1 } else { self.all[i].before };
+            self.send(i, to, self.long(TIME), turn * next);
+            turn += 1;
         }
     }
 
     /// One step of all that moves.
     fn step(&mut self) {
         let now = ticks();
+        let smooth = self.stage.up();
+        // A line in the hand: programs that draw late get the time to do it, their picture goes on meanwhile.
+        let live = self.held.is_some();
         let mut lost = Vec::new();
         for t in &mut self.all {
-            let Some(aim) = t.aim.filter(|_| t.moving && now >= t.since) else { continue };
-            if !ready(t) {
+            let Some(aim) = t.aim.filter(|_| t.moving) else { continue };
+            let part = if now < t.since { 0. } else if t.time <= 0. { 1. } else { (now - t.since) as f32 / t.time };
+            t.at = if part >= 1. { aim } else { [0, 1, 2, 3].map(|i| bent(t.from[i], aim[i], t.speed[i], part, t.time)) };
+            if smooth && let Some(h) = self.stage.host(t.window) {
+                h.at = t.at;
+                h.zoom = t.new && !t.born;
+                h.there = if t.new && !t.born { (part * 1.8).clamp(0., 1.) } else { 1. };
+            }
+            if now < t.since {
                 continue;
             }
-            let part = if t.time <= 0. { 1. } else { (now - t.since) as f32 / t.time };
-            let much = way(part);
-            let to = [0, 1, 2, 3].map(|i| t.from[i] + (aim[i] - t.from[i]) * much);
-            if !put(t, to) {
+            // A new window gets its last size at once and only its picture grows: so it is drawn before it is seen.
+            // One that gets larger is asked for its last size at once too: its contents are laid out anew one time, early,
+            // and the frame grows over them. One that gets smaller follows its frame. Under the pictures each lies at its
+            // own new place from the start: one that another covers wholly on the way (a browser's) stops drawing itself.
+            let to = if t.new {
+                aim
+            } else if smooth {
+                let all = monitor(t.screen).0;
+                let mut to = aim;
+                for i in [0, 1] {
+                    let long = (aim[i + 2] - aim[i]).max(t.at[i + 2] - t.at[i]);
+                    // Not over the edge of its screen: Windows would count it to the next one.
+                    to[i] = aim[i].min(all[i + 2] - long).max(all[i].min(aim[i]));
+                    to[i + 2] = to[i] + long;
+                }
+                to
+            } else {
+                t.at
+            };
+            if part >= 1. {
+                if live && smooth && !t.rested(now) {
+                    continue;
+                }
+                if ready(t) || !smooth {
+                    if !put(t, aim) {
+                        lost.push(t.window);
+                    }
+                    (t.moving, t.new, t.born, t.late) = (false, false, false, now);
+                }
+            } else if ready(t) && t.rested(now) && !put(t, to) {
                 lost.push(t.window);
             }
-            if part >= 1. {
-                t.moving = false;
-            }
+        }
+        if smooth {
+            self.stage.draw();
         }
         if !lost.is_empty() {
+            for w in &lost {
+                self.stage.drop_host(*w);
+            }
             self.all.retain(|t| !lost.contains(&t.window));
             self.left.extend(lost);
-            self.lay(false, false);
+            self.lay(false);
         }
-        if self.on == 0 && !self.all.iter().any(|t| t.moving) {
-            // Everything is back where it was: what had filled the screen fills it again.
+    }
+
+    /// When all have arrived: the pictures go as soon as the windows under them are where they are seen.
+    fn land(&mut self) {
+        if self.all.iter().any(|t| t.moving) || self.held.is_some() || self.gone.is_some() {
+            return;
+        }
+        let now = ticks();
+        let rooms = self.rooms.clone();
+        let mut waits = false;
+        let mut grown = false;
+        for t in self.all.iter_mut().filter(|t| t.here && t.late > 0) {
+            let Some(aim) = t.aim else { continue };
+            let is = seen(t.window).0;
+            if near(is, aim, 1.6) {
+                (t.late, t.doubt) = (0, false);
+                continue;
+            }
+            if now - t.late < 260 {
+                waits = true;
+                continue;
+            }
+            if !std::mem::replace(&mut t.doubt, true) {
+                // Perhaps it only had no time yet, or Windows moved it since: it is asked once more before it counts
+                // as one that cannot be that small.
+                (t.asked, t.late) = (None, now);
+                _ = put(t, aim);
+                waits = true;
+                continue;
+            }
+            (t.late, t.doubt) = (0, false);
+            // It cannot be as small as its place: that is remembered, and the others make room for it.
+            let (w, h) = (is[2] - is[0], is[3] - is[1]);
+            // Larger than all the room there is says nothing about how small it can be: Windows gave it another size on
+            // its way from a screen with another scale. It is sent to its place again.
+            let Some(room) = rooms.iter().find(|r| r.0 == t.screen).map(|r| r.1) else { continue };
+            if w > room[2] - room[0] || h > room[3] - room[1] {
+                if t.again < 3 {
+                    (t.asked, t.late) = (None, now);
+                    t.again += 1;
+                    _ = put(t, aim);
+                    waits = true;
+                }
+                continue;
+            }
+            if t.tiled && (w > aim[2] - aim[0] + 3. && w > t.least[0] + 1. || h > aim[3] - aim[1] + 3. && h > t.least[1] + 1.) && t.again < 3 {
+                t.least = [t.least[0].max(if w > aim[2] - aim[0] + 3. { w } else { 0. }), t.least[1].max(if h > aim[3] - aim[1] + 3. { h } else { 0. })];
+                (t.aim, t.at, t.learnt) = (None, is, Some(room));
+                t.again += 1;
+                grown = true;
+            }
+        }
+        if grown {
+            let tries: Vec<(isize, u8)> = self.all.iter().map(|t| (t.window, t.again)).collect();
+            self.lay(false);
+            self.all.iter_mut().zip(tries).for_each(|(t, a)| t.again = a.1);
+            return;
+        }
+        if waits {
+            return;
+        }
+        if self.landed == 0 {
+            self.landed = now.max(1);
+        }
+        if self.stage.up() && now - self.landed < SETTLE {
+            return;
+        }
+        let back: Vec<isize> = self.all.iter().filter(|t| t.full && t.here && !t.tiled && t.aim.is_some()).map(|t| t.window).collect();
+        for t in self.all.iter_mut().filter(|t| !t.tiled) {
+            t.aim = None;
+        }
+        if !back.is_empty() {
+            // What had filled the screen fills it again, still under the pictures.
+            self.log += &format!("fills again {back:?}\r\n");
+            back.iter().for_each(|w| unsafe { _ = ShowWindowAsync(hwnd(*w), SW_SHOWMAXIMIZED) });
+            self.all.iter_mut().filter(|t| back.contains(&t.window)).for_each(|t| t.full = false);
+            self.landed = now;
+            if self.stage.up() {
+                return;
+            }
+        }
+        if self.stage.up() {
+            self.stage.down();
             for t in &self.all {
-                if t.full && t.here {
-                    unsafe { _ = ShowWindowAsync(hwnd(t.window), SW_SHOWMAXIMIZED) };
+                // In a layout Windows' own way of putting away and making large stays off: it would be a second movement
+                // beside that of the others.
+                plain(t.window, t.tiled && t.here && !t.float);
+            }
+            let what = if std::mem::take(&mut self.pulled) { "line pulled" } else { "tiling" };
+            self.count(what);
+        } else if bare() && !self.pictures.is_empty() {
+            self.count("tiling, the old way");
+        }
+        if !self.plan.on {
+            self.all.clear();
+            self.settled = false;
+        }
+    }
+
+    /// Puts down how smooth the movement was: how many pictures, how long each took, and how many came late.
+    fn count(&mut self, what: &str) {
+        let mut p = std::mem::take(&mut self.pictures);
+        self.before = None;
+        if p.len() < 5 {
+            return;
+        }
+        let whole: f32 = p.iter().sum();
+        p.sort_by(f32::total_cmp);
+        let usual = p[p.len() / 2];
+        let late = p.iter().filter(|t| **t > usual * 1.6).count();
+        self.log += &format!("glide {what} pictures {} in {:.0} ms usual {:.2} longest {:.2} late {}\r\n", p.len(), whole, usual, p[p.len() - 1], late);
+        if self.log.len() > 6000 {
+            self.log = self.log.split_off(self.log.len() - 3000);
+        }
+    }
+
+    fn take(&mut self, plan: Plan) {
+        if plan == self.plan {
+            return;
+        }
+        let was = std::mem::replace(&mut self.plan, plan);
+        if was.float != self.plan.float {
+            let float = self.plan.float.clone();
+            for t in &mut self.all {
+                let (now, then) = (float.contains(&t.program), was.float.contains(&t.program));
+                if now != then {
+                    t.float = now;
                 }
             }
-            self.all.clear();
         }
-    }
-
-    fn turn(&mut self, wanted: usize) {
-        if wanted == self.on {
-            return;
+        if was.big != self.plan.big && !self.plan.big.is_empty() {
+            let big = self.plan.big.clone();
+            self.all.sort_by_key(|t| t.program != big);
         }
-        let was = std::mem::replace(&mut self.on, wanted);
-        if wanted == 0 {
-            // Off: all of them go back, one a little after the other.
+        if !self.plan.on {
             self.held = None;
-            for (turn, t) in self.all.iter_mut().filter(|t| t.here).enumerate() {
-                (t.from, t.aim) = (seen(t.window).0, Some(t.before));
-                (t.since, t.moving, t.asked) = (ticks() + turn as u64 * NEXT, true, None);
-                t.time = if crate::rules::still() { 0. } else { TIME };
-            }
-            return;
-        }
-        if was == 0 {
-            // Off a moment ago and still on the way back: the places from before are known already.
-            for t in &mut self.all {
-                t.aim = None;
-            }
+        } else if !self.settled {
             self.left.clear();
+            // Off a moment ago and still on the way back: the places from before are known already.
             self.look();
-            // Windows that fill the screen join in. Restoring one brings it to the front, so the one in front comes last.
-            let front = unsafe { GetForegroundWindow() };
-            for t in self.all.iter_mut().filter(|t| t.full && !t.here).rev() {
-                unsafe { _ = ShowWindow(hwnd(t.window), SW_RESTORE) };
-                t.here = true;
+            // Windows that fill the screen join in, on every screen, and none of them comes to the front by it.
+            let large: Vec<isize> = self.all.iter().filter(|t| t.large && !t.float && self.rule(t.screen).is_some()).map(|t| t.window).collect();
+            if !large.is_empty() {
+                self.cover(&self.all.iter().filter(|t| large.contains(&t.window)).map(|t| t.screen).collect::<Vec<_>>());
+                for t in self.all.iter_mut().filter(|t| large.contains(&t.window)) {
+                    open_up(t.window);
+                    t.large = false;
+                }
             }
-            unsafe { _ = SetForegroundWindow(front) };
+            self.settled = true;
         }
-        self.lay(false, false);
+        self.lay(false);
     }
 
-    /// While a window is in the hand. Pulled by an edge, the line there goes with it and the others follow live.
+    fn line(&self, screen: isize, layout: usize) -> impl Fn(u32, f32, &Node) -> f32 + use<> {
+        let (key, moved) = (key_of(screen), self.moved.clone());
+        move |id, at, _| moved.get(&(key, layout, id)).copied().unwrap_or(at)
+    }
+
+    /// While a window is in the hand. Pulled by an edge, the line there goes with the mouse and all windows follow live.
     fn hold(&mut self) {
         let Some(held) = &mut self.held else { return };
         let (now, from) = (seen(held.window).0, held.from);
-        if held.edge.is_none() {
-            let same = [0, 1, 2, 3].map(|i| (now[i] - from[i]).abs() < 1.5);
-            if same.iter().all(|s| *s) {
+        if held.edges.is_none() {
+            let moved = [0, 1, 2, 3].map(|i| (now[i] - from[i]).abs() >= 1.5);
+            if !moved.iter().any(|m| *m) {
                 return;
             }
-            held.edge = Some((same[0] || same[2]) && (same[1] || same[3]));
+            let whole = (moved[0] && moved[2] || !moved[0] && !moved[2]) && (moved[1] && moved[3] || !moved[1] && !moved[3]);
+            held.edges = Some(if whole { [false; 4] } else { moved });
         }
-        if held.edge != Some(true) || self.on == 0 {
-            return;
+        let (edges, window, began) = (held.edges.unwrap_or_default(), held.window, held.mouse);
+        if edges == [false; 4] {
+            if let Some(h) = self.stage.host(window) {
+                h.at = now;
+            }
+            return if self.plan.drag == 0 { self.make_room(false) };
         }
-        let window = held.window;
-        let Some(at) = self.all.iter().position(|t| t.window == window && t.here) else { return };
-        let (layout, screen) = (self.on - 1, self.all[at].screen);
+        let Some(at) = self.all.iter().position(|t| t.window == window && t.here && t.tiled) else { return };
+        let screen = self.all[at].screen;
+        let Some(layout) = self.rule(screen) else { return };
         let mine = self.on_screen(screen);
         let Some(leaf) = mine.iter().position(|&i| i == at) else { return };
-        let (area, half) = room(screen, self.scale());
-        let tree = build(layout, mine.len());
+        let (area, half) = self.room(screen);
+        let tree = build(layout, self.places(screen, mine.len()), &self.plan.own);
+        let leaf = self.slots(screen, mine.len())[leaf];
+        let (key, to) = (key_of(screen), mouse());
+        let Some(held) = &mut self.held else { return };
+        let time = held.seen.replace(std::time::Instant::now()).map_or(8., |t| t.elapsed().as_secs_f32() * 1000.);
+        let much = 1. - (-time / FOLLOWS).exp();
+        let hand = [0, 1].map(|i| if (to[i] - held.soft[i]).abs() < 0.3 { to[i] } else { held.soft[i] + (to[i] - held.soft[i]) * much });
+        held.soft = hand;
         let mut any = false;
-        for edge in 0..4 {
-            if (now[edge] - from[edge]).abs() < 1.5 {
-                continue;
-            }
-            if let Some((id, r)) = line_at(&tree, area, leaf, edge, layout, &self.moved) {
+        for edge in (0..4).filter(|e| edges[*e]) {
+            if let Some((id, r)) = line_at(&tree, area, leaf, edge, layout_line(&self.line(screen, layout))) {
                 let i = edge % 2;
-                let line = now[edge] + if edge >= 2 { half } else { -half };
-                let part = ((line - r[i]) / (r[i + 2] - r[i]).max(1.)).clamp(0.12, 0.88);
-                any |= self.moved.insert((layout, id), part) != Some(part);
+                let line = from[edge] + hand[i] - began[i] + if edge >= 2 { half } else { -half };
+                let part = ((line - r[i]) / (r[i + 2] - r[i]).max(1.)).clamp(0.08, 0.92);
+                any |= self.moved.insert((key, layout, id), part) != Some(part);
             }
         }
         if any {
-            self.lay(false, true);
+            self.lay(true);
+            if let Some(h) = self.stage.host(window) {
+                h.at = self.all[at].at;
+            }
         }
+    }
+
+    /// The windows as they were before one was taken in the hand.
+    fn as_before(&mut self) {
+        let Some(base) = self.held.as_ref().map(|h| h.base.clone()) else { return };
+        let place = |w: isize| base.iter().position(|b| b.0 == w);
+        for t in &mut self.all {
+            if let Some(n) = place(t.window) {
+                t.screen = base[n].1;
+            }
+        }
+        self.all.sort_by_key(|t| place(t.window).unwrap_or(usize::MAX));
+    }
+
+    /// The window in the hand is carried over the others: the one whose place it is over glides to the place that has
+    /// become free, at once, not only when it is let go; and back again when the hand goes on. `now`: it is let go,
+    /// what is under it counts without waiting.
+    fn make_room(&mut self, now: bool) {
+        let Some(held) = &self.held else { return };
+        let (window, chosen) = (held.window, held.place);
+        let Some(at) = self.all.iter().position(|t| t.window == window && t.here) else { return };
+        if self.all[at].large {
+            // Pulled off the top of the screen, it does not fill it any more.
+            self.all[at].large = unsafe { IsZoomed(hwnd(window)) }.as_bool();
+        }
+        if self.all[at].float || self.all[at].large {
+            return;
+        }
+        let p = mouse();
+        let screen = unsafe { MonitorFromPoint(POINT { x: p[0] as i32, y: p[1] as i32 }, MONITOR_DEFAULTTONEAREST).0 as isize };
+        let mut mine = self.on_screen(screen);
+        let place = match self.rule(screen).filter(|_| mine.iter().any(|&i| i != at)) {
+            None => Some((screen, None)),
+            Some(layout) => {
+                // On another screen than its own the places are those with one window more.
+                if !mine.contains(&at) {
+                    mine.push(at);
+                }
+                // Between two places a strip belongs to neither: there the last choice stays, so nothing flickers.
+                let edge = if now { 0. } else { 22. * scale_of(screen) };
+                let all = self.plan_of(screen, layout, &mine);
+                let in_it = all.iter().find_map(|(n, r)| {
+                    let place = (screen, Some(*n));
+                    let e = if chosen == Some(place) { 0. } else { edge };
+                    (p[0] >= r[0] + e && p[0] < r[2] - e && p[1] >= r[1] + e && p[1] < r[3] - e).then_some(place)
+                });
+                // Just come to this screen, or let go on a strip of it: the nearest place, never one on the last screen.
+                in_it.or_else(|| {
+                    let far = |r: &Four| [0, 1].map(|i| (r[i] - p[i]).max(p[i] - r[i + 2]).max(0.)).iter().sum::<f32>();
+                    let near = all.iter().min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
+                    near.filter(|_| chosen.is_none_or(|c| c.0 != screen)).map(|(n, _)| (screen, Some(*n)))
+                })
+            }
+        };
+        let Some(held) = &mut self.held else { return };
+        let Some(place) = place.filter(|p| chosen != Some(*p)) else {
+            held.want = None;
+            return;
+        };
+        let since = held.want.filter(|w| w.0 == place).map_or(ticks(), |w| w.1);
+        held.want = Some((place, since));
+        if !now && ticks() - since < 60 {
+            return;
+        }
+        (held.place, held.want) = (Some(place), None);
+        self.as_before();
+        let Some(at) = self.all.iter().position(|t| t.window == window) else { return };
+        if self.all[at].screen != place.0 {
+            self.carry(at, place.0, place.1);
+        } else if let Some(over) = place.1.and_then(|n| self.on_screen(place.0).get(n).copied()).filter(|o| *o != at) {
+            self.all.swap(at, over);
+        }
+        self.lay(false);
     }
 
     /// Let go: over another window the two change places, on another screen it goes there, else it goes back.
     fn drop(&mut self) {
+        // A line that was let go still has a hair to go to where the hand left it: all beside it settle there softly.
+        if let Some(h) = self.held.as_mut().filter(|h| h.edges.is_some_and(|e| e != [false; 4])) {
+            (h.soft, h.seen) = (mouse(), None);
+            self.pulled = true;
+            let was: Vec<Four> = self.all.iter().map(|t| t.at).collect();
+            self.hold();
+            for (t, at) in self.all.iter_mut().zip(was).filter(|(t, _)| t.here && t.tiled && !t.large) {
+                if !near(t.at, at, 0.5) {
+                    (t.at, t.aim, t.moving) = (at, None, false);
+                }
+            }
+        }
+        if self.held.as_ref().is_some_and(|h| h.edges == Some([false; 4])) {
+            // Escape: Windows ends the pull while the button is still held, and all goes back.
+            if unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0 || GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 } {
+                self.as_before();
+            } else if self.plan.drag == 2 {
+                // It stays where it is put, over the others or beside them, and they share its room.
+                if let Some(t) = self.held.as_ref().map(|h| h.window).and_then(|w| self.all.iter_mut().find(|t| t.window == w && !t.large)) {
+                    (t.float, t.tiled, t.aim, t.moving) = (true, false, None, false);
+                    (t.before, t.screen) = (seen(t.window).0, screen_of(t.window));
+                }
+                self.held = None;
+                return self.lay(false);
+            } else {
+                self.make_room(true);
+            }
+        }
         let Some(held) = self.held.take() else { return };
         let Some(at) = self.all.iter().position(|t| t.window == held.window) else { return };
-        if self.on == 0 || unsafe { IsZoomed(hwnd(held.window)) }.as_bool() {
-            return;
+        let p = mouse();
+        let zoomed = unsafe { IsZoomed(hwnd(held.window)) }.as_bool();
+        self.log += &format!("pull ends at {p:?} edges {:?} place {:?} filled {} {zoomed} lies {:?} full {} large {}\r\n", held.edges, held.place, held.filled, seen(held.window).0, self.all[at].full, self.all[at].large);
+        if zoomed && !held.filled && held.edges.is_some() {
+            // Between two screens of another scale Windows takes the hand to be at the top edge, and lets the window
+            // fill the screen it came from. Nobody asked for that.
+            open_up(held.window);
+            self.all[at].large = false;
         }
-        let mut mouse = POINT::default();
-        let screen = unsafe {
-            _ = GetCursorPos(&mut mouse);
-            MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST).0 as isize
-        };
-        let p = [mouse.x as f32, mouse.y as f32];
-        if held.edge == Some(false) {
-            let over = (0..self.all.len()).find(|&i| i != at && self.all[i].here && self.all[i].aim.is_some_and(|a| p[0] >= a[0] && p[0] < a[2] && p[1] >= a[1] && p[1] < a[3]));
-            if let Some(over) = over {
-                let (a, b) = (self.all[at].screen, self.all[over].screen);
-                (self.all[at].screen, self.all[over].screen) = (b, a);
-                self.all.swap(at, over);
-            } else {
-                self.all[at].screen = screen;
+        let zoomed = zoomed && held.filled;
+        let screen = unsafe { MonitorFromPoint(POINT { x: p[0] as i32, y: p[1] as i32 }, MONITOR_DEFAULTTONEAREST).0 as isize };
+        let whole = held.edges == Some([false; 4]);
+        let was = held.base.iter().find(|b| b.0 == held.window).map_or(self.all[at].screen, |b| b.1);
+        self.all[at].large = zoomed;
+        if !self.all[at].tiled {
+            // One that floats lies where it is put.
+            (self.all[at].screen, self.all[at].before) = (screen, seen(held.window).0);
+            if self.all[at].float || !whole || self.rule(screen).is_none() || self.all[at].large {
+                return;
+            }
+        }
+        if self.all[at].large {
+            // Let go at the top of a screen it fills that one, and has its place there.
+            if whole && self.all[at].screen != screen {
+                self.carry(at, screen, None);
+            }
+            if let Some(at) = self.all.iter().position(|t| t.window == held.window) {
+                self.settles(at, was);
+                self.all[at].aim = None;
+            }
+            return self.lay(false);
+        }
+        if whole {
+            self.settles(at, was);
+            if self.rule(screen).is_none() {
+                // To a screen without tiling: it stays where it was let go.
+                let now = seen(held.window).0;
+                let t = &mut self.all[at];
+                (t.screen, t.before, t.tiled, t.aim, t.full) = (screen, now, false, None, false);
+                return self.lay(false);
             }
         }
         // Wherever it was let go, it has a way to go from there.
         for t in self.all.iter_mut().filter(|t| t.window == held.window) {
-            (t.aim, t.asked) = (None, None);
+            (t.aim, t.asked, t.at, t.moving) = (None, None, if whole { seen(t.window).0 } else { t.at }, false);
         }
-        self.lay(false, false);
+        self.lay(false);
+        if whole {
+            self.stage.front(held.window);
+        }
+    }
+
+    /// To another screen, as the window with this number there: those from there on move up by one, and none leaves.
+    fn carry(&mut self, at: usize, screen: isize, n: Option<usize>) {
+        let mut t = self.all.remove(at);
+        t.screen = screen;
+        let others = self.on_screen(screen);
+        let to = n.and_then(|n| others.get(n).copied()).or(others.last().map(|l| l + 1)).unwrap_or(self.all.len());
+        self.all.insert(to, t);
+    }
+
+    /// It belongs to another screen for good. Once tiling is off it goes back to a place there, not to the old screen.
+    fn settles(&mut self, at: usize, was: isize) {
+        let t = &mut self.all[at];
+        if t.screen == was {
+            return;
+        }
+        let (a, b) = (monitor(was).1, monitor(t.screen).1);
+        for i in 0..2 {
+            let wide = (t.before[i + 2] - t.before[i]).min(b[i + 2] - b[i]);
+            let from = (b[i] + t.before[i] - a[i]).min(b[i + 2] - wide).max(b[i]);
+            (t.before[i], t.before[i + 2]) = (from, from + wide);
+        }
+        (t.least, t.learnt, t.again) = (least(t.window), None, 0);
     }
 
     /// Now and then: a window that moved by itself is put back, a few times at most, and a screen whose room is
     /// another one (the dock came or went) is laid out anew.
     fn care(&mut self) {
-        let scale = self.scale();
-        let mut screens: Vec<isize> = self.all.iter().filter(|t| t.here).map(|t| t.screen).collect();
-        screens.sort();
-        screens.dedup();
-        if screens.iter().map(|s| room(*s, scale).0).collect::<Vec<_>>() != self.rooms {
-            return self.lay(false, false);
+        if self.stage.up() || self.gone.is_some() {
+            return;
         }
-        let mut away = false;
-        for t in self.all.iter_mut().filter(|t| t.here && !t.moving && t.again < 3) {
+        if self.rooms.iter().any(|(s, r)| self.room(*s).0 != *r) {
+            for t in self.all.iter_mut().filter(|t| t.tiled) {
+                t.at = seen(t.window).0;
+            }
+            return self.lay(false);
+        }
+        // Brought to another screen in some other way than by hand (a key, a program itself): it belongs there now.
+        let mut other = false;
+        for i in 0..self.all.len() {
+            let (window, was) = (self.all[i].window, self.all[i].screen);
+            if !self.all[i].here || self.all[i].moving || screen_of(window) == was {
+                continue;
+            }
+            other = true;
+            self.all[i].screen = screen_of(window);
+            self.settles(i, was);
+            let free = self.rule(self.all[i].screen).is_none();
+            let t = &mut self.all[i];
+            (t.aim, t.asked, t.at) = (None, None, seen(window).0);
+            if free && !t.large {
+                // Without tiling there it stays where it was brought.
+                (t.tiled, t.before, t.full) = (false, t.at, false);
+            }
+        }
+        if other {
+            return self.lay(false);
+        }
+        let mut away = Vec::new();
+        for (i, t) in self.all.iter_mut().enumerate().filter(|(_, t)| t.here && t.tiled && !t.large && !t.moving && t.again < 3) {
             if let Some(aim) = t.aim {
                 let now = seen(t.window).0;
-                // A window can have a smallest size of its own: then only its corner counts.
-                if (now[0] - aim[0]).abs() > 3. || (now[1] - aim[1]).abs() > 3. {
-                    t.again += 1;
-                    (t.from, t.since, t.time, t.moving, t.asked) = (now, ticks(), TIME, true, None);
-                    away = true;
+                // A window can have a smallest size of its own: that is known by now. Windows moves windows by itself
+                // when the room of a screen changes, and leaves them the size they had.
+                let big = |i: usize| now[i + 2] - now[i] > (aim[i + 2] - aim[i]).max(t.least[i]) + 3.;
+                if (now[0] - aim[0]).abs() > 3. || (now[1] - aim[1]).abs() > 3. || big(0) || big(1) {
+                    away.push((i, aim, t.again + 1));
+                    t.at = now;
                 }
             }
         }
-        _ = away;
+        if !away.is_empty() {
+            self.cover(&away.iter().map(|a| self.all[a.0].screen).collect::<Vec<_>>());
+            for (i, aim, again) in away {
+                self.send(i, aim, self.long(TIME), 0);
+                self.all[i].again = again;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- by keys
+
+    fn key(&mut self, n: usize) {
+        if n == 10 {
+            return crate::sheet::tiling(|s| s.tiling = !s.tiling);
+        }
+        if !self.plan.on || self.gone.is_some() {
+            return;
+        }
+        let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }.0 as isize;
+        let Some(at) = self.all.iter().position(|t| t.window == front && t.here) else {
+            // Nothing of ours is in front: the first window is.
+            if n < 4 && let Some(t) = self.all.iter().find(|t| t.here && t.tiled) {
+                crate::tasks::show(t.window);
+            }
+            return;
+        };
+        let screen = self.all[at].screen;
+        match n {
+            0..=7 => {
+                // Over the edge of a screen it goes on to the next one.
+                let places: Vec<(usize, Four)> = (0..self.all.len()).filter(|&i| i != at && self.all[i].here && (self.all[i].tiled || n < 4)).map(|i| (i, self.all[i].aim.unwrap_or(self.all[i].at))).collect();
+                let from = self.all[at].aim.unwrap_or(seen(front).0);
+                match beside(&places, from, n % 4) {
+                    Some(to) if n < 4 => crate::tasks::show(self.all[to].window),
+                    Some(to) if self.all[at].tiled => {
+                        let there = self.all[to].screen;
+                        if there == screen {
+                            self.all.swap(at, to);
+                        } else {
+                            // On the next screen it gets a place of its own: nobody has to leave for it.
+                            let n = self.on_screen(there).iter().position(|&i| i == to);
+                            self.carry(at, there, n);
+                            if let Some(at) = self.all.iter().position(|t| t.window == front) {
+                                self.settles(at, screen);
+                            }
+                        }
+                        self.lay(false);
+                    }
+                    // Nothing lies there, but perhaps a screen without windows.
+                    None if n >= 4 => {
+                        let empty: Vec<(usize, Four)> = screens().iter().enumerate().filter(|(_, s)| s.0 != screen).map(|(i, s)| (i, s.2)).collect();
+                        if let Some(to) = beside(&empty, from, n % 4) {
+                            self.all[at].screen = screens()[to].0;
+                            self.settles(at, screen);
+                            self.lay(false);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            8 => {
+                let t = &mut self.all[at];
+                t.float = !t.float;
+                if !t.float {
+                    t.before = seen(t.window).0;
+                    t.at = t.before;
+                    t.full = false;
+                    if t.large {
+                        open_up(t.window);
+                        t.large = false;
+                    }
+                }
+                self.lay(false);
+            }
+            9 => {
+                let mut every: Vec<usize> = (0..LAYOUTS.len()).collect();
+                every.extend(self.plan.own.iter().map(|o| OWN + o.id));
+                let now = self.rule(screen).unwrap_or(0);
+                let next = every[(every.iter().position(|l| *l == now).map_or(0, |p| p + 1)) % every.len()];
+                let key = key_of(screen);
+                crate::sheet::tiling(|s| s.lay_on(Some(key), Some(next)));
+            }
+            11 => {
+                if let Some(first) = self.on_screen(screen).first().copied().filter(|f| *f != at && self.all[at].tiled) {
+                    self.all.swap(at, first);
+                    self.lay(false);
+                }
+            }
+            _ => {
+                // The main window wider or narrower: the line beside it.
+                let Some(layout) = self.rule(screen) else { return };
+                let mine = self.on_screen(screen);
+                let tree = build(layout, self.places(screen, mine.len()), &self.plan.own);
+                let (area, _) = self.room(screen);
+                let by = if n == 12 { 0.04 } else { -0.04 };
+                let line = self.line(screen, layout);
+                for edge in [2, 0] {
+                    if let Some((id, r)) = line_at(&tree, area, 0, edge, layout_line(&line)) {
+                        let mut all = Vec::new();
+                        lines(&tree, area, &mut all);
+                        let usual = all.iter().find(|l| l.0 == id).map_or(0.5, |l| (l.2 - r[0]) / (r[2] - r[0]).max(1.));
+                        let now = self.moved.get(&(key_of(screen), layout, id)).copied().unwrap_or(usual);
+                        self.moved.insert((key_of(screen), layout, id), (now + if edge == 2 { by } else { -by }).clamp(0.1, 0.9));
+                        break;
+                    }
+                }
+                self.lay(false);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- the desktop in sight
+
+    fn desktop(&mut self, then: Option<isize>) {
+        let now = ticks();
+        if let Some(g) = &mut self.gone {
+            // Halfway or all the way out: it turns round from where it is, as fast as it is.
+            let p = if g.moving { ((now - g.since) as f32 / ASIDE).min(1.) } else { 1. };
+            let (out, step) = (g.out, 8. / ASIDE);
+            for (window, home, aside, from, speed) in &mut g.all {
+                let to = if out { *aside } else { *home };
+                let at = |p: f32| [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * swing(p) + speed[i] * ASIDE * p.min(1.) * (1. - p.min(1.)).powi(4));
+                let (is, soon) = (at(p), at(p + step));
+                *speed = if g.moving { [0, 1, 2, 3].map(|i| (soon[i] - is[i]) / 8.) } else { [0.; 4] };
+                *from = is;
+                if let Some(h) = self.stage.host(*window) {
+                    h.at = is;
+                }
+            }
+            (g.out, g.since, g.moving) = (!out, now, true);
+            if then.is_some() {
+                g.then = then;
+            }
+            if !g.out {
+                AWAY.store(false, Ordering::Relaxed);
+                self.home();
+            } else {
+                AWAY.store(true, Ordering::Relaxed);
+                g.down = false;
+            }
+            return;
+        }
+        // What tiles still have to do is done first.
+        self.finish();
+        let screens: Vec<(isize, u32, Four)> = screens();
+        let rects: Vec<Four> = screens.iter().map(|s| s.2).collect();
+        let order = crate::glide::ordinary(&rects);
+        if order.is_empty() || crate::rules::still() || bare() || !self.stage.cover(&screens.iter().map(|s| s.0).collect::<Vec<_>>()) {
+            std::thread::spawn(toggle_desktop);
+            return;
+        }
+        let mut turn = false;
+        let all = order.iter().filter_map(|w| {
+            let h = self.stage.host(*w)?;
+            let screen = screens.iter().find(|s| s.0 == screen_of(*w))?;
+            let r = h.at;
+            // Nothing slides onto the screen beside it: the picture ends at the edge of its own.
+            h.within = Some([screen.2[0].min(r[0].max(screen.2[0])), screen.2[1], screen.2[2], screen.2[3]]);
+            let strip = STRIP * unsafe { GetDpiForWindow(hwnd(*w)) }.max(96) as f32 / 96.;
+            let far = (r[0] + r[2]) / 2. - (screen.2[0] + screen.2[2]) / 2.;
+            // To the side it is nearer to; those in the very middle go in turns.
+            let left = if far.abs() < 24. { turn = !turn; turn } else { far < 0. };
+            let by = if left { screen.2[0] + strip - r[2] } else { screen.2[2] - strip - r[0] };
+            Some((*w, r, [r[0] + by, r[1], r[2] + by, r[3]], r, [0.; 4]))
+        }).collect();
+        let iconic = crate::tasks::windows().into_iter().filter(|w| unsafe { IsIconic(hwnd(*w)) }.as_bool()).collect();
+        self.stage.over = true;
+        self.stage.lift();
+        self.pictures.clear();
+        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
+        AWAY.store(true, Ordering::Relaxed);
+    }
+
+    /// The way back begins: the covers lie over the desktop again, and Windows brings the real windows back under them.
+    fn home(&mut self) {
+        let every: Vec<isize> = screens().iter().map(|s| s.0).collect();
+        self.stage.cover(&every);
+        let Some(g) = &mut self.gone else { return };
+        // One that opened meanwhile stands where it is.
+        for h in &mut self.stage.hosts {
+            if !g.all.iter().any(|a| a.0 == h.window) {
+                h.at = seen(h.window).0;
+            }
+        }
+        if std::mem::take(&mut g.shown) && desktop_is_up() {
+            std::thread::spawn(toggle_desktop);
+        }
+    }
+
+    fn aside(&mut self) {
+        let now = ticks();
+        let Some(g) = &mut self.gone else { return };
+        if !g.moving {
+            return;
+        }
+        let part = ((now - g.since) as f32 / ASIDE).min(1.);
+        for (window, home, aside, from, speed) in &g.all {
+            let to = if g.out { aside } else { home };
+            if let Some(h) = self.stage.host(*window) {
+                h.at = if part >= 1. { *to } else { [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * swing(part) + speed[i] * ASIDE * part * (1. - part).powi(4)) };
+            }
+        }
+        if g.out && !g.down {
+            // The pictures are over them: the windows go away beneath, the hindmost first. Windows' own way of showing
+            // the desktop is not used, since it forgets some of them when others come back in between.
+            g.down = true;
+            if let Ok(mut gone) = GONE.lock() {
+                *gone = g.all.iter().rev().map(|a| a.0).filter(|w| !g.iconic.contains(w)).collect();
+            }
+            for (window, ..) in g.all.iter().rev() {
+                plain(*window, true);
+                if crate::tasks::on_taskbar(hwnd(*window)) {
+                    unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWMINNOACTIVE) };
+                }
+            }
+        }
+        if g.out && !g.shown && now - g.since > 700 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
+            // One belongs to a program with more rights than ours: Windows puts that away.
+            g.shown = true;
+            std::thread::spawn(toggle_desktop);
+        }
+        // Windows puts the desktop over everything a moment after it was asked to.
+        if g.out && now - g.since < 900 && desktop_is_up() && self.stage.over {
+            self.stage.lift();
+        }
+        self.stage.draw();
+        if part < 1. {
+            return;
+        }
+        if g.out {
+            // The desktop itself is there now, to be used; only the strips stay. It must really be there first.
+            if desktop_is_up() || now - g.since > 1500 {
+                g.moving = false;
+                self.stage.uncover();
+                self.stage.lift();
+                self.count("aside");
+            }
+            return;
+        }
+        // Home: every window that was open is open again, then the pictures go.
+        for (window, ..) in g.all.iter().rev() {
+            if unsafe { IsIconic(hwnd(*window)) }.as_bool() && !g.iconic.contains(window) {
+                plain(*window, true);
+                unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWNOACTIVATE) };
+            }
+        }
+        let there = !desktop_is_up() && g.all.iter().all(|a| unsafe { !IsWindow(Some(hwnd(a.0))).as_bool() || !IsIconic(hwnd(a.0)).as_bool() });
+        if there && now - g.since > ASIDE as u64 + SETTLE || now - g.since > 2000 {
+            let g = self.gone.take();
+            if let Ok(mut gone) = GONE.lock() {
+                gone.clear();
+            }
+            self.stage.over = false;
+            self.stage.down();
+            self.count("home");
+            if let Some(g) = g {
+                g.all.iter().for_each(|a| plain(a.0, self.all.iter().any(|t| t.window == a.0 && t.tiled && !t.float)));
+                let front = g.then.unwrap_or(g.front);
+                if g.then.is_some() || g.all.iter().any(|a| a.0 == front) {
+                    crate::tasks::show(front);
+                }
+            }
+            for h in &mut self.stage.hosts {
+                h.within = None;
+            }
+        }
+    }
+
+    /// What is on its way arrives now.
+    fn finish(&mut self) {
+        if self.all.iter().any(|t| t.moving) {
+            for t in &mut self.all {
+                if let Some(aim) = t.aim.filter(|_| t.moving) {
+                    (t.time, t.since, t.at, t.asked) = (0., 0, aim, None);
+                }
+            }
+            self.step();
+        }
+        if self.stage.up() && self.gone.is_none() {
+            self.stage.down();
+            self.all.iter().for_each(|t| plain(t.window, t.tiled && t.here && !t.float));
+            self.count("cut short");
+        }
+    }
+
+    // ---------------------------------------------------------------- into the icon and out of it
+
+    fn fly(&mut self, window: isize, icon: Four, down: bool) {
+        let iconic = unsafe { IsIconic(hwnd(window)) }.as_bool();
+        let simple = |w| if down { crate::tasks::minimize(w) } else { crate::tasks::show(w) };
+        if iconic == down || crate::rules::still() || bare() || self.gone.is_some() {
+            return simple(window);
+        }
+        if let Some(f) = self.flights.iter_mut().find(|f| f.window == window) {
+            // Pressed again on the way: it turns round.
+            if f.down != down {
+                let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
+                f.since = ticks() - ((1. - p) * DOWN) as u64;
+                (f.from, f.to, f.down, f.told) = (f.to, f.from, down, 0);
+            }
+            return;
+        }
+        // In a layout it comes up from the icon by itself, and its place is made at the same time.
+        if !down && self.plan.on && self.rule(screen_of(window)).is_some() && self.all.iter().any(|t| t.window == window && !t.float) {
+            plain(window, true);
+            if let Some(t) = self.all.iter_mut().find(|t| t.window == window) {
+                (t.new, t.born) = (true, false);
+            }
+            return crate::tasks::show(window);
+        }
+        let open = if down { seen(window).0 } else { place_of(window) };
+        if self.air.add(window).is_none() {
+            return simple(window);
+        }
+        let (from, to) = if down { (open, icon) } else { (icon, open) };
+        if let Some(h) = self.air.host(window) {
+            (h.at, h.there) = (from, if down { 1. } else { 0. });
+        }
+        self.air.over = true;
+        self.air.lift();
+        plain(window, true);
+        let now = ticks();
+        if down {
+            crate::tasks::minimize(window);
+        }
+        self.flights.push(Flight { window, from, to, since: now, down, told: if down { now } else { 0 } });
+    }
+
+    fn fall(&mut self, window: isize) {
+        let from = self.all.iter().find(|t| t.window == window && t.tiled && t.here && !t.float).map(|t| t.at);
+        let (Some(from), Some(icon)) = (from, icon_of(window)) else { return };
+        if crate::rules::still() || bare() || self.flights.iter().any(|f| f.window == window) || self.air.add(window).is_none() {
+            return;
+        }
+        if let Some(h) = self.air.host(window) {
+            (h.at, h.there) = (from, 1.);
+        }
+        self.air.over = true;
+        self.air.lift();
+        let now = ticks();
+        self.flights.push(Flight { window, from, to: icon, since: now, down: true, told: now });
+    }
+
+    fn flying(&mut self) {
+        let now = ticks();
+        let mut done = Vec::new();
+        for f in &mut self.flights {
+            let part = (now.saturating_sub(f.since) as f32 / DOWN).min(1.);
+            // `much`: how far it is on its way into the icon.
+            let much = if f.down { way_in(part) } else { 1. - way_in(1. - part) };
+            if let Some(h) = self.air.host(f.window) {
+                // It narrows first and falls then, so that it seems to be drawn in.
+                let (a, b) = (f.from, f.to);
+                let narrow = if f.down { much.sqrt() } else { much * much };
+                let side = |i: usize| a[i] + (b[i] - a[i]) * if f.down { narrow * 0.55 + much * 0.45 } else { much };
+                h.at = [side(0), a[1] + (b[1] - a[1]) * much, side(2), a[3] + (b[3] - a[3]) * much];
+                h.there = if f.down { ((1. - part) * 3.2).min(1.) } else { (part * 3.2).min(1.) };
+            }
+            if part >= 1. {
+                if !f.down && f.told == 0 {
+                    f.told = now.max(1);
+                    crate::tasks::show(f.window);
+                }
+                if f.down || now - f.told > 120 {
+                    done.push(f.window);
+                }
+            }
+        }
+        self.air.draw();
+        for w in done {
+            self.flights.retain(|f| f.window != w);
+            self.air.drop_host(w);
+            plain(w, self.plan.on && self.all.iter().any(|t| t.window == w && t.tiled && !t.float));
+            if self.flights.is_empty() {
+                self.count("icon");
+            }
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.all.iter().any(|t| t.moving) || self.held.is_some() || (self.stage.up() && self.gone.is_none()) || self.gone.as_ref().is_some_and(|g| g.moving) || !self.flights.is_empty()
     }
 
     fn tell(&self) {
-        let mut out = format!("tiling {}\r\n", self.on);
+        let every = |l: Option<usize>| l.map_or(0, |l| l + 1);
+        let mut out = format!("tiling {}\r\naway {} stage {} hosts {}\r\n", if self.plan.on { self.plan.layout + 1 } else { 0 }, self.gone.is_some() as u8, self.stage.up() as u8, self.stage.hosts.len());
+        for (screen, key, r) in screens() {
+            out += &format!("screen {key} {} {} {} {} layout {}\r\n", r[0], r[1], r[2], r[3], every(self.rule(screen)));
+        }
         for t in &self.all {
             let now = seen(t.window).0;
             let aim = t.aim.unwrap_or(now);
-            out += &format!("tile {} {} {} {} aim {} {} {} {} here {} {}\r\n", now[0], now[1], now[2], now[3], aim[0].round(), aim[1].round(), aim[2].round(), aim[3].round(), t.here as u8, crate::tasks::title_of(hwnd(t.window)));
+            out += &format!("tile {} {} {} {} aim {} {} {} {} here {} {}\r\n", now[0], now[1], now[2], now[3], aim[0].round(), aim[1].round(), aim[2].round(), aim[3].round(), (t.here && t.tiled) as u8, crate::tasks::title_of(hwnd(t.window)));
         }
+        out += &self.log;
         if let Ok(mut told) = TOLD.lock() {
             *told = out;
         }
     }
+}
+
+fn layout_line<'a>(f: &'a impl Fn(u32, f32, &Node) -> f32) -> &'a dyn Fn(u32, f32, &Node) -> f32 {
+    f
+}
+
+/// Slow at first, then ever quicker: something that is drawn in.
+fn way_in(part: f32) -> f32 {
+    let p = part.clamp(0., 1.);
+    p * p * (1.9 - 0.9 * p)
+}
+
+/// Where a window that is put away will lie when it comes back, as the eye sees it.
+fn place_of(window: isize) -> Four {
+    let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe { _ = GetWindowPlacement(hwnd(window), &mut place) };
+    let r = place.rcNormalPosition;
+    let screen = unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST).0 as isize };
+    let (all, free) = monitor(screen);
+    if place.flags.contains(WPF_RESTORETOMAXIMIZED) {
+        return free;
+    }
+    // Windows counts these from the room that is left free, not from the screen.
+    let (x, y) = (free[0] - all[0], free[1] - all[1]);
+    let edge = 7. * unsafe { GetDpiForWindow(hwnd(window)) }.max(96) as f32 / 96.;
+    [r.left as f32 + x + edge, r.top as f32 + y, r.right as f32 + x - edge, r.bottom as f32 + y - edge]
+}
+
+/// Where the dock shows the program of a window, if it does.
+fn icon_of(window: isize) -> Option<Four> {
+    crate::dock::icon_of(window)
 }
 
 unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, child: i32, _: u32, _: u32) {
@@ -555,108 +1818,151 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
         _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Ordering::Relaxed);
         _ = tell.send(());
+        // What moves with the picture of the screen comes before what can wait.
+        _ = windows::Win32::System::Threading::SetThreadPriority(windows::Win32::System::Threading::GetCurrentThread(), windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST);
         let mut tiles = Tiles::default();
+        tiles.stage.prepare();
         let mut hooks: Vec<HWINEVENTHOOK> = Vec::new();
+        let mut keys: Vec<(u32, u32)> = Vec::new();
         // When the windows are to be looked at again, and when they were last cared for.
         let (mut due, mut cared) = (0u64, 0u64);
         loop {
-            let moving = tiles.all.iter().any(|t| t.moving) || tiles.held.is_some();
-            if moving {
+            if tiles.busy() {
                 let before = std::time::Instant::now();
                 if DwmFlush().is_err() || before.elapsed().as_micros() < 500 {
                     std::thread::sleep(std::time::Duration::from_millis(7));
                 }
+                let now = std::time::Instant::now();
+                if let Some(last) = tiles.before.replace(now) {
+                    tiles.pictures.push((now - last).as_secs_f32() * 1000.);
+                } else {
+                    crate::pace::begin("windows move", 600);
+                }
             } else {
-                let wait = if due > 0 { due.saturating_sub(ticks()).clamp(1, 500) as u32 } else if tiles.on > 0 { 500 } else { u32::MAX };
+                tiles.before = None;
+                let wait = if due > 0 { due.saturating_sub(ticks()).clamp(1, 500) as u32 } else if tiles.plan.on || tiles.gone.is_some() { 500 } else { u32::MAX };
                 MsgWaitForMultipleObjects(None, false, wait, QS_ALLINPUT);
             }
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                 match m.message {
-                    WM_EVENT if tiles.on > 0 => {
-                        let window = m.lParam.0;
-                        match m.wParam.0 as u32 {
+                    WM_EVENT => {
+                        let (window, event) = (m.lParam.0, m.wParam.0 as u32);
+                        // A window was opened or brought to the front while the others are aside: all come back.
+                        if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
+                            tiles.desktop(Some(window));
+                            continue;
+                        }
+                        if !tiles.plan.on || tiles.gone.is_some() {
+                            continue;
+                        }
+                        match event {
                             EVENT_SYSTEM_MOVESIZESTART => {
+                                tiles.finish();
                                 if let Some(t) = tiles.all.iter_mut().find(|t| t.window == window && t.here) {
                                     t.moving = false;
-                                    tiles.held = Some(Held { window, from: seen(window).0, edge: None });
+                                    let place = t.tiled.then_some((t.screen, window));
+                                    let base = tiles.all.iter().map(|t| (t.window, t.screen)).collect();
+                                    let place = place.map(|(screen, w)| (screen, tiles.on_screen(screen).iter().position(|&i| tiles.all[i].window == w).filter(|_| tiles.on_screen(screen).len() > 1)));
+                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None, soft: mouse(), seen: None, base, place, want: None, filled: IsZoomed(hwnd(window)).as_bool() });
                                 }
                             }
                             EVENT_SYSTEM_MOVESIZEEND => tiles.drop(),
-                            // A new window is asked after a moment later: by then it has its size.
+                            // Put away by its own button: its picture goes into the icon while the others take its room.
+                            EVENT_SYSTEM_MINIMIZESTART => {
+                                tiles.fall(window);
+                                due = ticks().max(1);
+                            }
+                            // A new window is taken in as soon as it shows, and looked at again when it has its size.
+                            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if fits(window) => due = ticks().max(1),
                             _ => due = if due == 0 { ticks() + 40 } else { due },
                         }
                     }
-                    WM_EVENT | WM_WAKE => {}
+                    WM_HOTKEY => tiles.key(m.wParam.0),
+                    crate::glide::WM_PRESSED => {
+                        if tiles.gone.is_some() {
+                            tiles.desktop(Some(m.wParam.0 as isize));
+                        } else {
+                            tiles.finish();
+                        }
+                    }
+                    WM_WAKE => {}
                     _ => _ = DispatchMessageW(&m),
                 }
             }
-            let wanted = WANTED.load(Ordering::Relaxed);
-            if wanted != tiles.on {
-                tiles.turn(wanted);
-                if wanted > 0 && hooks.is_empty() {
-                    let mut hook = |from: u32, to: u32| hooks.push(SetWinEventHook(from, to, None, Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
-                    hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
-                    hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND);
-                    hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
-                    hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE);
-                    hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
-                } else if wanted == 0 {
-                    for hook in hooks.drain(..) {
-                        _ = UnhookWinEvent(hook);
+            for ask in ASKS.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default() {
+                match ask {
+                    Ask::Desktop => tiles.desktop(None),
+                    Ask::Down(w, icon) => tiles.fly(w, icon, true),
+                    Ask::Up(w, icon) => tiles.fly(w, icon, false),
+                    Ask::Even => {
+                        tiles.moved.clear();
+                        if tiles.plan.on && tiles.gone.is_none() {
+                            tiles.lay(false);
+                        }
                     }
                 }
+            }
+            let mut plan = PLAN.lock().ok().and_then(|p| p.clone()).unwrap_or_default();
+            if QUIET.load(Ordering::Relaxed) {
+                plan.keys.clear();
+            }
+            if plan.keys != keys {
+                (0..keys.len()).for_each(|i| _ = UnregisterHotKey(None, i as i32));
+                keys = plan.keys.clone();
+                for (i, (with, key)) in keys.iter().enumerate().filter(|(_, k)| k.1 != 0) {
+                    // Held down it says itself again only where that makes sense. One that is taken stays with its owner.
+                    let again = if i >= 12 { HOT_KEY_MODIFIERS(0) } else { MOD_NOREPEAT };
+                    _ = RegisterHotKey(None, i as i32, HOT_KEY_MODIFIERS(*with) | again, *key);
+                }
+            }
+            if tiles.gone.is_none() {
+                tiles.take(plan);
+            }
+            let listen = tiles.plan.on || tiles.gone.is_some();
+            if listen && hooks.is_empty() {
+                let mut hook = |from: u32, to: u32| hooks.push(SetWinEventHook(from, to, None, Some(event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
+                hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
+                hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND);
+                hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
+                hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE);
+                hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
+            } else if !listen && !hooks.is_empty() {
+                hooks.drain(..).for_each(|h| _ = UnhookWinEvent(h));
             }
             if due > 0 && ticks() >= due {
                 due = 0;
-                if tiles.on > 0 && tiles.held.is_none() && tiles.look() {
-                    tiles.lay(true, false);
+                if tiles.plan.on && tiles.held.is_none() && tiles.gone.is_none() && tiles.look() {
+                    tiles.lay(false);
                 }
             }
-            tiles.hold();
-            tiles.step();
-            if tiles.on > 0 && tiles.held.is_none() && ticks().saturating_sub(cared) > 500 {
+            if tiles.gone.is_some() {
+                tiles.aside();
+            } else {
+                tiles.hold();
+                tiles.step();
+                if tiles.stage.up() && tiles.stage.buried() {
+                    let screens: Vec<isize> = tiles.all.iter().filter(|t| t.moving && t.here).map(|t| t.screen).collect();
+                    tiles.cover(&screens);
+                }
+                if tiles.stage.up() || !tiles.all.is_empty() {
+                    tiles.land();
+                }
+            }
+            if !tiles.flights.is_empty() {
+                tiles.flying();
+            }
+            if ticks().saturating_sub(cared) > 500 {
                 cared = ticks();
-                if tiles.look() {
-                    tiles.lay(true, false);
-                }
-                tiles.care();
-                tiles.tell();
-            } else if tiles.on == 0 && tiles.all.is_empty() {
-                tiles.tell();
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn places_fill_the_room_and_never_overlap() {
-        for layout in 0..LAYOUTS.len() {
-            for n in 1..12 {
-                let mut out = Vec::new();
-                places(&build(layout, n), [0., 0., 1920., 1000.], 5., layout, &Moved::new(), &mut out);
-                assert_eq!(out.len(), n);
-                let room: f32 = out.iter().map(|(_, r)| (r[2] - r[0] + 10.) * (r[3] - r[1] + 10.)).sum();
-                assert!((room - 1920. * 1000.).abs() < 50., "{layout} {n}: {room}");
-                for (i, (_, a)) in out.iter().enumerate() {
-                    for (_, b) in &out[i + 1..] {
-                        assert!(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]);
+                if tiles.plan.on && tiles.held.is_none() && tiles.gone.is_none() {
+                    if tiles.look() {
+                        tiles.lay(false);
                     }
+                    tiles.care();
                 }
+                tiles.tell();
+            } else if !tiles.busy() && !tiles.plan.on {
+                tiles.tell();
             }
-        }
-    }
-
-    #[test]
-    fn the_way_is_soft_and_does_not_go_too_far() {
-        assert_eq!((way(0.) * 100.).round(), 0.);
-        assert_eq!(way(1.), 1.);
-        for i in 0..100 {
-            let (a, b) = (way(i as f32 / 100.), way((i + 1) as f32 / 100.));
-            assert!(b >= a && b <= 1.);
         }
     }
 }

@@ -30,6 +30,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Room under the shelf, around the signs in it, between them, and above everything for a name.
 const UNDER: f32 = 8.;
 const AROUND: f32 = 9.;
+/// The air over the shelf that belongs to the room it keeps.
+pub const OVER: f32 = 4.;
 
 const NAME: f32 = 40.;
 
@@ -164,6 +166,8 @@ struct Dock {
     /// The program whose windows are shown as small pictures above it, and since when the mouse rests on a program.
     peeked: Option<usize>,
     rested: u64,
+    /// When the last step was: the way is the same on every screen, however many pictures it shows.
+    stepped: u64,
     care: ((f32, f32), f32),
     canvas: Canvas,
     look: Look,
@@ -276,6 +280,16 @@ impl Dock {
         self.base() + 2. * AROUND
     }
 
+    /// The room at the two ends of the shelf: the same as above and under the signs. A capsule needs a little more, or
+    /// its round ends would come nearer to the corner signs than its straight sides do.
+    fn ends(&self) -> f32 {
+        match self.theme.shape() {
+            _ if self.theme.square() => AROUND,
+            Shape::Windows | Shape::Aero | Shape::Mac => AROUND,
+            _ => AROUND + 4.,
+        }
+    }
+
     /// How tall the window is: the shelf, the room the signs grow into, and a name above them.
     fn tall(&self) -> f32 {
         UNDER + self.shelf() + self.base() * (self.grows() - 1.) + NAME
@@ -353,7 +367,7 @@ impl Dock {
                     SHAppBarMessage(ABM_NEW, &mut data);
                     self.registered = true;
                 }
-                let room = ((UNDER + self.shelf() + 4.) * scale).round() as i32;
+                let room = ((UNDER + self.shelf() + OVER) * scale).round() as i32;
                 data.uEdge = ABE_BOTTOM;
                 data.rc = RECT { left: 0, top: tall - room, right: wide, bottom: tall };
                 SHAppBarMessage(ABM_QUERYPOS, &mut data);
@@ -496,16 +510,21 @@ impl Dock {
 
     fn step(&mut self) -> bool {
         let mut moving = false;
+        let now = ticks();
+        // After a rest the first step is as long as one picture; a late one makes up for it, within reason.
+        let passed = match now - self.stepped { 0 => 1., p if p > 200 => 16., p => (p as f32).min(50.) } / 16.67;
+        self.stepped = now;
+        let part = |of: f32| 1. - (1. - of).powf(passed);
         // Signs on their way to a new place: quick first, soft at the end.
         self.shift.retain(|_, by| {
-            *by *= 0.74;
+            *by *= 1. - part(0.26);
             by.abs() > 0.3
         });
         moving |= !self.shift.is_empty();
         let wanted = self.wanted();
         for (i, want) in self.items.iter_mut().zip(wanted) {
             if (i.size - want).abs() > 0.15 {
-                i.size += (want - i.size) * 0.26;
+                i.size += (want - i.size) * part(0.26);
                 moving = true;
             } else {
                 i.size = want;
@@ -522,7 +541,7 @@ impl Dock {
         }
         let goal = if self.out { 1. } else { 0. };
         if (self.shown - goal).abs() > 0.004 {
-            self.shown += (goal - self.shown) * 0.2;
+            self.shown += (goal - self.shown) * part(0.2);
             moving = true;
         } else {
             self.shown = goal;
@@ -550,7 +569,7 @@ impl Dock {
             } else if self.shown < 0.5 {
                 CreateRectRgn(wide / 4, high - (3. * scale) as i32, wide * 3 / 4, high)
             } else {
-                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * AROUND + 8.;
+                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * self.ends();
                 let (l, r) = ((wide as f32 - total * scale) / 2., (wide as f32 + total * scale) / 2.);
                 CreateRectRgn(l as i32, high - ((UNDER + self.shelf()) * scale) as i32, r as i32, high)
             };
@@ -584,7 +603,7 @@ impl Dock {
         let sunk = (1. - self.shown) * (UNDER + self.shelf() + 6.);
         let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let floor = high - UNDER + sunk;
-        let shelf = rect((wide - total) / 2. - AROUND - 4., floor - self.shelf(), (wide + total) / 2. + AROUND + 4., floor);
+        let shelf = rect((wide - total) / 2. - self.ends(), floor - self.shelf(), (wide + total) / 2. + self.ends(), floor);
 
         // ---- the shelf, in the way of the look
         let way = self.settings.way();
@@ -597,7 +616,10 @@ impl Dock {
         // A square shelf keeps a little off the rim of its window, so that all four of its lines are whole, also
         // when the picture is shifted a pixel to spare the screen.
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
-        self.canvas.surface(shelf, round, &look);
+        // Its glass is made for the shelf at rest and drawn out as the icons grow: not made anew for every step.
+        let still: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let rest = rect((wide - still) / 2. - self.ends(), high - UNDER - self.shelf(), (wide + still) / 2. + self.ends(), high - UNDER);
+        self.canvas.drawn_out(shelf, round, rest, &look);
         // ---- what stands on it
         let mut zones = Vec::new();
         let mut x = (wide - total) / 2.;
@@ -703,6 +725,7 @@ impl Dock {
             self.canvas.text_in(&name, plate, Font::Small, look.text, Align::Center, false);
         }
         self.zones = zones;
+        self.tell_icons();
         self.canvas.end();
     }
 
@@ -710,6 +733,34 @@ impl Dock {
         let scale = self.canvas.scale();
         let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
         (p.x, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1))
+    }
+
+    /// Where a sign stands on the screen when the mouse is not on the dock, in pixels.
+    fn icon_at(&self, n: usize) -> Option<[f32; 4]> {
+        let zone = self.canvas.flip(self.zones.iter().find(|z| z.1 == n)?.0);
+        let (s, size) = (self.canvas.scale(), self.base());
+        let (middle, foot) = ((zone.l + zone.r) / 2., self.at.bottom as f32 - (UNDER + 8.) * s);
+        let x = self.at.left as f32 + middle * s;
+        Some([x - size * s / 2., foot - size * s, x + size * s / 2., foot])
+    }
+
+    /// Tells the others where each window's program stands.
+    fn tell_icons(&self) {
+        let mut all = Vec::new();
+        for (_, n) in &self.zones {
+            if let What::Task(t) = self.items[*n].what
+                && let (Some(task), Some(at)) = (self.tasks.get(t), self.icon_at(*n))
+            {
+                all.extend(task.windows.iter().map(|w| (*w, at)));
+                if let Ok(mut i) = PROGRAMS.lock() {
+                    i.retain(|p| p.0 != task.path);
+                    i.push((task.path.clone(), at));
+                }
+            }
+        }
+        if let Ok(mut i) = ICONS.lock() {
+            *i = all;
+        }
     }
 
     fn press(&mut self, n: usize, new: bool) {
@@ -721,8 +772,8 @@ impl Dock {
                 if task.windows.is_empty() || new {
                     self.items[n].hop = ticks();
                     crate::tasks::start(&task.path);
-                } else {
-                    tasks::press(&task);
+                } else if tasks::press(&task, self.icon_at(n)) {
+                    self.pictures_of(n, t);
                 }
             }
             What::Downloads | What::Folder(_) | What::Bin => {
@@ -778,6 +829,14 @@ impl Dock {
         }
     }
 
+    /// The pictures of its windows at once, without waiting for the mouse to rest.
+    fn pictures_of(&mut self, n: usize, t: usize) {
+        if self.peeked != Some(t) {
+            (self.hot, self.rested) = (Some(n), 0);
+            self.peek();
+        }
+    }
+
     fn menu(&mut self, n: Option<usize>) {
         use crate::menu::{line, rule};
         let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
@@ -794,7 +853,7 @@ impl Dock {
             lines.push(line(6, 0xE718, if tasks::kept(&task.key) { "Unpin from the dock" } else { "Pin to the dock" }));
             // A program with a drawn logo can show its own icon instead, and go back.
             if crate::logos::of(&task.path).is_some() {
-                lines.push(line(9, 0xE8B9, if tasks::plain(&task.path) { "Use the drawn logo" } else { "Use the program's own icon" }));
+                lines.push(line(9, 0xE8B9, if tasks::draws(&task.path) { "Use original icon" } else { "Use Dockt icon" }));
             }
             lines.push(rule());
         }
@@ -811,6 +870,8 @@ impl Dock {
         lines.push(zoom);
         lines.push(rule());
         lines.push(line(3, 0xE771, "Customize Dockt"));
+        lines.push(line(crate::bar::RESTART, 0xE72C, "Restart Dockt"));
+        lines.push(line(crate::bar::QUIT, 0xE7E8, "Quit Dockt"));
         self.menu_for = n;
         crate::menu::show(self.hwnd, WM_MENU, lines, true);
     }
@@ -836,6 +897,7 @@ impl Dock {
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
                 3 => crate::edit::open_at("Dock"),
+                298 | 299 => crate::bar::ask(chosen as usize),
                 7 => {
                     if let Some(folder) = &folder {
                         let mut all = folders();
@@ -857,7 +919,7 @@ impl Dock {
                 }
                 9 => {
                     if let Some(task) = &task {
-                        tasks::set_plain(&task.path, !tasks::plain(&task.path));
+                        tasks::set_draws(&task.path, !tasks::draws(&task.path));
                         // Fetched anew, here and wherever else it shows.
                         self.pictures.remove(&task.path);
                         self.read();
@@ -891,6 +953,9 @@ impl Dock {
         for (r, n) in &self.zones {
             let i = &self.items[*n];
             let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - UNDER - self.shelf() / 2.);
+            if let What::Task(t) = i.what {
+                self.tasks.get(t).iter().flat_map(|t| &t.windows).for_each(|w| out += &format!("window {w}\r\n"));
+            }
             out += &format!("item {} {} {:?} {:.0} {}\r\n", (x * scale) as i32, (y * scale) as i32, i.what, i.size, i.name);
         }
         _ = std::fs::write(join(&crate::settings::folder(), "dock.txt"), out);
@@ -901,7 +966,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     unsafe {
         match message {
             WM_PAINT => {
-                with(|d| d.paint());
+                if with(|d| d.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TIMER if w.0 == 7 => {
@@ -938,6 +1005,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         d.carry(x);
                     }
                     if d.mouse.is_none() {
+                        crate::pace::begin("over the dock", 700);
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         _ = TrackMouseEvent(&mut track);
                     }
@@ -1048,15 +1116,33 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
-        crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped });
+        crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped, into: |_| {} });
         with(|d| d.read());
     }
 }
 
 /// The programs as the bar knows them now, and the window in front.
+static ICONS: std::sync::Mutex<Vec<(isize, [f32; 4])>> = std::sync::Mutex::new(Vec::new());
+static PROGRAMS: std::sync::Mutex<Vec<(String, [f32; 4])>> = std::sync::Mutex::new(Vec::new());
+
+/// Where the sign of a window's program stands on the dock, in pixels of the screen. One that has just opened is known
+/// by its program.
+pub fn icon_of(window: isize) -> Option<[f32; 4]> {
+    if let Some(at) = ICONS.lock().ok()?.iter().find(|i| i.0 == window) {
+        return Some(at.1);
+    }
+    let program = tasks::program_of(HWND(window as *mut _));
+    PROGRAMS.lock().ok()?.iter().find(|p| p.0.eq_ignore_ascii_case(&program)).map(|p| p.1)
+}
+
+/// The same without asking Windows anything, for an answer that must come at once.
+pub fn stands(window: isize) -> Option<[f32; 4]> {
+    ICONS.try_lock().ok()?.iter().find(|i| i.0 == window).map(|i| i.1)
+}
+
 pub fn set(tasks: &[Task], front: isize) {
     with(|d| {
         if !d.settings.dock {
@@ -1130,7 +1216,8 @@ fn dropped(paths: Vec<String>, at: POINT) {
 
 /// Files hang over the dock. The sign under them lights up; resting on a folder or the bin opens its panel, so that
 /// they can be let go inside it, and resting on a program brings its window forward, like the taskbar of Windows.
-fn hung(at: POINT) -> u32 {
+fn hung(at: POINT, _: bool) -> crate::drops::Onto {
+    use crate::drops::Onto;
     with(|d| {
         let (x, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
         if d.hot != n || d.mouse.is_none() {
@@ -1144,17 +1231,19 @@ fn hung(at: POINT) -> u32 {
             d.redraw();
         }
         d.mouse = Some(x);
-        let Some(item) = n.and_then(|n| d.items.get(n)) else { return 4 };
+        let Some(item) = n.and_then(|n| d.items.get(n)) else { return Onto::Own(4) };
         let rested = d.over.is_some_and(|o| !o.2 && ticks() - o.1 > 450);
+        let folder = item.icon.clone();
         match item.what {
             What::Folder(_) | What::Downloads | What::Bin => {
                 if rested && let Some(n) = n {
                     d.over = d.over.map(|o| (o.0, o.1, true));
-                    if !crate::stack::shows(&item.icon.clone()) {
+                    if !crate::stack::shows(&folder) {
+                        crate::stack::quietly();
                         d.press(n, false);
                     }
                 }
-                2
+                Onto::Folder(folder)
             }
             What::Task(t) => {
                 if rested {
@@ -1163,12 +1252,12 @@ fn hung(at: POINT) -> u32 {
                         tasks::show(*window);
                     }
                 }
-                0
+                Onto::Nothing
             }
-            _ => 4,
+            _ => Onto::Own(4),
         }
     })
-    .unwrap_or(0)
+    .unwrap_or(Onto::Nothing)
 }
 
 fn hung_away() {

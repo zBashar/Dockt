@@ -34,7 +34,9 @@ impl Way {
 
     /// One step towards `aim`. True: it still moves.
     pub fn step(&mut self, now: u64, aim: f32, (swing, calm): (f32, f32)) -> bool {
-        let passed = now.saturating_sub(std::mem::replace(&mut self.stepped, now)).min(40);
+        let passed = now.saturating_sub(std::mem::replace(&mut self.stepped, now));
+        // It lay still until now: the time since then is not part of the way, or it would begin with a jump.
+        let passed = if passed > 100 { 8 } else { passed.min(40) };
         if self.rests(aim) {
             (self.at, self.speed) = (aim, 0.);
             return false;

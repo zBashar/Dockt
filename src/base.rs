@@ -78,6 +78,16 @@ pub static FILM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 /// Thousandths of a second, from the exact clock: the clock of `GetTickCount` only moves every 16, which shows as
 /// jumps in whatever is moving.
+/// How many times slower a test lets time pass, and whether it films picture by picture.
+pub fn slowness() -> f32 {
+    static SLOW: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *SLOW.get_or_init(|| std::env::var("DOCKT_SLOW").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| (1..=20).contains(v)).unwrap_or(1) as f32)
+}
+pub fn filmed() -> bool {
+    static FILMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FILMED.get_or_init(|| std::env::var("DOCKT_FILM").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
+}
+
 pub fn ticks() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     // For looking at what moves, a test can let time pass more slowly (DOCKT_SLOW=6: six times slower).
@@ -210,6 +220,43 @@ fn run(file: &str, arguments: &str) -> bool {
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info).is_ok() }
+}
+
+// ---------------------------------------------------------------- the screens
+
+/// A screen: the whole of it, and what the bars leave of it.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Screen {
+    pub all: RECT,
+    pub free: RECT,
+    pub first: bool,
+}
+
+/// The screen the mouse is on: where something was asked for, there it opens.
+pub fn here() -> Screen {
+    use windows::Win32::Graphics::Gdi::*;
+    let mut at = POINT::default();
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at);
+        _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY), &mut about);
+    }
+    Screen { all: about.rcMonitor, free: about.rcWork, first: about.dwFlags & 1 != 0 }
+}
+
+/// Brings a window of ours to that screen before it is measured, so that it has the letters and lines of that screen.
+/// Its size follows; it answers with the screen.
+pub fn come_here(window: HWND) -> Screen {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let (screen, mut now) = (here(), RECT::default());
+    unsafe {
+        _ = GetWindowRect(window, &mut now);
+        let a = screen.all;
+        if now.left < a.left || now.left >= a.right || now.top < a.top || now.top >= a.bottom {
+            _ = SetWindowPos(window, None, a.left + 8, a.top + 8, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    screen
 }
 
 // ---------------------------------------------------------------- the registry, only the person's own part

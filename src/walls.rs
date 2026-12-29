@@ -19,7 +19,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::FOLDERID_Pictures;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::UI::Shell::{DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, FOLDERID_Pictures, IDesktopWallpaper};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -30,6 +31,8 @@ const WM_THUMB: u32 = WM_APP + 92;
 const WM_DONE: u32 = WM_APP + 93;
 /// Writes what the window shows into `walls.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 94;
+/// The answer of a menu of this window: 1 this screen, 2 all screens, 11 to 14 the sizes to download.
+const WM_PICK: u32 = WM_APP + 95;
 
 const WIDE: f32 = 980.;
 const HIGH: f32 = 660.;
@@ -41,7 +44,7 @@ const GAP: f32 = 10.;
 /// The kinds, and the words they are looked for with.
 pub const KINDS: [(&str, &str); 15] = [
     // Drawn here, one for each style in light and in dark; there is nothing after them.
-    ("Of the styles", "drawn"),
+    ("Dockt styles", "drawn"),
     ("Nature", "cm:incategory:\"Featured pictures on Wikimedia Commons\" forest fog"),
     ("Mountains", "cm:incategory:\"Featured pictures on Wikimedia Commons\" mountain lake"),
     ("Space", "cm:incategory:\"Featured pictures on Wikimedia Commons\" nebula"),
@@ -60,7 +63,7 @@ pub const KINDS: [(&str, &str); 15] = [
 ];
 
 /// The ways a picture is made to the size of a screen.
-const FITS: [&str; 3] = ["Fill the blanks", "Cut to fill", "Whole picture"];
+const FITS: [&str; 3] = ["Fit with blur", "Fill", "Fit"];
 
 #[derive(Clone, Default, Debug)]
 pub struct Wall {
@@ -153,25 +156,159 @@ fn of_style(n: usize, dark: bool) -> Wall {
     let (style, title) = crate::scenes::SCENES[n];
     let title = format!("{}, {} ({})", crate::words::said(title), crate::words::said(if dark { "Dark" } else { "Light" }).to_lowercase(), crate::words::said(style));
     let full = format!("drawn:style {n} {}", if dark { "dark" } else { "light" });
-    Wall { title, author: "Dockt".into(), licence: "Free to use".into(), small: full.clone(), full, wide: 7680, tall: 4320, from: "Drawn by Dockt".into(), ..Default::default() }
+    Wall { title, author: "Dockt".into(), licence: "Free to use".into(), small: full.clone(), full, wide: 7680, tall: 4320, from: "Made by Dockt".into(), ..Default::default() }
 }
 
-/// Puts the wallpaper of a style on the desktop, only ever after a press on it. Says when it is there.
+/// Dockt's own wallpapers in their order: light and dark of each style, then the drawn landscapes.
+pub fn own_ones() -> Vec<Wall> {
+    let mut all: Vec<Wall> = (0..crate::scenes::SCENES.len()).flat_map(|n| [false, true].map(|dark| of_style(n, dark))).collect();
+    all.extend(picked("Mac style"));
+    all
+}
+
+/// Which of `own_ones` is on the desktop.
+pub fn worn() -> Option<usize> {
+    if !Settings::load().live.is_empty() {
+        return None;
+    }
+    let on: Vec<String> = now_on().into_iter().map(|w| w.1).collect();
+    own_ones().iter().position(|w| on.iter().any(|path| is_file_of(path, w)))
+}
+
+fn is_file_of(path: &str, w: &Wall) -> bool {
+    leaf(path).strip_prefix(&file_name(w)).is_some_and(|rest| rest.starts_with(' ') && rest.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Whether the wallpaper of this style is the one on the desktop.
+pub fn wears(style: &str, dark: bool) -> bool {
+    let n = crate::scenes::SCENES.iter().position(|s| s.0 == style).unwrap_or(0);
+    worn() == Some(n * 2 + dark as usize)
+}
+
+/// Puts one of `own_ones` on every screen, only ever after a press on it. Says when it is there.
+pub fn put_own(which: usize, done: impl FnOnce(bool) + Send + 'static) {
+    let Some(wall) = own_ones().into_iter().nth(which) else { return done(false) };
+    still();
+    std::thread::spawn(move || done(work(&wall, Job::Set, 0, screen()).0.starts_with("Wallpaper applied")));
+}
+
+/// Puts the wallpaper of a style on the desktop.
 pub fn put_of_style(style: &str, dark: bool, done: impl FnOnce(bool) + Send + 'static) {
     let n = crate::scenes::SCENES.iter().position(|s| s.0 == style).unwrap_or(0);
+    put_own(n * 2 + dark as usize, done);
+}
+
+/// One that moves would lie over a picture: it is turned off.
+fn still() {
     let mut settings = Settings::load();
     if !settings.live.is_empty() {
-        // One that moves would lie over it.
         settings.live.clear();
         settings.save();
         crate::live::read();
     }
-    std::thread::spawn(move || done(work(&of_style(n, dark), Job::Set, 0).0.starts_with("It is")));
+}
+
+// ---------------------------------------------------------------- the desktop's own wallpaper
+
+fn desktop() -> Option<IDesktopWallpaper> {
+    unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok() }
+}
+
+fn taken(p: PWSTR) -> String {
+    let words = if p.is_null() { String::new() } else { unsafe { p.to_string().unwrap_or_default() } };
+    unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+    words
+}
+
+/// The screens as the desktop knows them: the name of each and where it is. Unplugged ones are left out.
+fn screens(d: &IDesktopWallpaper) -> Vec<(String, RECT)> {
+    unsafe {
+        (0..d.GetMonitorDevicePathCount().unwrap_or(0))
+            .filter_map(|i| {
+                let id = taken(d.GetMonitorDevicePathAt(i).ok()?);
+                let place = d.GetMonitorRECT(&h(&id)).ok()?;
+                (place.right > place.left && place.bottom > place.top).then_some((id, place))
+            })
+            .collect()
+    }
+}
+
+/// The picture on every screen: the screen's name, and the file.
+fn now_on() -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = desktop().map(|d| screens(&d).into_iter().filter_map(|(id, _)| Some((id.clone(), taken(unsafe { d.GetWallpaper(&h(&id)) }.ok()?)))).collect()).unwrap_or_default();
+    if all.iter().all(|a| a.1.is_empty()) {
+        all = vec![(String::new(), reg_text("Control Panel\\Desktop", "WallPaper").unwrap_or_default())];
+    }
+    all
+}
+
+fn before_file() -> String {
+    join(&crate::settings::folder(), "wallpaper-before.txt")
+}
+
+/// Remembers the person's own picture before one from here takes its place. One of ours is never "their own".
+fn remember() {
+    let on = now_on();
+    let ours = pictures_folder().to_lowercase();
+    if on.iter().all(|(_, path)| path.is_empty() || path.to_lowercase().starts_with(&ours)) {
+        return;
+    }
+    let way = desktop().and_then(|d| unsafe { d.GetPosition() }.ok()).map_or(DWPOS_FILL.0, |p| p.0);
+    let mut out = format!("{way}\r\n");
+    for (id, path) in on {
+        out += &format!("{id}\t{path}\r\n");
+    }
+    _ = std::fs::write(before_file(), out);
+}
+
+/// Whether there is a picture of the person's own to go back to.
+pub fn can_go_back() -> bool {
+    std::path::Path::new(&before_file()).exists()
+}
+
+/// The person's own picture is on the desktop again, as it was.
+pub fn go_back(done: impl FnOnce(bool) + Send + 'static) {
+    still();
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let text = std::fs::read_to_string(before_file()).unwrap_or_default();
+        let mut lines = text.lines();
+        let way: i32 = lines.next().and_then(|w| w.parse().ok()).unwrap_or(DWPOS_FILL.0);
+        let Some(d) = desktop() else { return done(false) };
+        let mut fine = false;
+        for (id, path) in lines.filter_map(|l| l.split_once('\t')).filter(|(_, path)| std::path::Path::new(path).exists()) {
+            let name = h(id);
+            fine |= unsafe { d.SetWallpaper(if id.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) }, &h(path)) }.is_ok();
+        }
+        if fine {
+            unsafe { _ = d.SetPosition(DESKTOP_WALLPAPER_POSITION(way)) };
+            _ = std::fs::remove_file(before_file());
+        }
+        done(fine);
+    });
+}
+
+/// "Dockt wallpapers" in the menu of the desktop, where wallpapers are looked for. `on` false takes it away again.
+pub fn in_desktop_menu(on: bool) {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    const PLACE: &str = "Software\\Classes\\DesktopBackground\\Shell\\Dockt";
+    if !on {
+        unsafe { _ = RegDeleteTreeW(HKEY_CURRENT_USER, &h(PLACE)) };
+        return;
+    }
+    let own = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
+    let words = if crate::words::arabic() { "خلفيات Dockt" } else { "Dockt wallpapers" };
+    let command = format!("\"{own}\" --wallpapers");
+    for (key, name, value) in [(PLACE.to_string(), "MUIVerb", words.to_string()), (PLACE.to_string(), "Icon", format!("\"{own}\",0")), (format!("{PLACE}\\command"), "", command)] {
+        if reg_text(&key, name).as_deref() != Some(value.as_str()) {
+            reg_write(&key, name, &value);
+        }
+    }
 }
 
 /// The pictures chosen by hand for a kind: one line each in `picks.txt`, with its maker, licence and pages.
 fn picked(kind: &str) -> Vec<Wall> {
-    if kind == "Of the styles" {
+    if kind == "Dockt styles" {
         // The two of the style that is on come first.
         let on = crate::scenes::SCENES.iter().position(|s| s.0 == Settings::load().style().name).unwrap_or(0);
         let mut order: Vec<usize> = (0..crate::scenes::SCENES.len()).collect();
@@ -180,7 +317,7 @@ fn picked(kind: &str) -> Vec<Wall> {
     }
     if kind == "Mac style" {
         // These are not fetched: Dockt draws them itself, as large as the screen.
-        return crate::drawn::SCENES.iter().map(|(name, title)| Wall { title: crate::words::said(title).into_owned(), author: "Dockt".into(), licence: "Free to use".into(), licence_page: String::new(), page: String::new(), full: format!("drawn:{name}"), small: format!("drawn:{name}"), wide: 7680, tall: 4320, from: "Drawn by Dockt".into() }).collect();
+        return crate::drawn::SCENES.iter().map(|(name, title)| Wall { title: crate::words::said(title).into_owned(), author: "Dockt".into(), licence: "Free to use".into(), licence_page: String::new(), page: String::new(), full: format!("drawn:{name}"), small: format!("drawn:{name}"), wide: 7680, tall: 4320, from: "Made by Dockt".into() }).collect();
     }
     include_str!("picks.txt")
         .lines()
@@ -300,9 +437,19 @@ pub fn fitted(bytes: &[u8], wide: u32, tall: u32, fit: usize) -> Option<Picture>
     Some(Picture { key: String::new(), width: wide as i32, height: tall as i32, pixels })
 }
 
-/// The size of the screen in its own pixels.
-fn screen() -> (u32, u32) {
-    unsafe { (GetSystemMetrics(SM_CXSCREEN).max(1) as u32, GetSystemMetrics(SM_CYSCREEN).max(1) as u32) }
+/// The first screen, in its own pixels.
+fn screen() -> RECT {
+    unsafe { RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN).max(1), bottom: GetSystemMetrics(SM_CYSCREEN).max(1) } }
+}
+
+/// The screen this window is on.
+fn screen_of(window: HWND) -> RECT {
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut about) }.as_bool() { about.rcMonitor } else { screen() }
+}
+
+fn size(r: &RECT) -> (u32, u32) {
+    ((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)
 }
 
 fn file_name(w: &Wall) -> String {
@@ -322,7 +469,9 @@ fn pictures_folder() -> String {
 /// What can be done with a picture: put on the desktop, or saved for this screen, as Full HD, as 4K, as it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Job {
+    /// On the desktop: on all screens, or on the one that is meant.
     Set,
+    Here,
     Screen,
     FullHd,
     FourK,
@@ -330,11 +479,12 @@ enum Job {
 }
 
 /// Does it, and says in a line how it went. The second answer: the file that was written.
-fn work(w: &Wall, job: Job, fit: usize) -> (String, String) {
+/// `meant` is the screen it is asked for on.
+fn work(w: &Wall, job: Job, fit: usize, meant: RECT) -> (String, String) {
     let _com = Com::start();
     let drawn = w.full.strip_prefix("drawn:");
     let bytes = if drawn.is_some() { Vec::new() } else {
-        let Some(bytes) = crate::update::fetch(&w.full, 160 << 20) else { return ("The picture could not be fetched".into(), String::new()) };
+        let Some(bytes) = crate::update::fetch(&w.full, 160 << 20) else { return ("Couldn't download the image".into(), String::new()) };
         bytes
     };
     let (name, folder) = (file_name(w), pictures_folder());
@@ -343,33 +493,74 @@ fn work(w: &Wall, job: Job, fit: usize) -> (String, String) {
     if job == Job::Original {
         let ending = w.full.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "tif" | "tiff")).unwrap_or_else(|| "jpg".into());
         let path = join(&folder, &format!("{name}.{ending}"));
-        return if std::fs::write(&path, &bytes).is_ok() { ("Saved in Pictures, Dockt wallpapers".into(), path) } else { ("The file could not be written".into(), String::new()) };
+        return if std::fs::write(&path, &bytes).is_ok() { ("Saved to Pictures, Dockt wallpapers".into(), path) } else { ("Couldn't save the file".into(), String::new()) };
     }
     let (wide, tall) = match job {
         Job::FullHd => (1920, 1080),
         Job::FourK => (3840, 2160),
-        _ => screen(),
+        _ => size(&meant),
     };
+    if matches!(job, Job::Set | Job::Here) {
+        return put(w, &bytes, fit, meant, job == Job::Set);
+    }
     let picture = match drawn {
         Some(name) => crate::drawn::draw(name, wide as usize, tall as usize),
-        None => match fitted(&bytes, wide, tall, fit) { Some(p) => p, None => return ("The picture could not be read".into(), String::new()) },
+        None => match fitted(&bytes, wide, tall, fit) { Some(p) => p, None => return ("Couldn't open the image".into(), String::new()) },
     };
     let path = join(&folder, &format!("{name} {wide}x{tall}.jpg"));
     if !crate::media::save_jpeg(&path, &picture) {
-        return ("The file could not be written".into(), String::new());
+        return ("Couldn't save the file".into(), String::new());
     }
-    if job != Job::Set {
-        return ("Saved in Pictures, Dockt wallpapers".into(), path);
+    ("Saved to Pictures, Dockt wallpapers".into(), path)
+}
+
+/// On the desktop: made for each screen exactly as large as it is, so that Windows only has to show it.
+fn put(w: &Wall, bytes: &[u8], fit: usize, meant: RECT, all: bool) -> (String, String) {
+    remember();
+    let mut made: Vec<((u32, u32), String)> = Vec::new();
+    let mut file = |(wide, tall): (u32, u32)| -> std::result::Result<String, &'static str> {
+        if let Some(m) = made.iter().find(|m| m.0 == (wide, tall)) {
+            return Ok(m.1.clone());
+        }
+        let picture = match w.full.strip_prefix("drawn:") {
+            Some(name) => crate::drawn::draw(name, wide as usize, tall as usize),
+            None => fitted(bytes, wide, tall, fit).ok_or("Couldn't open the image")?,
+        };
+        let path = join(&pictures_folder(), &format!("{} {wide}x{tall}.jpg", file_name(w)));
+        if !crate::media::save_jpeg(&path, &picture) {
+            return Err("Couldn't save the file");
+        }
+        made.push(((wide, tall), path.clone()));
+        Ok(path)
+    };
+    let d = desktop();
+    let places = d.as_ref().map(screens).unwrap_or_default();
+    let mut last = String::new();
+    if let Some(d) = d.filter(|_| places.len() > 1) {
+        let mut fine = false;
+        for (id, place) in places.iter().filter(|(_, r)| all || (r.left, r.top) == (meant.left, meant.top)) {
+            match file(size(place)) {
+                Ok(path) => {
+                    fine |= unsafe { d.SetWallpaper(&h(id), &h(&path)) }.is_ok();
+                    last = path;
+                }
+                Err(why) => return (why.into(), String::new()),
+            }
+        }
+        unsafe { _ = d.SetPosition(DWPOS_FILL) };
+        return (if fine { "Wallpaper applied" } else { "Couldn't set the wallpaper" }.into(), last);
     }
-    // It is exactly as large as the screen, so Windows only has to show it.
+    let path = match file(size(&meant)) {
+        Ok(path) => path,
+        Err(why) => return (why.into(), String::new()),
+    };
     reg_write("Control Panel\\Desktop", "WallpaperStyle", "10");
     reg_write("Control Panel\\Desktop", "TileWallpaper", "0");
     let wide_path: Vec<u16> = path.encode_utf16().chain([0]).collect();
     let set = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide_path.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
-    if set.is_ok() { ("It is on the desktop now".into(), path) } else { ("Windows did not take the picture".into(), path) }
+    (if set.is_ok() { "Wallpaper applied" } else { "Couldn't set the wallpaper" }.into(), path)
 }
 
-/// Asks for a video file with the window of Windows for opening files.
 fn pick_video(owner: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -395,7 +586,9 @@ enum Hit {
     Tile(usize),
     Back,
     Fit(usize),
-    Do(Job),
+    /// The one main button, and the sizes to download.
+    Put,
+    Download,
     Page,
     Licence,
     Folder,
@@ -479,7 +672,7 @@ impl Walls {
 
     /// One step of everything that moves here. False: all is at rest.
     fn step(&mut self) -> bool {
-        if self.gone > 0 && ticks() - self.gone >= 160 {
+        if self.gone > 0 && ticks() - self.gone >= crate::rules::LEAVE as u64 {
             self.gone = 0;
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
             return false;
@@ -504,9 +697,9 @@ impl Walls {
         (self.born, self.gone, self.hot) = (ticks(), 0, None);
         self.tiny = false;
         unsafe {
+            let area = come_here(self.hwnd).free;
+            self.canvas.resize();
             let scale = self.canvas.scale();
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
             let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((HIGH * scale) as i32).min(area.bottom - area.top - (16. * scale) as i32));
             let (x, y) = (area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
@@ -586,7 +779,7 @@ impl Walls {
         let first = self.found.len();
         let fresh: Vec<Wall> = walls.into_iter().filter(|w| !self.found.iter().any(|f| f.full == w.full)).collect();
         if self.found.is_empty() && fresh.is_empty() && !self.waiting {
-            self.note = "Nothing came back. Is the PC online?".into();
+            self.note = "No internet connection".into();
         }
         // The small pictures are fetched four at a time, away from the window.
         let list: Arc<Vec<(usize, String)>> = Arc::new(fresh.iter().enumerate().map(|(i, w)| (first + i, w.small.clone())).collect());
@@ -629,8 +822,11 @@ impl Walls {
         }
         self.busy = true;
         self.note = "Working on it…".into();
-        let (window, fit) = (Win::of(self.hwnd), self.fit);
-        std::thread::spawn(move || window.send(WM_DONE, 0, work(&wall, job, fit)));
+        let (window, fit, meant) = (Win::of(self.hwnd), self.fit, screen_of(self.hwnd));
+        if matches!(job, Job::Set | Job::Here) {
+            still();
+        }
+        std::thread::spawn(move || window.send(WM_DONE, 0, work(&wall, job, fit, meant)));
         self.redraw();
     }
 
@@ -687,7 +883,26 @@ impl Walls {
                 self.hot = None;
                 self.stir();
             }
-            Hit::Do(job) => self.act(job),
+            Hit::Put => {
+                // With more than one screen it asks which: this one or all.
+                if unsafe { GetSystemMetrics(SM_CMONITORS) } > 1 {
+                    crate::menu::show(self.hwnd, WM_PICK, vec![crate::menu::line(1, 0xE7F4, "This screen"), crate::menu::line(2, 0xE7F5, "All screens")], true);
+                } else {
+                    self.act(Job::Set);
+                }
+            }
+            Hit::Download => {
+                let (w, t) = size(&screen_of(self.hwnd));
+                let mut lines = vec![
+                    crate::menu::line(11, 0xE7F4, &format!("{}  {w} × {t}", crate::words::said("This screen"))),
+                    crate::menu::line(12, 0xE91B, "Full HD  1920 × 1080"),
+                    crate::menu::line(13, 0xE91B, "4K  3840 × 2160"),
+                ];
+                if let Some(wall) = self.open.and_then(|i| self.found.get(i)).filter(|w| !w.full.starts_with("drawn:")) {
+                    lines.push(crate::menu::line(14, 0xE896, &format!("{}  {} × {}", crate::words::said("Original"), wall.wide, wall.tall)));
+                }
+                crate::menu::show(self.hwnd, WM_PICK, lines, true);
+            }
             Hit::Page => {
                 if let Some(w) = self.open.and_then(|i| self.found.get(i)).filter(|w| w.page.starts_with("https://")) {
                     open(&w.page, "");
@@ -727,7 +942,7 @@ impl Walls {
     }
 
     fn paint(&mut self) {
-        self.canvas.grow_from(self.risen(), false);
+        self.canvas.carry(self.born, self.gone, 2, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -770,7 +985,7 @@ impl Walls {
         self.canvas.fill(field, look.hover, if self.square { 0. } else { crate::rules::CARD });
         self.canvas.icon(0xE721, rect(field.l + 6., field.t, field.l + 34., field.b), 13., look.dim);
         self.line_at = rect(field.l + 38., field.t, field.r - 10., field.b);
-        self.line.draw(&self.canvas, &self.typed, "Type a word and press Enter: forest, neon, waves…", self.line_at, Font::Body, &look);
+        self.line.draw(&self.canvas, &self.typed, "Search wallpapers", self.line_at, Font::Body, &look);
         self.zones.push((field, Hit::Field));
         // Beside the cross: out of the way, so that the desktop shows.
         let tiny = rect(WIDE - 90., 13., WIDE - 58., 45.);
@@ -796,7 +1011,7 @@ impl Walls {
             self.canvas.fill(rect(first.l, first.t + 8., first.l + 3., first.b - 8.), look.accent, 1.5);
         }
         self.canvas.icon(0xE768, rect(first.r - 30., first.t, first.r - 8., first.b), 10., if self.moving { look.text } else { look.dim });
-        self.canvas.text("Moving", rect(first.l + 14., first.t, first.r - 32., first.b), Font::Body, if self.moving { look.text } else { look.dim });
+        self.canvas.text("Live", rect(first.l + 14., first.t, first.r - 32., first.b), Font::Body, if self.moving { look.text } else { look.dim });
         self.zones.push((first, Hit::Moving));
         for (i, (name, _)) in KINDS.into_iter().enumerate() {
             let r = rect(12., HEAD + 35. + i as f32 * 31., SIDE, HEAD + 35. + i as f32 * 31. + 28.);
@@ -823,14 +1038,14 @@ impl Walls {
         self.group(3);
         let foot = rect(20., self.tall - FOOT, WIDE - 20., self.tall - 6.);
         if self.note.is_empty() {
-            self.canvas.text(if self.asked == "drawn" { "Drawn by Dockt for this very screen, sharp at any size" } else { "Free pictures, by their makers' licences, from Wikimedia Commons" }, foot, Font::Small, look.faint);
+            self.canvas.text(if self.asked == "drawn" { "Made by Dockt for your screen resolution" } else { "Free images from Wikimedia Commons" }, foot, Font::Small, look.faint);
         } else {
             self.canvas.text(&self.note, foot, Font::Small, look.text);
-            let w = self.canvas.measure("Open the folder", Font::Small) + 20.;
+            let w = self.canvas.measure("Open folder", Font::Small) + 20.;
             let r = rect(foot.r - w, foot.t + 2., foot.r, foot.b - 2.);
-            if self.note.starts_with("Saved") || self.note.starts_with("It is") {
+            if self.note.starts_with("Saved") || self.note.starts_with("Wallpaper applied") {
                 self.canvas.fill(r, if self.hot == Some(Hit::Folder) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
-                self.canvas.text_in("Open the folder", r, Font::Small, look.text, Align::Center, false);
+                self.canvas.text_in("Open folder", r, Font::Small, look.text, Align::Center, false);
                 self.zones.push((r, Hit::Folder));
             }
         }
@@ -891,7 +1106,7 @@ impl Walls {
             self.zones.push((rect(r.l, r.t.max(room.t), r.r, r.b.min(room.b)), Hit::Tile(i)));
         }
         if self.found.is_empty() {
-            let words = if self.waiting { "Looking for pictures…" } else { "No pictures for this. Try another word." };
+            let words = if self.waiting { "Searching…" } else { "No results. Try another search." };
             self.canvas.text_in(words, room, Font::Body, look.dim, Align::Center, false);
         }
     }
@@ -910,8 +1125,8 @@ impl Walls {
             let r = rect(room.l + col as f32 * (w + GAP), top, room.l + col as f32 * (w + GAP) + w, top + h);
             let (hit, name, on) = match i {
                 i if i < count => (Hit::Scene(i), crate::live::SCENES[i].1, now == crate::live::SCENES[i].0),
-                i if i == count => (Hit::Video, "A video from this PC", now.starts_with("video:")),
-                _ => (Hit::Still, "None: the picture stays still", now.is_empty()),
+                i if i == count => (Hit::Video, "Choose a video", now.starts_with("video:")),
+                _ => (Hit::Still, "None", now.is_empty()),
             };
             if i < count {
                 crate::live::draw(&self.canvas, r, crate::live::SCENES[i].0, t);
@@ -928,7 +1143,7 @@ impl Walls {
 
     fn move_it(&mut self, live: String) {
         let mut settings = Settings::load();
-        self.note = if live.is_empty() { "The desktop is still again".into() } else { "It moves on the desktop now. It rests while a program fills the screen.".into() };
+        self.note = if live.is_empty() { "Live wallpaper turned off".into() } else { "Live wallpaper applied. It pauses in full screen.".into() };
         settings.live = live;
         settings.save();
         crate::live::read();
@@ -950,19 +1165,20 @@ impl Walls {
         self.chip(room.l, room.t, "‹  All pictures", Hit::Back, false, false);
 
         // ---- how it will lie on this screen, in the shape of this screen
-        let (sw, sh) = screen();
-        let space = rect(room.l, room.t + 40., room.r, room.b - 150.);
+        let (sw, sh) = size(&screen_of(self.hwnd));
+        let space = rect(room.l, room.t + 40., room.r, room.b - 122.);
         let part = (space.w() / sw as f32).min(space.h() / sh as f32);
         let (pw, ph) = (sw as f32 * part, sh as f32 * part);
         let grow = 0.96 + 0.04 * come;
         let mid = dot((space.l + space.r) / 2., (space.t + space.b) / 2.);
         let frame = rect(mid.x - pw * grow / 2., mid.y - ph * grow / 2., mid.x + pw * grow / 2., mid.y + ph * grow / 2.);
         self.canvas.fill(frame, rgb(0, 1.), round);
+        let mut same = wall.full.starts_with("drawn:");
         if let Some((bitmap, _)) = self.small.get(i).and_then(|s| s.as_ref()) {
             let shape = wall.wide as f32 / wall.tall.max(1) as f32;
             let whole = if shape > pw / ph { (frame.w(), frame.w() / shape) } else { (frame.h() * shape, frame.h()) };
             let inner = rect(mid.x - whole.0 / 2., mid.y - whole.1 / 2., mid.x + whole.0 / 2., mid.y + whole.1 / 2.);
-            let same = (shape / (pw / ph) - 1.).abs() < 0.04;
+            same = (shape / (pw / ph) - 1.).abs() < 0.04;
             if self.fit == 1 || same {
                 self.canvas.picture(bitmap, frame, round, come);
             } else {
@@ -975,37 +1191,71 @@ impl Walls {
         }
         self.canvas.stroke(frame, look.line, round, 1.);
 
-        // ---- what it is, whose it is
-        let mut y = room.b - 142.;
+        // ---- how it fits, above the picture that shows it; a picture of the screen's own shape has nothing to choose
+        if !same {
+            let words = [1, 2, 0].map(|n| (n, FITS[n]));
+            let wide: f32 = words.iter().map(|(_, w)| self.canvas.measure(w, Font::Small) + 24.).sum();
+            let (soft, inner) = if self.square { (0., 0.) } else { (15., 13.) };
+            let whole = rect(room.r - wide - 4., room.t, room.r, room.t + 30.);
+            self.canvas.fill(whole, look.hover, soft);
+            let mut x = whole.l + 2.;
+            for (n, words) in words {
+                let w = self.canvas.measure(words, Font::Small) + 24.;
+                let r = rect(x, whole.t + 2., x + w, whole.b - 2.);
+                if self.fit == n || self.hot == Some(Hit::Fit(n)) {
+                    self.canvas.fill(r, if self.fit == n { look.selected } else { look.hover }, inner);
+                }
+                self.canvas.text_in(words, r, Font::Small, if self.fit == n { look.text } else { look.dim }, Align::Center, false);
+                self.zones.push((r, Hit::Fit(n)));
+                x += w;
+            }
+        }
+
+        // ---- what it is; whose it is stands under it, small, with its two links
+        let mut y = room.b - 112.;
         self.canvas.text(&wall.title, rect(room.l, y, room.r, y + 26.), Font::Strong, look.text);
         y += 26.;
         let mut about = Vec::new();
         if !wall.author.is_empty() {
-            about.push(crate::words::with("by {}", &[&wall.author]));
+            let maker: String = wall.author.chars().take(48).collect();
+            about.push(crate::words::with("by {}", &[&maker]));
         }
-        about.push(wall.licence.clone());
-        about.push(format!("{} × {}", wall.wide, wall.tall));
-        about.push(wall.from.clone());
-        self.canvas.text(&about.join("  ·  "), rect(room.l, y, room.r, y + 22.), Font::Small, look.dim);
-        y += 30.;
+        about.push(crate::words::said(&wall.licence).into_owned());
+        let about = about.join("  ·  ");
+        let mut x = room.l + self.canvas.measure(&about, Font::Small) + 4.;
+        self.canvas.text(&about, rect(room.l, y, room.r, y + 22.), Font::Small, look.dim);
+        for (words, hit, there) in [("View source", Hit::Page, wall.page.starts_with("https://")), ("License", Hit::Licence, wall.licence_page.starts_with("http"))] {
+            if there {
+                let w = self.canvas.measure(words, Font::Small);
+                self.canvas.text("·", rect(x + 4., y, x + 16., y + 22.), Font::Small, look.dim);
+                let r = rect(x + 16., y, x + 16. + w + 2., y + 22.);
+                let hot = self.hot == Some(hit);
+                self.canvas.text(words, r, Font::Small, if hot { look.text } else { look.dim });
+                self.canvas.fill(rect(r.l, r.b - 4., r.l + w, r.b - 3.), if hot { look.text } else { look.line }, 0.);
+                self.zones.push((r, hit));
+                x = r.r + 4.;
+            }
+        }
+        y += 34.;
 
-        // ---- how it is made to fit, and what to do with it
+        // ---- the one thing to do with it, and beside it, quieter, the way to keep it as a file
+        let round = if self.square { 0. } else { 19. };
         let mut x = room.l;
-        for (n, words) in FITS.into_iter().enumerate() {
-            x = self.chip(x, y, words, Hit::Fit(n), self.fit == n, false);
+        for (words, hit, main, sign) in [("Set as wallpaper", Hit::Put, true, 0u16), ("Download", Hit::Download, false, 0xE70D)] {
+            let w = self.canvas.measure(words, if main { Font::Strong } else { Font::Body }) + if sign > 0 { 60. } else { 48. };
+            let r = rect(x, y, x + w, y + 38.);
+            let hot = self.hot == Some(hit);
+            if main {
+                self.canvas.fill(r, if hot { alpha(look.accent, 0.85) } else { look.accent }, round);
+                self.canvas.text_in(words, r, Font::Strong, look.on_accent, Align::Center, false);
+            } else {
+                self.canvas.fill(r, if hot { look.selected } else { look.hover }, round);
+                self.canvas.text(words, rect(r.l + 20., r.t, r.r - 28., r.b), Font::Body, look.text);
+                self.canvas.icon(sign, rect(r.r - 34., r.t, r.r - 12., r.b), 9., look.dim);
+            }
+            self.zones.push((r, hit));
+            x = r.r + 10.;
         }
-        x += 10.;
-        x = self.chip(x, y, "Its page", Hit::Page, false, false);
-        if wall.licence_page.starts_with("http") {
-            self.chip(x, y, "The licence", Hit::Licence, false, false);
-        }
-        y += 40.;
-        let mut x = room.l;
-        x = self.chip(x, y, "Put it on the desktop", Hit::Do(Job::Set), false, true);
-        x = self.chip(x, y, &crate::words::with("Save for this screen  {}", &[&format!("{sw} × {sh}")]), Hit::Do(Job::Screen), false, false);
-        x = self.chip(x, y, "Full HD", Hit::Do(Job::FullHd), false, false);
-        x = self.chip(x, y, "4K", Hit::Do(Job::FourK), false, false);
-        self.chip(x, y, "The original", Hit::Do(Job::Original), false, false);
     }
 
     fn at(&self, l: LPARAM) -> Option<Hit> {
@@ -1049,11 +1299,30 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
-                with(|s| if s.visible() && s.gone == 0 { s.hide() } else { s.show() });
+                // 0 opens or closes it; with a number it opens there: 1 for words typed elsewhere, 2 for the ones that
+                // move, from 10 on a kind.
+                with(|s| {
+                    if w.0 == 0 {
+                        return if s.visible() && s.gone == 0 { s.hide() } else { s.show() };
+                    }
+                    (s.moving, s.open) = (false, None);
+                    match w.0 {
+                        1 => {
+                            s.typed = std::mem::take(&mut *WORDS.lock().unwrap_or_else(|e| e.into_inner()));
+                            s.line.end();
+                            s.ask(s.typed.trim().to_string());
+                        }
+                        2 => s.moving = true,
+                        n => s.press(Hit::Kind((n - 10).min(KINDS.len() - 1))),
+                    }
+                    s.show();
+                });
             }
             WM_TIMER => {
                 if with(|s| s.step()) == Some(false) {
@@ -1076,6 +1345,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.redraw();
                 });
                 crate::bar::look_again();
+            }
+            WM_PICK => {
+                with(|s| {
+                    let job = match w.0 { 1 => Job::Here, 2 => Job::Set, 11 => Job::Screen, 12 => Job::FullHd, 13 => Job::FourK, 14 => Job::Original, _ => return };
+                    s.act(job);
+                });
             }
             WM_CHAR => {
                 with(|s| {
@@ -1232,6 +1507,23 @@ pub fn toggle() {
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_OPEN, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// The words that were typed on the page of the settings, on their way here.
+static WORDS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Opens the window with what these words find, with the wallpapers that move, or with one of `KINDS`.
+pub fn look_for(words: &str) {
+    *WORDS.lock().unwrap_or_else(|e| e.into_inner()) = words.to_string();
+    open_at(1);
+}
+
+pub fn open_at(place: usize) {
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(place), LPARAM(0));
         }
     }
 }

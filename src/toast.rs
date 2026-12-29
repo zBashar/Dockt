@@ -226,7 +226,8 @@ impl Toast {
             }
             None => {
                 if self.cards.is_empty() {
-                    self.spout = crate::notch::spout().map(|_| Rect::default());
+                    // While Start hangs there they come at the side.
+                    self.spout = crate::notch::spout().filter(|_| !crate::find::shown()).map(|_| Rect::default());
                 }
                 one.y = self.first();
                 self.cards.insert(0, one)
@@ -689,7 +690,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|t| t.paint());
+                if with(|t| t.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_SIGN => {

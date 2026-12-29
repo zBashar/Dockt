@@ -15,6 +15,8 @@ use windows::core::*;
 
 pub const CLASS: PCWSTR = w!("DocktMenu");
 pub const WM_STATE: u32 = WM_APP + 131;
+/// The timer that looks for a press beside the menu.
+const LOOKS: usize = 7;
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const ROW: f32 = 34.;
@@ -120,6 +122,16 @@ impl Menu {
         crate::beat::on(self.hwnd, 1);
     }
 
+    fn pressed_beside(&self) -> bool {
+        unsafe {
+            let (mut at, mut r) = (POINT::default(), RECT::default());
+            _ = GetCursorPos(&mut at);
+            _ = GetWindowRect(self.hwnd, &mut r);
+            let within = at.x >= r.left && at.x < r.right && at.y >= r.top && at.y < r.bottom;
+            !within && [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|b| GetAsyncKeyState(b.0 as i32) as u16 & 0x8000 != 0)
+        }
+    }
+
     fn hide(&mut self) {
         if self.gone == 0 && self.visible() {
             self.gone = ticks();
@@ -128,17 +140,29 @@ impl Menu {
     }
 
     fn step(&mut self) -> bool {
-        if self.gone > 0 && ticks() - self.gone >= 140 {
+        if self.gone > 0 && ticks() - self.gone >= crate::rules::LEAVE as u64 {
             self.gone = 0;
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
             return false;
         }
-        self.redraw();
+        // A press beside it on something that never takes the front, like the notch or the dock, closes it as well.
+        if self.gone == 0 && ticks() - self.born > 120 && self.pressed_beside() {
+            self.hide();
+        }
+        if self.gone == 0 && ticks() - self.born >= 420 && !self.lines.iter().any(|l| l.spin) {
+            // At rest it only looks for that press, and draws nothing.
+            crate::beat::off(self.hwnd, 1);
+            unsafe { _ = SetTimer(Some(self.hwnd), LOOKS, 40, None) };
+            return true;
+        }
+        if !self.canvas.flows(self.born, self.gone) || self.lines.iter().any(|l| l.spin) {
+            self.redraw();
+        }
         self.gone > 0 || ticks() - self.born < 420 || self.lines.iter().any(|l| l.spin)
     }
 
     fn paint(&mut self) {
-        self.canvas.grow_from(self.risen(), !self.up);
+        self.canvas.carry(self.born, self.gone, self.up as usize, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -229,8 +253,20 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|m| m.paint());
+                if with(|m| m.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_TIMER if w.0 == LOOKS => {
+                if with(|m| {
+                    if m.gone == 0 && m.visible() && m.pressed_beside() {
+                        m.hide();
+                    }
+                    m.gone == 0 && m.visible()
+                }) == Some(false) {
+                    _ = KillTimer(Some(hwnd), LOOKS);
+                }
             }
             WM_TIMER => {
                 if with(|m| m.step()) == Some(false) {
@@ -340,4 +376,9 @@ pub fn up() -> bool {
 /// Shows the menu at the mouse. The chosen line's number comes to `owner` as `answer`.
 pub fn show(owner: HWND, answer: u32, lines: Vec<Line>, up: bool) {
     with(|m| m.show(owner, answer, lines, up));
+}
+
+/// Takes the menu away: something else is used.
+pub fn hide() {
+    with(|m| m.hide());
 }

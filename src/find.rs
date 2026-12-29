@@ -46,7 +46,7 @@ const HEAD: f32 = 46.;
 pub const ALL: f32 = crate::notch::TOP + HEAD + TALL + crate::notch::ROOM;
 /// The window is never asked to be lower than this, where the screen has the room.
 const TALL: f32 = 600.;
-const PAD: f32 = 18.;
+const PAD: f32 = rules::PAD;
 const TILE: f32 = 86.;
 const CELL: f32 = 96.;
 /// In the Mac look: the room between the search field and the programs, each a glass piece of its own, and a cell
@@ -55,6 +55,8 @@ const MAC_GAP: f32 = 10.;
 const MAC_CELL: f32 = 112.;
 const COLUMNS: usize = 6;
 const STRIP: f32 = 44.;
+/// Between the tiles.
+const GAP: f32 = rules::CARD_PAD;
 /// How tall a line of the files opened lately is: a name and under it the folder.
 const LATELY: f32 = 40.;
 const FIELD: f32 = 52.;
@@ -280,10 +282,10 @@ const PAGES: [(&str, &str, &str); 22] = [
 
 /// What the card says before each of them: the sign, the question, what will happen, the word on the button.
 const ASKS: [(u16, &str, &str, &str); 4] = [
-    (0xE72E, "Lock this PC?", "Your programs stay open. You need your password or PIN to come back.", "Lock"),
-    (0xE708, "Put this PC to sleep?", "Everything stays open and the PC uses very little power. A key or the power button wakes it.", "Sleep"),
-    (0xE777, "Restart this PC?", "Every program is closed and the PC starts again. Save your work first.", "Restart"),
-    (0xE7E8, "Shut down this PC?", "Every program is closed and the PC turns off. Save your work first.", "Shut down"),
+    (0xE72E, "Lock this PC?", "Your apps stay open. Sign in to continue.", "Lock"),
+    (0xE708, "Put this PC to sleep?", "Your apps stay open and the PC uses very little power.", "Sleep"),
+    (0xE777, "Restart this PC?", "All apps will close. Save your work first.", "Restart"),
+    (0xE7E8, "Shut down this PC?", "All apps will close. Save your work first.", "Shut down"),
 ];
 const POWER: [(&str, u16, &str); 4] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off")];
 
@@ -555,12 +557,45 @@ struct Grown {
     origin: Dot,
 }
 
+/// What the compositor moves while Start comes out of the notch and goes back into it.
+#[derive(Clone, Copy)]
+enum On {
+    Glass,
+    Pill(Rect),
+    /// Everything Start shows.
+    All,
+    /// A corner of the line around it, or a side: right or upright, and low or far.
+    Corner(bool, bool),
+    Side(bool, bool),
+    Clock,
+}
+
+struct OnWay {
+    shape: Rect,
+    round: f32,
+    clock: Dot,
+    size: f32,
+    clear: f32,
+}
+
+struct Staged {
+    opens: bool,
+    on: Vec<(On, Rect)>,
+    /// So many pictures ago the window drew itself: it can take over.
+    drawn: Option<u32>,
+}
+
 struct Find {
+    staged: Option<Staged>,
+    /// Something on it changed since it was drawn.
+    stale: std::cell::Cell<bool>,
     /// What the four tiles show, by the names in `settings::TILES`, and which one changed last and when.
     tiles: Vec<String>,
     turned: (usize, u64),
     hwnd: HWND,
     canvas: Canvas,
+    /// The screen it was asked for on.
+    screen: Screen,
     look: Look,
     square: bool,
     typed: String,
@@ -662,6 +697,7 @@ pub fn copy(text: &str) {
 
 impl Find {
     fn redraw(&self) {
+        self.stale.set(true);
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
     }
 
@@ -680,6 +716,7 @@ impl Find {
         let coming = !self.typed.is_empty() && (now.saturating_sub(self.listed) < 700 || now.saturating_sub(self.card_at) < 200);
         // At the start the groups go on arriving a little after the window has come up.
         let arriving = self.typed.is_empty() && now.saturating_sub(self.born) < 450;
+        self.carry_on(now);
         if let Some(g) = &mut self.notch {
             let aim = if self.gone > 0 { 0. } else { 1. };
             if rules::still() {
@@ -691,11 +728,18 @@ impl Find {
                 GLASS.set(None);
                 crate::notch::back();
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+                if self.staged.take().is_some() {
+                    self.canvas.stage_leave();
+                }
                 return false;
             }
             let since = g.since;
-            self.redraw();
-            return moves || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || self.tall != self.aim || coming || arriving || now.saturating_sub(since) < 400;
+            let own = now - self.turned.1 < 240 || self.slid != self.chosen as f32 || self.tall != self.aim || coming || arriving;
+            // On its way out nothing on it changes any more.
+            if self.staged.as_ref().is_none_or(|s| s.drawn.is_some()) || own && self.gone == 0 {
+                self.redraw();
+            }
+            return moves || own || self.staged.is_some() || now.saturating_sub(since) < 400;
         }
         let risen = self.risen();
         if self.gone > 0 && risen <= 0. {
@@ -716,12 +760,12 @@ impl Find {
     fn plan(&self) -> (usize, usize, f32) {
         if self.look.mac {
             // Nothing but the programs, in a calm grid, and the foot.
-            let tall = |rows: usize| FIELD + MAC_GAP + 14. + 30. + rows as f32 * MAC_CELL + 8. + 12. + STRIP + 10.;
+            let tall = |rows: usize| FIELD + MAC_GAP + 14. + 30. + rows as f32 * MAC_CELL + 8. + 12. + STRIP + PAD;
             let rows = [3, 2].into_iter().find(|r| tall(*r) <= self.cap).unwrap_or(1);
             return (rows, 0, tall(rows).min(self.cap));
         }
         let files = self.lately.len().div_ceil(2).min(2);
-        let tall = |pinned: usize, recent: usize| FIELD + 14. + TILE + 14. + 30. + pinned as f32 * CELL + 8. + if recent > 0 { 26. + recent as f32 * LATELY + 10. } else { 0. } + 34. + 12. + STRIP + 10.;
+        let tall = |pinned: usize, recent: usize| FIELD + PAD + TILE + PAD + 30. + pinned as f32 * CELL + 8. + if recent > 0 { 26. + recent as f32 * LATELY + 10. } else { 0. } + 34. + PAD + STRIP + PAD;
         [(2, files), (2, files.min(1)), (2, 0)].into_iter().find(|p| tall(p.0, p.1) <= self.cap).map_or((1, 0, tall(1, 0).min(self.cap)), |p| (p.0, p.1, tall(p.0, p.1)))
     }
 
@@ -918,7 +962,7 @@ impl Find {
         }
         if let Some(seconds) = timer(&typed) {
             let focus = typed.starts_with("focus");
-            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Countdown in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
+            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Shows a countdown".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
         }
         if let Some(town) = ["weather ", "الطقس "].iter().find_map(|w| typed.strip_prefix(w)).map(str::trim).filter(|t| t.chars().count() >= 2) {
             let town: String = self.typed.trim().split_once(' ').map_or(town.to_string(), |t| t.1.trim().to_string());
@@ -932,7 +976,7 @@ impl Find {
             let thing = self.typed.trim().split_once(' ').map_or("", |t| t.1).trim_start();
             let thing = thing.strip_prefix("do ").filter(|_| typed.starts_with("to do ")).unwrap_or(thing).trim().to_string();
             if !thing.is_empty() {
-                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Stays in the pill until done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
+                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Shown until completed".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
             }
         }
         // ---- everything else gets points: how well the name fits, how often it was opened, and above all what was
@@ -957,7 +1001,7 @@ impl Find {
             for (score, i) in programs.into_iter().take(6) {
                 let p = &self.all[i];
                 let path = format!("shell:AppsFolder\\{}", p.id);
-                let kind = if score >= 5000 { "Your shortcut" } else { "Program" };
+                let kind = if score >= 5000 { "Your shortcut" } else { "App" };
                 scored.push((score, Found { name: p.name.clone(), kind: kind.into(), icon: path.clone(), sign: 0, act: Do::Open(path) }));
             }
         }
@@ -981,25 +1025,26 @@ impl Find {
             // ---- the whole PC: what the near folders did not hold. Fewer points, so that near things come first.
             if typed.chars().count() >= 3 {
                 let whole = crate::whole::all();
-                let mut far: Vec<&(String, String)> = whole.iter().filter(|f| words.iter().all(|w| f.0.contains(w)) && !scored.iter().any(|s| s.1.icon.eq_ignore_ascii_case(&f.1))).take(400).collect();
+                let mut far = whole.find(&words, 400);
+                far.retain(|f| !scored.iter().any(|s| s.1.icon.eq_ignore_ascii_case(&f.1)));
                 far.sort_by_key(|f| (std::cmp::Reverse(habit(&f.1)), !f.0.starts_with(&typed), f.0.len()));
                 for (name, path) in far.into_iter().take(5) {
-                    scored.push((if name.starts_with(&typed) { 170 } else { 140 } + habit(path), Found { name: leaf(path).into(), kind: parent(path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
+                    scored.push((if name.starts_with(&typed) { 170 } else { 140 } + habit(&path), Found { name: leaf(&path).into(), kind: parent(&path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
                 }
             }
             // ---- "w = whatsapp": the person's own word for a program. "w =" takes it back.
             if let Some((word, program)) = self.typed.split_once('=').map(|(w, p)| (w.trim().to_lowercase(), p.trim().to_lowercase())).filter(|(w, _)| !w.is_empty() && !w.contains(' ') && sum(&typed).is_none()) {
                 if program.is_empty() && self.shortcuts.contains_key(&word) {
-                    scored.push((9000, Found { name: crate::words::with("Forget the shortcut {}", &[&word]), kind: "Your shortcut".into(), icon: String::new(), sign: 0xE74D, act: Do::Shortcut(word, String::new()) }));
+                    scored.push((9000, Found { name: crate::words::with("Remove shortcut {}", &[&word]), kind: "Your shortcut".into(), icon: String::new(), sign: 0xE74D, act: Do::Shortcut(word, String::new()) }));
                 } else if let Some(p) = self.all.iter().filter_map(|p| fits(&p.lower, &program).map(|f| (f, p))).max_by_key(|f| f.0).map(|f| f.1) {
-                    scored.push((9000, Found { name: crate::words::with("From now on {} opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
+                    scored.push((9000, Found { name: crate::words::with("{} now opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
                 }
             }
             if typed.chars().count() >= 3 && ["wallpapers", "backgrounds", "خلفيات", "خلفية"].iter().any(|w| w.starts_with(typed.as_str())) {
-                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Pictures for the desktop, by kind".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
+                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Wallpapers by category".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
             }
             if ["forget habits", "forget my habits", "انس عاداتي"].contains(&typed.as_str()) {
-                scored.push((9000, Found { name: "Forget what was learnt from my searches".into(), kind: "Kept only on this PC".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
+                scored.push((9000, Found { name: "Clear search history".into(), kind: "Stored on this PC only".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0));
@@ -1026,23 +1071,25 @@ impl Find {
     /// The window: always the same size, next to the bar, in the middle. The surface on it is as tall as what it shows.
     fn size(&mut self) {
         unsafe {
-            let scale = self.canvas.scale();
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
+            // On the screen it was asked for on; the notch has gone there already.
+            if !IsWindowVisible(self.hwnd).as_bool() || self.screen == Screen::default() {
+                self.screen = come_here(self.hwnd);
+                self.canvas.resize();
+            }
+            let (scale, area, all) = (self.canvas.scale(), self.screen.free, self.screen.all);
             let gap = (10. * scale) as i32;
             // About half the screen at the most; on a small screen what the start needs, as far as there is room.
             let room = (area.bottom - area.top - 2 * gap) as f32 / scale;
             if self.notch.is_some() {
                 // Where the board of the notch is, so that one grows out of the other; about half the screen tall.
-                let screen = GetSystemMetrics(SM_CXSCREEN);
                 let mut old = RECT::default();
                 if let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
                     _ = GetWindowRect(notch, &mut old);
                 }
                 let w = if old.right > old.left { old.right - old.left } else { ((WIDTH + 2. * crate::notch::ROOM) * scale) as i32 };
-                self.cap = TALL.min(area.bottom as f32 / scale - crate::notch::TOP - HEAD - 16.);
-                (self.top, self.rest) = (true, ((screen - w) / 2, 0));
-                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, 0, w, (ALL * scale) as i32, SWP_NOACTIVATE);
+                self.cap = TALL.min((area.bottom - all.top) as f32 / scale - crate::notch::TOP - HEAD - 16.);
+                (self.top, self.rest) = (true, ((all.left + all.right - w) / 2, all.top));
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, (ALL * scale) as i32, SWP_NOACTIVATE);
                 self.canvas.own_rows.set((crate::notch::STRIP * scale) as usize);
                 self.canvas.resize();
                 return;
@@ -1057,6 +1104,8 @@ impl Find {
     }
 
     fn show(&mut self) {
+        crate::pace::begin("Start opens", 600);
+        self.take_back();
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
@@ -1087,9 +1136,15 @@ impl Find {
         let lent = if still_here.is_some() { None } else { crate::notch::lend() };
         self.notch = still_here.or(lent.map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.) }));
         self.size();
+        // Notifications that are out make room for it and come again beside it.
+        if self.notch.is_some() {
+            let (s, all) = (self.canvas.scale(), self.screen.all);
+            let (mid, half) = ((all.left + all.right) / 2, (WIDTH * s / 2.) as i32);
+            crate::toast::aside(RECT { left: mid - half, top: all.top, right: mid + half, bottom: all.top + (ALL * s) as i32 });
+        }
         if let (Some(g), Some((shape, round, open))) = (&mut self.notch, lent) {
-            let (s, x) = (self.canvas.scale(), self.rest.0);
-            let own = |r: RECT| rect((r.left - x) as f32 / s, r.top as f32 / s, (r.right - x) as f32 / s, r.bottom as f32 / s);
+            let (s, (x, y)) = (self.canvas.scale(), self.rest);
+            let own = |r: RECT| rect((r.left - x) as f32 / s, (r.top - y) as f32 / s, (r.right - x) as f32 / s, (r.bottom - y) as f32 / s);
             let mut size = RECT::default();
             unsafe { _ = GetClientRect(self.hwnd, &mut size) };
             (g.from, g.round, g.clock) = (own(shape), round, 15. + 57. * open);
@@ -1111,6 +1166,7 @@ impl Find {
         });
         self.canvas.ready(self.look.sees());
         unsafe {
+            (self.aim, self.tall) = (self.needed(), self.needed());
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             if self.notch.is_some() {
@@ -1143,6 +1199,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            crate::pace::begin("Start closes", 500);
             if self.notch.is_some() {
                 // What is typed from now on is for the program that was in front; a moment later, so that one that is
                 // being opened from here may still come to the front.
@@ -1275,6 +1332,18 @@ impl Find {
     }
 
     fn paint(&mut self) {
+        let mut staged = self.staged.as_ref().filter(|s| s.drawn.is_none()).map(|s| s.on.iter().position(|o| matches!(o.0, On::All)));
+        if staged.is_some() {
+            if !self.stale.replace(false) {
+                return;
+            }
+            if self.needed() != self.tall {
+                // It becomes taller or shorter on its way: from here on the window draws all of it.
+                self.staged = None;
+                staged = None;
+                self.canvas.stage_leave();
+            }
+        }
         if self.notch.is_some() {
             self.canvas.grow_from(1., true);
             self.canvas.nudge(0., 0.);
@@ -1310,8 +1379,15 @@ impl Find {
         self.panel = if self.notch.is_some() { rect(0., -HEAD, WIDTH, whole.b) } else { whole };
         let o = whole.t;
         let round = if self.square { 0. } else { rules::PANEL };
-        let mut begun = false;
-        if let Some(g) = self.notch {
+        let mut begun = None;
+        let again = staged.flatten().and_then(|n| Some((n, self.canvas.stage_again(n)?)));
+        if staged.is_some() && again.is_none() {
+            self.canvas.unseen();
+            return;
+        }
+        if let (Some(_), Some(g)) = (&again, self.notch) {
+            self.onto(g);
+        } else if let Some(g) = self.notch {
             begun = self.grown(g, whole, round);
         } else {
             self.canvas.veil(crate::rules::shown(self.risen()));
@@ -1325,16 +1401,35 @@ impl Find {
         } else if self.notch.is_none() {
             self.canvas.surface(whole, round, &look);
         }
+        self.inner(whole, below, mac);
+        if let Some((n, aside)) = again {
+            self.canvas.stage_anew(n, aside);
+            return;
+        }
+        match begun {
+            Some(true) => self.canvas.whole_again(true),
+            Some(false) => self.canvas.pop(),
+            None => {}
+        }
+        self.canvas.end();
+        if self.notch.is_some() {
+            crate::notch::along();
+        }
+    }
+
+    /// What Start shows: the field, and under it the start or what was found.
+    fn inner(&mut self, whole: Rect, below: Rect, mac: bool) {
+        let (o, look) = (whole.t, self.look);
         self.canvas.push(whole);
-        self.canvas.icon(glyph::SEARCH, rect(PAD - 6., o, PAD + 28., o + FIELD), 16., look.dim);
+        self.canvas.icon(glyph::SEARCH, rect(PAD, o, PAD + 16., o + FIELD), 16., look.dim);
         // A chip that says which key closes it. A press on it does the same.
         let esc_w = self.canvas.measure("esc", Font::Small) + 14.;
         self.esc = rect(whole.r - PAD - esc_w, o + FIELD / 2. - 10., whole.r - PAD, o + FIELD / 2. + 10.);
         self.canvas.fill(self.esc, alpha(look.text, 0.08), if self.square { 0. } else if mac { 10. } else { rules::CHIP });
         self.canvas.text_in("esc", self.esc, Font::Small, alpha(look.text, rules::SECOND), Align::Center, false);
-        let field = rect(PAD + 34., o, self.esc.l - 10., o + FIELD);
+        let field = rect(PAD + 16. + GAP, o, self.esc.l - GAP, o + FIELD);
         self.line = field;
-        self.field.draw(&self.canvas, &self.typed, "Programs, files, settings, a sum, or \"timer 10 min\"", field, Font::Body, &look);
+        self.field.draw(&self.canvas, &self.typed, "Search apps, files and settings", field, Font::Body, &look);
         if !mac {
             self.canvas.fill(rect(0., o + FIELD - 1., whole.r, o + FIELD), look.line, 0.);
         }
@@ -1347,43 +1442,218 @@ impl Find {
             self.asking(whole, i);
         }
         self.canvas.pop();
-        self.canvas.whole_again(begun);
-        self.canvas.end();
-        if self.notch.is_some() {
-            crate::notch::along();
+    }
+
+    /// From here on what is drawn stands where Start is within the window of the notch.
+    fn onto(&self, g: Grown) {
+        self.canvas.mirror(crate::words::arabic(), WIDTH);
+        self.canvas.nudge(g.origin.x, g.origin.y);
+        self.canvas.part(1., 0.);
+    }
+
+    // ------------------------------------------------------------ moved by the compositor
+
+    fn plain_way(&self) -> bool {
+        self.canvas.stages()
+            && self.look.shape != crate::kit::Shape::Kashkool
+            && self.power.is_none()
+            && self.tall > 0.
+            && self.tall == self.aim
+            // Out of the open board something still leaves it, drawn picture by picture.
+            && self.notch.is_some_and(|g| g.since == 0 || ticks().saturating_sub(g.since) > 420)
+    }
+
+    /// Hands the way to the compositor when one begins or turns round, and takes the shape back when it is there.
+    fn carry_on(&mut self, now: u64) {
+        let Some(g) = self.notch else { return };
+        if self.staged.is_some() && !self.canvas.staged() {
+            self.staged = None;
+        }
+        let opens = self.gone == 0;
+        match &mut self.staged {
+            Some(s) if s.opens != opens && s.drawn.is_none() => {
+                s.opens = opens;
+                self.play(now);
+            }
+            Some(s) => {
+                if let Some(ago) = &mut s.drawn {
+                    *ago += 1;
+                    if *ago > 3 {
+                        self.staged = None;
+                        self.canvas.stage_leave();
+                    }
+                } else if opens && g.way.rests(1.) {
+                    s.drawn = Some(0);
+                }
+            }
+            None => {
+                if if opens { g.way.at < 0.02 } else { g.way.at > 0.05 } && !self.canvas.lost.get() && self.plain_way() {
+                    self.set_out(now);
+                }
+            }
         }
     }
 
-    /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
-    /// within the shape and as clear as there is room for it. Answers whether the shape cuts what follows.
-    fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> bool {
+    fn take_back(&mut self) {
+        if self.staged.take().is_some() {
+            if unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+                self.paint();
+            }
+            self.canvas.stage_leave();
+        }
+    }
+
+    /// Draws the ground, the line around it, the clock and all that Start shows, each once, and sends them on their way.
+    fn set_out(&mut self, now: u64) {
+        let Some(g) = self.notch else { return };
+        self.canvas.grow_from(1., true);
+        self.canvas.nudge(0., 0.);
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if !self.canvas.stage_new() {
+            self.canvas.unseen();
+            return;
+        }
+        self.canvas.touched(None);
+        self.canvas.mirror(false, WIDTH);
+        let whole = rect(0., 0., WIDTH, self.tall.min(self.cap));
+        self.panel = rect(0., -HEAD, WIDTH, whole.b);
+        let (look, square) = (self.look, self.square);
+        let (end, round) = (self.end(g), if square { 0. } else { rules::PANEL.max(crate::notch::ROUND) });
+        let mut on = Vec::new();
+        on.extend(self.canvas.stage_layer(Lies::Within, end, || self.canvas.bare(end, round, &look)).map(|r| (On::Glass, r)));
+        if self.canvas.drops.get() && look.glass && !square {
+            let pill = g.small;
+            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
+        }
+        if let Some(aside) = self.canvas.stage_open(rect(end.l, g.origin.y, end.r, end.b)) {
+            self.onto(g);
+            self.inner(whole, whole, false);
+            self.canvas.part(1., 0.);
+            self.canvas.nudge(0., 0.);
+            self.canvas.mirror(false, WIDTH);
+            on.extend(self.canvas.stage_shut(Lies::Within, aside).map(|r| (On::All, r)));
+        }
+        if let Some(sheet) = self.canvas.stage_sheet(end, || self.canvas.rim(end, round, &look)) {
+            let c = if square { 4. } else { round };
+            for (right, low) in [(false, false), (false, true), (true, false), (true, true)] {
+                let (l, t) = (if right { end.r - c } else { end.l }, if low { end.b - c } else { end.t });
+                let r = rect(l, t, l + c, t + c);
+                self.canvas.stage_cut(Lies::Over, sheet, r);
+                on.push((On::Corner(right, low), r));
+                let r = match (right, low) {
+                    (false, false) => rect(end.l + c, end.t, end.r - c, end.t + 3.),
+                    (false, true) => rect(end.l + c, end.b - 3., end.r - c, end.b),
+                    (true, false) => rect(end.l, end.t + c, end.l + 3., end.b - c),
+                    (true, true) => rect(end.r - 3., end.t + c, end.r, end.b - c),
+                };
+                self.canvas.stage_cut(Lies::Over, sheet, r);
+                on.push((On::Side(right, low), r));
+            }
+        }
+        let (time, _) = crate::bar::clock_now(Settings::load().seconds);
+        let (middle, half) = (dot((end.l + end.r) / 2., crate::notch::TOP + 26.), self.canvas.figures_wide(&time) * 10. + 8.);
+        on.extend(self.canvas.stage_layer(Lies::Over, rect(middle.x - half, middle.y - 16., middle.x + half, middle.y + 16.), || self.canvas.figures(&time, middle, 20., look.text)).map(|r| (On::Clock, r)));
+        if !self.canvas.unseen() || !self.canvas.stage_ready() {
+            return;
+        }
+        self.stale.set(false);
+        // The droplets of the notch stay out of the place Start takes.
+        let s = self.canvas.scale();
+        let px = |v: f32| (v * s).round() as i32;
+        GLASS.set(Some((RECT { left: self.rest.0 + px(end.l), top: self.rest.1 + px(end.t), right: self.rest.0 + px(end.r), bottom: self.rest.1 + px(end.b) }, round)));
+        self.staged = Some(Staged { opens: self.gone == 0, on, drawn: None });
+        self.play(now);
+    }
+
+    fn play(&mut self, now: u64) {
+        const EVERY: u64 = 8;
+        let Some(mut g) = self.notch else { return };
+        let (aim, swing) = if self.gone > 0 { (0., pour::SHUT) } else { (1., QUICK) };
+        let mut film = vec![self.moment(g, now)];
+        for n in 1..160 {
+            let moves = g.way.step(now + n * EVERY, aim, swing);
+            film.push(self.moment(g, now + n * EVERY));
+            if !moves {
+                break;
+            }
+        }
+        if !self.canvas.stage_play(&film, EVERY as f32) {
+            self.staged = None;
+            self.redraw();
+        }
+    }
+
+    fn moment(&self, g: Grown, now: u64) -> Moment {
+        let way = self.on_way(g, now);
+        let (shape, end, c) = (way.shape, self.end(g), if self.square { 4. } else { way.round });
+        let k = way.size / 20.;
+        let at = self.staged.as_ref().map_or(Vec::new(), |s| {
+            s.on.iter()
+                .map(|(on, r)| match *on {
+                    On::Glass => Stand::onto(end, rect(end.l.min(shape.l), end.t, end.r.max(shape.r), end.b.max(shape.b)), 1.),
+                    On::Pill(was) => Stand::drawn(*r, was, shape, 1. - pour::soft(g.way.at, 0.005, 0.09)),
+                    On::All => Stand::low((1. - way.clear) * 8., way.clear),
+                    On::Corner(right, low) => {
+                        let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });
+                        Stand::onto(*r, rect(l, t, l + c, t + c), 1.)
+                    }
+                    On::Side(false, far) => Stand::onto(*r, rect(shape.l + c, if far { shape.b - 3. } else { shape.t }, (shape.r - c).max(shape.l + c), if far { shape.b } else { shape.t + 3. }), 1.),
+                    On::Side(true, far) => Stand::onto(*r, rect(if far { shape.r - 3. } else { shape.l }, shape.t + c, if far { shape.r } else { shape.l + 3. }, (shape.b - c).max(shape.t + c)), 1.),
+                    On::Clock => {
+                        let was = dot((end.l + end.r) / 2., crate::notch::TOP + 26.);
+                        Stand { x: way.clock.x - (was.x - r.l) * k - r.l, y: way.clock.y - (was.y - r.t) * k - r.t, wide: k, high: k, clear: 1. }
+                    }
+                })
+                .collect()
+        });
+        Moment { shape, round: self.canvas.corner_now(shape, way.round, &self.look), at }
+    }
+
+    /// Where Start stands in the window when it is all there.
+    fn end(&self, g: Grown) -> Rect {
+        rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + self.tall.min(self.cap))
+    }
+
+    /// The shape at this moment, how round, the clock on it, and how much there is of the rest.
+    fn on_way(&self, g: Grown, now: u64) -> OnWay {
         let p = g.way.at;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let between = |a: Rect, b: Rect, t: f32| rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t));
         // Out of the board it changes straight into Start, while where it would go back to becomes the small notch.
-        let over = if g.since == 0 { 1. } else { pour::soft(ticks().saturating_sub(g.since) as f32, 0., 320.) };
-        let from = between(g.from, g.small, over);
-        let end = rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + whole.b);
-        let shape = between(from, end, p);
+        let over = if g.since == 0 { 1. } else { pour::soft(now.saturating_sub(g.since) as f32, 0., 320.) };
+        let shape = between(between(g.from, g.small, over), self.end(g), p);
         let shape = rect(shape.l, crate::notch::TOP, shape.r, shape.b.max(g.small.b));
-        let own = if self.square { 0. } else { mix(mix(g.round, g.small.h() / 2., over), round.max(crate::notch::ROUND), p.clamp(0., 1.)).min(shape.h() / 2.) };
+        let round = if self.square { 0. } else { mix(mix(g.round, g.small.h() / 2., over), rules::PANEL.max(crate::notch::ROUND), p.clamp(0., 1.)).min(shape.h() / 2.) };
+        // From the size it had to a quiet one at the top, and back into the notch.
+        let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
+        // Out of the open board it waits until what was on it has gone.
+        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.03, 0.45) };
+        // Back the same way it came: it goes as the room for it goes, and never leaves an empty shape behind.
+        let clear = pour::soft(p, from, to);
+        OnWay { shape, round, clock: dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), size: mix(size, 20., p), clear }
+    }
+
+    /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
+    /// within the shape and as clear as there is room for it. Answers whether the shape cuts what follows.
+    fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> Option<bool> {
+        let OnWay { shape, round: own, clock, size, clear } = self.on_way(g, ticks());
+        let end = rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + whole.b);
         self.canvas.through(shape, own, end, round.max(crate::notch::ROUND), &self.look);
         let s = self.canvas.scale();
         let on = |v: f32| (v * s).round() as i32;
-        GLASS.set(Some((RECT { left: self.rest.0 + on(shape.l), top: on(shape.t), right: self.rest.0 + on(shape.r), bottom: on(shape.b) }, own)));
-        // ---- the clock: from the size it had to a quiet one at the top, and back into the notch.
+        GLASS.set(Some((RECT { left: self.rest.0 + on(shape.l), top: self.rest.1 + on(shape.t), right: self.rest.0 + on(shape.r), bottom: self.rest.1 + on(shape.b) }, own)));
         let (time, _) = crate::bar::clock_now(Settings::load().seconds);
-        let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
-        self.canvas.figures(&time, dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), mix(size, 20., p), self.look.text);
+        self.canvas.figures(&time, clock, size, self.look.text);
         // ---- the rest
-        // Out of the open board it waits until what was on it has gone.
-        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
-        let clear = if self.gone > 0 { 1. - pour::soft(ticks().saturating_sub(self.gone) as f32, 0., 130.) } else { pour::soft(p, from, to) };
         self.canvas.veil(clear);
-        let begun = self.canvas.within(shape, own);
-        self.canvas.mirror(crate::words::arabic(), WIDTH);
-        self.canvas.nudge(g.origin.x, g.origin.y);
-        self.canvas.part(1., 0.);
+        // On the way a straight cut is enough. One that follows the corners needs a second picture as large as this.
+        let begun = if g.way.rests(1.) { self.canvas.within(shape, own).then_some(true) } else {
+            self.canvas.push(rect(shape.l + 3., shape.t, shape.r - 3., shape.b - 3.));
+            Some(false)
+        };
+        self.onto(g);
         begun
     }
 
@@ -1414,8 +1684,8 @@ impl Find {
         let go = rect(cancel.r + rules::GAP, cancel.t, card.r - pad, cancel.b);
         self.canvas.fill(cancel, alpha(look.text, 0.1), round(rules::ROW + 2.));
         self.canvas.text_in("Cancel", cancel, Font::Strong, look.text, Align::Center, false);
-        self.canvas.fill(go, if i >= 2 { look.danger } else { look.accent }, round(rules::ROW + 2.));
-        self.canvas.text_in(does, go, Font::Strong, rgb(0xFFFFFF, 1.), Align::Center, false);
+        self.canvas.fill(go, if i >= 2 { crate::look::on_white(look.danger) } else { look.accent }, round(rules::ROW + 2.));
+        self.canvas.text_in(does, go, Font::Strong, if i >= 2 { rgb(0xFFFFFF, 1.) } else { look.on_accent }, Align::Center, false);
         self.ask = [cancel, go];
     }
 
@@ -1570,14 +1840,14 @@ impl Find {
         let arrive = |c: &Canvas, place: usize| c.part(rules::content(since, place), 6.);
 
         // ---- four tiles: the time, the weather, what plays, the PC
-        let mut y = whole.t + FIELD + 14.;
+        let mut y = whole.t + FIELD + if look.mac && !self.square { 14. } else { PAD };
         let (pinned, recent, _) = self.plan();
         arrive(&self.canvas, 0);
-        let tile_w = (r - l - 3. * 10.) / 4.;
+        let tile_w = (r - l - 3. * GAP) / 4.;
         let mac = look.mac && !self.square;
         let cell_h = if mac { MAC_CELL } else { CELL };
         for n in 0..if mac { 0 } else { 4 } {
-            let t = rect(l + n as f32 * (tile_w + 10.), y, l + n as f32 * (tile_w + 10.) + tile_w, y + TILE);
+            let t = rect(l + n as f32 * (tile_w + GAP), y, l + n as f32 * (tile_w + GAP) + tile_w, y + TILE);
             self.plate(t, Hit::Tile(n), 14., 0.055);
             zones.push((t, Hit::Tile(n)));
             let inner = t.inset(14., 10.);
@@ -1586,6 +1856,12 @@ impl Find {
             let come = if self.turned.0 == n { crate::peek::ease((ticks().saturating_sub(self.turned.1)) as f32 / 220.) } else { 1. };
             let (upper, lower) = (rect(inner.l, inner.t, inner.r, inner.t + 38.), rect(inner.l, inner.t + 38., inner.r, inner.b));
             match name.as_str() {
+                // Out of the notch the time stands at the top already: here comes what is next today, or the day.
+                "clock" if self.notch.is_some() => {
+                    let (large, small) = crate::bar::ahead();
+                    self.canvas.text(&large, upper, Font::Title, look.text);
+                    self.canvas.text(&small, lower, Font::Small, look.dim);
+                }
                 "clock" => {
                     let (time, date) = crate::bar::clock_now(glance.seconds);
                     self.canvas.text(&time, upper, Font::Title, look.text);
@@ -1614,7 +1890,7 @@ impl Find {
                     }
                     _ => {
                         self.canvas.icon(0xE8D6, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.faint);
-                        self.canvas.text("Nothing plays", lower, Font::Small, look.dim);
+                        self.canvas.text("Nothing playing", lower, Font::Small, look.dim);
                     }
                 },
                 "pc" => {
@@ -1654,7 +1930,7 @@ impl Find {
                             let words = if name.is_empty() || title.contains(name.as_str()) { words } else { format!("{name}  {words}") };
                             self.canvas.text(&words, rect(x, value.t, inner.r, value.b), Font::Title, alpha(look.text, come));
                         }
-                        None => self.canvas.text("Nothing to show yet", value, Font::Small, alpha(look.faint, come)),
+                        None => self.canvas.text("No data yet", value, Font::Small, alpha(look.faint, come)),
                     }
                 }
             }
@@ -1671,18 +1947,19 @@ impl Find {
             }
         }
         if !mac {
-            y += TILE + 14.;
+            y += TILE + PAD;
         }
 
         // ---- the programs: the ones used most, or all of them
         arrive(&self.canvas, 1);
-        let strip = whole.b - STRIP - 10.;
+        let strip = whole.b - STRIP - PAD;
         let head = rect(l, y, r, y + 26.);
-        self.canvas.text(if self.every { "All programs" } else { "Pinned" }, head, Font::Small, alpha(look.text, rules::LABEL + 0.1));
+        self.canvas.text(if self.every { "All apps" } else { "Pinned" }, head, Font::Small, alpha(look.text, rules::LABEL + 0.1));
         // The way to the other list: quiet words like the label, with a ground only under the mouse.
-        let words = if self.every { "Pinned" } else { "All programs" };
+        let words = if self.every { "Pinned" } else { "All apps" };
         let chip_w = self.canvas.measure(&crate::words::said(words), Font::Small) + 30.;
-        let chip = rect(r - chip_w, y + 1., r, y + 25.);
+        // Its arrow ends where the tiles end; the ground under the mouse reaches a little further.
+        let chip = rect(r - chip_w, y + 1., r + 8., y + 25.);
         self.plate(chip, Hit::Every, rules::ROW, 0.);
         self.canvas.text_in(words, rect(chip.l + 8., chip.t, chip.r - 20., chip.b), Font::Small, alpha(look.text, if self.hot == Some(Hit::Every) { 1. } else { rules::SECOND }), Align::Right, false);
         self.canvas.icon(if self.every { 0xE76B } else { 0xE76C }, rect(chip.r - 20., chip.t, chip.r - 4., chip.b), 8., alpha(look.text, rules::SECOND));
@@ -1764,8 +2041,9 @@ impl Find {
         // ---- the strip at the bottom: who is at the PC, and the buttons
         arrive(&self.canvas, 4);
         // A card of its own, like the tiles: the name at one end, the signs at the other.
-        let (l, r) = (10. + 10., whole.r - 10. - 4.);
-        self.canvas.fill(rect(10., strip, whole.r - 10., strip + STRIP), if look.back == DROP { look.plate() } else { alpha(look.text, 0.06) }, if self.square { 0. } else if mac { STRIP / 2. } else { rules::CARD });
+        let (l, r) = (PAD + 9., whole.r - PAD - 2.);
+        let round = if self.square { 0. } else if mac { STRIP / 2. } else { rules::inner(crate::kit::NOTCH_ROUND, PAD) };
+        self.canvas.fill(rect(PAD, strip, whole.r - PAD, strip + STRIP), if look.back == DROP && look.plate().a > 0.02 { look.plate() } else { alpha(look.text, 0.06) }, round);
         let cy = strip + STRIP / 2.;
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 13., cy), 13., alpha(look.text, 0.12));
@@ -1786,7 +2064,7 @@ impl Find {
             _ => user.clone(),
         };
         // The name and the picture open the settings of Windows; the gear opens Dockt's own.
-        let who = rect(10., strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
+        let who = rect(PAD, strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
         zones.push((who, Hit::Settings));
         self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);
@@ -1828,7 +2106,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TOGGLE => {
@@ -2082,7 +2362,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

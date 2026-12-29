@@ -63,6 +63,26 @@ fn screen_of(window: HWND) -> RECT {
     about.rcMonitor
 }
 
+/// Hears when windows of this one's program move: only of the two programs of Windows that show such things. To hear it of
+/// every program would wake this thread with each step of any window and of the mouse.
+unsafe fn follow(window: HWND) {
+    thread_local!(static HEARD: std::cell::RefCell<Vec<(u32, HWINEVENTHOOK)>> = const { std::cell::RefCell::new(Vec::new()) });
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, Some(&mut id));
+        HEARD.with_borrow_mut(|all| {
+            if id == 0 || all.iter().any(|h| h.0 == id) {
+                return;
+            }
+            // Programs that ended are let go; there are never more than a handful.
+            if all.len() > 5 {
+                _ = UnhookWinEvent(all.remove(0).1);
+            }
+            all.push((id, SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(came), id, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)));
+        });
+    }
+}
+
 unsafe extern "system" fn came(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, child: i32, _: u32, _: u32) {
     if object != 0 || child != 0 || window.is_invalid() || !crate::pop::own() {
         return;
@@ -73,7 +93,11 @@ unsafe extern "system" fn came(_: HWINEVENTHOOK, event: u32, window: HWND, objec
         }
         let mut class = [0u16; 40];
         let n = GetClassNameW(window, &mut class) as usize;
-        match String::from_utf16_lossy(&class[..n]).as_str() {
+        let class = String::from_utf16_lossy(&class[..n]);
+        if matches!(class.as_str(), "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow") {
+            follow(window);
+        }
+        match class.as_str() {
             "Windows.UI.Core.CoreWindow" if matches!(event, EVENT_OBJECT_UNCLOAKED | EVENT_OBJECT_SHOW | EVENT_OBJECT_LOCATIONCHANGE) => banner(window),
             "XamlExplorerHostIslandWindow" => bar(window, event),
             _ => {}
@@ -191,7 +215,7 @@ pub fn start() {
         // sleeps nearly always and does next to nothing when it wakes.
         _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         FRONT.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
-        let hooks = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE), (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED)];
+        let hooks = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED)];
         for (from, to) in hooks {
             SetWinEventHook(from, to, None, Some(came), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }

@@ -17,6 +17,10 @@ use windows::core::*;
 
 #[path = "cursors_page.rs"]
 mod cursors_page;
+#[path = "tiles_page.rs"]
+pub mod tiles_page;
+#[path = "papers_page.rs"]
+pub mod papers_page;
 
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
@@ -30,20 +34,30 @@ const TALL: f32 = 640.;
 /// The sections stand on the left, this wide; what a section holds is on the right of them.
 const SECTIONS: f32 = 200.;
 const WM_MOUSELEAVE: u32 = 0x02A3;
-const LEFT: f32 = SECTIONS + 16.;
-const RIGHT: f32 = WIDE - 20.;
+const LEFT: f32 = SECTIONS + 24.;
+/// As much room as on the left; the scroll bar stands in it, clear of what it moves.
+const RIGHT: f32 = WIDE - 24.;
 const HEAD: f32 = 64.;
+/// The small pictures of what goes with a style.
+const OFFER: (f32, f32) = (92., 54.);
 const ROW: f32 = 36.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 9] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0)];
+const PAGES: [(&str, u16); 12] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9)];
 /// The order they stand in on the left.
-const ORDER: [usize; 9] = [0, 8, 1, 2, 3, 4, 5, 6, 7];
+const ORDER: [usize; 12] = [0, 8, 11, 1, 2, 9, 10, 3, 4, 5, 6, 7];
+
+impl Edit {
+    /// What a section is called: the one of the bar goes by what stands at the top now.
+    fn page_name(&self, page: usize) -> &'static str {
+        if page == 1 && self.settings.notched() { "Notch" } else { PAGES[page].0 }
+    }
+}
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
-    matches!(page, 1 | 2 | 3 | 5 | 8)
+    matches!(page, 1 | 2 | 3 | 5 | 8 | 9 | 11)
 }
 
 /// After how many seconds the song goes small.
@@ -59,27 +73,36 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 52] = [
-    ("One notch at the top", 1), ("On the notch", 1),
+const FIND: [(&str, usize); 76] = [
+    ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
+    ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
+    ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
+    ("Show the notch", 1), ("Notch content", 1),
     ("Cursors", 8),
-    ("Your own cursor", 8),
-    ("Your files", 8),
-    ("Own volume, notifications and popups", 5),
-    ("Window tiling", 5),
+    ("Custom cursor", 8),
+    ("Custom files", 8),
+    ("Dockt volume and notification popups", 5),
+    ("Window tiling", 9),
     ("Make it universal", 0),
-    ("Looks", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
-    ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Bar on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
+    ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0),
+    ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2),
-    ("Show the song pill", 3), ("Shrink the pill", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Timers and alerts in the pill", 3), ("Hide the pill when the song is paused", 3),
+    ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
-    ("Language", 6), ("Check for updates", 7),
+    ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
 ];
 /// The kinds of looks, and the first look of each.
-const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups", "Mouse cursors of the style", "One notch at the top"];
+const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
+    /// The pages of the tiling and of the corners.
+    Tile(tiles_page::Tap),
+    /// The page of the wallpapers.
+    Papers(papers_page::Tap),
+    /// Dockt starts anew, or ends (`bar::RESTART`, `bar::QUIT`).
+    Ends(usize),
     Close,
     /// The style, colour and shade from before.
     Undo,
@@ -88,6 +111,7 @@ enum Hit {
     Arrange,
     /// Copies what helps to find a fault.
     Tell,
+    Motion,
     /// The line for another city (0) or another pair of currencies (1).
     Other(usize),
     /// The search line, and one of the settings it found.
@@ -180,6 +204,8 @@ struct Edit {
     light: f32,
     /// When it was opened: it grows first, then its parts arrive from the top.
     born: u64,
+    /// Since when it goes away.
+    gone: u64,
     /// The section that is shown, when it was turned to, and how many rows of looks are scrolled past.
     page: usize,
     turned: u64,
@@ -201,14 +227,19 @@ struct Edit {
     grouped: bool,
     /// The diagnostics were just copied.
     told: bool,
+    told_motion: bool,
     /// When the style was made universal here.
     shared: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
     focus: usize,
-    other: [String; 2],
-    other_line: [crate::field::Field; 2],
+    other: [String; 4],
+    other_line: [crate::field::Field; 4],
+    tiles: tiles_page::Tiling,
+    papers: papers_page::Papers,
     /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
     paper: usize,
+    /// The small pictures of the style's wallpaper and cursor, and for what they were made.
+    offers: Option<((usize, bool, u32, usize), Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>)>,
     /// The pictures of the page of cursors.
     shown: cursors_page::Shown,
 }
@@ -284,17 +315,20 @@ impl Edit {
     }
 
     fn open(&mut self) {
+        crate::pace::begin("settings open", 500);
         self.read();
-        if let Some(c) = *self.hue() {
-            self.light = crate::colour::place(c).2;
-        }
+        self.light = self.hue().map_or(1., |c| crate::colour::place(c).2);
+        // Open already: it only turns to the page, and does not come a second time.
+        let mut was = RECT::default();
+        let there = self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() && GetWindowRect(self.hwnd, &mut was).is_ok() };
+        let mut stays = false;
         unsafe {
+            // On the screen it was asked for on.
+            let area = come_here(self.hwnd).free;
             self.canvas.fit(1.);
             self.canvas.resize();
             let scale = self.canvas.scale();
             // Inside the room the bar and the dock leave, with a little to spare.
-            let mut area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
             let gap = (rules::GAP * scale) as i32;
             let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left - 2 * gap), ((TALL * scale) as i32).min(area.bottom - area.top - 2 * gap));
             // With less room than it wants, all of it is drawn smaller, so that nothing is cut off.
@@ -302,13 +336,28 @@ impl Edit {
             self.canvas.fit(fit);
             let (w, h) = ((WIDE * scale * fit) as i32, (TALL * scale * fit) as i32);
             let (x, y) = (area.left + (area.right - area.left - w) / 2, (area.top + (area.bottom - area.top - h) / 2).max(area.top + gap));
+            stays |= there && was == RECT { left: x, top: y, right: x + w, bottom: y + h };
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = SetForegroundWindow(self.hwnd);
         }
-        self.born = ticks();
+        if stays {
+            self.turned = ticks();
+        } else {
+            (self.born, self.gone) = (ticks(), 0);
+        }
         crate::beat::on(self.hwnd, 5);
         self.redraw();
+    }
+
+    /// It goes the way it came, and is hidden when it has gone.
+    fn leave(&mut self) {
+        if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            self.gone = ticks();
+            crate::pace::begin("settings close", 400);
+            crate::beat::on(self.hwnd, 5);
+            self.redraw();
+        }
     }
 
     fn switched(&self, i: usize) -> bool {
@@ -340,25 +389,20 @@ impl Edit {
             24 => s.pops,
             25 => s.cursors,
             26 => s.notched(),
+            27 => s.tile_join,
+            28 => s.tile_alone,
+            29 => s.tile_keys_on,
+            30 => s.aside,
             _ => starts_with_windows(),
         }
     }
 
-    /// The style of this tile is worn everywhere for as long as the mouse or the arrow keys are on it.
-    fn try_on(&mut self, style: Option<usize>) {
-        self.tries = style;
-        if crate::settings::try_on(style, self.settings.look) {
-            let theme = Settings::load().theme();
-            self.look = Look::read(&theme);
-            self.square = theme.square();
-            _ = self.canvas.set_fonts(&theme);
-            unsafe {
-                if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
-                    _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(1), LPARAM(0));
-                }
-            }
+    /// The tile the arrow keys stand on. Nothing is worn before Enter or a press.
+    fn stand(&mut self, style: Option<usize>) {
+        if self.tries != style {
+            self.tries = style;
+            self.redraw();
         }
-        self.redraw();
     }
 
     /// The style, the colour and light or dark as they are, before one of them changes.
@@ -382,7 +426,7 @@ impl Edit {
             }
             (s.look, s.colour, s.dark, s.more, s.left) = (was.look, was.colour, was.dark, was.more, was.left);
             self.paper = 0;
-            self.try_on(None);
+            self.stand(None);
             return self.apply();
         }
         self.redraw();
@@ -394,13 +438,16 @@ impl Edit {
         }
         if matches!(hit, Hit::Look(_) | Hit::Shade(_)) || hit == Hit::Plain && self.page == 0 {
             self.note();
-            self.try_on(None);
+            self.stand(None);
         }
         if !matches!(hit, Hit::Find | Hit::Found(_)) {
             self.led = None;
         }
         if hit != Hit::Tell {
             self.told = false;
+        }
+        if hit != Hit::Motion {
+            self.told_motion = false;
         }
         self.focus = if let Hit::Other(n) = hit { n + 1 } else { 0 };
         if let Hit::Other(n) = hit {
@@ -413,7 +460,7 @@ impl Edit {
             Hit::Find | Hit::Other(_) | Hit::Undo => {}
             Hit::Found(n) => self.lead(n),
             Hit::Close => {
-                unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
+                self.leave();
                 return;
             }
             Hit::Look(i) => {
@@ -438,6 +485,9 @@ impl Edit {
                 crate::walls::put_of_style(self.settings.style().name, self.look.dark, move |ok| window.tell(WM_PAPERED, if ok { 2 } else { 0 }));
                 return self.redraw();
             }
+            Hit::Tile(t) => return self.tile_press(t),
+            Hit::Papers(t) => return self.paper_press(t),
+            Hit::Ends(what) => return crate::bar::ask(what),
             Hit::Pointers => (s.cursor, s.cursors) = (String::new(), true),
             Hit::Universal => {
                 s.universal();
@@ -445,6 +495,7 @@ impl Edit {
                 unsafe { SetTimer(Some(self.hwnd), 6, 2600, None) };
             }
             Hit::Section(i) => {
+                (self.tiles.corner, self.tiles.drawing) = (None, None);
                 (self.page, self.turned) = (i, ticks());
                 crate::beat::on(self.hwnd, 5);
                 self.redraw();
@@ -491,6 +542,10 @@ impl Edit {
                 }
                 crate::find::copy(&said);
                 self.told = true;
+            }
+            Hit::Motion => {
+                crate::find::copy(&crate::pace::report());
+                self.told_motion = true;
             }
             Hit::Bring => {
                 // Windows needs a few seconds for its list, so away from the window; the row says when it is done.
@@ -579,6 +634,10 @@ impl Edit {
                 23 => s.tiling = !s.tiling,
                 24 => s.pops = !s.pops,
                 25 => s.cursors = !s.cursors,
+                27 => s.tile_join = !s.tile_join,
+                28 => s.tile_alone = !s.tile_alone,
+                29 => s.tile_keys_on = !s.tile_keys_on,
+                30 => s.aside = !s.aside,
                 // The notch hangs from the top edge, so it brings the bar there.
                 26 => {
                     s.notch = !s.notched();
@@ -726,7 +785,7 @@ impl Edit {
     fn paint(&mut self) {
         // The pane grows out of its top edge first, then its groups arrive one after another.
         let since = ticks().saturating_sub(self.born);
-        self.canvas.grow_from(rules::grown(since), true);
+        self.canvas.carry(self.born, self.gone, 2, if self.gone > 0 { rules::LEAVE } else { rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -769,15 +828,15 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Found(n)) { 0.12 } else { 0.06 }), if self.square { 0. } else { rules::ROW });
             }
             self.canvas.text(words, rect(r.l + 10., r.t + 3., r.r - 6., r.t + 24.), Font::Body, look.text);
-            self.canvas.text(PAGES[*page].0, rect(r.l + 10., r.t + 22., r.r - 6., r.b - 2.), Font::Small, look.dim);
+            self.canvas.text(self.page_name(*page), rect(r.l + 10., r.t + 22., r.r - 6., r.b - 2.), Font::Small, look.dim);
             self.zones.push((r, Hit::Found(n)));
         }
         if !typed.trim().is_empty() && found.is_empty() {
             self.canvas.text("No results", rect(22., HEAD + 40., SECTIONS - 12., HEAD + 70.), Font::Body, look.dim);
         }
         for (place, n) in ORDER.into_iter().enumerate().filter(|_| typed.trim().is_empty()) {
-            let (words, sign) = &PAGES[n];
-            let r = rect(12., HEAD + 36. + place as f32 * 40., SECTIONS - 12., HEAD + 36. + place as f32 * 40. + ROW);
+            let (words, sign) = (self.page_name(n), &PAGES[n].1);
+            let r = rect(12., HEAD + 36. + place as f32 * 37., SECTIONS - 12., HEAD + 36. + place as f32 * 37. + ROW);
             let on = self.page == n;
             let hot = self.hot == Some(Hit::Section(n));
             if on || hot {
@@ -802,12 +861,20 @@ impl Edit {
             self.canvas.text(words, rect(r.l + 42., r.t, r.r - 6., r.b), if on { Font::Strong } else { Font::Body }, ink);
             self.zones.push((r, Hit::Section(n)));
         }
-        self.newer(rect(12., TALL - 64., SECTIONS - 12., TALL - 12.), false);
+        self.newer(rect(12., TALL - 92., SECTIONS - 12., TALL - 46.), false);
+        let half = (SECTIONS - 24. - 6.) / 2.;
+        for (i, (words, what)) in [("Restart", crate::bar::RESTART), ("Quit", crate::bar::QUIT)].into_iter().enumerate() {
+            let l = 12. + i as f32 * (half + 6.);
+            let r = rect(l, TALL - 40., l + half, TALL - 12.);
+            self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Ends(what)) { 0.12 } else { 0.06 }), if self.square { 0. } else { 14. });
+            self.canvas.text_in(words, r, Font::Small, look.text, Align::Center, false);
+            self.zones.push((r, Hit::Ends(what)));
+        }
 
         // ---- what the section holds: it arrives a little after a turn, from just below its place
         let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
         self.canvas.part(turn, 6.);
-        self.canvas.text(PAGES[self.page].0, rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
+        self.canvas.text(self.page_name(self.page), rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
         // A section with more than fits is one column that scrolls, softly, under its heading.
         let long = scrolls(self.page);
         let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 10.);
@@ -835,9 +902,12 @@ impl Edit {
             3 => self.song_page(),
             4 => self.widgets_page(),
             cursors_page::PAGE => self.cursors_page(),
+            tiles_page::PAGE => self.tiles_page(),
+            tiles_page::CORNERS => self.corners_page(),
+            papers_page::PAGE => self.papers_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
-                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (23, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
+                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
                 let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);
@@ -847,9 +917,9 @@ impl Edit {
                 self.canvas.icon(0xE718, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
                 self.canvas.text("Import pins from Windows", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
                 let said = match self.brought {
-                    None => "Adds your taskbar and Start menu pins to the dock and the menu".to_string(),
-                    Some(usize::MAX) => "Asking Windows...".to_string(),
-                    Some(0) => "Everything is already here".to_string(),
+                    None => "Copies your pinned taskbar and Start apps".to_string(),
+                    Some(usize::MAX) => "Loading...".to_string(),
+                    Some(0) => "All pins already imported".to_string(),
                     Some(n) => crate::words::with("{} imported", &[&n.to_string()]),
                 };
                 self.canvas.text(&said, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
@@ -874,6 +944,12 @@ impl Edit {
                 self.canvas.fill(card, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
                 self.canvas.text(crate::NAME, rect(card.l + 16., card.t + 12., card.r, card.t + 48.), Font::Title, look.text);
                 self.canvas.text(&crate::words::with("Version {}", &[crate::VERSION]), rect(card.l + 16., card.t + 52., card.r, card.t + 72.), Font::Small, look.dim);
+                let mut x = card.r - 16.;
+                for (words, what) in [("Quit Dockt", crate::bar::QUIT), ("Restart Dockt", crate::bar::RESTART)] {
+                    x -= self.canvas.measure(&crate::words::said(words), Font::Small) + 24.;
+                    self.chip(x, card.t + 34., words, Hit::Ends(what), false, false);
+                    x -= 8.;
+                }
                 let r = rect(LEFT, card.b + 8., RIGHT, card.b + 8. + 56.);
                 self.newer(r, true);
                 // One quiet line, here and nowhere else.
@@ -882,7 +958,7 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xEB51, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
                 self.canvas.text("Buy me a cup of tea", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
-                self.canvas.text("Dockt is free, and a cup of tea keeps it going", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.canvas.text("Dockt is free. Support its development.", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
                 self.zones.push((r, Hit::Donate));
                 // What Windows says about its players and what is known about the dock's signs: not shown, but one
@@ -892,8 +968,16 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xE8C8, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
                 self.canvas.text("Copy diagnostics", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
-                self.canvas.text(if self.told { "Copied" } else { "For a report when something is not working" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.canvas.text(if self.told { "Copied" } else { "For bug reports" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.zones.push((r, Hit::Tell));
+                // How the movements went on this PC: numbers only, and only when it is pressed.
+                let r = rect(LEFT, r.b + 12., RIGHT, r.b + 12. + 56.);
+                let hot = self.hot == Some(Hit::Motion);
+                self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
+                self.canvas.icon(0xE916, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
+                self.canvas.text("Copy motion report", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
+                self.canvas.text(if self.told_motion { "Copied" } else { "Animation timings on this PC" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.zones.push((r, Hit::Motion));
             }
         }
         if long {
@@ -983,10 +1067,6 @@ impl Edit {
         for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
         }
-        // What goes with the style is offered here, and never put on without a press.
-        x = self.chip(x + 16., TALL - 44., ["Its wallpaper", "Drawing it...", "It is on the desktop"][self.paper.min(2)], Hit::Paper, self.paper == 2, false);
-        let on = self.settings.cursors && self.settings.cursor.is_empty();
-        self.chip(x, TALL - 44., "Its cursors", Hit::Pointers, on, false);
         // One press gives the whole kit this style: Kept, Typt and Snipt take it within a moment.
         let done = self.shared > 0 && ticks().saturating_sub(self.shared) < 2500;
         let words = if done { "Applied to all apps" } else { "Make it universal" };
@@ -1006,13 +1086,14 @@ impl Edit {
         let at = rect(card.l + 16., card.t + 16., card.l + 16. + size, card.t + 16. + size);
         self.wheel_at = at;
         let pixels = (size * self.canvas.scale()).round() as u32;
-        let step = (self.light * 60.).round() as u32;
         if self.canvas.lost.replace(false) {
             self.wheel = None;
+            self.offers = None;
             self.shown.lost();
+            self.papers.lost();
         }
-        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (step, pixels)) {
-            self.wheel = self.canvas.bitmap(&wheel(pixels, step as f32 / 60.)).map(|b| (step, pixels, b));
+        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (60, pixels)) {
+            self.wheel = self.canvas.bitmap(&wheel(pixels, 1.)).map(|b| (60, pixels, b));
         }
         if let Some((_, _, picture)) = &self.wheel {
             self.canvas.picture(picture, at, 0., 1.);
@@ -1031,9 +1112,12 @@ impl Edit {
 
         let (l, r) = (at.r + 28., card.r - 20.);
         self.canvas.text("Colour", rect(l, card.t + 12., r, card.t + 36.), Font::Strong, look.text);
-        self.canvas.text("The words on it and its edges are always chosen so that they read", rect(l, card.t + 34., r, card.t + 54.), Font::Small, look.dim);
+        if self.settings.colour.is_some() {
+            let w = self.canvas.measure("Reset colour", Font::Small) + 24.;
+            self.chip(r - w, card.t + 10., "Reset colour", Hit::Plain, false, false);
+        }
         // ---- how light
-        let line = rect(l, card.t + 70., r, card.t + 86.);
+        let line = rect(l, card.t + 56., r, card.t + 72.);
         self.light_at = line;
         let (h, c) = (turn, out);
         for n in 0..24 {
@@ -1045,16 +1129,58 @@ impl Edit {
         self.canvas.circle(dot(x, (line.t + line.b) / 2.), 11., rgb(0, 0.35));
         self.canvas.circle(dot(x, (line.t + line.b) / 2.), 10., rgb(0xFFFFFF, 1.));
         self.zones.push((rect(line.l - 8., line.t - 8., line.r + 8., line.b + 8.), Hit::Light));
-        // ---- what becomes of it
-        let y = card.t + 106.;
-        let button = rect(l, y, l + 120., y + 32.);
+        // ---- what goes with the style: offered, and never put on without a press.
+        let (style, dark) = (self.settings.look, look.dark);
+        let accent = crate::cursor::colour(&self.settings, &look);
+        let pixels = |v: f32| (v * self.canvas.scale()).round().max(1.) as usize;
+        if self.offers.as_ref().is_none_or(|o| o.0 != (style, dark, accent, pixels(1.))) {
+            let name = STYLES[style].name;
+            let (w, h) = (pixels(OFFER.0), pixels(OFFER.1));
+            let scene = crate::scenes::SCENES.iter().position(|s| s.0 == name).unwrap_or(0);
+            let paper = self.canvas.bitmap(&Picture { width: w as i32, height: h as i32, pixels: crate::scenes::draw(scene, dark, w, h), ..Default::default() });
+            let side = pixels(30.) as u32;
+            let set = crate::arrows::set(name, dark, accent);
+            let arrow = crate::cursor::paint(&set, crate::arrows::Kind::Arrow, 0., 0., set.hot(crate::arrows::Kind::Arrow, (0., 0.)), side).and_then(|mut data| {
+                for p in data.chunks_exact_mut(4) {
+                    for n in 0..3 {
+                        p[n] = (p[n] as u32 * p[3] as u32 / 255) as u8;
+                    }
+                }
+                self.canvas.bitmap(&Picture { width: side as i32, height: side as i32, pixels: data, ..Default::default() })
+            });
+            self.offers = Some(((style, dark, accent, pixels(1.)), paper, arrow));
+            if self.paper != 1 {
+                self.paper = if crate::walls::wears(name, dark) { 2 } else { 0 };
+            }
+        }
         let round = if self.square { 0. } else { rules::ROW };
-        self.canvas.fill(button, look.accent, round);
-        self.canvas.stroke(button, look.accent_edge, round, 1.);
-        self.canvas.text_in("Button", button, Font::Body, look.on_accent, Align::Center, false);
-        self.canvas.icon(0xE713, rect(button.r + 12., y, button.r + 44., y + 32.), 16., look.accent_text);
-        self.canvas.text("Coloured words", rect(button.r + 48., y, r, y + 32.), Font::Body, look.accent_text);
-        self.chip(l, card.b - 44., "The style's own colour", Hit::Plain, self.settings.colour.is_none(), false);
+        let on = self.settings.cursors && self.settings.cursor.is_empty();
+        for (n, (title, words, hit, used)) in [
+            ("Wallpaper", ["Use wallpaper", "Applying...", "Wallpaper in use"][self.paper.min(2)], Hit::Paper, self.paper == 2),
+            ("Cursors", if on { "Cursors in use" } else { "Use cursors" }, Hit::Pointers, on),
+        ].into_iter().enumerate() {
+            let top = card.b - 16. - 2. * OFFER.1 - 12. + n as f32 * (OFFER.1 + 12.);
+            let small = rect(l, top, l + OFFER.0, top + OFFER.1);
+            self.canvas.fill(small, look.hover, round);
+            if let Some((_, paper, arrow)) = &self.offers {
+                let middle = dot((small.l + small.r) / 2., (small.t + small.b) / 2.);
+                match (n, paper, arrow) {
+                    (0, Some(p), _) => self.canvas.picture(p, small, round, 1.),
+                    (1, _, Some(a)) => self.canvas.picture(a, rect(middle.x - 15., middle.y - 15., middle.x + 15., middle.y + 15.), 0., 1.),
+                    _ => {}
+                }
+            }
+            self.canvas.stroke(small, look.line, round, 1.);
+            self.canvas.text(title, rect(small.r + 14., top, r - 170., top + OFFER.1), Font::Body, look.text);
+            // What is in use is said, with a tick; only what can be pressed looks like a button.
+            let (w, y) = (self.canvas.measure(words, Font::Small), top + OFFER.1 / 2.);
+            if used {
+                self.canvas.icon(0xE73E, rect(r - w - 24., y - 10., r - w - 4., y + 10.), 12., look.accent_text);
+                self.canvas.text(words, rect(r - w, y - 14., r + 4., y + 14.), Font::Small, look.text);
+            } else {
+                self.chip(r - w - 24., y - 14., words, hit, false, hit == Hit::Paper && self.paper == 1);
+            }
+        }
     }
 
     /// The line that looks for a new version: what it does, and what came of it under that.
@@ -1110,6 +1236,10 @@ impl Edit {
             if crate::words::arabic() {
                 x = -x;
             }
+            // A colour is wanted as the wheel shows it: out of near black it comes back to full light.
+            if self.light < 0.2 {
+                self.light = 1.;
+            }
             crate::colour::wheel(y.atan2(x) / std::f32::consts::TAU, x.hypot(y).min(1.), self.light)
         });
         *self.hue() = picked;
@@ -1132,17 +1262,17 @@ impl Edit {
         let own = |r: f32| if look.radius == 0. { 0. } else { r };
         let (time, w) = crate::notch::small_clock(&self.canvas);
         let (mid, t, b) = ((card.l + card.r) / 2., card.t + 8., card.t + 40.);
-        self.canvas.surface(rect(mid - w / 2., t, mid + w / 2., b), own(16.), &look);
+        // One piece, as wide on both sides of the time: the cover at the left, what plays at the right.
+        let whole = rect(mid - w / 2. - 30., t, mid + w / 2. + 30., b);
+        self.canvas.surface(whole, own(16.), &look);
         self.canvas.figures(&time, dot(mid, (t + b) / 2.), 15., look.text);
-        let drop = rect(mid - w / 2. - 8. - 78., t, mid - w / 2. - 8., b);
-        self.canvas.surface(drop, own(16.), &look);
-        self.canvas.fill(rect(drop.l + 4., t + 4., drop.l + 28., b - 4.), look.accent, own(8.));
+        self.canvas.fill(rect(whole.l + 6., t + 6., whole.l + 26., b - 6.), look.accent, own(10.));
         for (k, tall) in [5f32, 9., 7., 4.].into_iter().enumerate() {
-            let x = drop.r - 30. + k as f32 * 5.;
+            let x = whole.r - 28. + k as f32 * 5.;
             self.canvas.fill(rect(x, (t + b) / 2. - tall, x + 3., (t + b) / 2. + tall), look.text, own(1.5));
         }
 
-        self.label("On the notch", card.b + 14.);
+        self.label("Notch content", card.b + 14.);
         let board = crate::board::Board::read(&self.settings.board);
         let (mut x, mut y) = (LEFT, card.b + 38.);
         for (n, part) in crate::board::PARTS.iter().enumerate().filter(|(n, _)| crate::notch::knows(*n)) {
@@ -1152,7 +1282,7 @@ impl Edit {
             x = self.chip(x, y, part.words, Hit::Board(n), board.has(n), false);
         }
         y += 44.;
-        self.chip(LEFT, y, "Arrange it by hand", Hit::Arrange, false, false);
+        self.chip(LEFT, y, "Customize", Hit::Arrange, false, false);
         y += 44.;
         self.label("Position", y);
         self.switches(&[(26, 0xE96D), (1, 0xE916), (22, 0xE7F4)], y + 24.);
@@ -1254,7 +1384,7 @@ impl Edit {
                 x += size + gap;
             }
         } else {
-            self.canvas.text_in("The dock is off. Apps show on the bar", card, Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in("The dock is off. Apps appear on the bar.", card, Font::Small, look.dim, Align::Center, false);
         }
 
         self.label("Start button", card.b + 12.);
@@ -1272,7 +1402,7 @@ impl Edit {
                 self.first_sign(rect(mx - 14., my - 14., mx + 14., my + 14.), name);
             }
         }
-        self.canvas.text("Your image: a square PNG or JPG, 256 x 256 px or larger looks best", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
+        self.canvas.text("Your image: PNG or JPG, at least 256 x 256 px", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
         let top = top + 66. + 32.;
         let each = (RIGHT - LEFT - 24.) / 4.;
         self.label("Size", top);
@@ -1384,21 +1514,21 @@ impl Edit {
         }
         self.canvas.icon(0xE72A, rect(card.l + 300., card.t, card.r - 200., card.b), 14., look.dim);
 
-        self.label("Shrink the pill", card.b + 12.);
+        self.label("Compact music player", card.b + 12.);
         let mut x = LEFT;
         for (i, (seconds, words)) in SMALL.iter().enumerate() {
             x = self.chip(x, card.b + 36., words, Hit::Small(i), s.pill_small == *seconds, false);
         }
         self.label("Content", card.b + 80.);
         let rows = [
-            (0xE8D6u16, "Show the song pill", !s.hides("song"), Hit::Fixed(0)),
+            (0xE8D6u16, "Show music player", !s.hides("song"), Hit::Fixed(0)),
             (0xE790, SWITCHES[14], self.switched(14), Hit::Switch(14)),
             (0xE8D6, SWITCHES[20], self.switched(20), Hit::Switch(20)),
             (0xE8C1, SWITCHES[6], self.switched(6), Hit::Switch(6)),
             (0xE916, SWITCHES[12], self.switched(12), Hit::Switch(12)),
         ];
         let y = self.group(&rows, card.b + 104.) + 4.;
-        self.label("Hide the pill when the song is paused", y);
+        self.label("Hide music player when paused", y);
         let mut x = LEFT;
         for (i, (seconds, words)) in REST.iter().enumerate() {
             x = self.chip(x, y + 24., words, Hit::Rest(i), s.pill_rest == *seconds, false);
@@ -1468,7 +1598,7 @@ impl Edit {
         }
 
         // ---- the widgets of the desktop itself: a press puts one there or takes it away
-        self.canvas.text("On the desktop  ·  drag them where you like, right-click for size", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
+        self.canvas.text("Desktop widgets", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
         let on_desk = crate::desk::shown();
         let wide = (RIGHT - LEFT - 5. * 8.) / 6.;
         for (i, kind) in crate::desk::KINDS.iter().enumerate() {
@@ -1602,7 +1732,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|e| e.paint());
+                if with(|e| e.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
@@ -1618,7 +1750,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 5 => {
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
-                    e.redraw();
+                    if e.gone > 0 && ticks() - e.gone >= rules::LEAVE as u64 {
+                        e.gone = 0;
+                        _ = ShowWindow(e.hwnd, SW_HIDE);
+                        return false;
+                    }
+                    // While the compositor carries the whole window there is nothing to draw, unless something on it moves.
+                    if !e.canvas.flows(e.born, e.gone) || ticks().saturating_sub(e.turned) < 400 || (e.slid - e.slide_to).abs() > 0.5 || e.page == cursors_page::PAGE || !matches!(crate::update::stand(), Stand::Quiet | Stand::Found(What::Latest, _)) {
+                        e.redraw();
+                    }
+                    if e.gone > 0 {
+                        return true;
+                    }
                     (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5 || e.page == cursors_page::PAGE && e.shown.plays() || matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _))) && IsWindowVisible(e.hwnd).as_bool()
                 });
                 if still != Some(true) {
@@ -1646,6 +1789,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.turning.is_some() {
                         return e.turn_wheel(l);
                     }
+                    if e.tiles.pad.is_some() {
+                        let p = e.spot(l);
+                        return e.pull_pad(p.x);
+                    }
+                    if e.tiles.line.is_some() {
+                        let p = e.spot(l);
+                        return e.draw_line(dot(p.x, p.y + e.slid));
+                    }
                     if e.pulled.is_some() {
                         let y = e.spot(l).y;
                         return e.pull(y);
@@ -1654,8 +1805,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if hot != e.hot {
                         e.hot = hot;
                         e.redraw();
-                        // Resting on a style tries it on; going away takes it off.
-                        SetTimer(Some(hwnd), 7, 120, None);
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         _ = TrackMouseEvent(&mut track);
                     }
@@ -1664,20 +1813,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSELEAVE => {
                 with(|e| {
                     e.hot = None;
-                    e.try_on(None);
+                    e.stand(None);
                 });
             }
-            WM_TIMER if w.0 == 7 => {
-                _ = KillTimer(Some(hwnd), 7);
-                with(|e| {
-                    let on = if let Some(Hit::Look(i)) = e.hot { Some(i) } else { None };
-                    if on != e.tries {
-                        e.try_on(on);
-                    }
-                });
-            }
-            // Closed with a style tried on: it goes back too, once the closing is done.
-            WM_SHOWWINDOW if w.0 == 0 => _ = PostMessageW(Some(hwnd), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)),
             WM_CHAR => {
                 with(|e| {
                     let did = match e.focus {
@@ -1689,6 +1827,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN if with(|e| e.tile_key(w.0 as u32)) == Some(true) => {}
             WM_KEYDOWN => {
                 use windows::Win32::UI::Input::KeyboardAndMouse::*;
                 let key = VIRTUAL_KEY(w.0 as u16);
@@ -1711,13 +1850,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             return true;
                         }
                         VK_ESCAPE if e.tries.is_some() => {
-                            e.try_on(None);
+                            e.stand(None);
                             return true;
                         }
                         _ => return false,
                     };
                     if let Some(to) = to.filter(|t| *t < STYLES.len()) {
-                        e.try_on(Some(to));
+                        e.stand(Some(to));
                     }
                     true
                 });
@@ -1729,12 +1868,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.shown.pointing = None;
                         e.redraw();
                     }
+                    VK_ESCAPE if e.tiles.corner.is_some() || e.tiles.drawing.is_some() => {
+                        (e.tiles.corner, e.tiles.drawing, e.focus) = (None, None, 0);
+                        e.redraw();
+                    }
                     VK_ESCAPE if !e.typed.is_empty() => {
                         e.typed.clear();
                         e.line.end();
                         e.redraw();
                     }
-                    VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
+                    VK_ESCAPE => e.leave(),
+                    VK_RETURN if e.focus == 4 => e.press(Hit::Papers(papers_page::Tap::Search)),
+                    VK_RETURN if e.focus == 3 => e.press(Hit::Tile(tiles_page::Tap::Keep)),
                     VK_RETURN if e.focus > 0 => {
                         // Another city, or another pair of currencies ("eur usd"), taken as typed.
                         let typed = e.other[e.focus - 1].trim().to_string();
@@ -1783,6 +1928,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         SetCapture(hwnd);
                         return e.turn_wheel(l);
                     }
+                    if let Some(Hit::Tile(tiles_page::Tap::Pad(i))) = e.at(l) {
+                        e.tiles.pad = Some(i);
+                        SetCapture(hwnd);
+                        let p = e.spot(l);
+                        e.pull_pad(p.x);
+                        return e.redraw();
+                    }
+                    if let Some(Hit::Tile(tiles_page::Tap::Line(id))) = e.at(l) {
+                        e.tiles.line = Some(id);
+                        SetCapture(hwnd);
+                        return e.redraw();
+                    }
                     if let Some(Hit::Row(i)) = e.at(l) {
                         e.pulled = Some(i);
                         SetCapture(hwnd);
@@ -1795,6 +1952,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.turning.take().is_some() {
                         _ = ReleaseCapture();
                         return e.apply();
+                    }
+                    if e.tiles.pad.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.apply();
+                    }
+                    if e.tiles.line.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.redraw();
                     }
                     if e.pulled.take().is_some() {
                         _ = ReleaseCapture();
@@ -1812,14 +1977,19 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let mut other = 0;
                 GetWindowThreadProcessId(HWND(l.0 as *mut _), Some(&mut other));
                 if other != windows::Win32::System::Threading::GetCurrentProcessId() && std::env::var("DOCKT_FOLDER").is_err() {
-                    _ = ShowWindow(hwnd, SW_HIDE);
+                    with(|e| e.leave());
                 }
             }
             WM_PAPERED => {
                 with(|e| {
                     e.paper = w.0;
+                    e.papered();
                     e.redraw();
                 });
+            }
+            papers_page::WM_SMALL => {
+                let picture = take::<Picture>(l);
+                with(|e| e.paper_small(w.0, *picture));
             }
             WM_BROUGHT => {
                 with(|e| {
@@ -1841,7 +2011,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     e.redraw();
                 });
             }
-            WM_CLOSE => _ = ShowWindow(hwnd, SW_HIDE),
+            WM_CLOSE => _ = with(|e| e.leave()),
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
         LRESULT(0)
@@ -1859,7 +2029,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

@@ -43,6 +43,10 @@ const DIM: f32 = 0.95;
 static ON: AtomicBool = AtomicBool::new(false);
 static ALT: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// The cards were asked for without a key held: they stay until something is chosen, and the keys are theirs.
+static STAYS: AtomicBool = AtomicBool::new(false);
+/// Windows+D moves the windows aside (`tile::desktop`).
+static ASIDE: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// The Windows key, pressed alone, opens this program's search.
 static WIN_ON: AtomicBool = AtomicBool::new(false);
@@ -121,6 +125,27 @@ pub fn is_open() -> bool {
 
 pub fn set_win(on: bool) {
     WIN_ON.store(on, Ordering::Relaxed);
+}
+
+pub fn set_aside(on: bool) {
+    ASIDE.store(on, Ordering::Relaxed);
+}
+
+/// A hot corner was reached; it acts on the thread that handles the messages.
+pub fn corner(does: usize) {
+    tell(WM_ALONE, 40 + does);
+}
+
+/// All windows as cards, to choose with the mouse or the keys; asked again they go.
+pub fn stay() {
+    if OPEN.swap(false, Ordering::Relaxed) {
+        STAYS.store(false, Ordering::Relaxed);
+        tell(WM_DONE, 0);
+    } else {
+        STAYS.store(true, Ordering::Relaxed);
+        OPEN.store(true, Ordering::Relaxed);
+        tell(WM_STEP, 0);
+    }
 }
 
 pub fn set_on(on: bool) {
@@ -290,6 +315,8 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         b'N' => Some(1),
                         // The search, as in Windows: on S and on Q.
                         b'S' | b'Q' => Some(9),
+                        // The desktop, with the windows moved aside.
+                        b'D' if ASIDE.load(Ordering::Relaxed) => Some(31),
                         _ => None,
                     };
                     if let Some(which) = ours.filter(|_| !more) {
@@ -311,7 +338,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
         }
-        if code == HC_ACTION as i32 && ON.load(Ordering::Relaxed) {
+        if code == HC_ACTION as i32 && (ON.load(Ordering::Relaxed) || STAYS.load(Ordering::Relaxed)) {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
@@ -320,6 +347,23 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     tell(WM_ALONE, 2);
                 }
                 let key = VIRTUAL_KEY(k.vkCode as u16);
+                if STAYS.load(Ordering::Relaxed) && OPEN.load(Ordering::Relaxed) {
+                    if down {
+                        match key {
+                            VK_ESCAPE | VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU => {
+                                OPEN.store(false, Ordering::Relaxed);
+                                tell(WM_DONE, 0);
+                                if key != VK_ESCAPE {
+                                    return CallNextHookEx(None, code, w, l);
+                                }
+                            }
+                            VK_TAB => tell(WM_STEP, (GetAsyncKeyState(VK_SHIFT.0 as i32) < 0) as usize),
+                            VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {}
+                            _ => tell(WM_KEY, k.vkCode as usize),
+                        }
+                    }
+                    return LRESULT(1);
+                }
                 if matches!(key, VK_LMENU | VK_RMENU | VK_MENU) {
                     ALT.store(down, Ordering::Relaxed);
                     if !down && OPEN.swap(false, Ordering::Relaxed) {
@@ -366,6 +410,8 @@ struct Card {
 
 struct Switch {
     hwnd: HWND,
+    /// The room on the screen it came up on.
+    area: RECT,
     canvas: Canvas,
     look: Look,
     square: bool,
@@ -469,12 +515,12 @@ impl Switch {
     fn lay_out(&mut self) {
         self.drop_thumbs();
         unsafe {
-            let scale = self.canvas.scale();
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-            if area.right <= area.left || area.bottom <= area.top {
-                area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+            // While it is open it stays on the screen it came up on.
+            if self.area.right <= self.area.left || !IsWindowVisible(self.hwnd).as_bool() {
+                self.area = come_here(self.hwnd).free;
+                self.canvas.resize();
             }
+            let (scale, area) = (self.canvas.scale(), self.area);
             let (wide, tall) = ((area.right - area.left) as f32 / scale, (area.bottom - area.top) as f32 / scale);
             // Like the switcher of Windows: every card as tall as the others and as wide as its window is,
             // its sign and name on top, in one row while that fits and in more rows after.
@@ -557,6 +603,7 @@ impl Switch {
         if go && let Some(window) = target {
             tasks::show(window);
         }
+        STAYS.store(false, Ordering::Relaxed);
         self.gone = ticks();
         crate::beat::on(self.hwnd, 9);
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
@@ -775,7 +822,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_ALONE if w.0 == 2 => {
@@ -785,6 +834,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::notch::escape();
                 }
             }
+            WM_ALONE if w.0 == 41 => crate::tile::desktop(),
+            WM_ALONE if w.0 >= 40 => crate::corners::act(w.0 - 40),
             WM_ALONE if w.0 == 19 => crate::find::toggle(),
             WM_ALONE if w.0 >= 10 => crate::sheet::ask(w.0 - 10),
             WM_ALONE => {
@@ -811,6 +862,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 hand_on();
             }
             WM_TIMER if w.0 == 9 => {
+                // Not held by a key: a press beside the cards sends them away.
+                if STAYS.load(Ordering::Relaxed) && GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 {
+                    let (mut p, mut r) = (POINT::default(), RECT::default());
+                    _ = GetCursorPos(&mut p);
+                    _ = GetWindowRect(hwnd, &mut r);
+                    if !PtInRect(&r, p).as_bool() {
+                        OPEN.store(false, Ordering::Relaxed);
+                        with(|s| s.close(false));
+                    }
+                }
                 if IsWindowVisible(hwnd).as_bool() {
                     _ = InvalidateRect(Some(hwnd), None, false);
                     _ = UpdateWindow(hwnd);
@@ -897,7 +958,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
+        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);

@@ -5,6 +5,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class L {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
@@ -51,6 +53,7 @@ function Tell($what, $with) { [L]::PostMessageW((Bar), 0x8044, [IntPtr]$what, [I
 $middle = [int]($screen.Width / 2)
 function Slide($x, $y, $steps) { $p = [Windows.Forms.Cursor]::Position; foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($p.X + ($x - $p.X) * $n / $steps), [int]($p.Y + ($y - $p.Y) * $n / $steps)) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 16 } }
 function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -Last 1; if ($z) { $n = $z -split " "; [int](([int]$n[1] + [int]$n[3]) / 2); [int](([int]$n[2] + [int]$n[4]) / 2) } }
+function Press($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { "FAIL no $hit"; return }; $n = $z -split " "; [L]::SetCursorPos([int](([int]$n[1] + [int]$n[3]) / 2), [int](([int]$n[2] + [int]$n[4]) / 2)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
 # ---- the bar instead of the notch, left alone: what does it hear all the time?
 Remove-Item Env:\DOCKT_FILM -ErrorAction SilentlyContinue; [L]::SetCursorPos(300, 500) | Out-Null; Start-Dockt "Windows" "notch=0`r`n"; Tell 10 40; Start-Sleep 5
 $r = [L]::FindWindowW("DocktPop", [NullString]::Value); if ([L]::IsWindowVisible($r)) { "FAIL in the bar's way the brightness goes by itself" } else { "ok   in the bar's way the brightness goes by itself" }
@@ -95,6 +98,22 @@ $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe(
 & $ffmpeg -loglevel error -y -framerate 60 -i "$PWD\film\%04d.jpg" -c:v libx264 -preset slow -crf 15 -pix_fmt yuv420p "$PWD\film.mp4"
 "FILM notch " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\film.mp4"))
 }
+# ---- a window is opened from the notch while the mouse rests on it: it closes once and stays closed until it is reached again.
+Start-Dockt "Liquid Glass" "dark=1`r`n"; [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500
+foreach ($way in "resting", "slowly away") {
+  [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; Press "Foot(1)" ; $z = Zone "Every"; [L]::SetCursorPos($z[0], $z[1]) | Out-Null; Start-Sleep -Milliseconds 150
+  [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); $seen = @(); if ($way -eq "resting") { [L]::SetCursorPos($middle, 14) | Out-Null }
+  foreach ($n in 1..34) { if ($way -ne "resting") { [L]::SetCursorPos($z[0], $z[1] + 4 * $n) | Out-Null }; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); $seen += ((@(State) -match "^wants ")[0] -split " ")[1]; Start-Sleep -Milliseconds 20 }
+  Check (($seen -join "") -match "^1?0+$") "with the mouse $way it closes once and stays closed: $($seen -join '')"; Say "settings-$way"
+  Check ([L]::IsWindowVisible([L]::FindWindowW("DocktEdit", [NullString]::Value))) "and the settings are open"; [L]::SetCursorPos(300, 900) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Key 0x1B; Start-Sleep -Milliseconds 600
+}
+# ---- a right-click on the notch brings the menu; its last line ends Dockt, and Windows' own taskbar is there again.
+[L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+$m = [L]::FindWindowW("DocktMenu", [NullString]::Value); Check ([L]::IsWindowVisible($m)) "a right-click on the notch brings the menu"; Say "menu"
+$p = New-Object L+R; [L]::GetWindowRect($m, [ref]$p) | Out-Null; [L]::SetCursorPos([int](($p.l + $p.r) / 2), $p.b - 24) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+foreach ($n in 1..30) { Start-Sleep -Milliseconds 200; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }
+Check (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) "its last line ends Dockt"; Start-Sleep 1; Check ([L]::IsWindowVisible([L]::FindWindowW("Shell_TrayWnd", [NullString]::Value))) "and the taskbar of Windows is there again"
+Stop-Dockt
 # ---- as it is used: real time, a real mouse
 [L]::SetCursorPos(300, 800) | Out-Null; Start-Dockt "Liquid Glass" "dark=1`r`n"; Say "small"
 $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
@@ -102,7 +121,6 @@ $s = State; Check ($s -contains "through 1") "small, the mouse goes through it"
 Check (($s -match "^wants 1") -and ($s -match "^open 1\.0|^open 0\.99")) "the mouse at the very top over it opens it: $($s[0])"
 Check ($s -contains "through 0") "open, it hears the mouse"; Say "open"
 # The pages behind the arrows open within it, and going back leads back.
-function Press($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { "FAIL no $hit"; return }; $n = $z -split " "; [L]::SetCursorPos([int](([int]$n[1] + [int]$n[3]) / 2), [int](([int]$n[2] + [int]$n[4]) / 2)) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 }
 function Gone { $t = 0; while ([L]::IsWindowVisible($h) -and $t -lt 1500) { Start-Sleep -Milliseconds 50; $t += 50 }; Start-Sleep -Milliseconds 150 }
 $i = 0; foreach ($page in "wifi", "bluetooth", "quiet", "awake", "timer", "tiling", "sound", "display") {
   Press "Arrow($i)"; $h = [L]::FindWindowW("DocktSheet", [NullString]::Value); Check ([L]::IsWindowVisible($h)) "the page of $page opens"; Say "page-$page"
@@ -118,7 +136,7 @@ foreach ($c in 0x31, 0x34, 0xBA) { if ($c -eq 0xBA) { [L]::keybd_event(0x10, 0, 
 foreach ($c in 0x33, 0x30, 0x20, 0x43, 0x41, 0x4C, 0x4C) { Key $c }; Start-Sleep -Milliseconds 200; Key 0x0D; Start-Sleep -Milliseconds 500; Say "day"
 $d = Get-Content "$env:DOCKT_FOLDER\days.txt" -ErrorAction SilentlyContinue; Check ("$d" -match "-12\t14:30 call") "what is typed is kept for that day: $d"
 Key 0x1B; Gone; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from a day"
-Press "Note"; Check ([L]::IsWindowVisible($h)) "the list of the notifications opens"; Say "notes"; Key 0x1B; Start-Sleep -Milliseconds 700
+Press "Notes"; Check ([L]::IsWindowVisible($h)) "the list of the notifications opens"; Say "notes"; Key 0x1B; Start-Sleep -Milliseconds 700
 foreach ($p in @("Part(0)", "pc"), @("Screen", "screen"), @("Sky", "sky"), @("Clock", "today")) { Press $p[0]; Start-Sleep -Milliseconds 500; Check ([L]::IsWindowVisible($h)) "the page of $($p[1]) opens within it"; Say "page-$($p[1])"; Key 0x1B; Gone; Check (-not [L]::IsWindowVisible($h)) "Escape leads back from $($p[1])" }
 Check ((State) -match "^wants 1") "the notch stays open all the while"
 # The board is arranged: parts are pulled anywhere, taken off and put on.
@@ -169,11 +187,11 @@ function Click($hit) { $a = Place $hit; if ($a) { [L]::SetCursorPos($a[0], $a[1]
 # The style's own wallpaper: only after a press.
 $paper = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Page 1; Check ((Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper -eq $paper) "the wallpaper is only offered"
 Click "Paper"; Start-Sleep 4; $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Check ($now -match "Sails") "a press puts the style's wallpaper on: $now"; Say "paper-on" 170; Say "paper-desktop"
-# A style is tried on by resting on it, and nothing is written until it is pressed; Undo goes back step by step.
+# Resting on a style, or going there with the arrows, changes nothing; a press or Enter does. Undo goes back step by step.
 function Look { (Get-Content "$env:DOCKT_FOLDER\settings.txt") -match "^look=" | Select-Object -First 1 }
 function Shared { Get-Content "$env:KASHKOOL_STYLE\style.txt", "$env:KASHKOOL_STYLE" -ErrorAction SilentlyContinue | Out-String }
-Page 1; $own = Look; $all = Shared; $a = Place "Look(5)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Say "try-linux" 0
-Check ((Look) -eq $own -and (Shared) -eq $all) "a style that is tried on is written nowhere"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep 1; Say "try-back" 0
+Page 1; $own = Look; $all = Shared; $a = Place "Look(5)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Say "rest-on-linux" 0
+Check ((Look) -eq $own -and (Shared) -eq $all) "resting on a style changes nothing"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep -Milliseconds 400
 Click "Look(3)"; Start-Sleep 1; $one = Look; Click "Look(1)"; Start-Sleep 1; $two = Look; Say "undo-there" 0; Click "Undo"; Start-Sleep -Milliseconds 700; $first = Look; Click "Undo"; Start-Sleep -Milliseconds 700
 Check ($one -ne $own -and $two -ne $one -and $first -eq $one -and (Look) -eq $own) "Undo goes back step by step: $own, $one, $two, then $first, $(Look)"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep -Milliseconds 500; Say "undo-done" 0
 Page 9; Start-Sleep 1; Say "cursors-page" 170; $a = Place "Set(2)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); foreach ($n in 1..5) { Start-Sleep -Milliseconds 700; Say "cursors-mood-$n" 170 }

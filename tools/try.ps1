@@ -86,7 +86,7 @@ Check ($r.b -eq $screen.Height -and $r.l -eq 0 -and $r.r -eq $screen.Width -and 
 $area = [W]::WorkArea(); Check ($area.b -le $r.t) "windows keep clear of it: the work area ends at $($area.b)"
 Wait { (State | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1 } 15 | Out-Null
 $state = State; $state
-$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1
+$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 (charmap|Character Map)" } | Select-Object -First 1
 Check ($null -ne $task) "an open program is on the bar"
 Check (($state | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1) "the meters read the PC"
 Shot "bar"
@@ -142,7 +142,7 @@ if (-not $env:DOCKT_COVERED) {
   $cmd.Refresh(); [W]::ShowWindow($h, 6) | Out-Null; [W]::ShowWindow($cmd.MainWindowHandle, 6) | Out-Null; Start-Sleep 2
   Key 0x12; Tap 0x09; Start-Sleep 1; Shot "alt-tab-put-down"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
   # ---- resting on a program shows its windows, also while they are put down
-  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1) -split " "
+  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 (charmap|Character Map)" } | Select-Object -First 1) -split " "
   [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2
   Check ((State | Where-Object { $_ -eq "peek 1" }).Count -eq 1) "resting on a program shows its window"
   Shot "peek-put-down"
@@ -181,7 +181,7 @@ if (-not $env:DOCKT_COVERED) {
   }
   Shot "search-sum"
   Keys "^a{BS}" 300; Keys "char"; $f = Found; $f
-  Check (($f | Where-Object { $_ -like "found Character Map`tProgram*" }).Count -eq 1) "a program is found by the start of its name"
+  Check (($f | Where-Object { $_ -like "found Character Map`tApp*" }).Count -eq 1) "a program is found by the start of its name"
   Shot "search-program"
   Check (($f | Where-Object { $_ -eq "card Character Map" }).Count -eq 1) "the chosen result has a card of its own"
   Check ((($f | Where-Object { $_ -match "^action 0 Enter \d+ \d+ Open$" }).Count -eq 1) -and (($f | Where-Object { $_ -match "^action \d+ Admin " }).Count -eq 1)) "the card of a program offers to open it, also as administrator"
@@ -654,7 +654,7 @@ if (-not $env:DOCKT_COVERED) {
   # ---- the first run asks Windows for what is pinned to its Start menu
   $b = Wait { Test-Path "$env:DOCKT_FOLDER\brought.txt" } 60
   Check $b "the Start menu's pins were brought over on the first run: $(Get-Content "$env:DOCKT_FOLDER\brought.txt" -ErrorAction SilentlyContinue) came, the menu keeps $(@(Get-Content "$env:DOCKT_FOLDER\menu.txt" -ErrorAction SilentlyContinue).Count)"
-  # ---- the Recycle Bin opens the same way, and a press puts a thing back where it was
+  # ---- the Recycle Bin opens the same way, and a button puts what is chosen back where it was
   Add-Type -AssemblyName Microsoft.VisualBasic
   $gone = Join-Path $down "thrown-away.txt"; Set-Content $gone "for the test"
   [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($gone, 'OnlyErrorDialogs', 'SendToRecycleBin')
@@ -670,8 +670,13 @@ if (-not $env:DOCKT_COVERED) {
     $r = New-Object W+RECT; [W]::GetWindowRect($stack, [ref]$r) | Out-Null
     $c = $t[0] -split " "
     Click ($r.l + [int]$c[1]) ($r.t + [int]$c[2]) 1500
+    Check (-not (Test-Path $gone)) "a press on a thing in it only chooses it"
+    Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
+    [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
+    $c = "$(Get-Content "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^button .* restore$" })" -split " "
+    if ($c.Count -ge 4) { Click ($r.l + [int]$c[1]) ($r.t + [int]$c[2]) 1500 }
   }
-  Check (Test-Path $gone) "a press on a thing in it puts it back where it was"
+  Check (Test-Path $gone) "the button Restore puts it back where it was"
   Tap 0x1B; Start-Sleep 1
   [W]::SetCursorPos(300, 300) | Out-Null; Start-Sleep 1
   # ---- a sign is pulled to another place: it stays there, and a program that was not kept is kept from now on
@@ -732,11 +737,11 @@ if (-not $env:DOCKT_COVERED) {
     # The kind drawn by Dockt itself: nothing is fetched for it.
     WallPress "Kind(14)" 1500
     $macs = Wait { @(WallState | Where-Object { $_ -match "^small (\d+)" -and [int]$Matches[1] -ge 6 }).Count -gt 0 } 30
-    Check ($macs -and @(WallState | Where-Object { $_ -match "^wall .*Drawn by Dockt" }).Count -eq 6) "the Mac style kind opens on six pictures drawn here"
+    Check ($macs -and @(WallState | Where-Object { $_ -match "^wall .*Made by Dockt" }).Count -eq 6) "the Mac style kind opens on six pictures drawn here"
     Shot "walls-mac"
     WallPress "Tile(1)" 1200
     Shot "walls-mac-one"
-    WallPress "Do(FullHd)" 500
+    [W]::PostMessageW($walls, 0x805F, 12, 0) | Out-Null; Start-Sleep -Milliseconds 500
     $made = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 60
     Check $made "a drawn picture is saved as Full HD"
     WallPress "Back" 800
@@ -746,13 +751,13 @@ if (-not $env:DOCKT_COVERED) {
     Check (@(WallState | Where-Object { $_ -eq "open 0" }).Count -eq 1) "a press on a picture opens it"
     Shot "walls-one"
     $folder = Join-Path ([Environment]::GetFolderPath("MyPictures")) "Dockt wallpapers"
-    WallPress "Do(FullHd)" 500
+    [W]::PostMessageW($walls, 0x805F, 12, 0) | Out-Null; Start-Sleep -Milliseconds 500
     $saved = Wait { @(WallState | Where-Object { $_ -match "^note Saved" }).Count -gt 0 } 90
     $file = Get-ChildItem $folder -Filter "*1920x1080.jpg" -ErrorAction SilentlyContinue | Select-Object -First 1
     $size = if ($file) { $i = [Drawing.Image]::FromFile($file.FullName); "$($i.Width)x$($i.Height)"; $i.Dispose() } else { "none" }
     Check ($saved -and $size -eq "1920x1080") "it is saved as Full HD, filled to that shape: $size"
-    WallPress "Do(Set)" 500
-    $set = Wait { @(WallState | Where-Object { $_ -match "^note It is on the desktop" }).Count -gt 0 } 90
+    WallPress "Put" 500
+    $set = Wait { @(WallState | Where-Object { $_ -match "^note Wallpaper applied" }).Count -gt 0 } 90
     $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
     Check ($set -and $now -like "*Dockt wallpapers*") "it is put on the desktop"
     Shot "walls-set"
@@ -951,7 +956,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     $line = ($d | Select-String "^item .* Line ").LineNumber
     $items = @($d | Where-Object { $_ -match "^item " -and $_ -notmatch "^item \S+ \S+ Line " })
     $xs = @($items | ForEach-Object { [int]($_ -split " ")[1] })
-    $k = -1; for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i] -match " Kept$") { $k = $i } }
+    $k = -1; for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i] -match " (Kept|Character Map)$") { $k = $i } }
     $items | ForEach-Object { "dock: $_" }
     # It stands right before the folders, and the line lies between it and the programs: a wider step than between those.
     Check ($k -ge 2 -and $items[$k + 1] -match " (Downloads|Folder) " -and ($xs[$k] - $xs[$k - 1]) -gt ($xs[$k - 1] - $xs[$k - 2]) + 6) "a kept program with a dead pin stands past the line, where it belongs, while it does not run"
