@@ -17,6 +17,9 @@ pub fn folder() -> String {
     .clone()
 }
 
+/// The largest gap of the tiling, in units that grow with the screen.
+pub const PAD_MOST: u32 = 120;
+
 /// How the bar and the dock are built: as islands, as one strip from edge to edge, or as flat tiles that fill the edge.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way {
@@ -135,7 +138,12 @@ pub struct Settings {
     /// whether new windows join by themselves; whether one alone stays in the middle of a very wide screen; the keys,
     /// whether they are on, and whether tiling was ever used (before that its keys belong to the other programs).
     pub tile_screens: Vec<(u32, Option<usize>)>,
-    pub tile_gap: u32,
+    /// Between windows, then to the top, right, bottom and left, for each screen by its number; 0: all the others.
+    pub tile_pads: Vec<(u32, [u32; 5])>,
+    pub tile_drag: usize,
+    pub tile_speed: usize,
+    pub tile_join_at: usize,
+    pub tile_fill: bool,
     pub tile_float: Vec<String>,
     pub tile_big: String,
     pub tile_join: bool,
@@ -209,7 +217,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: 0, tile_screens: Vec::new(), tile_gap: 10, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, rate: String::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: 0, tile_screens: Vec::new(), tile_pads: vec![(0, [10; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, rate: String::new() }
     }
 }
 
@@ -332,7 +340,23 @@ impl Settings {
                 "tile_screens" => {
                     s.tile_screens = value.trim().split(';').filter_map(|p| p.split_once(':')).filter_map(|(k, l)| Some((k.parse().ok()?, l.parse().ok()))).collect();
                 }
-                "tile_gap" => s.tile_gap = value.trim().parse().unwrap_or(10).min(60),
+                // One gap for everything, as it was up to test.285.
+                "tile_gap" => s.tile_pads = vec![(0, [value.trim().parse().unwrap_or(10).min(PAD_MOST); 5])],
+                "tile_pads" => {
+                    let read = |p: &str| {
+                        let (key, all) = p.split_once(':')?;
+                        let all: Vec<u32> = all.split(',').filter_map(|n| n.parse().ok()).map(|n: u32| n.min(PAD_MOST)).collect();
+                        Some((key.parse().ok()?, all.try_into().ok()?))
+                    };
+                    let pads: Vec<(u32, [u32; 5])> = value.trim().split(';').filter_map(read).collect();
+                    if pads.iter().any(|p| p.0 == 0) {
+                        s.tile_pads = pads;
+                    }
+                }
+                "tile_drag" => s.tile_drag = value.trim().parse().unwrap_or(0).min(2),
+                "tile_speed" => s.tile_speed = value.trim().parse().unwrap_or(2).min(3),
+                "tile_join_at" => s.tile_join_at = value.trim().parse().unwrap_or(0).min(2),
+                "tile_fill" => s.tile_fill = on,
                 "tile_float" => s.tile_float = value.trim().split('|').filter(|p| !p.is_empty()).map(|p| p.to_lowercase()).collect(),
                 "tile_big" => s.tile_big = value.trim().to_lowercase(),
                 "tile_join" => s.tile_join = on,
@@ -482,13 +506,36 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\nboard={}\r\ncursor={}\r\ncursor_colour={}\r\ncursor_size={}\r\ntile_screens={}\r\ntile_gap={}\r\ntile_float={}\r\ntile_big={}\r\ntile_join={}\r\ntile_alone={}\r\ntile_keys={}\r\ntile_keys_on={}\r\ntile_used={}\r\naside={}\r\ncorners={}\r\ncorner_key={}\r\n",
+            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\nboard={}\r\ncursor={}\r\ncursor_colour={}\r\ncursor_size={}\r\ntile_screens={}\r\ntile_pads={}\r\ntile_drag={}\r\ntile_speed={}\r\ntile_join_at={}\r\ntile_fill={}\r\ntile_float={}\r\ntile_big={}\r\ntile_join={}\r\ntile_alone={}\r\ntile_keys={}\r\ntile_keys_on={}\r\ntile_used={}\r\naside={}\r\ncorners={}\r\ncorner_key={}\r\n",
             self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), self.style().name, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
             , self.colour.map(|c| format!("{c:06X}")).unwrap_or_default(), b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring, self.board, self.cursor, self.cursor_colour.map(|c| format!("{c:06X}")).unwrap_or_default(), self.cursor_size
-            , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_gap, self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key);
+            , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key);
         _ = std::fs::write(file(), text);
         self.tell();
         self.look = worn;
+    }
+
+    /// The gaps of a screen, or those of all, to change. A screen gets gaps of its own by it.
+    pub fn pads(&mut self, screen: Option<u32>) -> &mut [u32; 5] {
+        let key = screen.unwrap_or(0);
+        if screen.is_none() {
+            // Changed for all: none keeps something else.
+            self.tile_pads.retain(|p| p.0 == 0);
+        }
+        let i = self.tile_pads.iter().position(|p| p.0 == key).unwrap_or_else(|| {
+            let now = crate::tile::pads_of(&self.tile_pads, key);
+            self.tile_pads.push((key, now));
+            self.tile_pads.len() - 1
+        });
+        &mut self.tile_pads[i].1
+    }
+
+    /// All of the tiling as it is at first. Whether it is on stays, and so do the layouts drawn by hand.
+    pub fn tile_reset(&mut self) {
+        let first = Settings::default();
+        let on = self.tiling;
+        (self.layout, self.tile_screens, self.tile_pads, self.tile_drag, self.tile_speed, self.tile_join_at, self.tile_fill) = (first.layout, first.tile_screens, first.tile_pads, first.tile_drag, first.tile_speed, first.tile_join_at, first.tile_fill);
+        (self.tile_float, self.tile_big, self.tile_join, self.tile_alone, self.tile_keys, self.tile_keys_on, self.tiling) = (first.tile_float, first.tile_big, first.tile_join, first.tile_alone, first.tile_keys, first.tile_keys_on, on);
     }
 
     /// Gives a screen (none: all of them) a layout, or takes it out of the tiling. Tiling goes on by it.

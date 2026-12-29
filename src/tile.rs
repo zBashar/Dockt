@@ -44,7 +44,16 @@ pub struct Plan {
     pub layout: usize,
     /// Screens that have a layout of their own, or none (`None`).
     pub screens: Vec<(u32, Option<usize>)>,
-    pub gap: f32,
+    /// Between two windows, and to the top, right, bottom and left of the room, for each screen; 0: for all others.
+    pub pads: Vec<(u32, [u32; 5])>,
+    /// What a pulled window does: the others make room at once, only when it is let go, or it stays where it is put.
+    pub drag: usize,
+    /// Nought: no movement; quick, usual, slow.
+    pub speed: usize,
+    /// Where a new window goes: last, to the big place, beside the one in front.
+    pub join_at: usize,
+    /// The others take the room of a window that is closed or put away.
+    pub fill: bool,
     /// Programs that are never tiled, and the one that gets the big place.
     pub float: Vec<String>,
     pub big: String,
@@ -58,7 +67,7 @@ pub struct Plan {
 
 impl Plan {
     pub fn of(s: &Settings) -> Plan {
-        Plan { on: s.tiling, layout: s.layout, screens: s.tile_screens.clone(), gap: s.tile_gap as f32, float: s.tile_float.clone(), big: s.tile_big.clone(), join: s.tile_join, alone: s.tile_alone, own: own_layouts(), keys: if s.tile_keys_on && s.tile_used { s.tile_keys.clone() } else { Vec::new() } }
+        Plan { on: s.tiling, layout: s.layout, screens: s.tile_screens.clone(), pads: s.tile_pads.clone(), drag: s.tile_drag, speed: s.tile_speed, join_at: s.tile_join_at, fill: s.tile_fill, float: s.tile_float.clone(), big: s.tile_big.clone(), join: s.tile_join, alone: s.tile_alone, own: own_layouts(), keys: if s.tile_keys_on && s.tile_used { s.tile_keys.clone() } else { Vec::new() } }
     }
 
     /// The layout of a screen. None: its windows are left alone.
@@ -95,6 +104,8 @@ enum Ask {
     /// A window into its icon, or out of it.
     Down(isize, Four),
     Up(isize, Four),
+    /// The lines pulled by hand go back to where the layouts have them.
+    Even,
 }
 
 static PLAN: Mutex<Option<Plan>> = Mutex::new(None);
@@ -146,6 +157,19 @@ pub fn other_arranger() -> Option<(&'static str, String)> {
     Some((NAMES[n], file))
 }
 
+/// The gaps of a screen: its own, or those of all.
+pub fn pads_of(all: &[(u32, [u32; 5])], key: u32) -> [u32; 5] {
+    all.iter().find(|p| p.0 == key).or(all.iter().find(|p| p.0 == 0)).map_or([10; 5], |p| p.1)
+}
+
+/// Takes gaps over at once, while a slider is pulled: they are saved when it is let go.
+pub fn try_pads(pads: &[(u32, [u32; 5])]) {
+    if let Some(plan) = PLAN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        plan.pads = pads.to_vec();
+    }
+    wake();
+}
+
 fn sides_file() -> String {
     crate::base::join(&crate::settings::folder(), "sides-off")
 }
@@ -177,6 +201,11 @@ fn ask(what: Ask) {
 /// Shows the desktop, or brings the windows back.
 pub fn desktop() {
     ask(Ask::Desktop);
+}
+
+/// Every column and row has its first share again.
+pub fn even() {
+    ask(Ask::Even);
 }
 
 /// Whether the windows are aside.
@@ -455,6 +484,8 @@ struct Tiles {
     /// Windows that would not be moved: they are left alone.
     left: Vec<isize>,
     rooms: Vec<(isize, Four)>,
+    /// Places kept free for windows that were closed or put away: the screen, which place, and the window.
+    holes: Vec<(isize, usize, isize)>,
     /// The windows that were open when it was turned on are taken in already.
     settled: bool,
     stage: Stage,
@@ -540,9 +571,28 @@ fn desktop_is_up() -> bool {
 impl Tiles {
     /// The room for windows on a screen, and half the gap there.
     fn room(&self, screen: isize) -> (Four, f32) {
-        let half = (self.plan.gap * scale_of(screen, &self.all) / 2.).round();
+        let s = scale_of(screen, &self.all);
+        let [between, top, right, bottom, left] = pads_of(&self.plan.pads, key_of(screen)).map(|p| p as f32 * s);
+        let half = (between / 2.).round();
         let r = monitor(screen).1;
-        ([r[0] + half, r[1] + half, r[2] - half, r[3] - half], half)
+        // Every window keeps half the gap at each of its sides, also at the edge: so there it is taken off again.
+        ([r[0] + left.round() - half, r[1] + top.round() - half, r[2] - right.round() + half, r[3] - bottom.round() + half], half)
+    }
+
+    /// How long a movement takes at the speed that was chosen.
+    fn long(&self, time: f32) -> f32 {
+        if crate::rules::still() { 0. } else { time * [0., 0.6, 1., 1.6][self.plan.speed.min(3)] }
+    }
+
+    /// Which place of the layout each of these windows of a screen has: the free ones are left out.
+    fn slots(&self, screen: isize, count: usize) -> Vec<usize> {
+        let free = |n: &usize| !self.holes.iter().any(|h| h.0 == screen && h.1 == *n);
+        (0..).filter(free).take(count).collect()
+    }
+
+    /// How many places the layout of a screen has with so many windows.
+    fn places(&self, screen: isize, count: usize) -> usize {
+        self.slots(screen, count).last().map_or(0, |l| l + 1).max(count + self.holes.iter().filter(|h| h.0 == screen).count())
     }
 
     fn rule(&self, screen: isize) -> Option<usize> {
@@ -557,6 +607,19 @@ impl Tiles {
     fn look(&mut self) -> bool {
         let open: Vec<isize> = crate::tasks::windows().into_iter().filter(|w| fits(*w) && !self.left.contains(w)).collect();
         let mut changed = false;
+        // Where each one lay, for the places that are to stay free.
+        let mut was: Vec<(isize, isize, usize)> = Vec::new();
+        if self.plan.fill {
+            self.holes.clear();
+        } else {
+            let mut screens: Vec<isize> = self.all.iter().map(|t| t.screen).collect();
+            screens.sort();
+            screens.dedup();
+            for s in screens {
+                let mine = self.on_screen(s);
+                was.extend(mine.iter().zip(self.slots(s, mine.len())).filter(|(i, _)| self.all[**i].tiled).map(|(i, slot)| (self.all[*i].window, s, slot)));
+            }
+        }
         self.all.retain(|t| {
             let there = unsafe { IsWindow(Some(hwnd(t.window))) }.as_bool();
             changed |= !there && t.here;
@@ -586,6 +649,13 @@ impl Tiles {
                 }
             }
         }
+        for (window, screen, slot) in was {
+            if !self.all.iter().any(|t| t.window == window && t.here) {
+                self.holes.push((screen, slot, window));
+            }
+        }
+        let back: Vec<isize> = self.all.iter().filter(|t| t.here).map(|t| t.window).collect();
+        self.holes.retain(|h| !back.contains(&h.2));
         for window in open {
             if self.all.iter().any(|t| t.window == window) || unsafe { IsIconic(hwnd(window)).as_bool() } {
                 continue;
@@ -604,7 +674,26 @@ impl Tiles {
                 open_up(window);
             }
             // The program for the big place goes first on its screen.
-            if !self.plan.big.is_empty() && t.program == self.plan.big { self.all.insert(0, t) } else { self.all.push(t) }
+            let hole = (0..self.holes.len()).filter(|&i| self.holes[i].0 == screen && !float).min_by_key(|&i| self.holes[i].1);
+            let place = if !self.plan.big.is_empty() && t.program == self.plan.big {
+                0
+            } else if let Some(hole) = hole {
+                // A place that was kept free is taken first.
+                let slot = self.holes.remove(hole).1;
+                let mine = self.on_screen(screen);
+                let before = slot - self.holes.iter().filter(|h| h.0 == screen && h.1 < slot).count().min(slot);
+                mine.get(before).copied().unwrap_or(self.all.len())
+            } else if !self.settled {
+                self.all.len()
+            } else {
+                match self.plan.join_at {
+                    1 => 0,
+                    // Beside the one that was in front before it came.
+                    2 => crate::tasks::windows().iter().filter(|w| **w != window).find_map(|w| self.all.iter().position(|t| t.window == *w && t.here && t.tiled && t.screen == screen)).map_or(self.all.len(), |i| i + 1),
+                    _ => self.all.len(),
+                }
+            };
+            self.all.insert(place, t);
             changed = true;
         }
         changed
@@ -618,12 +707,14 @@ impl Tiles {
     /// The places of the windows of a screen.
     fn plan_of(&self, screen: isize, layout: usize, mine: &[usize]) -> Vec<(usize, Four)> {
         let (area, half) = self.room(screen);
-        let sizes: Vec<[f32; 2]> = mine.iter().map(|&i| self.all[i].least).collect();
+        let (slots, count) = (self.slots(screen, mine.len()), self.places(screen, mine.len()));
+        let sizes: Vec<[f32; 2]> = (0..count).map(|n| slots.iter().position(|s| *s == n).map_or([0.; 2], |k| self.all[mine[k]].least)).collect();
         let key = key_of(screen);
         let mut out = Vec::new();
-        lay(&build(layout, mine.len(), &self.plan.own), area, half, &|id, at| self.moved.get(&(key, layout, id)).copied().unwrap_or(at), &sizes, &mut out);
+        lay(&build(layout, count, &self.plan.own), area, half, &|id, at| self.moved.get(&(key, layout, id)).copied().unwrap_or(at), &sizes, &mut out);
+        out = out.into_iter().filter_map(|(n, r)| Some((slots.iter().position(|s| *s == n)?, r))).collect();
         let (w, h) = (area[2] - area[0], area[3] - area[1]);
-        if mine.len() == 1 && self.plan.alone && w / h.max(1.) > 2.2 {
+        if count == 1 && self.plan.alone && w / h.max(1.) > 2.2 {
             // Alone on a very wide screen: in the middle, not stretched over all of it.
             let wide = (h * 1.6).max(sizes[0][0]).min(w);
             out[0].1 = [area[0] + (w - wide) / 2., out[0].1[1], area[0] + (w + wide) / 2., out[0].1[3]];
@@ -664,7 +755,7 @@ impl Tiles {
     /// Covers the screens on which something is about to move with live pictures. Without them (switched off, or a
     /// window has none) the windows themselves move.
     fn cover(&mut self, screens: &[isize]) {
-        if bare() || crate::rules::still() || screens.is_empty() {
+        if bare() || self.long(1.) == 0. || screens.is_empty() {
             return;
         }
         let fresh = !self.stage.up();
@@ -712,7 +803,6 @@ impl Tiles {
             t.tiled = true;
             !(t.large && t.aim.is_some()) && !t.aim.is_some_and(|a| near(a, *to, 0.5))
         });
-        let still = crate::rules::still();
         if go.is_empty() && home.is_empty() {
             return;
         }
@@ -744,19 +834,19 @@ impl Tiles {
                     let (w, h, middle) = ((to[2] - to[0]) * 0.72, (to[3] - to[1]) * 0.72, (to[0] + to[2]) / 2.);
                     [middle - w / 2., to[3] - h, middle + w / 2., to[3]]
                 });
-                self.send(i, to, if still { 0. } else { COMES }, 0);
+                self.send(i, to, self.long(COMES), 0);
                 let t = &mut self.all[i];
                 (t.at, t.from, t.new) = (from, from, true);
                 continue;
             }
-            self.send(i, to, if still { 0. } else { TIME }, turn * NEXT);
+            self.send(i, to, self.long(TIME), turn * NEXT);
             turn += 1;
         }
         for i in home {
             // Out of the layout: back to where it was before, one a little after the other.
             self.all[i].tiled = false;
             let to = if self.all[i].full { monitor(self.all[i].screen).1 } else { self.all[i].before };
-            self.send(i, to, if still { 0. } else { TIME }, turn * NEXT);
+            self.send(i, to, self.long(TIME), turn * NEXT);
             turn += 1;
         }
     }
@@ -968,7 +1058,7 @@ impl Tiles {
             if let Some(h) = self.stage.host(window) {
                 h.at = now;
             }
-            return self.make_room(false);
+            return if self.plan.drag == 0 { self.make_room(false) };
         }
         let Some(at) = self.all.iter().position(|t| t.window == window && t.here && t.tiled) else { return };
         let screen = self.all[at].screen;
@@ -976,7 +1066,8 @@ impl Tiles {
         let mine = self.on_screen(screen);
         let Some(leaf) = mine.iter().position(|&i| i == at) else { return };
         let (area, half) = self.room(screen);
-        let tree = build(layout, mine.len(), &self.plan.own);
+        let tree = build(layout, self.places(screen, mine.len()), &self.plan.own);
+        let leaf = self.slots(screen, mine.len())[leaf];
         let (key, to) = (key_of(screen), mouse());
         let Some(held) = &mut self.held else { return };
         let time = held.seen.replace(std::time::Instant::now()).map_or(8., |t| t.elapsed().as_secs_f32() * 1000.);
@@ -1080,6 +1171,14 @@ impl Tiles {
             // Escape: Windows ends the pull while the button is still held, and all goes back.
             if unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0 || GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 } {
                 self.as_before();
+            } else if self.plan.drag == 2 {
+                // It stays where it is put, over the others or beside them, and they share its room.
+                if let Some(t) = self.held.as_ref().map(|h| h.window).and_then(|w| self.all.iter_mut().find(|t| t.window == w && !t.large)) {
+                    (t.float, t.tiled, t.aim, t.moving) = (true, false, None, false);
+                    t.before = seen(t.window).0;
+                }
+                self.held = None;
+                return self.lay(false);
             } else {
                 self.make_room(true);
             }
@@ -1165,7 +1264,7 @@ impl Tiles {
         if !away.is_empty() {
             self.cover(&away.iter().map(|a| self.all[a.0].screen).collect::<Vec<_>>());
             for (i, aim, again) in away {
-                self.send(i, aim, if crate::rules::still() { 0. } else { TIME }, 0);
+                self.send(i, aim, self.long(TIME), 0);
                 self.all[i].again = again;
             }
         }
@@ -1243,7 +1342,7 @@ impl Tiles {
                 // The main window wider or narrower: the line beside it.
                 let Some(layout) = self.rule(screen) else { return };
                 let mine = self.on_screen(screen);
-                let tree = build(layout, mine.len(), &self.plan.own);
+                let tree = build(layout, self.places(screen, mine.len()), &self.plan.own);
                 let (area, _) = self.room(screen);
                 let by = if n == 12 { 0.04 } else { -0.04 };
                 let line = self.line(screen, layout);
@@ -1671,6 +1770,12 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                     Ask::Desktop => tiles.desktop(None),
                     Ask::Down(w, icon) => tiles.fly(w, icon, true),
                     Ask::Up(w, icon) => tiles.fly(w, icon, false),
+                    Ask::Even => {
+                        tiles.moved.clear();
+                        if tiles.plan.on && tiles.gone.is_none() {
+                            tiles.lay(false);
+                        }
+                    }
                 }
             }
             let mut plan = PLAN.lock().ok().and_then(|p| p.clone()).unwrap_or_default();

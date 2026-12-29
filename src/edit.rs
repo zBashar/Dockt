@@ -65,9 +65,9 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 70] = [
+const FIND: [(&str, usize); 75] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
-    ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Gap", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
+    ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
     ("Show the notch", 1), ("Notch content", 1),
     ("Cursors", 8),
@@ -1753,6 +1753,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.turning.is_some() {
                         return e.turn_wheel(l);
                     }
+                    if e.tiles.pad.is_some() {
+                        let p = e.spot(l);
+                        return e.pull_pad(p.x);
+                    }
                     if e.tiles.line.is_some() {
                         let p = e.spot(l);
                         return e.draw_line(dot(p.x, p.y + e.slid));
@@ -1888,6 +1892,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         SetCapture(hwnd);
                         return e.turn_wheel(l);
                     }
+                    if let Some(Hit::Tile(tiles_page::Tap::Pad(i))) = e.at(l) {
+                        e.tiles.pad = Some(i);
+                        SetCapture(hwnd);
+                        let p = e.spot(l);
+                        e.pull_pad(p.x);
+                        return e.redraw();
+                    }
                     if let Some(Hit::Tile(tiles_page::Tap::Line(id))) = e.at(l) {
                         e.tiles.line = Some(id);
                         SetCapture(hwnd);
@@ -1903,6 +1914,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP => {
                 with(|e| {
                     if e.turning.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.apply();
+                    }
+                    if e.tiles.pad.take().is_some() {
                         _ = ReleaseCapture();
                         return e.apply();
                     }

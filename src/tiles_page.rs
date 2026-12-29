@@ -6,7 +6,10 @@ use crate::tile;
 
 pub const PAGE: usize = 9;
 pub const CORNERS: usize = 10;
-const GAPS: [(u32, &str); 5] = [(0, "None"), (6, "Small"), (10, "Medium"), (18, "Large"), (32, "Extra large")];
+const DRAGS: [&str; 3] = ["Others move aside", "Swap on release", "Leave it where I drop it"];
+const SPEEDS: [&str; 4] = ["Off", "Fast", "Normal", "Slow"];
+const JOINS: [&str; 3] = ["Last place", "Main place", "Next to the active window"];
+const CLOSES: [&str; 2] = ["Others fill the space", "Keep the space empty"];
 
 /// What can be pressed on these pages.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,7 +31,15 @@ pub enum Tap {
     Draw,
     Keep,
     Leave,
-    Gap(usize),
+    /// The knob of a slider: between windows, all the edges at once, then top, right, bottom and left.
+    Pad(usize),
+    /// One word of a row: what a pulled window does, how fast, where a new one goes, what a closed one leaves.
+    Way(usize, usize),
+    /// The rest of the page, shown or put away.
+    More,
+    /// The shares of columns and rows, and everything, as at first.
+    Even,
+    Reset,
     /// The program for the big place (0: none), and one that is never tiled.
     Big(usize),
     Float(usize),
@@ -55,6 +66,10 @@ pub struct Tiling {
     pub waits: Option<usize>,
     /// The corner whose list is open.
     pub corner: Option<usize>,
+    /// The slider in the hand, and where each one lies.
+    pub pad: Option<usize>,
+    tracks: [Rect; 6],
+    more: bool,
     /// The programs that are open, looked at now and then: the file and the name.
     apps: Vec<(String, String)>,
     apps_at: u64,
@@ -218,8 +233,8 @@ impl Edit {
             let (id, name) = if n <= LAYOUTS.len() { (n - 1, LAYOUTS[n - 1].to_string()) } else { let o = &own[n - 1 - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
             let on = now == Some(id);
             // The small signs for one's own lie over the card, so they come first where a press is looked up.
-            if id >= OWN && matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
-                for (k, (sign, t)) in [(0xE711, Tap::Away(id)), (0xE70F, Tap::Change(id))].into_iter().enumerate() {
+            if matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
+                for (k, (sign, t)) in [(0xE70F, Tap::Change(id)), (0xE711, Tap::Away(id))].into_iter().take(1 + (id >= OWN) as usize).enumerate() {
                     self.tap(rect(r.r - 26. - k as f32 * 26., r.t + 2., r.r - 2. - k as f32 * 26., r.t + 26.), t);
                     _ = sign;
                 }
@@ -232,8 +247,8 @@ impl Edit {
             let tree = if id >= OWN { own[n - 1 - LAYOUTS.len()].tree.clone() } else { layout::build(id, layout::shown(id, &own), &own) };
             let ink = if on { look.accent } else { alpha(look.text, 0.42) };
             mini(&self.canvas, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), &tree, ink, Color { a: ink.a * 0.6, ..ink }, self.square);
-            if id >= OWN && matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
-                for (k, (sign, t)) in [(0xE711, Tap::Away(id)), (0xE70F, Tap::Change(id))].into_iter().enumerate() {
+            if matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
+                for (k, (sign, t)) in [(0xE70F, Tap::Change(id)), (0xE711, Tap::Away(id))].into_iter().take(1 + (id >= OWN) as usize).enumerate() {
                     let s = rect(r.r - 26. - k as f32 * 26., r.t + 2., r.r - 2. - k as f32 * 26., r.t + 26.);
                     self.canvas.fill(s, crate::look::ground(&look), if self.square { 0. } else { 12. });
                     self.canvas.icon(sign, s, 10., if self.hot == Some(Hit::Tile(t)) { look.text } else { look.dim });
@@ -247,14 +262,37 @@ impl Edit {
         }
 
         // ---- how
-        self.label("Gap", y + 4.);
-        let mut x = LEFT;
-        for (i, (px, words)) in GAPS.iter().enumerate() {
-            x = self.chip(x, y + 28., words, Hit::Tile(Tap::Gap(i)), self.settings.tile_gap == *px, false);
+        let screen = self.tiles.screen.and_then(|i| screens.get(i)).map_or(0, |s| s.1);
+        let pads = tile::pads_of(&self.settings.tile_pads, screen);
+        self.label("Padding", y + 4.);
+        y = self.pads(&[(0, "Between windows", pads[0]), (1, "Screen edges", pads[1..].iter().copied().max().unwrap_or(0))], y + 28.);
+        let ways = |s: &Self, n: usize| [s.settings.tile_drag, s.settings.tile_speed, s.settings.tile_join_at, !s.settings.tile_fill as usize][n];
+        for (n, title, words) in [(0, "When I drag a window", &DRAGS[..]), (1, "Animation speed", &SPEEDS[..])] {
+            y = self.way(n, title, words, ways(self, n), y);
         }
-        y += 68.;
-        self.label("New windows", y);
-        y = self.switches(&[(27, 0), (28, 0)], y + 24.);
+        // ---- the rest, when it is wanted: a search that leads there opens it
+        const REST: [&str; 8] = ["Each edge", "Proportions", "New windows", "When a window closes", "Main window app", "Never tile", "Keyboard shortcuts", "Use keyboard shortcuts"];
+        if self.led.is_some_and(|l| REST.contains(&l)) {
+            self.tiles.more = true;
+        }
+        let x = self.chip(LEFT, y + 4., if self.tiles.more { "Fewer options" } else { "More options" }, Hit::Tile(Tap::More), false, false);
+        self.chip(x, y + 4., "Reset tiling", Hit::Tile(Tap::Reset), false, false);
+        y += 48.;
+        if !self.tiles.more {
+            return;
+        }
+        self.label("Each edge", y + 4.);
+        y = self.pads(&[(2, "Top", pads[1]), (4, "Bottom", pads[3]), (5, "Left", pads[4]), (3, "Right", pads[2])], y + 28.);
+        self.label("Proportions", y + 4.);
+        self.canvas.text_in("Drag the space between two windows to change their share. The pencil on a layout sets every column and row.", rect(LEFT + 2., y + 26., RIGHT, y + 62.), Font::Small, look.dim, Align::Left, true);
+        self.chip(LEFT, y + 66., "Reset proportions", Hit::Tile(Tap::Even), false, false);
+        y += 108.;
+        self.label("New windows", y + 4.);
+        y = self.switches(&[(27, 0), (28, 0)], y + 28.);
+        if self.settings.tile_join {
+            y = self.way(2, "", &JOINS, ways(self, 2), y - 24.);
+        }
+        y = self.way(3, "When a window closes", &CLOSES, ways(self, 3), y);
 
         // ---- the programs
         if self.tiles.apps.is_empty() || ticks() - self.tiles.apps_at > 4000 {
@@ -313,6 +351,62 @@ impl Edit {
             y += tile::KEYS.len().div_ceil(2) as f32 * 44. + 4.;
             self.chip(LEFT, y, "Reset shortcuts", Hit::Tile(Tap::Usual), false, false);
         }
+    }
+
+    /// Sliders for gaps, one under the other, each with its number.
+    fn pads(&mut self, rows: &[(usize, &str, u32)], y: f32) -> f32 {
+        const EACH: f32 = 44.;
+        let look = self.look;
+        let card = rect(LEFT, y, RIGHT, y + rows.len() as f32 * EACH);
+        self.canvas.fill(card, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
+        for (n, (i, words, px)) in rows.iter().enumerate() {
+            let r = rect(LEFT, y + n as f32 * EACH, RIGHT, y + (n + 1) as f32 * EACH);
+            if n > 0 {
+                self.canvas.fill(rect(r.l + 12., r.t - 0.5, r.r - 12., r.t + 0.5), alpha(look.text, 0.10), 0.);
+            }
+            self.canvas.text(words, rect(r.l + 12., r.t, r.l + 170., r.b), Font::Body, look.text);
+            let track = rect(r.l + 180., (r.t + r.b) / 2. - 3., r.r - 70., (r.t + r.b) / 2. + 3.);
+            // Small gaps are the ones people use: they have most of the way.
+            let part = (*px as f32 / crate::settings::PAD_MOST as f32).sqrt();
+            let hit = Hit::Tile(Tap::Pad(*i));
+            self.canvas.slider(track, part, &look, false, self.hot == Some(hit), self.tiles.pad == Some(*i));
+            self.canvas.text_in(&format!("{px} px"), rect(r.r - 64., r.t, r.r - 12., r.b), Font::Small, look.dim, Align::Right, false);
+            self.tiles.tracks[*i] = track;
+            self.zones.push((rect(track.l - 10., r.t, track.r + 10., r.b), hit));
+        }
+        card.b + 8.
+    }
+
+    /// The knob goes with the mouse and the windows on the desktop go with it; they are saved when it is let go.
+    pub(super) fn pull_pad(&mut self, x: f32) {
+        let Some(i) = self.tiles.pad else { return };
+        let track = self.tiles.tracks[i];
+        let part = ((x - track.l) / track.w().max(1.)).clamp(0., 1.);
+        let px = (part * part * crate::settings::PAD_MOST as f32).round() as u32;
+        let screen = self.tiles.screen.and_then(|s| tile::screens().get(s).map(|s| s.1));
+        let pads = self.settings.pads(screen);
+        let before = *pads;
+        match i {
+            0 => pads[0] = px,
+            1 => pads[1..].fill(px),
+            _ => pads[i - 1] = px,
+        }
+        if before != *pads {
+            tile::try_pads(&self.settings.tile_pads);
+            self.redraw();
+        }
+    }
+
+    /// A title and a row of words of which one holds.
+    fn way(&mut self, which: usize, title: &str, words: &[&str], now: usize, y: f32) -> f32 {
+        if !title.is_empty() {
+            self.label(title, y + 4.);
+        }
+        let mut x = LEFT;
+        for (i, w) in words.iter().enumerate() {
+            x = self.chip(x, y + 28., w, Hit::Tile(Tap::Way(which, i)), now == i, false);
+        }
+        y + 68.
     }
 
     /// The board a layout is drawn on: a picture of the screen with its lines, pulled with the mouse. A place under the
@@ -436,7 +530,11 @@ impl Edit {
                 self.tiles.drawing = Some(Own { id: own.iter().map(|o| o.id).max().unwrap_or(0) + 1, name: String::new(), tree });
             }
             Tap::Change(n) => {
-                if let Some(o) = own.into_iter().find(|o| OWN + o.id == n) {
+                // One of ours is not changed itself: a copy with as many places as there are windows is drawn further.
+                let next = own.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+                let count = crate::tasks::windows().len().clamp(2, 6);
+                let copy = (n < OWN).then(|| Own { id: next, name: crate::words::said(LAYOUTS[n]).into_owned(), tree: layout::build(n, count, &own) });
+                if let Some(o) = copy.or(own.into_iter().find(|o| OWN + o.id == n)) {
                     self.other[2] = o.name.clone();
                     self.other_line[2].end();
                     self.tiles.drawing = Some(o);
@@ -486,7 +584,23 @@ impl Edit {
                     self.settings.lay_on(screen, Some(id));
                 }
             }
-            Tap::Gap(i) => self.settings.tile_gap = GAPS[i].0,
+            Tap::Pad(_) => return,
+            Tap::Way(n, i) => match n {
+                0 => self.settings.tile_drag = i,
+                1 => self.settings.tile_speed = i,
+                2 => self.settings.tile_join_at = i,
+                _ => self.settings.tile_fill = i == 0,
+            },
+            Tap::More => {
+                (self.tiles.more, self.led) = (!self.tiles.more, None);
+                return self.redraw();
+            }
+            Tap::Even => return tile::even(),
+            Tap::Reset => {
+                self.settings.tile_reset();
+                self.tiles.screen = None;
+                tile::even();
+            }
             Tap::Big(i) => self.settings.tile_big = if i == 0 { String::new() } else { self.tiles.apps.get(i - 1).map(|a| a.0.clone()).unwrap_or_default() },
             Tap::Float(i) => {
                 if let Some((file, _)) = self.tiles.apps.get(i) {
