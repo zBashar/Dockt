@@ -1669,19 +1669,20 @@ impl Tiles {
     // ---------------------------------------------------------------- into the icon and out of it
 
     fn fly(&mut self, window: isize, icon: Four, down: bool) {
+        if let Some(f) = self.flights.iter_mut().find(|f| f.window == window) {
+            // Pressed again on the way: it turns round. While it goes down the window itself is still open, so that the
+            // same press asks for the same again.
+            if f.down != down || down && f.told == 0 {
+                let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
+                f.since = ticks() - ((1. - p) * DOWN) as u64;
+                (f.from, f.to, f.down, f.told) = (f.to, f.from, !f.down, 0);
+            }
+            return;
+        }
         let iconic = unsafe { IsIconic(hwnd(window)) }.as_bool();
         let simple = |w| if down { crate::tasks::minimize(w) } else { crate::tasks::show(w) };
         if iconic == down || crate::rules::still() || bare() || self.gone.is_some() {
             return simple(window);
-        }
-        if let Some(f) = self.flights.iter_mut().find(|f| f.window == window) {
-            // Pressed again on the way: it turns round.
-            if f.down != down {
-                let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
-                f.since = ticks() - ((1. - p) * DOWN) as u64;
-                (f.from, f.to, f.down, f.told) = (f.to, f.from, down, 0);
-            }
-            return;
         }
         // In a layout it comes up from the icon by itself, and its place is made at the same time.
         if !down && self.plan.on && self.rule(screen_of(window)).is_some() && self.all.iter().any(|t| t.window == window && !t.float) {
@@ -1692,21 +1693,33 @@ impl Tiles {
             return crate::tasks::show(window);
         }
         let open = if down { seen(window).0 } else { place_of(window) };
+        // The screens the window stands on are covered with their own picture, so that the window can stay open beneath
+        // while its picture is on the way: a browser stops drawing at once when it is put away, and its picture went black.
+        let screens: Vec<isize> = screens().iter().filter(|s| open[0] < s.2[2] && open[2] > s.2[0] && open[1] < s.2[3] && open[3] > s.2[1]).map(|s| s.0).collect();
+        self.air.over = true;
+        let covered = !self.stage.up() && self.air.cover(&screens);
         if self.air.add(window).is_none() {
+            if self.flights.is_empty() {
+                self.air.down();
+            }
             return simple(window);
         }
         let (from, to) = if down { (open, icon) } else { (icon, open) };
         if let Some(h) = self.air.host(window) {
             (h.at, h.there) = (from, if down { 1. } else { 0. });
         }
-        self.air.over = true;
+        self.air.front(window);
         self.air.lift();
         plain(window, true);
         let now = ticks();
-        if down {
-            crate::tasks::minimize(window);
+        // Coming up, the window opens under the cover at once and its picture is alive on the way.
+        if covered && !down {
+            // Beside the drawing: a program may take its time to open its window again.
+            std::thread::spawn(move || crate::tasks::show(window));
+        } else if !covered && down {
+            simple(window);
         }
-        self.flights.push(Flight { window, from, to, since: now, down, told: if down { now } else { 0 } });
+        self.flights.push(Flight { window, from, to, since: now, down, told: if covered != down { now } else { 0 } });
     }
 
     fn fall(&mut self, window: isize) {
@@ -1740,19 +1753,26 @@ impl Tiles {
                 h.there = if f.down { ((1. - part) * 3.2).min(1.) } else { (part * 3.2).min(1.) };
             }
             if part >= 1. {
-                if !f.down && f.told == 0 {
+                if f.told == 0 {
                     f.told = now.max(1);
-                    crate::tasks::show(f.window);
+                    if f.down { crate::tasks::minimize(f.window) } else { crate::tasks::show(f.window) }
                 }
-                if f.down || now - f.told > 120 {
-                    done.push(f.window);
+                let iconic = unsafe { IsIconic(hwnd(f.window)) }.as_bool();
+                if iconic == f.down && now - f.told > if f.down { 30 } else { 120 } || now - f.told > 600 {
+                    done.push((f.window, f.down));
                 }
             }
         }
         self.air.draw();
-        for w in done {
+        for (w, down) in done {
             self.flights.retain(|f| f.window != w);
-            self.air.drop_host(w);
+            // One that came up stays in the picture as long as the cover lies over it for another.
+            if down || !self.air.up() {
+                self.air.drop_host(w);
+            }
+            if self.flights.is_empty() {
+                self.air.down();
+            }
             plain(w, self.plan.on && self.all.iter().any(|t| t.window == w && t.tiled && !t.float));
             if self.flights.is_empty() {
                 self.count("icon");

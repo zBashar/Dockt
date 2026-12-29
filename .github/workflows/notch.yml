@@ -155,6 +155,21 @@ jobs:
           name: notch
       - shell: pwsh
         run: ./tools/bin.ps1 build\Dockt.exe
+  # A browser's picture on the way: never black, the build of the update page beside this one.
+  black:
+    needs: build
+    if: contains(github.event.head_commit.message, 'browser never black')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/black.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build
