@@ -182,6 +182,25 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/black.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # What lies behind moving windows, over still and moving wallpapers, on three kinds of Windows, when a commit asks for it.
+  wall:
+    needs: build
+    if: contains(github.event.head_commit.message, 'wallpaper never black')
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/wall.ps1 build\Dockt.exe -Old before\Dockt.exe -Look
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build
