@@ -1582,11 +1582,17 @@ impl Tiles {
                 h.at = if part >= 1. { *to } else { [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * swing(part) + speed[i] * ASIDE * part * (1. - part).powi(4)) };
             }
         }
-        if g.out && !g.down && part >= 1. {
+        // Coming back, the live pictures take over once the windows had a moment to draw themselves.
+        if !g.out && now - g.since > 50 {
+            self.stage.thaw();
+        }
+        // A moment later than the last step, so that the screen has it when the still pictures are taken.
+        if g.out && !g.down && now - g.since > ASIDE as u64 + 60 {
             // The pictures are aside and the covers still over them: only now the windows go away beneath, the hindmost
             // first, since a browser stops drawing at once when it is put away and its picture went black on the way.
             // Windows' own way of showing the desktop is not used: it forgets some of them when others come back in between.
             g.down = true;
+            self.stage.freeze();
             if let Ok(mut gone) = GONE.lock() {
                 *gone = g.all.iter().rev().map(|a| a.0).filter(|w| !g.iconic.contains(w)).collect();
             }

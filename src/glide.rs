@@ -148,6 +148,8 @@ pub struct Host {
     edge: Four,
     dots: f32,
     drawn: Option<(RECT, [Piece; 4], u8)>,
+    /// What it showed last, as a still picture over it; 0: none.
+    still: isize,
 }
 
 impl Host {
@@ -212,7 +214,50 @@ impl Host {
         self.drawn = next;
     }
 
+    /// Takes what the screen shows of it now as a still picture and lays that over it. A browser gives up its picture some
+    /// time after it was put away, and what is left of it at the edge would turn black.
+    fn freeze(&mut self) {
+        let Some((r, ..)) = self.drawn else { return };
+        let (wide, tall) = (r.right - r.left, r.bottom - r.top);
+        let mut kept = 0u32;
+        unsafe {
+            // What may not be photographed would be black in the still picture.
+            _ = GetWindowDisplayAffinity(hwnd(self.window), &mut kept);
+            if self.still != 0 || kept != 0 || wide < 1 || tall < 1 || wide > 200 {
+                return;
+            }
+            let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            let Ok(own) = CreateWindowExW(style, CLASS, w!("Dockt"), WS_POPUP, r.left, r.top, wide, tall, None, None, Some(GetModuleHandleW(None).unwrap_or_default().into()), None) else { return };
+            let screen = GetDC(None);
+            let ours = CreateCompatibleDC(Some(screen));
+            let map = CreateCompatibleBitmap(screen, wide, tall);
+            let was = SelectObject(ours, map.into());
+            let taken = BitBlt(ours, 0, 0, wide, tall, Some(screen), r.left, r.top, SRCCOPY).is_ok();
+            let (size, at, from) = (SIZE { cx: wide, cy: tall }, POINT { x: r.left, y: r.top }, POINT::default());
+            let shown = taken && UpdateLayeredWindow(own, Some(screen), Some(&at), Some(&size), Some(ours), Some(&from), COLORREF(0), None, ULW_OPAQUE).is_ok();
+            SelectObject(ours, was);
+            _ = DeleteObject(map.into());
+            _ = DeleteDC(ours);
+            ReleaseDC(None, screen);
+            if !shown {
+                _ = DestroyWindow(own);
+                return;
+            }
+            let yes: BOOL = true.into();
+            _ = DwmSetWindowAttribute(own, DWMWA_TRANSITIONS_FORCEDISABLED, &yes as *const _ as *const _, 4);
+            self.still = own.0 as isize;
+        }
+    }
+
+    fn thaw(&mut self) {
+        let own = std::mem::take(&mut self.still);
+        if own != 0 {
+            unsafe { _ = DestroyWindow(hwnd(own)) };
+        }
+    }
+
     fn free(&mut self) {
+        self.thaw();
         unsafe {
             _ = ShowWindow(hwnd(self.own), SW_HIDE);
             for t in std::mem::take(&mut self.thumbs).into_iter().filter(|t| *t != 0) {
@@ -369,7 +414,7 @@ impl Stage {
         .unwrap_or_default();
         let dots = if size.cx > 0 && whole.right - whole.left > 200 { size.cx as f32 / (whole.right - whole.left) as f32 } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
-        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None });
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0 });
         self.hosts.last_mut()
     }
 
@@ -421,7 +466,7 @@ impl Stage {
         }
         unsafe {
             // Under the dock the last one put there lies highest, as on top of all.
-            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().map(|h| h.own)) {
+            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().map(|h| h.own)).chain(self.hosts.iter().map(|h| h.still).filter(|s| *s != 0)) {
                 raise(own, self.over);
                 _ = ShowWindow(hwnd(own), SW_SHOWNOACTIVATE);
             }
@@ -480,6 +525,16 @@ impl Stage {
         if let Some(i) = self.hosts.iter().position(|h| h.window == window) {
             self.remove(i);
         }
+    }
+
+    /// Still pictures over those that stay at the edge, for as long as the windows themselves are put away.
+    pub fn freeze(&mut self) {
+        self.hosts.iter_mut().for_each(Host::freeze);
+        self.lift();
+    }
+
+    pub fn thaw(&mut self) {
+        self.hosts.iter_mut().for_each(Host::thaw);
     }
 
     /// The covers go, the pictures stay: for windows that were moved aside.

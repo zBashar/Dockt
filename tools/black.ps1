@@ -33,33 +33,36 @@ $fails = 0; $env:DOCKT_QUIET = "1"; $env:DOCKT_SLOW = "$Slow"
 function Watch($turn, $what, $rest) {
   $end = [Diagnostics.Stopwatch]::StartNew(); $looks = 0; $bad = 0; $most = 0; $script:kept = $shot.Clone()
   while ($end.ElapsedMilliseconds -lt 700 * $Slow) { $n = Black; $looks++; if ($n -gt $rest + 60) { $bad++ }; if ($n -gt $most) { $most = $n; $script:kept.Dispose(); $script:kept = $shot.Clone() } }
-  $line = "$turn, ${what}: black in $bad of $looks looks, most $most, at rest $rest"; if ($bad -eq 0 -and $looks -gt 5) { "ok      $line" } elseif ($turn -eq "now") { "FAILED  $line"; $script:fails++ } else { "        $line" }
-  Picture "$turn-$($what -replace ' ', '-')"
+  $line = "$turn, ${what}: black in $bad of $looks looks, most $most, at rest $rest"; if ($bad -eq 0 -and $looks -gt 5) { "ok      $line" } elseif ($turn -like "now*") { "FAILED  $line"; $script:fails++ } else { "        $line" }
+  if ($bad) { Picture "$($turn -replace '\W+', '-')-$($what -replace ' ', '-')" }
 }
 function WinD { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero); [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
 function Press { [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
-foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
-  $env:DOCKT_FOLDER = "$PWD\black-$($turn[1])"; $env:KASHKOOL_STYLE = "$PWD\own-style"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
+# At its real speed too: a browser has less time there to draw itself anew.
+foreach ($turn in @(@($Old, "before", 4, 2), @($Exe, "now", 4, 2), @($Old, "before, real speed", 1, 8), @($Exe, "now, real speed", 1, 8)) | Where-Object { $_[0] }) {
+  $Slow = $turn[2]; $env:DOCKT_SLOW = "$Slow"
+  $env:DOCKT_FOLDER = "$PWD\black-$($turn[1] -replace '\W')"; $env:KASHKOOL_STYLE = "$PWD\own-style"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=0`r`ndock=1`r`ntile_used=1`r`ncursors=0`r`n"); Start-Process $turn[0]; Start-Sleep 10
   foreach ($n in $pages) { Page $n }; Start-Sleep 4; $at = 60
   foreach ($n in $pages) { [L]::MoveWindow((Find $n), $at, 60 + $at / 2, 420, 380, $true) | Out-Null; [L]::SetForegroundWindow((Find $n)) | Out-Null; $at += 230; Start-Sleep -Milliseconds 400 }; [L]::SetCursorPos(10, 300) | Out-Null; Start-Sleep 2
-  foreach ($round in 1..2) {
+  foreach ($round in 1..$turn[3]) {
     $rest = Black; WinD; Watch $turn[1] "Windows+D $round" $rest; Start-Sleep 3
-    "        away: $(@($pages | Where-Object { [L]::IsIconic((Find $_)) }).Count) of 3"; $rest = [Math]::Max($rest, (Black)); WinD; Watch $turn[1] "and back $round" $rest; Start-Sleep 3
-    if ($turn[1] -eq "now" -and @($pages | Where-Object { [L]::IsIconic((Find $_)) }).Count) { "FAILED  not all are back"; $fails++ }
+    "        away: $(@($pages | Where-Object { [L]::IsIconic((Find $_)) }).Count) of 3"; $aside = Black
+    if ($aside -gt $rest + 40) { if ($turn[1] -like "now*") { "FAILED  black at the edge while they are aside: $aside, at first $rest"; $fails++; Picture "edge-$round" } else { "        black at the edge: $aside, at first $rest" } }; WinD; Watch $turn[1] "and back $round" $rest; Start-Sleep 3
+    if ($turn[1] -like "now*" -and @($pages | Where-Object { [L]::IsIconic((Find $_)) }).Count) { "FAILED  not all are back"; $fails++ }
   }
   # One window alone, so that its sign on the dock puts it away and brings it back.
   foreach ($n in $pages[0, 1]) { [L]::PostMessageW((Find $n), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }; Start-Sleep 3; $one = Find $pages[2]; [L]::SetForegroundWindow($one) | Out-Null; Start-Sleep 1
   $f = "$env:DOCKT_FOLDER\dock.txt"; [L]::PostMessageW([L]::FindWindowW("DocktDock", [NullString]::Value), 0x8047, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1
   $item = (Get-Content $f | Where-Object { $_ -match "^item .*(Edge|Orange)" } | Select-Object -First 1) -split " "; "        on the dock: $($item -join ' ')"
-  foreach ($round in 1..2) {
+  foreach ($round in 1..$turn[3]) {
     [L]::SetCursorPos([int]$item[1], [int]$item[2]) | Out-Null; Start-Sleep 3; $rest = Black; Press; Watch $turn[1] "into the dock $round" $rest; Start-Sleep 3
-    if ($turn[1] -eq "now" -and -not [L]::IsIconic($one)) { "FAILED  it is not put away"; $fails++ }
+    if ($turn[1] -like "now*" -and -not [L]::IsIconic($one)) { "FAILED  it is not put away"; $fails++ }
     $rest = [Math]::Max($rest, (Black)); Press; Watch $turn[1] "out of the dock $round" $rest; Start-Sleep 3
-    if ($turn[1] -eq "now" -and [L]::IsIconic($one)) { "FAILED  it is not back"; $fails++ }
+    if ($turn[1] -like "now*" -and [L]::IsIconic($one)) { "FAILED  it is not back"; $fails++ }
   }
   # Pressed twice in quick succession it turns round and stays open.
-  Press; Start-Sleep -Milliseconds 400; Press; Start-Sleep 4; if ($turn[1] -eq "now") { if ([L]::IsIconic($one)) { "FAILED  pressed twice it stays open"; $fails++ } else { "ok      pressed twice it stays open" } }
+  Press; Start-Sleep -Milliseconds 400; Press; Start-Sleep 4; if ($turn[1] -like "now*") { if ([L]::IsIconic($one)) { "FAILED  pressed twice it stays open"; $fails++ } else { "ok      pressed twice it stays open" } }
   [L]::PostMessageW($one, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 5; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 "$fails failed"; exit $fails
