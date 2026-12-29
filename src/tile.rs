@@ -417,8 +417,11 @@ fn least(window: isize) -> [f32; 2] {
     [(about.ptMinTrackSize.x as f32 + edge[0] - edge[2]).clamp(0., 4000.), (about.ptMinTrackSize.y as f32 + edge[1] - edge[3]).clamp(0., 3000.)]
 }
 
-fn scale_of(screen: isize, all: &[Tile]) -> f32 {
-    all.iter().find(|t| t.here && t.screen == screen).or(all.iter().find(|t| t.here)).map_or(1., |t| unsafe { GetDpiForWindow(hwnd(t.window)) }.max(96) as f32 / 96.)
+/// The scale of a screen itself. A window can be older than the scale of its screen and tell another one.
+fn scale_of(screen: isize) -> f32 {
+    let (mut x, mut y) = (96, 96);
+    unsafe { _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(HMONITOR(screen as _), windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    x.max(96) as f32 / 96.
 }
 
 fn screen_of(window: isize) -> isize {
@@ -574,7 +577,7 @@ fn desktop_is_up() -> bool {
 impl Tiles {
     /// The room for windows on a screen, and half the gap there.
     fn room(&self, screen: isize) -> (Four, f32) {
-        let s = scale_of(screen, &self.all);
+        let s = scale_of(screen);
         let [between, top, right, bottom, left] = pads_of(&self.plan.pads, key_of(screen)).map(|p| p as f32 * s);
         let half = (between / 2.).round();
         let r = monitor(screen).1;
@@ -1143,7 +1146,7 @@ impl Tiles {
                     Some((screen, None))
                 } else {
                     // Between two places a strip belongs to neither: there the last choice stays, so nothing flickers.
-                    let edge = if now { 0. } else { 22. * scale_of(screen, &self.all) };
+                    let edge = if now { 0. } else { 22. * scale_of(screen) };
                     self.plan_of(screen, layout, &mine).into_iter().find_map(|(n, r)| {
                         let place = (screen, Some(n));
                         let e = if chosen == Some(place) { 0. } else { edge };

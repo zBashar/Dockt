@@ -45,6 +45,7 @@ function With($file, $what, $check) {
   $env:DOCKT_FOLDER = "$PWD\heavy-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndock=1`r`ntiling=1`r`nlayout=6`r`ntile_used=1`r`n"); Start-Process $file; Start-Sleep 12
   $a = [L]::Seen([L]::FindWindowW([NullString]::Value, "Heavy")); $b = [L]::Seen([L]::FindWindowW([NullString]::Value, "DUNE Notes")); if ($a[0] -gt $b[0]) { $a, $b = $b, $a }
+  $b2 = New-Object Drawing.Bitmap $screen.Width, $screen.Height; $g2 = [Drawing.Graphics]::FromImage($b2); $g2.CopyFromScreen(0, 0, 0, 0, $b2.Size); $g2.Dispose(); $m2 = New-Object IO.MemoryStream; $b2.Save($m2, [Drawing.Imaging.ImageFormat]::Jpeg); "LOOK heavy-$what " + [Convert]::ToBase64String($m2.ToArray())
   "$what  the two lie at $a and $b"; $line = [int](($a[2] + $b[0]) / 2); $row = [int](($a[1] + $a[3]) / 2) + 90
   $seen = [L]::Pull($line, ([int](($a[1] + $a[3]) / 2)), $row, $screen.Width, 170, 5600); $rest = $seen[0]
   $between = @($seen | ForEach-Object { $_[1] } | Sort-Object); $right = @($seen | ForEach-Object { $_[3] } | Sort-Object); $left = @($seen | ForEach-Object { $_[2] } | Sort-Object)

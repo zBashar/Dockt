@@ -1,4 +1,4 @@
-//! A slim bar on every other screen: the programs whose windows are there, the song, and the time. It does not repeat
+//! A slim bar on every other screen: the programs whose windows are there, and the time. It does not repeat
 //! the bar or the dock; it gives each extra screen what belongs to it. One switch turns it off.
 use crate::base::*;
 use crate::look::*;
@@ -29,7 +29,6 @@ const EDGE: f32 = 8.;
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
     Window(isize),
-    Song,
     Clock,
 }
 
@@ -159,7 +158,6 @@ impl Strip {
         let (top, bottom) = if self.notch { (crate::notch::TOP, crate::notch::TOP + crate::notch::SMALL) } else { (3., SLIM - 3.) };
         let round = if square { 0. } else { (bottom - top) / 2. };
         let mut zones = Vec::new();
-        let glance = crate::bar::glance().unwrap_or_default();
 
         // ---- at the end: the time and the date
         let (time, date) = crate::bar::clock_now(false);
@@ -185,7 +183,6 @@ impl Strip {
 
         // ---- at the start: the programs with a window on this screen
         let programs = self.programs(&crate::bar::tasks());
-        let mut left = EDGE;
         if !programs.is_empty() {
             let each = 30.;
             let room = ((clock.l - 240. - EDGE) / each).max(1.) as usize;
@@ -215,24 +212,6 @@ impl Strip {
                     self.canvas.fill(rect(cx - 5., bottom - 3.5, cx + 5., bottom - 1.5), look.accent, 1.);
                 }
                 zones.push((cell, Hit::Window(*window)));
-            }
-            left = island.r + EDGE;
-        }
-
-        // ---- in the middle: the song that plays
-        if let Some(song) = glance.song.filter(|s| s.playing) {
-            let says = if song.artist.is_empty() { song.title.clone() } else { format!("{}  ·  {}", song.title, song.artist) };
-            let w = (self.canvas.measure(&says, Font::Small) + 48.).min(420.).min(clock.l - left - 2. * EDGE);
-            if w > 90. {
-                let l = if self.notch { clock.l - EDGE - w } else { (wide / 2. - w / 2.).max(left) };
-                let pill = rect(l, top, l + w, bottom);
-                self.canvas.surface(pill, round, look);
-                if self.hot == Some(Hit::Song) {
-                    self.canvas.fill(pill, look.hover, round);
-                }
-                self.canvas.icon(0xE8D6, rect(pill.l + 6., top, pill.l + 30., bottom), 12., look.dim);
-                self.canvas.text_in(&says, rect(pill.l + 32., top, pill.r - 12., bottom), Font::Small, look.text, Align::Left, false);
-                zones.push((rect(pill.l, 0., pill.r, pill.b), Hit::Song));
             }
         }
         self.zones = zones;
@@ -413,7 +392,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
                 match hit {
                     Some(Hit::Window(window)) => crate::tasks::show(window),
-                    Some(Hit::Song) => crate::bar::play_pause(),
                     Some(Hit::Clock) | None => {}
                 }
             }

@@ -219,7 +219,40 @@ fn use_screens(which: usize) {
     std::thread::spawn(move || unsafe { _ = SetDisplayConfig(None, None, SDC_APPLY | way) });
 }
 
+/// What shows itself on another screen than the first has the notch there with it.
+fn follow(stays: u64) {
+    // The volume of what is used on another screen shows there, and the notch goes there for it.
+    unsafe {
+        let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let front = GetForegroundWindow();
+        let on = if front.is_invalid() { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY) };
+        _ = GetMonitorInfoW(on, &mut about);
+        if about.dwFlags & 1 != 0 || !crate::tasks::filled(front) {
+            crate::notch::lean((about.dwFlags & 1 == 0).then_some(about.rcMonitor), stays + 900);
+        }
+    }
+}
+
 impl Pop {
+    /// Shows the sound that was just changed, where it belongs.
+    fn heard(&mut self) {
+        // On the open board it has its own place.
+        if crate::notch::opened() {
+            return;
+        }
+        if !self.there() {
+            follow(STAYS);
+        }
+        // While a song plays its own pill grows for it.
+        if crate::notch::loud(self.aim as u32, self.off, STAYS) {
+            if self.there() {
+                self.leave();
+            }
+            return;
+        }
+        self.come(Kind::Sound, STAYS);
+    }
+
     fn song(&self) -> Option<crate::media::Song> {
         (self.kind == Kind::Sound).then(|| crate::bar::glance().and_then(|g| g.song)).flatten()
     }
@@ -252,10 +285,7 @@ impl Pop {
                 if self.kind != Kind::Sound || !self.there() {
                     self.level = self.aim;
                 }
-                // On the open board the sound has its own place.
-                if !crate::notch::opened() {
-                    self.come(Kind::Sound, STAYS);
-                }
+                self.heard();
             }
             LANGUAGE => {
                 let all = crate::system::languages();
@@ -318,16 +348,7 @@ impl Pop {
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.cover = None;
-            // The volume of what is used on another screen shows there, and the notch goes there for it.
-            unsafe {
-                let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                let front = GetForegroundWindow();
-                let on = if front.is_invalid() { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY) };
-                _ = GetMonitorInfoW(on, &mut about);
-                if about.dwFlags & 1 != 0 || !crate::tasks::filled(front) {
-                    crate::notch::lean((about.dwFlags & 1 == 0).then_some(about.rcMonitor), stays + 900);
-                }
-            }
+            follow(stays);
             (self.spout, self.way) = (crate::notch::spout().map(|_| Rect::default()), Way::default());
         }
         if kind != self.kind || !there {
@@ -691,7 +712,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if p.kind != kind || !p.there() {
                         p.level = p.aim;
                     }
-                    p.come(kind, STAYS);
+                    if kind == Kind::Sound { p.heard() } else { p.come(kind, STAYS) }
                 });
             }
             WM_STATE => {

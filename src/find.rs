@@ -1583,7 +1583,7 @@ impl Find {
             s.on.iter()
                 .map(|(on, r)| match *on {
                     On::Glass => Stand::onto(end, rect(end.l.min(shape.l), end.t, end.r.max(shape.r), end.b.max(shape.b)), 1.),
-                    On::Pill => Stand::low(0., 1. - pour::soft(g.way.at, 0.005, 0.09)),
+                    On::Pill => Stand::onto(*r, shape, 1. - pour::soft(g.way.at, 0.005, 0.09)),
                     On::All => Stand::low((1. - way.clear) * 8., way.clear),
                     On::Corner(right, low) => {
                         let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });
@@ -1620,7 +1620,8 @@ impl Find {
         let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
         // Out of the open board it waits until what was on it has gone.
         let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
-        let clear = if self.gone > 0 { (1. - pour::soft(now.saturating_sub(self.gone) as f32, 0., 130.)).min(pour::soft(p, from, to)) } else { pour::soft(p, from, to) };
+        // Back the same way it came: it goes as the room for it goes, and never leaves an empty shape behind.
+        let clear = pour::soft(p, from, to);
         OnWay { shape, round, clock: dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), size: mix(size, 20., p), clear }
     }
 

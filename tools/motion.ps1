@@ -18,10 +18,12 @@ public static class L {
 $watcher = (Resolve-Path $Exe).Path
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $middle = [int]($screen.Width / 2)
 "screen $($screen.Width)x$($screen.Height), cores $([Environment]::ProcessorCount)"
-$env:DOCKT_QUIET = "1"; $env:KASHKOOL_STYLE = "$PWD\motion-style"; New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null
+$env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; $env:KASHKOOL_STYLE = "$PWD\motion-style"; New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null
 function Now { [Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / [Diagnostics.Stopwatch]::Frequency }
 function Mouse($x, $y) { [L]::SetCursorPos($x, $y) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero) }
 function Post($class, $message, $w) { [L]::PostMessageW([L]::FindWindowW($class, [NullString]::Value), $message, [IntPtr]$w, [IntPtr]::Zero) | Out-Null }
+# Dockt's made-up things: 1 a song plays, 0 none does, 13 the sound was changed.
+function Tell($what, $with = 0) { [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x8044, [IntPtr]$what, [IntPtr]$with) | Out-Null }
 function Win { [L]::keybd_event(0x5B, 0, 1, [IntPtr]::Zero); [L]::keybd_event(0x5B, 0, 3, [IntPtr]::Zero) }
 $dock = { $r = New-Object L+R; [L]::GetWindowRect([L]::FindWindowW("DocktDock", [NullString]::Value), [ref]$r) | Out-Null; $r }
 $moves = @(
@@ -29,14 +31,15 @@ $moves = @(
   @("Start opens", { Win }), @("Start closes", { Win }),
   @("settings open", { Post "DocktEdit" 0x803C 1 }), @("settings turn", { Post "DocktEdit" 0x803C 3 }), @("settings close", { Post "DocktEdit" 0x10 0 }),
   @("menu opens", { Mouse $middle 14; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero) }), @("menu closes", { [L]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); [L]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Mouse 200 500 }),
-  @("over the dock", { $r = & $dock; foreach ($n in 0..55) { Mouse ([int]($middle - 220 + 8 * $n)) ([int]($r.b - 40)); Start-Sleep -Milliseconds 8 }; Mouse 200 500 })
+  @("over the dock", { $r = & $dock; foreach ($n in 0..55) { Mouse ([int]($middle - 220 + 8 * $n)) ([int]($r.b - 40)); Start-Sleep -Milliseconds 8 }; Mouse 200 500 }),
+  @("song comes", { Tell 1 }), @("volume grows", { Tell 13 60 }, 2050), @("volume goes", { }), @("song goes", { Tell 0 })
 )
 function Watch-It($what) {
   $all = @{}
   foreach ($round in 1..3) {
     Remove-Item eye.txt -ErrorAction SilentlyContinue
     $eye = Start-Process $watcher "--eye", "eye.txt", "28" -PassThru; Start-Sleep -Milliseconds 900
-    $marks = foreach ($m in $moves) { $t = Now; & $m[1]; Start-Sleep -Milliseconds 1500; , @($m[0], $t) }
+    $marks = foreach ($m in $moves) { $t = Now; & $m[1]; Start-Sleep -Milliseconds $(if ($m[2]) { $m[2] } else { 1500 }); , @($m[0], $t) }
     $eye.WaitForExit(40000) | Out-Null
     $seen = Get-Content eye.txt -ErrorAction SilentlyContinue
     if ($round -eq 1) { $seen | Select-Object -First 1 }
@@ -56,7 +59,7 @@ function Watch-It($what) {
 }
 function With($file, $what, $style) {
   $env:DOCKT_FOLDER = "$PWD\motion-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Start-Process $file; Start-Sleep 9
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Start-Process $file; Start-Sleep 9; Tell 0
   function Told { Remove-Item "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue; Post "Dockt" 0x8006 0; Start-Sleep 1; Get-Content "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue | ForEach-Object { "      $_" } }
   Told | Out-Null; Watch-It "$what, $style"; Told
   $busy = foreach ($n in 1..([Environment]::ProcessorCount)) { Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-Command", 'while ($true) { $x = 1; foreach ($i in 1..100000) { $x += $i } }' -PassThru }
@@ -74,10 +77,12 @@ function Still($name, $count) {
 [L]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 foreach ($style in "Liquid Glass", "Windows", "Frosted") {
   $env:DOCKT_SLOW = "10"; $env:DOCKT_FOLDER = "$PWD\still-$($style -replace ' ')"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 12
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 12; Tell 0; Start-Sleep 9
   $s = $style -replace ' '
   Mouse $middle 14; Start-Sleep -Milliseconds 1500; Still "$s-opens" 9; Start-Sleep 5; Still "$s-open" 1; Mouse 200 600; Start-Sleep 3; Still "$s-shuts" 7; Start-Sleep 5
   Win; Start-Sleep -Milliseconds 300; Still "$s-start" 9; Start-Sleep 5; Still "$s-started" 1; Win; Start-Sleep -Milliseconds 300; Still "$s-back" 7; Start-Sleep 4; Still "$s-small" 1
+  # The sound while a song plays: out of the pill of the song, and back into it.
+  Tell 1; Start-Sleep 12; Still "$s-song" 1; Tell 13 60; Start-Sleep -Milliseconds 300; Still "$s-loud" 9; Start-Sleep 15; Still "$s-quiet" 12; Start-Sleep 5; Still "$s-again" 1; Tell 0; Start-Sleep 9
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
 Remove-Item env:DOCKT_SLOW; Mouse 200 500
