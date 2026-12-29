@@ -256,6 +256,8 @@ struct Tile {
     float: bool,
     /// The smallest it can be, as the eye sees it.
     least: [f32; 2],
+    /// It was not where it was sent, and has been asked once more.
+    doubt: bool,
     /// Where it should lie, and how it gets there: from where, how fast it was, since when and for how long.
     aim: Option<Four>,
     at: Four,
@@ -554,7 +556,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -774,14 +776,22 @@ impl Tiles {
             let Some(aim) = t.aim else { continue };
             let is = seen(t.window).0;
             if near(is, aim, 1.6) {
-                t.late = 0;
+                (t.late, t.doubt) = (0, false);
                 continue;
             }
             if now - t.late < 260 {
                 waits = true;
                 continue;
             }
-            t.late = 0;
+            if !std::mem::replace(&mut t.doubt, true) {
+                // Perhaps it only had no time yet, or Windows moved it since: it is asked once more before it counts
+                // as one that cannot be that small.
+                (t.asked, t.late) = (None, now);
+                _ = put(t, aim);
+                waits = true;
+                continue;
+            }
+            (t.late, t.doubt) = (0, false);
             // It cannot be as small as its place: that is remembered, and the others make room for it.
             let (w, h) = (is[2] - is[0], is[3] - is[1]);
             if t.tiled && (w > aim[2] - aim[0] + 3. && w > t.least[0] + 1. || h > aim[3] - aim[1] + 3. && h > t.least[1] + 1.) && t.again < 3 {

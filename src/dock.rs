@@ -1093,7 +1093,7 @@ pub fn start() {
         let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
-        crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped });
+        crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped, into: |_| {} });
         with(|d| d.read());
     }
 }
@@ -1190,7 +1190,8 @@ fn dropped(paths: Vec<String>, at: POINT) {
 
 /// Files hang over the dock. The sign under them lights up; resting on a folder or the bin opens its panel, so that
 /// they can be let go inside it, and resting on a program brings its window forward, like the taskbar of Windows.
-fn hung(at: POINT) -> u32 {
+fn hung(at: POINT, _: bool) -> crate::drops::Onto {
+    use crate::drops::Onto;
     with(|d| {
         let (x, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
         if d.hot != n || d.mouse.is_none() {
@@ -1204,17 +1205,19 @@ fn hung(at: POINT) -> u32 {
             d.redraw();
         }
         d.mouse = Some(x);
-        let Some(item) = n.and_then(|n| d.items.get(n)) else { return 4 };
+        let Some(item) = n.and_then(|n| d.items.get(n)) else { return Onto::Own(4) };
         let rested = d.over.is_some_and(|o| !o.2 && ticks() - o.1 > 450);
+        let folder = item.icon.clone();
         match item.what {
             What::Folder(_) | What::Downloads | What::Bin => {
                 if rested && let Some(n) = n {
                     d.over = d.over.map(|o| (o.0, o.1, true));
-                    if !crate::stack::shows(&item.icon.clone()) {
+                    if !crate::stack::shows(&folder) {
+                        crate::stack::quietly();
                         d.press(n, false);
                     }
                 }
-                2
+                Onto::Folder(folder)
             }
             What::Task(t) => {
                 if rested {
@@ -1223,12 +1226,12 @@ fn hung(at: POINT) -> u32 {
                         tasks::show(*window);
                     }
                 }
-                0
+                Onto::Nothing
             }
-            _ => 4,
+            _ => Onto::Own(4),
         }
     })
-    .unwrap_or(0)
+    .unwrap_or(Onto::Nothing)
 }
 
 fn hung_away() {

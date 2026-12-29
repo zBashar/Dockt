@@ -1,25 +1,89 @@
-//! Files carried over one of Dockt's windows: the window is told where they are while they hang above it, so that it
-//! can answer (a folder opens, a program comes to the front), and gets their names when they are let go.
+//! Files carried over one of Dockt's windows. The window says what lies under them: a folder, a place of its own, or
+//! nothing. For a folder Windows' own code for that folder takes over, the very one File Explorer uses, so that Ctrl,
+//! Shift and Alt, moving and copying, pictures out of a browser, the question about a name that is there already and
+//! the undo are all as everywhere else.
 
+use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
+use windows::Win32::System::Com::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::*;
 use windows::core::*;
 
-/// What the window does with them. `over` answers what letting go here would do: 0 nothing, 1 copy, 2 move, 4 link.
+/// What lies under the files.
+#[derive(Clone, PartialEq)]
+pub enum Onto {
+    Nothing,
+    /// The window takes them itself; the number is the sign Windows shows meanwhile: 1 copy, 2 move, 4 link.
+    Own(u32),
+    /// A folder, or the Recycle Bin.
+    Folder(String),
+}
+
+/// What the window does with them.
 pub struct Ways {
-    pub over: fn(POINT) -> u32,
+    /// Asked again and again while they hang above it. The flag: Ctrl is held.
+    pub over: fn(POINT, bool) -> Onto,
     pub leave: fn(),
+    /// Let go on something of the window's own.
     pub drop: fn(Vec<String>, POINT),
+    /// About to be let go on this folder.
+    pub into: fn(&str),
+}
+
+/// The files on their way, and the folder that has been told of them.
+#[derive(Default)]
+struct Now {
+    data: Option<IDataObject>,
+    folder: Option<(String, Option<IDropTarget>)>,
+}
+
+/// Belongs to the one thread of the window: Windows calls the target of a drag only there, where it was registered.
+struct Here<T>(T);
+unsafe impl<T> Send for Here<T> {}
+unsafe impl<T> Sync for Here<T> {}
+impl<T> std::ops::Deref for Here<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
 }
 
 #[implement(IDropTarget)]
 struct Target {
     window: isize,
     ways: Ways,
+    now: Here<RefCell<Now>>,
+    /// Draws the picture of the files under the pointer.
+    picture: Here<Option<IDropTargetHelper>>,
+}
+
+/// Windows' own way of taking things into this folder.
+fn taker(folder: &str) -> Option<IDropTarget> {
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(folder), None).ok()?;
+        item.BindToHandler(None, &BHID_SFUIObject).ok()
+    }
+}
+
+/// The names of the files, when they are files that exist.
+pub fn names(data: &IDataObject) -> Vec<String> {
+    let mut paths = Vec::new();
+    unsafe {
+        let wanted = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        if let Ok(mut got) = data.GetData(&wanted) {
+            let drop = HDROP(got.u.hGlobal.0);
+            for i in 0..DragQueryFileW(drop, u32::MAX, None) {
+                let mut path = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                let n = DragQueryFileW(drop, i, Some(&mut path)) as usize;
+                paths.push(String::from_utf16_lossy(&path[..n]));
+            }
+            ReleaseStgMedium(&mut got);
+        }
+    }
+    paths
 }
 
 impl Target {
@@ -28,53 +92,123 @@ impl Target {
         unsafe { _ = ScreenToClient(HWND(self.window as *mut _), &mut p) };
         p
     }
+
+    /// The folder that was told of the files hears that they are gone.
+    fn let_go(&self) {
+        let before = self.now.borrow_mut().folder.take();
+        if let Some((_, Some(target))) = before {
+            unsafe { _ = target.DragLeave() };
+        }
+    }
+
+    /// Asks the window what lies under the files, and that what it would do with them.
+    fn ask(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) {
+        if effect.is_null() {
+            return;
+        }
+        let onto = (self.ways.over)(self.inside(at), keys.0 & 8 != 0);
+        unsafe {
+            let allowed = *effect;
+            match onto {
+                Onto::Folder(folder) => {
+                    let known = self.now.borrow().folder.as_ref().filter(|f| f.0 == folder).map(|f| f.1.clone());
+                    let told = match known {
+                        Some(Some(target)) => target.DragOver(keys, *at, effect).is_ok(),
+                        Some(None) => false,
+                        None => {
+                            self.let_go();
+                            let (target, data) = (taker(&folder), self.now.borrow().data.clone());
+                            let told = match (&target, &data) {
+                                (Some(target), Some(data)) => target.DragEnter(data, keys, *at, effect).is_ok(),
+                                _ => false,
+                            };
+                            self.now.borrow_mut().folder = Some((folder, target.filter(|_| told)));
+                            told
+                        }
+                    };
+                    if !told {
+                        *effect = DROPEFFECT_NONE;
+                    }
+                }
+                Onto::Own(way) => {
+                    self.let_go();
+                    // Only what the one who carries allows.
+                    *effect = DROPEFFECT(if allowed.0 & way != 0 { way } else { allowed.0 & 1 });
+                }
+                Onto::Nothing => {
+                    self.let_go();
+                    *effect = DROPEFFECT_NONE;
+                }
+            }
+        }
+    }
 }
 
 impl IDropTarget_Impl for Target_Impl {
-    fn DragEnter(&self, _: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        self.DragOver(keys, at, effect)
+    fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None };
+        self.ask(keys, at, effect);
+        if let (Some(picture), Some(data)) = (self.picture.as_ref(), data.as_ref()) {
+            let p = POINT { x: at.x, y: at.y };
+            unsafe { _ = picture.DragEnter(HWND(self.window as *mut _), data, &p, if effect.is_null() { DROPEFFECT_NONE } else { *effect }) };
+        }
+        Ok(())
     }
 
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let way = (self.ways.over)(self.inside(at));
-        unsafe {
-            if !effect.is_null() {
-                // Only what the one who carries allows.
-                let allowed = (*effect).0;
-                *effect = DROPEFFECT(if allowed & way != 0 { way } else if way != 0 && allowed & 1 != 0 { 1 } else { 0 });
-            }
+    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        self.ask(keys, at, effect);
+        if let Some(picture) = self.picture.as_ref() {
+            let p = POINT { x: at.x, y: at.y };
+            unsafe { _ = picture.DragOver(&p, if effect.is_null() { DROPEFFECT_NONE } else { *effect }) };
         }
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        if let Some(picture) = self.picture.as_ref() {
+            unsafe { _ = picture.DragLeave() };
+        }
+        self.let_go();
+        *self.now.borrow_mut() = Now::default();
         (self.ways.leave)();
         Ok(())
     }
 
-    fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let mut paths = Vec::new();
+    fn Drop(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let Some(data) = data.as_ref() else { return self.DragLeave() };
+        let here = self.inside(at);
         unsafe {
-            let wanted = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
-            if let Some(data) = data.as_ref()
-                && let Ok(mut got) = data.GetData(&wanted)
-            {
-                let drop = HDROP(got.u.hGlobal.0);
-                for i in 0..DragQueryFileW(drop, u32::MAX, None) {
-                    let mut path = [0u16; 1024];
-                    let n = DragQueryFileW(drop, i, Some(&mut path)) as usize;
-                    paths.push(String::from_utf16_lossy(&path[..n]));
+            if let Some(picture) = self.picture.as_ref() {
+                let p = POINT { x: at.x, y: at.y };
+                _ = picture.Drop(data, &p, if effect.is_null() { DROPEFFECT_NONE } else { *effect });
+            }
+            let folder = self.now.borrow_mut().folder.take();
+            *self.now.borrow_mut() = Now::default();
+            match folder {
+                Some((folder, Some(target))) => {
+                    (self.ways.into)(&folder);
+                    (self.ways.leave)();
+                    // From here on it is between the one who carried them and the folder, the way back included.
+                    return target.Drop(data, keys, *at, effect);
                 }
-                ReleaseStgMedium(&mut got);
+                Some(_) => {
+                    (self.ways.leave)();
+                    if !effect.is_null() {
+                        *effect = DROPEFFECT_NONE;
+                    }
+                }
+                None => {
+                    let paths = names(data);
+                    // The window does the work itself: the one who carried them has nothing left to do.
+                    if !effect.is_null() {
+                        *effect = if paths.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_COPY };
+                    }
+                    if !paths.is_empty() {
+                        (self.ways.drop)(paths, here);
+                    }
+                    (self.ways.leave)();
+                }
             }
-            // The window moves or links the files itself: the one who carried them has nothing left to do.
-            if !effect.is_null() {
-                *effect = DROPEFFECT_COPY;
-            }
-        }
-        (self.ways.leave)();
-        if !paths.is_empty() {
-            (self.ways.drop)(paths, self.inside(at));
         }
         Ok(())
     }
@@ -84,7 +218,31 @@ impl IDropTarget_Impl for Target_Impl {
 pub fn listen(window: HWND, ways: Ways) {
     unsafe {
         _ = OleInitialize(None);
-        let target: IDropTarget = Target { window: window.0 as isize, ways }.into();
+        let picture = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
+        let target: IDropTarget = Target { window: window.0 as isize, ways, now: Here(RefCell::default()), picture: Here(picture) }.into();
         _ = RegisterDragDrop(window, &target);
+    }
+}
+
+/// Carries files away the way File Explorer does: their picture under the pointer, with their number when there are
+/// several, and whatever they are let go on decides whether they are moved, copied or linked. Esc lets them fall back.
+/// Comes back when they have been let go.
+pub fn carry(window: HWND, paths: &[String]) {
+    unsafe {
+        _ = OleInitialize(None);
+        let mut ids = Vec::new();
+        for path in paths {
+            let mut id = std::ptr::null_mut();
+            if SHParseDisplayName(&HSTRING::from(path.as_str()), None, &mut id, 0, None).is_ok() {
+                ids.push(id as *const _);
+            }
+        }
+        let data = SHCreateShellItemArrayFromIDLists(&ids).and_then(|all| all.BindToHandler::<_, IDataObject>(None, &BHID_DataObject));
+        for id in &ids {
+            CoTaskMemFree(Some(*id as *const _));
+        }
+        if let Ok(data) = data {
+            _ = SHDoDragDrop(Some(window), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+        }
     }
 }

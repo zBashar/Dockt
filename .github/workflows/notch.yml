@@ -31,13 +31,7 @@ jobs:
           name: notch
           path: |
             build/Dockt.exe
-            tools/notch.ps1
-            tools/memory.ps1
-            tools/tiles.ps1
-            tools/smooth.ps1
-            tools/beside.ps1
-            tools/screens.ps1
-            tools/takes.ps1
+            tools/*.ps1
             tools/takes
   notch:
     needs: build

@@ -193,6 +193,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Left", "يسار"),
     ("Right", "يمين"),
     ("Show all", "عرض الكل"),
+    ("Newest first", "الأحدث أولًا"),
     ("Allow", "السماح"),
     ("Notifications are turned off for Dockt", "الإشعارات متوقفة لـ Dockt"),
     ("Nothing to do", "لا توجد مهام"),
