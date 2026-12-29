@@ -941,7 +941,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     unsafe {
         match message {
             WM_PAINT => {
-                with(|d| d.paint());
+                if with(|d| d.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TIMER if w.0 == 7 => {

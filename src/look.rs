@@ -517,7 +517,38 @@ struct Composed {
     swap: IDXGISwapChain1,
     context: ID2D1DeviceContext,
     _keep: (IDCompositionDevice, IDCompositionTarget, IDCompositionVisual),
+    /// How large and how clear the finished picture is shown: Windows itself moves these, see `carry`.
+    sized: IDCompositionScaleTransform,
+    clear: IDCompositionEffectGroup,
 }
+
+/// A finished picture on its way in or out, moved by Windows' own compositor and not drawn anew for it.
+#[derive(Clone, Copy)]
+struct Carried {
+    /// What the way belongs to: when the window came and when it went. A new pair is a new way.
+    key: (u64, u64),
+    /// From and to: size and clearness. When it began, and how long it takes.
+    from: (f32, f32),
+    to: (f32, f32),
+    began: std::time::Instant,
+    long: f32,
+}
+
+impl Carried {
+    /// Where it stands now, by the same curves the compositor has.
+    fn now(&self) -> (f32, f32) {
+        let u = (self.began.elapsed().as_secs_f32() / self.long).clamp(0., 1.);
+        if self.key.1 == 0 {
+            let part = |u: f32| 1. - (1. - u).powi(3);
+            (self.from.0 + (self.to.0 - self.from.0) * part(u), self.from.1 + (self.to.1 - self.from.1) * part((u / CLEARS).min(1.)))
+        } else {
+            (self.from.0 + (self.to.0 - self.from.0) * u * u, self.from.1 + (self.to.1 - self.from.1) * u * u)
+        }
+    }
+}
+
+/// A surface is fully clear after this part of its way in: its growing is seen, and not only a fade.
+const CLEARS: f32 = 0.5;
 
 enum Surface {
     None,
@@ -528,6 +559,42 @@ enum Surface {
 thread_local! {
     /// What was on a part of the screen before the notch opened over it.
     static ASIDE: RefCell<Option<(RECT, Vec<u8>)>> = const { RefCell::new(None) };
+}
+
+/// A picture could not be drawn because the window was busy with itself: it is asked for again in a moment.
+pub fn later(window: HWND) {
+    unsafe extern "system" fn again(window: HWND, _: u32, id: usize, _: u32) {
+        unsafe {
+            _ = KillTimer(Some(window), id);
+            _ = InvalidateRect(Some(window), None, false);
+        }
+    }
+    unsafe { SetTimer(Some(window), 0x70BF, 15, Some(again)) };
+}
+
+/// Hands a way to the compositor: the same curves as `Carried::now`, which it then follows by itself.
+fn set_off(c: &Composed, way: &Carried, at: (f32, f32)) -> Result<()> {
+    unsafe {
+        let device = &c._keep.0;
+        let long = way.long as f64;
+        let run = |from: f32, to: f32, part: f64| -> Result<IDCompositionAnimation> {
+            let (a, far, t) = (device.CreateAnimation()?, to - from, (long * part) as f32);
+            if way.key.1 == 0 {
+                a.AddCubic(0., from, 3. * far / t, -3. * far / (t * t), far / (t * t * t))?;
+            } else {
+                a.AddCubic(0., from, 0., far / (t * t), 0.)?;
+            }
+            a.End(long * part, to)?;
+            Ok(a)
+        };
+        c.sized.SetCenterX2(at.0)?;
+        c.sized.SetCenterY2(at.1)?;
+        let size = run(way.from.0, way.to.0, 1.)?;
+        c.sized.SetScaleX(&size)?;
+        c.sized.SetScaleY(&size)?;
+        c.clear.SetOpacity(&run(way.from.1, way.to.1, if way.key.1 == 0 { CLEARS as f64 } else { 1. })?)?;
+        device.Commit()
+    }
 }
 
 /// How the pictures of a window went: how many, how long drawing and handing over took together and at most, in
@@ -564,6 +631,11 @@ pub fn drawn() -> String {
 }
 
 pub struct Canvas {
+    carried: Cell<Option<Carried>>,
+    /// The way that begins with the picture that is being drawn, and the point it grows out of, in points of the screen.
+    carries: Cell<Option<(Carried, (f32, f32))>>,
+    /// This picture is moved by the compositor: it is drawn whole and at its full size.
+    whole: Cell<bool>,
     begun: Cell<Option<std::time::Instant>>,
     window: HWND,
     dpi: Cell<f32>,
@@ -748,6 +820,9 @@ impl Canvas {
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let icon_font = installed(&write, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]);
             let canvas = Canvas {
+                carried: Cell::new(None),
+                carries: Cell::new(None),
+                whole: Cell::new(false),
                 begun: Cell::new(None),
                 window,
                 dpi: Cell::new(GetDpiForWindow(window) as f32),
@@ -897,7 +972,7 @@ impl Canvas {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                BufferCount: 3,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
@@ -907,12 +982,16 @@ impl Canvas {
             let on = device.CreateTargetForHwnd(self.window, true)?;
             let visual = device.CreateVisual()?;
             visual.SetContent(&swap)?;
+            let (sized, clear) = (device.CreateScaleTransform()?, device.CreateEffectGroup()?);
+            visual.SetTransform(&sized)?;
+            visual.SetEffect(&clear)?;
+            visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
             on.SetRoot(&visual)?;
             device.Commit()?;
             self.moons.borrow_mut().clear();
             *self.grain.borrow_mut() = None;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap, context, _keep: (device, on, visual) };
+            let c = Composed { swap, context, _keep: (device, on, visual), sized, clear };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -1034,7 +1113,7 @@ impl Canvas {
 
     /// Everything drawn from now until `end` is this much there: 0 not at all, 1 fully. For windows that come and go.
     pub fn veil(&self, much: f32) {
-        if much >= 1. || self.veiled.get() {
+        if much >= 1. || self.veiled.get() || self.whole.get() {
             return;
         }
         let t = self.t();
@@ -1170,8 +1249,15 @@ impl Canvas {
         let mut ok = unsafe { self.t().EndDraw(None, None) }.is_ok();
         let drew = std::time::Instant::now();
         if let Surface::Composed(c) = &*self.surface.borrow() {
-            ok = ok && unsafe { c.swap.Present(1, DXGI_PRESENT(0)) }.is_ok();
+            ok = ok && unsafe { // The beat has waited for the screen already: waiting here once more would hold up every other window.
+                c.swap.Present(0, DXGI_PRESENT(0)) }.is_ok();
+            if let Some((way, at)) = self.carries.take().filter(|_| ok) {
+                self.carried.set(Some(way));
+                _ = set_off(c, &way, at);
+            }
         }
+        self.whole.set(false);
+        crate::rules::whole(false);
         if let Some(begun) = self.begun.take() {
             note(self.window, drew.duration_since(begun).as_micros() as u64, drew.elapsed().as_micros() as u64);
         }
@@ -1308,6 +1394,49 @@ impl Canvas {
             unsafe { self.t().SetTransform(&self.home()) }
         }
     }
+    /// The window comes (`gone` 0, since `born`) or goes (since `gone`): from the next picture on it is drawn whole and at
+    /// its full size, and Windows' compositor lets it grow and fade by itself, at the pace of the screen it is on, even
+    /// while this program is busy. Sent back half way it goes on from where it stands. `edge` 0 grows from the top, 1 from
+    /// the foot, 2 about the middle.
+    pub fn carry(&self, born: u64, gone: u64, edge: usize, long: f32) {
+        if !self.carried_here() {
+            let much = if gone > 0 { crate::rules::left(ticks() - gone) } else { crate::rules::ease((ticks() - born) as f32 / long) };
+            return if edge == 2 { self.grow_mid(much) } else { self.grow_from(much, edge == 0) };
+        }
+        self.grown.set((1., 0., 0.));
+        self.whole.set(true);
+        crate::rules::whole(true);
+        let key = (born, gone);
+        let was = self.carried.get();
+        if was.is_some_and(|w| w.key == key) {
+            return;
+        }
+        let small = if edge == 2 { 0.88 } else if self.from_x.get().is_some() { 0.3 } else { 0.8 };
+        // One that only vanished, without a way out, comes from the beginning.
+        let from = match was {
+            Some(w) if gone > 0 || w.key.1 > 0 => w.now(),
+            _ if gone > 0 => (1., 1.),
+            _ => (small, 0.),
+        };
+        let from = if gone == 0 && from.1 <= 0.01 { (small, 0.) } else { from };
+        let (w, h) = self.size();
+        let x = self.from_x.get().map_or(w as f32 / 2., |x| (x * self.scale()).clamp(0., w as f32));
+        let y = match edge { 0 => 0., 1 => h as f32, _ => h as f32 / 2. };
+        let long = long * crate::base::slowness() / 1000.;
+        let way = Carried { key, from, to: if gone > 0 { (1. - (1. - small) * 0.6, 0.) } else { (1., 1.) }, began: std::time::Instant::now(), long };
+        self.carries.set(Some((way, (x, y))));
+    }
+
+    /// Whether ways in and out are the compositor's here, and nothing else has to move the window for them.
+    pub fn carried_here(&self) -> bool {
+        self.composed.get() && !crate::base::filmed() && !crate::rules::still()
+    }
+
+    /// Whether the compositor carries this very way right now: nothing has to be drawn anew for it.
+    pub fn flows(&self, born: u64, gone: u64) -> bool {
+        self.carried.get().is_some_and(|w| w.key == (born, gone) && self.composed.get())
+    }
+
     /// From the next picture on the pane is drawn a little smaller the less of it is there (0 to 1), around the middle
     /// of the edge it comes from: its top or its bottom.
     pub fn grow_from(&self, much: f32, top: bool) {

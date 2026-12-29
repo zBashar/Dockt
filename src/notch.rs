@@ -2100,7 +2100,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             // every timer of the program. What Windows does by itself takes it off.
             WM_PAINT if !IsWindowVisible(hwnd).as_bool() => return DefWindowProcW(hwnd, message, w, l),
             WM_PAINT => {
-                with(|n| n.paint());
+                if with(|n| n.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TIMER if w.0 == 2 => {

@@ -950,7 +950,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|p| p.paint());
+                if with(|p| p.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OWN => {

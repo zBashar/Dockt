@@ -1833,7 +1833,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TOGGLE => {

@@ -672,7 +672,7 @@ impl Walls {
 
     /// One step of everything that moves here. False: all is at rest.
     fn step(&mut self) -> bool {
-        if self.gone > 0 && ticks() - self.gone >= 160 {
+        if self.gone > 0 && ticks() - self.gone >= crate::rules::LEAVE as u64 {
             self.gone = 0;
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
             return false;
@@ -942,7 +942,7 @@ impl Walls {
     }
 
     fn paint(&mut self) {
-        self.canvas.grow_from(self.risen(), false);
+        self.canvas.carry(self.born, self.gone, 2, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -1299,7 +1299,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {

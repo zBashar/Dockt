@@ -78,6 +78,16 @@ pub static FILM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 /// Thousandths of a second, from the exact clock: the clock of `GetTickCount` only moves every 16, which shows as
 /// jumps in whatever is moving.
+/// How many times slower a test lets time pass, and whether it films picture by picture.
+pub fn slowness() -> f32 {
+    static SLOW: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *SLOW.get_or_init(|| std::env::var("DOCKT_SLOW").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| (1..=20).contains(v)).unwrap_or(1) as f32)
+}
+pub fn filmed() -> bool {
+    static FILMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FILMED.get_or_init(|| std::env::var("DOCKT_FILM").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
+}
+
 pub fn ticks() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     // For looking at what moves, a test can let time pass more slowly (DOCKT_SLOW=6: six times slower).

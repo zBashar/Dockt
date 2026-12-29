@@ -140,7 +140,7 @@ impl Menu {
     }
 
     fn step(&mut self) -> bool {
-        if self.gone > 0 && ticks() - self.gone >= 140 {
+        if self.gone > 0 && ticks() - self.gone >= crate::rules::LEAVE as u64 {
             self.gone = 0;
             unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
             return false;
@@ -155,12 +155,14 @@ impl Menu {
             unsafe { _ = SetTimer(Some(self.hwnd), LOOKS, 40, None) };
             return true;
         }
-        self.redraw();
+        if !self.canvas.flows(self.born, self.gone) || self.lines.iter().any(|l| l.spin) {
+            self.redraw();
+        }
         self.gone > 0 || ticks() - self.born < 420 || self.lines.iter().any(|l| l.spin)
     }
 
     fn paint(&mut self) {
-        self.canvas.grow_from(self.risen(), !self.up);
+        self.canvas.carry(self.born, self.gone, self.up as usize, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -251,7 +253,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|m| m.paint());
+                if with(|m| m.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TIMER if w.0 == LOOKS => {

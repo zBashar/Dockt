@@ -195,6 +195,8 @@ struct Edit {
     light: f32,
     /// When it was opened: it grows first, then its parts arrive from the top.
     born: u64,
+    /// Since when it goes away.
+    gone: u64,
     /// The section that is shown, when it was turned to, and how many rows of looks are scrolled past.
     page: usize,
     turned: u64,
@@ -323,9 +325,18 @@ impl Edit {
             self.canvas.resize();
             _ = SetForegroundWindow(self.hwnd);
         }
-        self.born = ticks();
+        (self.born, self.gone) = (ticks(), 0);
         crate::beat::on(self.hwnd, 5);
         self.redraw();
+    }
+
+    /// It goes the way it came, and is hidden when it has gone.
+    fn leave(&mut self) {
+        if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            self.gone = ticks();
+            crate::beat::on(self.hwnd, 5);
+            self.redraw();
+        }
     }
 
     fn switched(&self, i: usize) -> bool {
@@ -425,7 +436,7 @@ impl Edit {
             Hit::Find | Hit::Other(_) | Hit::Undo => {}
             Hit::Found(n) => self.lead(n),
             Hit::Close => {
-                unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
+                self.leave();
                 return;
             }
             Hit::Look(i) => {
@@ -746,7 +757,7 @@ impl Edit {
     fn paint(&mut self) {
         // The pane grows out of its top edge first, then its groups arrive one after another.
         let since = ticks().saturating_sub(self.born);
-        self.canvas.grow_from(rules::grown(since), true);
+        self.canvas.carry(self.born, self.gone, 2, if self.gone > 0 { rules::LEAVE } else { rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -1685,7 +1696,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|e| e.paint());
+                if with(|e| e.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
@@ -1701,7 +1714,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 5 => {
                 // Only while it arrives: after that nothing here moves by itself.
                 let still = with(|e| {
-                    e.redraw();
+                    if e.gone > 0 && ticks() - e.gone >= rules::LEAVE as u64 {
+                        e.gone = 0;
+                        _ = ShowWindow(e.hwnd, SW_HIDE);
+                        return false;
+                    }
+                    // While the compositor carries the whole window there is nothing to draw, unless something on it moves.
+                    if !e.canvas.flows(e.born, e.gone) || ticks().saturating_sub(e.turned) < 400 || (e.slid - e.slide_to).abs() > 0.5 || e.page == cursors_page::PAGE || !matches!(crate::update::stand(), Stand::Quiet | Stand::Found(What::Latest, _)) {
+                        e.redraw();
+                    }
+                    if e.gone > 0 {
+                        return true;
+                    }
                     (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5 || e.page == cursors_page::PAGE && e.shown.plays() || matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _))) && IsWindowVisible(e.hwnd).as_bool()
                 });
                 if still != Some(true) {
@@ -1813,7 +1837,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.line.end();
                         e.redraw();
                     }
-                    VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
+                    VK_ESCAPE => e.leave(),
                     VK_RETURN if e.focus == 4 => e.press(Hit::Papers(papers_page::Tap::Search)),
                     VK_RETURN if e.focus == 3 => e.press(Hit::Tile(tiles_page::Tap::Keep)),
                     VK_RETURN if e.focus > 0 => {
@@ -1902,7 +1926,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let mut other = 0;
                 GetWindowThreadProcessId(HWND(l.0 as *mut _), Some(&mut other));
                 if other != windows::Win32::System::Threading::GetCurrentProcessId() && std::env::var("DOCKT_FOLDER").is_err() {
-                    _ = ShowWindow(hwnd, SW_HIDE);
+                    with(|e| e.leave());
                 }
             }
             WM_PAPERED => {
@@ -1936,7 +1960,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     e.redraw();
                 });
             }
-            WM_CLOSE => _ = ShowWindow(hwnd, SW_HIDE),
+            WM_CLOSE => _ = with(|e| e.leave()),
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
         LRESULT(0)
@@ -1954,7 +1978,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

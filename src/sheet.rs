@@ -638,10 +638,13 @@ impl Sheet {
                 self.place();
             }
         }
-        let far = ((1. - risen) * 22. * self.canvas.scale()) as i32;
+        let far = if self.canvas.carried_here() { 0 } else { ((1. - risen) * 22. * self.canvas.scale()) as i32 };
+        let rests = !self.sliding && self.old.is_none() && self.tall == self.aim && self.canvas.flows(self.born, self.gone);
         unsafe { _ = SetWindowPos(self.hwnd, None, self.at_x.round() as i32, self.rest.1 + self.off.round() as i32 + if self.top { -far } else { far }, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER) };
         let moving = self.canvas.moving.replace(false);
-        self.redraw();
+        if !rests || moving || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT {
+            self.redraw();
+        }
         // The beat goes on until the last part has arrived.
         moving || self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
@@ -988,7 +991,7 @@ impl Sheet {
             return self.paint_inside(h);
         }
         self.canvas.nudge(0., 0.);
-        self.canvas.grow_from(self.risen(), self.top);
+        self.canvas.carry(self.born, self.gone, !self.top as usize, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -2871,7 +2874,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = UpdateWindow(hwnd);
             }
             WM_PAINT => {
-                with(|s| s.paint());
+                if with(|s| s.paint()).is_none() {
+                    crate::look::later(hwnd);
+                }
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
