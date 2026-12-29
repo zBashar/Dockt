@@ -757,6 +757,9 @@ pub fn drawn() -> String {
     lines
 }
 
+/// What tells one laid out line from another: the text, its letters, how wide and tall, and how it stands.
+type Line = (String, Font, u32, u32, u8);
+
 pub struct Canvas {
     carried: Cell<Option<Carried>>,
     /// The way that begins with the picture that is being drawn, and the point it grows out of, in points of the screen.
@@ -773,6 +776,10 @@ pub struct Canvas {
     icon_font: String,
     icons: RefCell<HashMap<i32, IDWriteTextFormat>>,
     widths: RefCell<HashMap<(Font, String), f32>>,
+    /// The lines of text as they were laid out for the last pictures: what only moves is not laid out again. With the
+    /// number of the picture each was last used for.
+    lines: Rc<RefCell<HashMap<Line, (IDWriteTextLayout, u32)>>>,
+    picture_no: Cell<u32>,
     /// The moons already made for this window, by their size and how far the moon is on its round.
     moons: Rc<RefCell<HashMap<(u32, u32), ID2D1Bitmap>>>,
     /// The letters the fonts were last made for: making them again asks Windows for its whole list of fonts.
@@ -962,6 +969,8 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
+                lines: Default::default(),
+                picture_no: Cell::new(0),
                 moons: Default::default(),
                 fonts_for: RefCell::default(),
                 surface: Rc::new(RefCell::new(Surface::None)),
@@ -1016,6 +1025,7 @@ impl Canvas {
         }
         // What was measured in the old letters, or in another language, no longer holds.
         self.widths.borrow_mut().clear();
+        self.lines.borrow_mut().clear();
         // The same letters as last time: nothing to make. A panel opens at once, not a quarter of a second later.
         // On liquid glass the words and the signs are a step heavier.
         self.shape_now.set(theme.shape());
@@ -1023,8 +1033,16 @@ impl Canvas {
         if *self.fonts_for.borrow() == wanted {
             return Ok(());
         }
-        *self.fonts_for.borrow_mut() = wanted;
+        *self.fonts_for.borrow_mut() = wanted.clone();
         self.icons.borrow_mut().clear();
+        // Another window has made the same letters: each making asks Windows for its whole list of fonts.
+        thread_local! {
+            static MADE: RefCell<Vec<(Option<(String, u32)>, Vec<IDWriteTextFormat>)>> = const { RefCell::new(Vec::new()) };
+        }
+        if let Some(fonts) = MADE.with(|m| m.borrow().iter().find(|m| m.0 == wanted).map(|m| m.1.clone())) {
+            *self.fonts.borrow_mut() = fonts;
+            return Ok(());
+        }
         let own = theme.font.as_str();
         let style = theme.own.style();
         let [plain, strong] = style.weights.map(|w| DWRITE_FONT_WEIGHT(w as i32));
@@ -1045,6 +1063,13 @@ impl Canvas {
             make(&[own, "Segoe UI Variable Small"], 12., plain)?,
             make(&[own, "Segoe UI Variable Display"], title, strong)?,
         ];
+        MADE.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() > 9 {
+                m.remove(0);
+            }
+            m.push((wanted, self.fonts.borrow().clone()));
+        });
         self.widths.borrow_mut().clear();
         Ok(())
     }
@@ -1149,6 +1174,7 @@ impl Canvas {
     /// Lets `rest` find what this window keeps for drawing.
     fn known(&self) {
         let (surface, target, brush, wall, behind, seen) = (self.surface.clone(), self.target.clone(), self.brush.clone(), self.wall.clone(), self.behind.clone(), self.seen.clone());
+        let lines = self.lines.clone();
         let (panes, moons, grain, shapes, knobs, lost) = (self.panes.clone(), self.moons.clone(), self.grain.clone(), self.shapes.clone(), self.knobs.clone(), self.lost.clone());
         let empty = move || {
             // It is being drawn right now: another time.
@@ -1162,6 +1188,7 @@ impl Canvas {
             *seen.borrow_mut() = None;
             *grain.borrow_mut() = None;
             panes.borrow_mut().clear();
+            lines.borrow_mut().clear();
             moons.borrow_mut().clear();
             shapes.borrow_mut().clear();
             knobs.borrow_mut().clear();
@@ -1219,6 +1246,13 @@ impl Canvas {
             }
         }
         self.begun.set(Some(std::time::Instant::now()));
+        let no = self.picture_no.get().wrapping_add(1);
+        self.picture_no.set(no);
+        let mut lines = self.lines.borrow_mut();
+        if lines.len() > 80 {
+            lines.retain(|_, l| no.wrapping_sub(l.1) < 4);
+        }
+        drop(lines);
         let t = self.t();
         unsafe {
             t.BeginDraw();
@@ -2612,22 +2646,36 @@ impl Canvas {
             Align::Right if mirrored && !arabic => Align::Left,
             other => other,
         };
-        let Some(layout) = self.layout(text, font, r.w(), r.h()) else { return };
-        if arabic {
-            unsafe { _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) }
+        // A box that slides is a hair wider or narrower at each step by the way numbers are kept: that is the same line.
+        let (w, h) = ((r.w().max(0.) * 16.).round(), (r.h().max(0.) * 16.).round());
+        let stands = arabic as u8 | (wrap as u8) << 1 | match align { Align::Left => 0, Align::Center => 4, Align::Right => 8 };
+        let key: Line = (text.to_string(), font, w as u32, h as u32, stands);
+        let mut lines = self.lines.borrow_mut();
+        if !lines.contains_key(&key) {
+            let Some(layout) = self.layout(text, font, w / 16., h / 16.) else { return };
+            unsafe {
+                if arabic {
+                    _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                }
+                _ = layout.SetTextAlignment(match align {
+                    Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                    Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                    Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                });
+                if wrap {
+                    _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); // a word longer than the line is broken too
+                    _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                }
+            }
+            lines.insert(key.clone(), (layout, 0));
         }
+        let Some(line) = lines.get_mut(&key) else { return };
+        line.1 = self.picture_no.get();
+        let layout = line.0.clone();
+        drop(lines);
         let t = self.t();
         let b = self.brush(&t, color);
         unsafe {
-            _ = layout.SetTextAlignment(match align {
-                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-            });
-            if wrap {
-                _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); // a word longer than the line is broken too
-                _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            }
             t.DrawTextLayout(dot(r.l, r.t), &layout, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
