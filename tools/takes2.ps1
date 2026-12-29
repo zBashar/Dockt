@@ -1,7 +1,7 @@
 # Takes for the launch videos of the final look: a screen of 2880 x 1620 at 150 %, which this machine gets from a free driver.
 # What only the notch and Start do is drawn picture by picture; where windows of other programs move, time runs ten times
 # slower for Dockt while the screen is filmed. No pointer in the picture; its places are written down with their time.
-param([string]$Exe = ".\Dockt.exe", [string]$Pictures = ".", [string]$Signs = ".", [int]$Slow = 10)
+param([string]$Exe = ".\Dockt.exe", [string]$Pictures = ".", [string]$Signs = ".", [int]$Slow = 10, [string]$Only = "")
 $ErrorActionPreference = "Continue"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -93,7 +93,16 @@ function Zone($hit) { $z = (State) -match "zone .* $([regex]::Escape($hit))$" | 
 function Start-Dockt($look, $dark) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "tile_used=1`r`nlook=$look`r`ndark=$dark`r`ndock=1`r`nmore=date,weather`r`ntown=Riyadh`r`ncursors=0`r`n"); Start-Process $Exe; foreach ($n in 1..30) { Start-Sleep -Milliseconds 400; if ((Notch) -ne [IntPtr]::Zero) { break } }; Start-Sleep 9; Tidy }
 function Stop-Dockt { [L]::PostMessageW((Bar), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; foreach ($n in 1..20) { Start-Sleep -Milliseconds 300; if (-not (Get-Process Dockt -ErrorAction SilentlyContinue)) { break } }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force }
 $b = New-Object Drawing.Bitmap $W, $H, ([Drawing.Imaging.PixelFormat]::Format32bppRgb); $g = [Drawing.Graphics]::FromImage($b)
-function See($name) { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$out\$name.png", [Drawing.Imaging.ImageFormat]::Png) }
+# The screen can be caught half drawn: a picture counts once two in a row are the same, but for what moves in them.
+function See($name) {
+  $was = $null
+  foreach ($try in 1..8) {
+    $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $now = foreach ($y in 0..53) { foreach ($x in 0..95) { $b.GetPixel($x * 30 + 7, $y * 30 + 7).ToArgb() } }
+    if ($was) { $n = 0; foreach ($i in 0..($now.Count - 1)) { if ($now[$i] -ne $was[$i]) { $n++ } }; if ($n -lt 40) { break }; "$name differs at $n places, once more" }
+    $was = $now; Start-Sleep -Milliseconds 400
+  }
+  $b.Save("$out\$name.png", [Drawing.Imaging.ImageFormat]::Png)
+}
 $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
 function Ff($words) { $p = New-Object Diagnostics.ProcessStartInfo $ffmpeg, "-loglevel error -y $words"; $p.UseShellExecute = $false; $p.RedirectStandardInput = $true; [Diagnostics.Process]::Start($p) }
 # The made-up files, and Kept itself as anybody gets it.
@@ -120,6 +129,7 @@ $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 # ---- picture by picture: the notch and Start
 $none = [IntPtr]::Zero; $area = New-Object Drawing.Rectangle 0, 0, $W, $H; $bytes = New-Object byte[] ($W * $H * 4)
 function Take($name, $wall, $frames, $song, $plan) {
+  if ($Only -and $name -notmatch $Only) { return }
   Wall $wall; $env:DOCKT_FILM = "1"; At 60 1100; Start-Dockt "Liquid Glass" 1; $n = Notch; $start = Start-Window; Tell $song
   $film = Ff "-f rawvideo -pix_fmt bgr0 -s ${W}x$H -framerate 60 -i - -c:v libx264 -preset fast -crf 7 -pix_fmt yuv420p `"$out\$name.mp4`""
   foreach ($f in -150..$frames) {
@@ -149,6 +159,7 @@ Take "8 moon" crimson 460 1 @{ 60 = { At 1442 20 }; 118 = { $script:to["Moon"] =
 # ---- the eight styles, all from the same place
 Wall "magenta"
 foreach ($l in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") {
+  if ($Only -and "7 $l" -notmatch $Only) { continue }
   Off; Start-Dockt $l 1; Tell 1; Start-Sleep 2; At 1442 20; Start-Sleep 3; See "7 $($l -replace ' ', '-')"; Off; Start-Sleep 2; Stop-Dockt
 }
 
@@ -179,6 +190,7 @@ function Tiling($on, $layout) {
 # Spread out, as somebody leaves them.
 function Spread { foreach ($w in @("Launch notes", 1780, 200, 860, 640), @("DUNE poster", 1500, 640, 900, 780), @("DUNE Coffee Roasters", 180, 560, 1160, 840), @("Kept", 520, 160, 1300, 900)) { $h = Find $w[0]; "$($w[0]) $h"; if ($h) { [L]::MoveWindow($h, $w[1], $w[2], $w[3], $w[4], $true) | Out-Null; [L]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 300 } } }
 function Film($name, $wall, $do) {
+  if ($Only -and $name -notmatch $Only) { return }
   Wall $wall; Off; Spread; Start-Dockt "Liquid Glass" 1; Tell 1; Rest 800; Spread; Start-Sleep 2; Off; Rest 300
   $film = Ff "-f gdigrab -framerate $(60 / $Slow) -draw_mouse 0 -video_size ${W}x$H -i desktop -c:v libx264 -preset ultrafast -crf 4 -pix_fmt yuv444p `"$PWD\take.mkv`""
   $script:clock = [Diagnostics.Stopwatch]::StartNew(); "FILMED $name"; Rest 1000; & $do; Rest 2500
@@ -204,5 +216,5 @@ Film "8 Win+D" crimson {
   Mark "back"; [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); Key 0x44; [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero); Rest 700
 }
 # Everything into the log as well: from there it can be read wherever the store of the pictures cannot.
-foreach ($f in Get-ChildItem $out) { "TAKE $($f.Name -replace ' ', '_') " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) }
+foreach ($f in Get-ChildItem $out) { "TAKE $($f.Name -replace ' ', '_') " + ([Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) -replace "(..)", '$1.') }  # dots, for the log puts stars over what looks like one of its secrets
 exit 0

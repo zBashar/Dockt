@@ -253,7 +253,7 @@ jobs:
       - shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./tools/takes2.ps1 build\Dockt.exe -Pictures tools\takes2 -Signs tools\takes
+        run: ./tools/takes2.ps1 build\Dockt.exe -Pictures tools\takes2 -Signs tools\takes -Only "${{ contains(github.event.head_commit.message, 'two of them again') && '4 tiling|7 Windows' || '' }}"
       - uses: actions/upload-artifact@v7
         with:
           name: takes
