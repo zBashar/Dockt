@@ -4,7 +4,7 @@
 param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [switch]$Look)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Console, System.Runtime.InteropServices, Microsoft.Win32.Primitives -TypeDefinition @"
+Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Console, System.Runtime.InteropServices, Microsoft.Win32.Primitives, System.Threading.Thread, System.Threading -TypeDefinition @"
 using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
 public static class L {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
@@ -124,7 +124,7 @@ function Drag($label) {
   }
   [L]::Go = $false; Start-Sleep -Milliseconds 100; $all = [L]::Log.ToArray(); $dark = @($all | Where-Object { [Math]::Abs($_[1] - $rest) -gt 25 }).Count
   "      ${label}: at rest $([int]$rest), looks $($all.Count), other than at rest $dark, darkest $(($all | ForEach-Object { $_[1] } | Measure-Object -Minimum).Minimum)"
-  $script:dark = $dark
+  $script:dark = $dark; $script:all = $all
 }
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; $shell.MinimizeAll(); Start-Sleep 2
 $exes = @(); if ($Old) { $exes += , @("before", $Old) }; $exes += , @("now", $Exe)
@@ -136,7 +136,7 @@ foreach ($kind in "still", "scene", "page") {
     Start-It $e[1] $(if ($kind -eq "scene") { "datums light" } else { "" })
     if ($Look -and $kind -eq "scene" -and $e[0] -eq "now") { foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 7) | Out-Null }; Start-Sleep 2; Look-At "Dockt's scene"; foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 4) | Out-Null }; Start-Sleep 2 }
     Drag "$kind $($e[0])"
-    if ($e[0] -eq "now") { Check ($dark -eq 0) "$kind wallpaper: what lies behind moving windows stays as it is ($dark looks differ)" }
+    if ($e[0] -eq "now") { Check ($dark -eq 0 -and $all.Count -gt 50) "$kind wallpaper: what lies behind moving windows stays as it is ($dark looks differ)" }
     Quit
   }
 }

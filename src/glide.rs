@@ -473,9 +473,21 @@ impl Stage {
         }
         unsafe {
             // Under the dock the last one put there lies highest, as on top of all.
-            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().flat_map(|h| [h.own, h.still]).filter(|w| *w != 0)) {
-                raise(own, self.over);
-                _ = ShowWindow(hwnd(own), SW_SHOWNOACTIVATE);
+            let backs: Vec<isize> = self.backs.iter().map(|b| b.own).collect();
+            let hosts: Vec<isize> = self.hosts.iter().flat_map(|h| [h.own, h.still]).filter(|w| *w != 0).collect();
+            for own in backs.iter().chain(&hosts) {
+                raise(*own, self.over);
+            }
+            // The pictures of the windows are seen first, where the windows are, and only then what covers the windows
+            // themselves: the other way round the screen would be empty for a moment.
+            let hidden = |own: &&isize| !IsWindowVisible(hwnd(**own)).as_bool();
+            for (set, last) in [(&hosts, false), (&backs, true)] {
+                let new: Vec<isize> = set.iter().filter(hidden).copied().collect();
+                new.iter().for_each(|own| _ = ShowWindow(hwnd(*own), SW_SHOWNOACTIVATE));
+                if !last && !new.is_empty() && backs.iter().any(|b| hidden(&b)) {
+                    _ = DwmFlush();
+                    _ = DwmFlush();
+                }
             }
         }
     }
