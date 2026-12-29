@@ -213,7 +213,12 @@ function Corner { foreach ($n in 6..0) { [L]::SetCursorPos($n * 40, $n * 30) | O
 Corner; Check ([bool](State | Where-Object { $_ -match "^away 1" })) "the corner at the top left shows the desktop"; Start-Sleep 1; Check ([bool](State | Where-Object { $_ -match "^away 1" })) "and acts once while the mouse stays there"
 [L]::SetCursorPos(500, 400) | Out-Null; Start-Sleep -Milliseconds 500; Corner; Check ([bool](State | Where-Object { $_ -match "^away 0" })) "reached again it brings them back"; [L]::SetCursorPos(500, 400) | Out-Null; Start-Sleep 1
 # ---- the dock: the program in front goes down into its sign, and comes back
-$item = @(DockState | Where-Object { $_ -match "^item .*(PowerShell|Window)" })[0]; "$item"; DockState | Where-Object { $_ -match "^item" }
+[L]::PostMessageW((Bar), 0x8006, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+$items = @(DockState | Where-Object { $_ -match "^item " }); $items
+$f1 = Find "One"
+[L]::ShowWindow($f1, 6) | Out-Null; Start-Sleep -Milliseconds 110; Picture "down-button"; Start-Sleep 1; Picture "down-after"; Check ([L]::IsIconic($f1)) "put away by its button"
+[L]::ShowWindow($f1, 9) | Out-Null; Start-Sleep -Milliseconds 130; Picture "up-button"; Start-Sleep 1; Set-Tiling 0 0; Start-Sleep 2
+[L]::ShowWindow($f1, 6) | Out-Null; Start-Sleep -Milliseconds 110; Picture "down-plain"; Start-Sleep 1; [L]::ShowWindow($f1, 9) | Out-Null; Start-Sleep 1; Set-Tiling 1 0; Start-Sleep 2; Glides
 # ---- windows that do not do as they are told: smallest size, fixed size, filling the screen, slow to draw
 foreach ($n in $names) { Get-Process | Where-Object { $_.MainWindowTitle -eq "Window $n" } | Stop-Process -Force }; Start-Sleep 1
 $plain = $form

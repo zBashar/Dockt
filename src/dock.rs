@@ -1107,6 +1107,11 @@ pub fn icon_of(window: isize) -> Option<[f32; 4]> {
     PROGRAMS.lock().ok()?.iter().find(|p| p.0.eq_ignore_ascii_case(&program)).map(|p| p.1)
 }
 
+/// The same without asking Windows anything, for an answer that must come at once.
+pub fn stands(window: isize) -> Option<[f32; 4]> {
+    ICONS.try_lock().ok()?.iter().find(|i| i.0 == window).map(|i| i.1)
+}
+
 pub fn set(tasks: &[Task], front: isize) {
     with(|d| {
         if !d.settings.dock {

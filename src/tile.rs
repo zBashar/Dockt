@@ -158,6 +158,11 @@ pub fn up(window: isize, icon: Four) {
     ask(Ask::Up(window, icon));
 }
 
+/// Dockt ends: Windows' own movements are on again for every window.
+pub fn leave() {
+    crate::tasks::windows().into_iter().for_each(|w| plain(w, false));
+}
+
 /// The settings wait for a new key: none of ours may take it.
 pub fn hush(on: bool) {
     if QUIET.swap(on, Ordering::Relaxed) != on {
@@ -788,7 +793,9 @@ impl Tiles {
         if self.stage.up() {
             self.stage.down();
             for t in &self.all {
-                plain(t.window, false);
+                // In a layout Windows' own way of putting away and making large stays off: it would be a second movement
+                // beside that of the others.
+                plain(t.window, t.tiled && t.here && !t.float);
             }
             let what = if std::mem::take(&mut self.pulled) { "line pulled" } else { "tiling" };
             self.count(what);
@@ -1226,7 +1233,7 @@ impl Tiles {
             self.stage.down();
             self.count("home");
             if let Some(g) = g {
-                g.all.iter().for_each(|a| plain(a.0, false));
+                g.all.iter().for_each(|a| plain(a.0, self.all.iter().any(|t| t.window == a.0 && t.tiled && !t.float)));
                 if let Some(w) = g.then {
                     crate::tasks::show(w);
                 }
@@ -1249,7 +1256,7 @@ impl Tiles {
         }
         if self.stage.up() && self.gone.is_none() {
             self.stage.down();
-            self.all.iter().for_each(|t| plain(t.window, false));
+            self.all.iter().for_each(|t| plain(t.window, t.tiled && t.here && !t.float));
             self.count("cut short");
         }
     }
@@ -1297,6 +1304,21 @@ impl Tiles {
         self.flights.push(Flight { window, from, to, since: now, down, told: if down { now } else { 0 } });
     }
 
+    fn fall(&mut self, window: isize) {
+        let from = self.all.iter().find(|t| t.window == window && t.tiled && t.here && !t.float).map(|t| t.at);
+        let (Some(from), Some(icon)) = (from, icon_of(window)) else { return };
+        if crate::rules::still() || bare() || self.flights.iter().any(|f| f.window == window) || self.air.add(window).is_none() {
+            return;
+        }
+        if let Some(h) = self.air.host(window) {
+            (h.at, h.there) = (from, 1.);
+        }
+        self.air.over = true;
+        self.air.lift();
+        let now = ticks();
+        self.flights.push(Flight { window, from, to: icon, since: now, down: true, told: now });
+    }
+
     fn flying(&mut self) {
         let now = ticks();
         let mut done = Vec::new();
@@ -1326,7 +1348,7 @@ impl Tiles {
         for w in done {
             self.flights.retain(|f| f.window != w);
             self.air.drop_host(w);
-            plain(w, false);
+            plain(w, self.plan.on && self.all.iter().any(|t| t.window == w && t.tiled && !t.float));
             if self.flights.is_empty() {
                 self.count("icon");
             }
@@ -1444,6 +1466,11 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                                 }
                             }
                             EVENT_SYSTEM_MOVESIZEEND => tiles.drop(),
+                            // Put away by its own button: its picture goes into the icon while the others take its room.
+                            EVENT_SYSTEM_MINIMIZESTART => {
+                                tiles.fall(window);
+                                due = ticks().max(1);
+                            }
                             // A new window is taken in as soon as it shows, and looked at again when it has its size.
                             EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if fits(window) => due = ticks().max(1),
                             _ => due = if due == 0 { ticks() + 40 } else { due },

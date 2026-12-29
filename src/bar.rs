@@ -1,5 +1,6 @@
 //! The bar itself: one window along an edge of the screen, drawn as islands. Programs on one side, the pill in the
 //! middle, the meters, the quick controls and the clock on the other.
+use std::sync::atomic::{AtomicU64, Ordering};
 use crate::base::*;
 use crate::look::*;
 use crate::media::{self, Key, Song};
@@ -2247,6 +2248,51 @@ impl Bar {
     }
 }
 
+/// The list of the windows is looked through again when this timer is over; when that is, and until when Windows is
+/// moving a window (0: it is not).
+const LOOK_AGAIN: usize = 71;
+static AGAIN_AT: AtomicU64 = AtomicU64::new(0);
+static MOVES_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// Windows says that something happened to a window. For one that is put away or made large it WAITS for the answer
+/// before it moves it, so nothing is done here but to say where its icon stands. Everything else comes after the movement.
+fn told_of_window(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
+    const MOVES: usize = 5;
+    const OPENED: usize = 1;
+    const CLOSED: usize = 2;
+    const FRONT: usize = 4;
+    let now = ticks();
+    let what = w.0 & 0x7FFF;
+    let mut answer = 0;
+    let wait = match what {
+        MOVES => {
+            MOVES_UNTIL.store(now + 340, Ordering::Relaxed);
+            #[repr(C)]
+            struct Info {
+                window: HWND,
+                small: RECT,
+            }
+            if l.0 != 0 {
+                let info = unsafe { &mut *(l.0 as *mut Info) };
+                if let Some(at) = crate::dock::stands(info.window.0 as isize) {
+                    info.small = RECT { left: at[0] as i32, top: at[1] as i32, right: at[2] as i32, bottom: at[3] as i32 };
+                    answer = 1;
+                }
+            }
+            340
+        }
+        OPENED | CLOSED | FRONT => 30,
+        _ => 200,
+    };
+    let at = (now + wait).max(MOVES_UNTIL.load(Ordering::Relaxed));
+    let set = AGAIN_AT.load(Ordering::Relaxed);
+    if set == 0 || at < set || what == MOVES {
+        AGAIN_AT.store(at, Ordering::Relaxed);
+        unsafe { SetTimer(Some(hwnd), LOOK_AGAIN, (at - now).max(10) as u32, None) };
+    }
+    LRESULT(answer)
+}
+
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
@@ -2257,6 +2303,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_PAINT => {
                 with(|b| b.paint());
                 _ = ValidateRect(Some(hwnd), None);
+            }
+            WM_TIMER if w.0 == LOOK_AGAIN => {
+                _ = KillTimer(Some(hwnd), LOOK_AGAIN);
+                AGAIN_AT.store(0, Ordering::Relaxed);
+                with(|b| b.refresh());
             }
             WM_TIMER if w.0 == 2 => {
                 // The small movements under the mouse: a few quick pictures, then rest.
@@ -2394,7 +2445,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         SetTimer(Some(hwnd), 3, 70, None);
                         b.fast = false; // in case it was stopped for a timer or a film
                     }
-                    if b.beat % 8 == 0 {
+                    if b.beat % 8 == 0 && ticks() > MOVES_UNTIL.load(Ordering::Relaxed) {
                         b.refresh();
                     }
                     // An OLED screen is spared: what is still moves a little, and dims when the PC is left alone.
@@ -2875,13 +2926,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::cursor::restore();
                     taskbar::restore();
                 }
+                crate::tile::leave();
                 PostQuitMessage(0);
             }
             _ => {
                 let shell = with(|b| b.shell_message);
                 if shell.is_some_and(|m| m == message && m != 0) {
-                    with(|b| b.refresh());
-                    return LRESULT(0);
+                    return told_of_window(hwnd, w, l);
                 }
                 return DefWindowProcW(hwnd, message, w, l);
             }
