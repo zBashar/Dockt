@@ -59,9 +59,9 @@ static class P {
 }
 '@)
 New-Item -ItemType Directory -Force "$PWD\signs" | Out-Null; $all = "Old Sign", "New Sign", "Twice Sign", "No Sign"
-foreach ($n in $all) { [IO.File]::WriteAllText("$PWD\one.cs", [IO.File]::ReadAllText("$PWD\sign.cs").Replace("NAME", $n)); & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$PWD\signs\$($n -replace ' ').exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PWD\one.cs"; Start-Process "$PWD\signs\$($n -replace ' ').exe" }
+foreach ($n in $all) { [IO.File]::WriteAllText("$PWD\one.cs", [IO.File]::ReadAllText("$PWD\sign.cs").Replace("NAME", $n)); & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$PWD\signs\$($n -replace ' ').exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PWD\one.cs"; explorer.exe "$PWD\signs\$($n -replace ' ').exe"; Start-Sleep 1 }
 # Cloudflare WARP, only installed, never connected.
-$warp = $null; try { curl.exe -sSL -m 120 -o warp.msi "https://1111-releases.cloudflareclient.com/win/latest"; "warp.msi $((Get-Item warp.msi).Length)"; $p = Start-Process msiexec "/i", "$PWD\warp.msi", "/qn" -PassThru; $p.WaitForExit(120000) | Out-Null; "installed: $($p.ExitCode)"; $warp = Get-ChildItem "$env:ProgramFiles\Cloudflare\Cloudflare WARP" -Filter "Cloudflare WARP.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1; if ($warp) { if (-not (Get-Process "Cloudflare WARP" -ErrorAction SilentlyContinue)) { Start-Process $warp.FullName }; Start-Sleep 12 } } catch { "$_" }
+$warp = $null; try { curl.exe -sSL -m 120 -o warp.msi "https://1111-releases.cloudflareclient.com/win/latest"; "warp.msi $((Get-Item warp.msi).Length)"; $p = Start-Process msiexec "/i", "$PWD\warp.msi", "/qn" -PassThru; $p.WaitForExit(120000) | Out-Null; "installed: $($p.ExitCode)"; $warp = Get-ChildItem "$env:ProgramFiles\Cloudflare\Cloudflare WARP" -Filter "Cloudflare WARP.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1; if ($warp) { if (-not (Get-Process "Cloudflare WARP" -ErrorAction SilentlyContinue)) { Start-Process $warp.FullName }; Start-Sleep 12; $said = $warp.VersionInfo.FileDescription; "warp calls itself $said"; Get-Process "Cloudflare WARP" -ErrorAction SilentlyContinue | ForEach-Object { if ($_.MainWindowHandle -ne 0) { $_.CloseMainWindow() | Out-Null } }; Start-Sleep 3 } } catch { "$_" }
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 function Say($name) { $b = New-Object Drawing.Bitmap 1920, 1080; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $s = New-Object Drawing.Bitmap $b, 1280, 720; $m = New-Object IO.MemoryStream; $s.Save($m, $jpeg, $null); Write-Host ("LOOK $($name -replace '\W+', '-') " + ([Convert]::ToBase64String($m.ToArray()) -replace "(.{40})", '$1.')); $g.Dispose(); $b.Dispose(); $s.Dispose() }
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
@@ -80,7 +80,7 @@ function Row($name) {
   foreach ($turn in 1..12) { $z = ($s -match "^zone App\($i\) ") -split " "; $push = [double](($s -match "^push ") -split " ")[1]; $y = [double]$z[3] - $push; if ($y -gt 60 -and $y -lt $high - 30) { return @([int]($at[0] + [double]$z[2] - 60), [int]($at[1] + $y), $opens) }; Mouse ($at[0] + 150) ($at[1] + 200); [L]::mouse_event(0x800, 0, 0, $(if ($y -gt $high - 30) { -120 } else { 120 }), $none); Start-Sleep -Milliseconds 400; $s = Read-It "DocktSheet" "sheet.txt" 0x8052 }
 }
 function Of($file) { , [string[]][L]::Of([int[]]@(Get-Process $file -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })) }
-$names = @(@("Old Sign", "OldSign"), @("New Sign", "NewSign"), @("Twice Sign", "TwiceSign")); if ($warp) { $names += , @("Cloudflare WARP", "Cloudflare WARP") }
+$names = @(@("Old Sign", "OldSign"), @("New Sign", "NewSign"), @("Twice Sign", "TwiceSign")); if ($warp) { $names += , @($said, "Cloudflare WARP") }
 foreach ($n in $names) {
   foreach ($round in 1, 2) {
     $r = Row $n[0]; if (-not $r) { Check $false "$($n[0]) is in the list"; $list; Say "list"; break }

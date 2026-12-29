@@ -27,6 +27,9 @@ Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction S
 $H = 84; $b = New-Object Drawing.Bitmap $screen.Width, $H, ([Drawing.Imaging.PixelFormat]::Format32bppRgb); $g = [Drawing.Graphics]::FromImage($b); $area = New-Object Drawing.Rectangle 0, 0, $screen.Width, $H; $all = New-Object byte[] ($screen.Width * 4 * $H)
 function Ends { $g.CopyFromScreen(0, ($screen.Height - $H), 0, 0, $b.Size); $d = $b.LockBits($area, 1, $b.PixelFormat); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $all, 0, $all.Length); $b.UnlockBits($d); , [L]::Ends($all, $d.Stride, $screen.Width, $H) }
 function Say($name, $e) { $out = New-Object Drawing.Bitmap 480, ($H * 4); $p = [Drawing.Graphics]::FromImage($out); $p.InterpolationMode = "NearestNeighbor"; $p.PixelOffsetMode = "Half"; $p.DrawImage($b, (New-Object Drawing.Rectangle 0, 0, 236, ($H * 4)), (New-Object Drawing.Rectangle ($e[0] - 4), 0, 59, $H), "Pixel"); $p.DrawImage($b, (New-Object Drawing.Rectangle 244, 0, 236, ($H * 4)), (New-Object Drawing.Rectangle ($e[1] - 54), 0, 59, $H), "Pixel"); $m = New-Object IO.MemoryStream; $out.Save($m, [Drawing.Imaging.ImageFormat]::Png); "LOOK $($name -replace '\W+', '-') " + ([Convert]::ToBase64String($m.ToArray()) -replace "(.{40})", '$1.'); $p.Dispose(); $out.Dispose() }
+# Two styles are not mirrors by their own design, and were looked at: Liquid Glass has its light from the upper left, and
+# Kashkool throws its hard shadow to the right. What they may differ by; 338, whose end was cut, lies above it in glass.
+$may = @{ "Liquid Glass" = 130; "Kashkool" = 690 }
 $fails = 0; $env:DOCKT_QUIET = "1"; $env:KASHKOOL_STYLE = "$PWD\ends-style"; New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null
 $form = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = "Program NAME"; $f.StartPosition = "Manual"; $f.Location = New-Object Drawing.Point 100, 100; [void]$f.ShowDialog()'
 $apps = "charmap", "mspaint", "notepad"
@@ -36,12 +39,12 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
     [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`ncursors=0`r`ntile_used=1`r`n"); [L]::SetCursorPos(200, 400) | Out-Null; Start-Process $turn[0]; Start-Sleep 7
     $said = @(); $worst = 0; $opened = @(); $steps = 0; $open = $apps | Select-Object -First $(if ($turn[1] -eq "now") { 3 } else { 1 })
     foreach ($n in 0..$open.Count) {
-      if ($n) { $opened += Start-Process $open[$n - 1] -PassThru -WindowStyle Minimized; $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 1800) { $e = Ends; $steps = [Math]::Max($steps, $e[2]) }; Start-Sleep -Milliseconds 700 }
+      if ($n) { $opened += Start-Process $open[$n - 1] -PassThru -WindowStyle Minimized; $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 1800) { $e = Ends; if ($e[2] -gt $steps) { $steps = $e[2]; if ($turn[1] -eq "now" -and $steps -gt 100 -and -not $may[$style]) { Say "moving $style" $e } } }; Start-Sleep -Milliseconds 700 }
       $e = Ends; $said += "$($e[1] - $e[0] + 1) wide: $($e[2])"; if ($n -eq 0 -or $e[2] -gt [Math]::Max($worst, 60)) { Say "$($turn[1]) $style $n" $e }; $worst = [Math]::Max($worst, $e[2])
     }
     $opened | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 1500) { $e = Ends; $steps = [Math]::Max($steps, $e[2]) }
     $line = "$($turn[1]), ${style}: $($said -join '; '); at most $steps while programs come and go"
-    if ($worst -le 60) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $fails++ } else { "        $line" }
+    if ($worst -le $(if ($may[$style]) { $may[$style] } else { 60 })) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $fails++ } else { "        $line" }
     [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
   }
 }
