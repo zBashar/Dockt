@@ -504,9 +504,9 @@ impl Walls {
         (self.born, self.gone, self.hot) = (ticks(), 0, None);
         self.tiny = false;
         unsafe {
+            let area = come_here(self.hwnd).free;
+            self.canvas.resize();
             let scale = self.canvas.scale();
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
             let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((HIGH * scale) as i32).min(area.bottom - area.top - (16. * scale) as i32));
             let (x, y) = (area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);

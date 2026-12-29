@@ -435,19 +435,52 @@ pub fn show(window: isize) {
     }
 }
 
-/// A press on a program that has windows: the one in front goes down, of several the next one comes, another
-/// comes to the front.
-pub fn press(task: &Task) {
-    let now = front();
-    if let Some(at) = task.windows.iter().position(|&w| w == now) {
-        if task.windows.len() == 1 { minimize(task.windows[0]) } else { show(task.windows[(at + 1) % task.windows.len()]) }
-    } else if let Some(&last) = task.windows.last() {
-        show(last);
+/// The window in use, as it counts for a press on the dock or the bar: a dialog or a panel of a program counts as its
+/// main window, and when one of our own windows (or nothing) has the front, the program that had it before counts.
+fn in_use() -> isize {
+    unsafe {
+        let front = GetForegroundWindow();
+        let class = class_of(front);
+        if front.0.is_null() || class.starts_with("Dockt") || matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow") {
+            let own = |w: isize| class_of(HWND(w as _)).starts_with("Dockt");
+            return USED.lock().ok().and_then(|u| u.iter().copied().find(|&w| IsWindow(Some(HWND(w as _))).as_bool() && !own(w))).unwrap_or(0);
+        }
+        let root = GetAncestor(front, GA_ROOTOWNER);
+        if root.is_invalid() { front.0 as isize } else { root.0 as isize }
     }
 }
 
+/// A press on a program that has windows, as on Windows' taskbar: the one in front goes down, else the one used last
+/// comes to the front. True: it has several and one of them is in front, so their pictures are to be shown.
+pub fn press(task: &Task) -> bool {
+    let (now, front) = (in_use(), front());
+    let down = |w: isize| unsafe { IsIconic(HWND(w as _)).as_bool() };
+    match task.windows.iter().find(|&&w| (w == now || w == front) && !down(w)) {
+        Some(&w) if task.windows.len() == 1 => minimize(w),
+        Some(_) => return true,
+        None => {
+            let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
+            if let Some(&last) = task.windows.iter().min_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)) {
+                show(last);
+            }
+        }
+    }
+    false
+}
+
+/// Puts a window down. A program that does not follow the first way is asked as its own button would ask it.
 pub fn minimize(window: isize) {
-    unsafe { _ = ShowWindow(HWND(window as *mut _), SW_MINIMIZE) }
+    let own = HWND(window as *mut _);
+    unsafe { _ = ShowWindowAsync(own, SW_MINIMIZE) }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        let own = HWND(window as *mut _);
+        unsafe {
+            if !IsIconic(own).as_bool() && IsWindowVisible(own).as_bool() {
+                _ = PostMessageW(Some(own), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+            }
+        }
+    });
 }
 
 pub fn close(window: isize) {

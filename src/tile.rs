@@ -282,6 +282,23 @@ struct Tiles {
     /// Windows that would not be moved: they are left alone.
     left: Vec<isize>,
     rooms: Vec<Four>,
+    /// The windows that were open when it was turned on are taken in already.
+    settled: bool,
+}
+
+/// A window that fills the screen gets its ordinary size back, without coming to the front.
+fn open_up(window: isize) {
+    let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe {
+        if GetWindowPlacement(hwnd(window), &mut place).is_ok() {
+            place.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+            place.flags = WPF_ASYNCWINDOWPLACEMENT;
+            if SetWindowPlacement(hwnd(window), &place).is_ok() {
+                return;
+            }
+        }
+        _ = ShowWindowAsync(hwnd(window), SW_RESTORE);
+    }
 }
 
 impl Tiles {
@@ -299,6 +316,10 @@ impl Tiles {
             if here != t.here {
                 changed = true;
                 t.here = here;
+                // It may have come back on another screen.
+                if here {
+                    t.screen = screen_of(t.window);
+                }
                 // Back from the taskbar it goes to its place from where it comes up.
                 (t.asked, t.moving, t.aim) = (None, false, None);
             }
@@ -311,7 +332,12 @@ impl Tiles {
             let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             unsafe { _ = GetWindowPlacement(hwnd(window), &mut place) };
             let before = if full { four(place.rcNormalPosition) } else { seen(window).0 };
-            self.all.push(Tile { window, screen: screen_of(window), before, full, here: !full, aim: None, from: before, since: 0, time: TIME, moving: false, asked: None, again: 0 });
+            // One that opens as large as the screen joins the others too, once tiling is on.
+            let joins = full && self.on > 0 && self.settled;
+            if joins {
+                open_up(window);
+            }
+            self.all.push(Tile { window, screen: screen_of(window), before, full, here: !full || joins, aim: None, from: before, since: 0, time: TIME, moving: false, asked: None, again: 0 });
             changed = true;
         }
         changed
@@ -409,6 +435,7 @@ impl Tiles {
         let was = std::mem::replace(&mut self.on, wanted);
         if wanted == 0 {
             // Off: all of them go back, one a little after the other.
+            self.settled = false;
             self.held = None;
             for (turn, t) in self.all.iter_mut().filter(|t| t.here).enumerate() {
                 (t.from, t.aim) = (seen(t.window).0, Some(t.before));
@@ -424,13 +451,12 @@ impl Tiles {
             }
             self.left.clear();
             self.look();
-            // Windows that fill the screen join in. Restoring one brings it to the front, so the one in front comes last.
-            let front = unsafe { GetForegroundWindow() };
-            for t in self.all.iter_mut().filter(|t| t.full && !t.here).rev() {
-                unsafe { _ = ShowWindow(hwnd(t.window), SW_RESTORE) };
+            // Windows that fill the screen join in, on every screen, and none of them comes to the front by it.
+            for t in self.all.iter_mut().filter(|t| t.full && !t.here) {
+                open_up(t.window);
                 t.here = true;
             }
-            unsafe { _ = SetForegroundWindow(front) };
+            self.settled = true;
         }
         self.lay(false, false);
     }
@@ -511,6 +537,18 @@ impl Tiles {
         screens.sort();
         screens.dedup();
         if screens.iter().map(|s| room(*s, scale).0).collect::<Vec<_>>() != self.rooms {
+            return self.lay(false, false);
+        }
+        // Brought to another screen in some other way than by hand (a key, a program itself): it belongs there now.
+        let mut other = false;
+        for t in self.all.iter_mut().filter(|t| t.here && !t.moving && t.aim.is_some()) {
+            let screen = screen_of(t.window);
+            if screen != t.screen {
+                (t.screen, t.aim, t.asked) = (screen, None, None);
+                other = true;
+            }
+        }
+        if other {
             return self.lay(false, false);
         }
         let mut away = false;

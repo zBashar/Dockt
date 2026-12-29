@@ -318,6 +318,16 @@ impl Pop {
             self.square = theme.square();
             _ = self.canvas.set_fonts(&theme);
             self.cover = None;
+            // The volume of what is used on another screen shows there, and the notch goes there for it.
+            unsafe {
+                let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let front = GetForegroundWindow();
+                let on = if front.is_invalid() { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY) };
+                _ = GetMonitorInfoW(on, &mut about);
+                if about.dwFlags & 1 != 0 || !crate::tasks::filled(front) {
+                    crate::notch::lean((about.dwFlags & 1 == 0).then_some(about.rcMonitor), stays + 900);
+                }
+            }
             (self.spout, self.way) = (crate::notch::spout().map(|_| Rect::default()), Way::default());
         }
         if kind != self.kind || !there {
@@ -326,6 +336,7 @@ impl Pop {
         }
         self.kind = kind;
         self.until = now + stays;
+        crate::notch::stay(stays + 900);
         if self.gone > 0 {
             // It was going: it comes back from where it is.
             let risen = 1. - (1. - crate::rules::left(now - self.gone).clamp(0., 1.)).cbrt();

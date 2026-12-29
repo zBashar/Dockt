@@ -721,8 +721,8 @@ impl Dock {
                 if task.windows.is_empty() || new {
                     self.items[n].hop = ticks();
                     crate::tasks::start(&task.path);
-                } else {
-                    tasks::press(&task);
+                } else if tasks::press(&task) {
+                    self.pictures_of(n, t);
                 }
             }
             What::Downloads | What::Folder(_) | What::Bin => {
@@ -775,6 +775,14 @@ impl Dock {
                 self.peeked = None;
             }
             self.hot.is_some()
+        }
+    }
+
+    /// The pictures of its windows at once, without waiting for the mouse to rest.
+    fn pictures_of(&mut self, n: usize, t: usize) {
+        if self.peeked != Some(t) {
+            (self.hot, self.rested) = (Some(n), 0);
+            self.peek();
         }
     }
 

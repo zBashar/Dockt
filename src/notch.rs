@@ -129,6 +129,8 @@ enum Hit {
     Day(u32),
     Clock,
     Note,
+    /// The list of all of them.
+    Notes,
     Sky,
     Moon,
     Screen,
@@ -187,6 +189,8 @@ struct Notch {
     keyed: bool,
     /// Another screen than the first one, while the board is open there.
     visits: Option<RECT>,
+    /// Until when it stays there though it is small: something hangs from it.
+    leans: u64,
     /// Since when the mouse is on the small notch or on the droplet, and since when it is away.
     rests: u64,
     away: u64,
@@ -227,6 +231,9 @@ struct Notch {
     page_over: Rect,
     /// Start has just given it back: it opens again only once the mouse has been away.
     spent: bool,
+    /// Something was opened from the board, and it closed for that: it opens again only once the mouse has been away
+    /// from this place, where the small one is.
+    barred: Option<RECT>,
     /// The mouse goes through the window right now.
     through: bool,
 }
@@ -409,8 +416,12 @@ impl Notch {
         }
         let mut moves = self.open.step(now, to(self.wants), if self.wants { pour::OPEN } else { pour::SHUT });
         // What is on the board comes when there is room for it, and is gone before the board is small.
-        let there = self.wants && self.open.at > 0.22;
-        moves |= self.full.step(now, to(there), if there { (0.62, 1.) } else { (0.2, 1.) });
+        // On the way back it stays on the glass until that is nearly small, so that the glass is never an empty block.
+        let there = self.wants && self.open.at > 0.05;
+        moves |= self.full.step(now, to(there), if there { (0.4, 1.) } else { (0.5, 1.) });
+        if !self.wants {
+            self.full.at = self.full.at.min(pour::soft(self.open.at, 0.04, 0.5));
+        }
         moves |= self.swell.step(now, to(self.over && !self.wants), pour::SWELL);
         // The droplets are part of the one shape while the board is open.
         let shut = !self.wants && !self.lent && self.open.at < 0.1;
@@ -522,6 +533,9 @@ impl Notch {
         if self.lent || self.spent {
             return;
         }
+        if self.barred.is_some_and(|r| self.open.at < 0.05 && !under_mouse(&r)) {
+            self.barred = None;
+        }
         if self.wants {
             let on = within(self.board(), GRACE) && (self.open.at > 0.6 || within(shape, 40.));
             // Beside the board the window is only air: what lies behind it is pressed there, not this.
@@ -539,8 +553,10 @@ impl Notch {
             }
             self.over = false;
         } else {
-            let on_small = within(shape, if self.open.at > 0.05 { 0. } else { 4. });
-            let on_song = !on_small && drop.is_some_and(|d| within(if self.tunes { self.tuned(d) } else { d }, if self.tunes { GRACE } else { 2. }));
+            // What lies over the strip, like the settings, has the mouse for itself.
+            let free = self.barred.is_none() && uncovered();
+            let on_small = free && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
+            let on_song = free && !on_small && drop.is_some_and(|d| within(if self.tunes { self.tuned(d) } else { d }, if self.tunes { GRACE } else { 2. }));
             self.over = on_small;
             if !on_small && !on_song {
                 self.rests = 0;
@@ -566,11 +582,11 @@ impl Notch {
         if was != self.over || self.tunes != tuned {
             self.wake();
         }
-        if self.visits.is_some() && !self.wants && self.open.at < 0.01 {
+        if self.visits.is_some() && !self.wants && self.open.at < 0.01 && !self.lent && now > self.leans {
             // Small again: it goes back to the first screen, and the clock of the other one stands there again.
             self.go_to(None);
         }
-        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 {
+        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 && self.barred.is_none() && self.visits.is_none() {
             unsafe { _ = KillTimer(Some(self.hwnd), 5) };
         }
     }
@@ -583,10 +599,20 @@ impl Notch {
         crate::second::redraw();
     }
 
+    /// Goes to the screen the mouse is on, small, when it is on another one.
+    fn follow(&mut self) {
+        let to = Some(crate::base::here()).filter(|s| !s.first).map(|s| s.all);
+        if to != self.visits {
+            self.shut();
+            (self.open, self.full) = (Way::default(), Way::default());
+            self.go_to(to);
+        }
+    }
+
     /// Opens the board. `stays`: until something else is pressed.
     fn reveal(&mut self, stays: bool) {
         self.pinned |= stays;
-        self.spent = false;
+        (self.spent, self.barred) = (false, None);
         if self.wants || self.hides || self.lent {
             return;
         }
@@ -606,6 +632,16 @@ impl Notch {
         self.wake();
     }
 
+    /// Something else was opened from here: the board goes, once, and does not come back under a mouse that lies there.
+    fn done(&mut self) {
+        if self.wants || self.open.at > 0.01 {
+            let small = self.small().1 / 2. + 12.;
+            self.barred = Some(self.on_screen(rect(self.middle() - small, 0., self.middle() + small, STRIP + 4.)));
+            unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
+            self.shut();
+        }
+    }
+
     fn shut(&mut self) {
         (self.wants, self.pinned, self.held, self.away, self.arranges, self.pulled, self.pressed_at) = (false, false, None, 0, false, None, None);
         if self.paged > 0. {
@@ -622,7 +658,7 @@ impl Notch {
     /// The page of something, whichever part of it is on the board.
     fn turn_to(&mut self, what: usize) {
         let hit = self.zones.iter().map(|z| z.1).find(|h| match what {
-            1 => *h == Hit::Note,
+            1 => *h == Hit::Notes,
             3 => matches!(h, Hit::Part(_)),
             4 => *h == Hit::Screen,
             5 => matches!(h, Hit::Sky | Hit::Moon),
@@ -758,7 +794,7 @@ impl Notch {
         let under = matches!(page, DAY | NOTES);
         let owner = match hit {
             Hit::Day(_) => CALENDAR,
-            Hit::Note => NOTE,
+            Hit::Note | Hit::Notes => NOTE,
             _ if self.place_of(SWITCHES).is_none() => TIMER,
             _ => SWITCHES,
         };
@@ -805,7 +841,11 @@ impl Notch {
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
             Hit::Tile(3) => crate::bar::awake(!self.given.awake),
             Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(self.settings.minutes as u64) }),
-            Hit::Tile(_) => crate::sheet::tiling(|s| s.tiling = !s.tiling),
+            // The board makes way for what the windows do.
+            Hit::Tile(_) => {
+                self.done();
+                crate::sheet::tiling(|s| s.tiling = !s.tiling);
+            }
             // Network, Bluetooth, quiet, awake, timer, tiling, sound, display: as the sheet counts its pages.
             Hit::Arrow(i) => self.page([4, 3, 7, 8, 9, 6, 0, 1][i.min(7)], if i < 6 { Hit::Tile(i) } else if i == 6 { Hit::Sound } else { Hit::Light }),
             Hit::Foot(3) => self.page(crate::sheet::LARGE + 2, hit),
@@ -813,6 +853,7 @@ impl Notch {
                 crate::system::toggle_mute();
                 crate::bar::look_again();
             }
+            Hit::Light if self.bright.is_none() => self.page(1, hit),
             Hit::Sound | Hit::Light => {}
             Hit::Foot(2) => self.page(5, hit),
             Hit::Foot(0) => {
@@ -822,7 +863,7 @@ impl Notch {
             Hit::Foot(_) => self.arrange(true),
             Hit::Done => self.arrange(false),
             Hit::Every => {
-                self.shut();
+                self.done();
                 crate::edit::open();
             }
             Hit::Usual => {
@@ -842,8 +883,14 @@ impl Notch {
             Hit::Whole(_) => {}
             Hit::Minutes(m) => crate::bar::timer((m > 0).then_some(m as u64)),
             Hit::Card(part) => match PARTS[part].name {
-                "bin" => _ = open("shell:RecycleBinFolder", ""),
-                "disk" => _ = open("shell:MyComputerFolder", ""),
+                "bin" => {
+                    self.done();
+                    _ = open("shell:RecycleBinFolder", "");
+                }
+                "disk" => {
+                    self.done();
+                    _ = open("shell:MyComputerFolder", "");
+                }
                 "keyboard" => crate::system::next_keyboard(),
                 "address" => crate::find::copy(&self.given.now.address.map(|n| n.to_string()).join(".")),
                 "todo" => self.page(crate::sheet::LARGE + 1, hit),
@@ -855,7 +902,7 @@ impl Notch {
             Hit::Program(i) => {
                 if let Some(path) = self.programs.get(i) {
                     crate::tasks::start(path);
-                    self.shut();
+                    self.done();
                 }
             }
             Hit::Clock => self.page(crate::sheet::LARGE + 1, hit),
@@ -864,7 +911,16 @@ impl Notch {
                 crate::sheet::of_day(crate::panel::day_number(now.wYear as i64, now.wMonth as i64, day as i64));
                 self.page(DAY, hit);
             }
-            Hit::Note => self.page(NOTES, hit),
+            // What arrived last opens its program, as in the list; the arrow leads to the list.
+            Hit::Note => match crate::notes::recent().into_iter().next().filter(|n| crate::notes::allowed() && !n.from.is_empty()) {
+                Some(note) => {
+                    self.done();
+                    note.answer(note.by, note.launch.clone(), None);
+                    crate::notes::remove(note.id);
+                }
+                None => self.page(NOTES, hit),
+            },
+            Hit::Notes => self.page(NOTES, hit),
             Hit::Sky | Hit::Moon => self.page(crate::sheet::LARGE + 5, hit),
             Hit::Screen => self.page(crate::sheet::LARGE + 4, hit),
             Hit::Part(_) => self.page(crate::sheet::LARGE + 3, hit),
@@ -1307,7 +1363,7 @@ impl Notch {
     fn things(&mut self) {
         self.canvas.mirror(crate::words::arabic(), self.most + 2. * ROOM);
         let full = self.full.at;
-        let come = |place: usize| pour::soft(full, 0.07 * place as f32, 0.07 * place as f32 + 0.6);
+        let come = |place: usize| pour::soft(full, 0.045 * place as f32, 0.045 * place as f32 + 0.55);
         let m = self.middle() - MIDDLE / 2.;
         self.canvas.part(come(0), 10.);
         self.date(rect(m, TOP + 30., m + MIDDLE, TOP + 136.));
@@ -1514,6 +1570,15 @@ impl Notch {
         }
     }
 
+    /// The arrow at the end of a control: the way to its page.
+    fn way(&mut self, t: Rect, from: f32, hit: Hit, ink: Color) {
+        let light = self.lit(hit);
+        let at = dot(t.r - from, (t.t + t.b) / 2.);
+        self.canvas.circle(at, 10. + 2. * light, alpha(ink, 0.12 + 0.14 * light));
+        self.canvas.icon(glyph::CHEVRON_RIGHT, rect(at.x - 10., at.y - 10., at.x + 10., at.y + 10.), 11., alpha(ink, 0.9 + 0.1 * light));
+        self.zones.push((rect(t.r - from - 15., t.t, t.r, t.b), hit));
+    }
+
     fn switches(&mut self, r: Rect) {
         let look = self.look;
         let on = |on: bool| crate::words::said(if on { "On" } else { "Off" }).to_string();
@@ -1531,7 +1596,7 @@ impl Notch {
         ];
         let (gap, tall) = (10., 56.);
         let wide = (r.w() - gap) / 2.;
-        let slim = wide < 130.;
+        let slim = wide < 150.;
         for (i, (sign, name, says, is)) in tiles.into_iter().enumerate() {
             let (x, y) = (r.l + (i % 2) as f32 * (wide + gap), r.t + (i / 2) as f32 * (tall + gap));
             let t = rect(x, y, x + wide, y + tall);
@@ -1550,7 +1615,7 @@ impl Notch {
                 }
             }
             let (ink, dim) = if filled { (look.on_accent, alpha(look.on_accent, 0.8)) } else if is && !disc { (self.ink(), alpha(self.ink(), 0.66)) } else { (look.text, look.dim) };
-            let from = if slim { t.l + 12. } else { t.l + 16. };
+            let from = if slim { t.l + 10. } else { t.l + 16. };
             let spot = rect(from, t.t, from + 22., t.b);
             if disc {
                 let on = if is { look.accent } else { alpha(look.text, 0.16) };
@@ -1559,19 +1624,12 @@ impl Notch {
             } else {
                 self.canvas.icon(sign, spot, 17., ink);
             }
-            let words = from + if slim { 28. } else { 36. };
-            let end = t.r - if slim { 6. } else { 34. };
+            let words = from + if slim { 27. } else { 36. };
+            let end = t.r - if slim { 25. } else { 36. };
             self.canvas.text(name, rect(words, t.t + 10., end, t.t + 29.), Font::Strong, ink);
             self.canvas.text(&says, rect(words, t.t + 28., end, t.t + 46.), Font::Small, dim);
-            if !slim {
-                let arrow = rect(t.r - 34., t.t, t.r, t.b);
-                let light = self.lit(Hit::Arrow(i));
-                if light > 0. {
-                    self.canvas.circle(dot(t.r - 19., (t.t + t.b) / 2.), 13., alpha(ink, 0.12 * light));
-                }
-                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 32., t.t, t.r - 6., t.b), 10., alpha(ink, 0.5 + 0.5 * light));
-                self.zones.push((arrow, Hit::Arrow(i)));
-            }
+            // The way to its page is always there to see, on the narrowest one too.
+            self.way(t, if slim { 14. } else { 20. }, Hit::Arrow(i), ink);
         }
         // ---- the sound and the light of the screen
         let y = r.t + 3. * (tall + gap) + 8.;
@@ -1583,26 +1641,23 @@ impl Notch {
             let round = if self.square { 0. } else { 18. };
             self.plate(t, hit, false, 18.);
             let Some(part) = part else {
-                self.canvas.icon(sign, rect(t.l + 8., t.t, t.l + 32., t.b), 15., look.dim);
+                // A screen that does not let its brightness be set still has its page, with the night light.
+                self.canvas.icon(sign, rect(t.l + 7., t.t, t.l + 31., t.b), 15., look.dim);
+                self.canvas.text(if i == 0 { "Sound" } else { "Night light" }, rect(t.l + 38., t.t, t.r - 28., t.b), Font::Small, look.text);
+                self.way(t, if slim { 14. } else { 18. }, Hit::Arrow(6 + i), look.text);
                 continue;
             };
             let begun = self.canvas.within(t, round);
             let x = t.l + 36. + (t.w() - 36.) * part;
             let (full, over_it) = if matches!(look.shape, Shape::Windows | Shape::Aero) { (look.accent, look.on_accent) } else { (look.text, self.ink()) };
             self.canvas.fill(rect(t.l, t.t, x, t.b), full, if self.square { 0. } else { 18. });
-            if !slim {
-                // The way to its page, at the far end; what is full lies under it, so it turns to the other colour.
-                let over = part > 0.93;
-                let light = self.lit(Hit::Arrow(6 + i));
-                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 30., t.t, t.r - 6., t.b), 10., alpha(if over { over_it } else { look.text }, 0.5 + 0.5 * light));
-            }
+            // The way to its page, at the far end; where what is full lies under it, it turns to the other colour.
+            let at = if slim { 14. } else { 18. };
+            self.way(t, at, Hit::Arrow(6 + i), if x > t.r - at { over_it } else { look.text });
             self.canvas.whole_again(begun);
             self.canvas.icon(sign, rect(t.l + 7., t.t, t.l + 31., t.b), 15., over_it);
             if i == 0 {
                 self.zones.push((rect(t.l, t.t, t.l + 34., t.b), Hit::Mute));
-            }
-            if !slim {
-                self.zones.push((rect(t.r - 30., t.t, t.r, t.b), Hit::Arrow(6 + i)));
             }
         }
         // ---- the foot: search, settings, power, the programs in the background, and the battery
@@ -1715,9 +1770,10 @@ impl Notch {
         self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });
         self.canvas.icon(sign, spot, 17., look.text);
         let w = if right.is_empty() { 0. } else { self.canvas.measure(&right, Font::Small) + 10. };
-        self.canvas.text(&head, rect(card.l + 66., card.t + 14., card.r - 16. - w, card.t + 34.), Font::Strong, look.text);
-        self.canvas.text(&line, rect(card.l + 66., card.t + 34., card.r - 16., card.t + 53.), Font::Small, look.dim);
-        self.canvas.text_in(&right, rect(card.r - 16. - w, card.t + 14., card.r - 16., card.t + 34.), Font::Small, look.dim, Align::Right, false);
+        self.canvas.text(&head, rect(card.l + 66., card.t + 14., card.r - 40. - w, card.t + 34.), Font::Strong, look.text);
+        self.canvas.text(&line, rect(card.l + 66., card.t + 34., card.r - 40., card.t + 53.), Font::Small, look.dim);
+        self.canvas.text_in(&right, rect(card.r - 40. - w, card.t + 14., card.r - 40., card.t + 34.), Font::Small, look.dim, Align::Right, false);
+        self.way(card, 20., Hit::Notes, look.text);
     }
 
     fn weather(&mut self, r: Rect) {
@@ -2196,6 +2252,7 @@ pub fn start() {
             asked: 0,
             keyed: false,
             visits: None,
+            leans: 0,
             rests: 0,
             away: 0,
             last: None,
@@ -2225,6 +2282,7 @@ pub fn start() {
             paged: 0.,
             page_over: rect(0., 0., 0., 0.),
             spent: false,
+            barred: None,
             through: true,
         };
         notch.place();
@@ -2253,6 +2311,29 @@ pub fn changed(all: bool) {
     }
 }
 
+fn under_mouse(r: &RECT) -> bool {
+    let mut p = POINT::default();
+    unsafe { _ = GetCursorPos(&mut p) };
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+/// Whether the mouse is on the strip itself, not on a window that lies over it.
+fn uncovered() -> bool {
+    let mut p = POINT::default();
+    let mut class = [0u16; 32];
+    unsafe {
+        _ = GetCursorPos(&mut p);
+        let count = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut class).max(0) as usize;
+        matches!(String::from_utf16_lossy(&class[..count]).as_str(), "Dockt" | "DocktNotch" | "DocktSecond" | "DocktToast" | "DocktPop")
+    }
+}
+
+/// A window was opened from the board or one of its pages: the board goes and stays away.
+pub fn done() {
+    // Asked from within the notch itself this does nothing: there it is done already.
+    with(|n| n.done());
+}
+
 /// The mouse moves over the strip under the notch.
 pub fn near() {
     with(|n| n.near());
@@ -2278,12 +2359,7 @@ pub fn lend() -> Option<(RECT, f32, f32)> {
         if !n.settings.notched() {
             return None;
         }
-        if n.visits.is_some() {
-            // Start opens on the first screen: the notch is there at once.
-            n.shut();
-            (n.open, n.full) = (Way::default(), Way::default());
-            n.go_to(None);
-        }
+        n.follow();
         let (shape, round) = n.shape();
         let open = n.open.at;
         n.lent = true;
@@ -2334,6 +2410,9 @@ pub fn called(what: usize) -> bool {
             n.shut();
             n.wake();
             return true;
+        }
+        if !n.wants {
+            n.follow();
         }
         n.reveal(true);
         n.keyed = true;
@@ -2395,6 +2474,9 @@ pub fn put(part: usize) {
 /// From the settings: the board opens to be arranged.
 pub fn arrange() {
     with(|n| {
+        if !n.wants {
+            n.follow();
+        }
         n.reveal(true);
         n.arrange(true);
     });
@@ -2403,11 +2485,30 @@ pub fn arrange() {
 /// The clock on another screen was reached: the notch comes there and opens.
 pub fn visit(screen: RECT, stays: bool) {
     with(|n| {
-        if n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.01 {
+        let waits = !stays && n.barred.is_some_and(|r| under_mouse(&r));
+        if n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.01 && !waits {
             n.go_to(Some(screen));
             n.reveal(stays);
         }
     });
+}
+
+/// Something is to hang from the small notch on this screen for a while: it goes there. `None`: the first screen.
+pub fn lean(screen: Option<RECT>, long: u64) {
+    with(|n| {
+        if n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.05 {
+            n.leans = ticks() + long;
+            if n.visits != screen {
+                n.go_to(screen);
+            }
+            unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };
+        }
+    });
+}
+
+/// What hangs from it stays longer.
+pub fn stay(long: u64) {
+    with(|n| if n.visits.is_some() { n.leans = n.leans.max(ticks() + long) });
 }
 
 /// Whether the notch is at the top of this screen now, instead of the clock that stands there.

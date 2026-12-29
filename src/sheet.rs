@@ -2638,11 +2638,13 @@ impl Sheet {
             }
             Hit::Go if self.sub == 6 => {
                 self.hide();
+                crate::notch::done();
                 crate::edit::open_at("Windows");
             }
             Hit::Go => {
                 let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 7 | 11 => "ms-settings:notifications", 10 => "ms-settings:dateandtime", 9 => "ms-clock:", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
                 self.hide();
+                crate::notch::done();
                 open(page, "");
             }
             Hit::Mode(m) => {
@@ -2680,6 +2682,7 @@ impl Sheet {
             Hit::Pair => {
                 // The small window of Windows that finds devices near by and pairs them: no settings page.
                 self.hide();
+                crate::notch::done();
                 open("ms-settings-connectabledevices:devicediscovery", "");
             }
             Hit::MicOff => self.mic = crate::system::mic(None, true),
@@ -2751,6 +2754,7 @@ impl Sheet {
                 // The program of the notification comes to the front.
                 if let Some(note) = crate::notes::grouped().get(i).filter(|n| !n.from.is_empty()) {
                     self.hide();
+                    crate::notch::done();
                     // As a press on it would do in Windows: the program opens at what it was about.
                     note.answer(note.by, note.launch.clone(), None);
                     crate::notes::remove(note.id);
@@ -2764,6 +2768,7 @@ impl Sheet {
             }
             Hit::Allow => {
                 self.hide();
+                crate::notch::done();
                 open("ms-settings:privacy-notifications", "");
             }
             Hit::App(n) => {
@@ -2775,10 +2780,12 @@ impl Sheet {
                     match crate::tasks::open_windows().into_iter().find(|w| w.3.to_lowercase() == low) {
                         Some(window) => {
                             self.hide();
+                            crate::notch::done();
                             crate::tasks::show(window.0);
                         }
                         None if self.kind == 2 => {
                             self.hide();
+                            crate::notch::done();
                             open(&app.path, "");
                         }
                         None => {}
@@ -2800,6 +2807,7 @@ impl Sheet {
             }
             Hit::Manager => {
                 self.hide();
+                crate::notch::done();
                 open("taskmgr.exe", "");
             }
         }

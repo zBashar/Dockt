@@ -20,6 +20,11 @@ pub fn all() -> Arc<Vec<(String, String)>> {
     ALL.lock().ok().and_then(|a| a.clone()).unwrap_or_default()
 }
 
+/// How much memory the names take, with what the memory's keeper adds to each piece.
+pub fn weigh() -> usize {
+    all().iter().map(|f| 48 + (f.0.capacity().max(1) + 31) / 16 * 16 + (f.1.capacity().max(1) + 31) / 16 * 16).sum()
+}
+
 fn gather() -> Vec<(String, String)> {
     let mut found = Vec::new();
     // Nearest first: the person's own folder, then each fixed disk, level by level.

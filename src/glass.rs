@@ -333,3 +333,9 @@ pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
         }
     }
 }
+
+/// What the pictures of the desktop take.
+pub fn weigh() -> Vec<(&'static str, usize)> {
+    let kept = KEPT.iter().filter_map(|k| k.lock().ok().and_then(|k| k.as_ref().map(|k| k.picture.pixels.len()))).sum();
+    vec![("desktop as it is seen", SHOWN.lock().ok().and_then(|s| s.as_ref().map(|s| s.2.pixels.len())).unwrap_or(0)), ("desktop blurred for the glass", kept)]
+}

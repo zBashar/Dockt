@@ -366,6 +366,8 @@ struct Card {
 
 struct Switch {
     hwnd: HWND,
+    /// The room on the screen it came up on.
+    area: RECT,
     canvas: Canvas,
     look: Look,
     square: bool,
@@ -469,12 +471,12 @@ impl Switch {
     fn lay_out(&mut self) {
         self.drop_thumbs();
         unsafe {
-            let scale = self.canvas.scale();
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-            if area.right <= area.left || area.bottom <= area.top {
-                area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+            // While it is open it stays on the screen it came up on.
+            if self.area.right <= self.area.left || !IsWindowVisible(self.hwnd).as_bool() {
+                self.area = come_here(self.hwnd).free;
+                self.canvas.resize();
             }
+            let (scale, area) = (self.canvas.scale(), self.area);
             let (wide, tall) = ((area.right - area.left) as f32 / scale, (area.bottom - area.top) as f32 / scale);
             // Like the switcher of Windows: every card as tall as the others and as wide as its window is,
             // its sign and name on top, in one row while that fits and in more rows after.
@@ -897,7 +899,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
+        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);

@@ -57,6 +57,7 @@ pub mod update;
 pub mod usage;
 pub mod walls;
 pub mod weather;
+pub mod weigh;
 pub mod words;
 
 /// The name is not decided yet. It is written here and in res/app.rc, Cargo.toml and the build files, nowhere else.

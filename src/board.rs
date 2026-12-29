@@ -222,8 +222,14 @@ impl Board {
         stand(1, 0, &board.middle, from, MIDDLE);
         for side in [0, 2] {
             let (columns, all, between, pad) = likes(side, k);
-            // What the other side needs more is shared out between the columns.
-            let spare = (from - pad - all) / (columns.len() + 1) as f32;
+            // What the other side needs more goes to the columns first, up to what they like, and the rest between them.
+            let mut spare = from - pad - all;
+            let likes: Vec<f32> = board.side(side).iter().map(|c| c.iter().map(|&p| PARTS[p].wide).fold(0., f32::max)).collect();
+            let lacks: f32 = likes.iter().zip(&columns).map(|(a, b)| a - b).sum();
+            let more = if lacks > 0. { (spare / lacks).clamp(0., 1.) } else { 0. };
+            let columns: Vec<f32> = likes.iter().zip(&columns).map(|(a, b)| b + (a - b) * more).collect();
+            let all = all + lacks * more;
+            spare = (spare - lacks * more) / (columns.len() + 1) as f32;
             let mut x = if side == 0 { pad + spare } else { from + MIDDLE + all - columns.iter().sum::<f32>() - between * columns.len().saturating_sub(1) as f32 + spare };
             for (n, w) in columns.iter().enumerate() {
                 stand(side, n, &board.side(side)[n], x, *w);
@@ -287,6 +293,17 @@ mod tests {
         assert_eq!(of("chip")[0], 980.);
         for most in [1440., 1200., 976., 800., 640.] {
             sound(&b, most);
+        }
+    }
+
+    /// Where the other side needs the room, the switches still take what is free: their names and arrows need it.
+    #[test]
+    fn the_switches_use_what_is_free() {
+        for (text, most) in [(USUAL, 1060.), (USUAL, 1016.), ("music+switches|calendar+notes|weather+moon/chip+memory/graphics+lines", 1440.)] {
+            let b = Board::read(text);
+            sound(&b, most);
+            let w = b.lay(most).places.iter().find(|p| p.0 == 1).unwrap().1[2];
+            assert!(w >= 310., "{w} at {most}");
         }
     }
 

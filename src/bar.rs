@@ -1898,11 +1898,9 @@ impl Bar {
                 self.front = tasks::front(); // the bar never comes to the front itself, so this is the window in use
                 if t.windows.is_empty() {
                     crate::tasks::start(&t.path);
-                } else if let Some(at) = t.windows.iter().position(|&w| w == self.front) {
-                    // In front already: one window goes down, of several the next one comes.
-                    if t.windows.len() == 1 { tasks::minimize(t.windows[0]) } else { tasks::show(t.windows[(at + 1) % t.windows.len()]) }
-                } else {
-                    tasks::show(*t.windows.last().unwrap());
+                } else if tasks::press(&t) {
+                    // Several, and one of them is in front: their pictures, at the next look.
+                    self.peek_rested = 1;
                 }
             }
             Act::Card if self.note.is_none() => self.rang = 0,
@@ -2694,6 +2692,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_STATE => {
                 with(|b| b.state());
+                if std::env::var("DOCKT_FOLDER").is_ok() {
+                    _ = std::fs::write(join(&crate::settings::folder(), "memory.txt"), crate::weigh::told());
+                }
                 _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told() + &HEARD.with(|h| h.borrow().iter().filter(|h| *h.1 > 200).map(|h| format!("heard {:x} {:x} {:x}: {}\r\n", h.0.0, h.0.1, h.0.2, h.1)).collect::<String>()));
                 crate::live::state();
             }

@@ -2452,3 +2452,12 @@ impl Canvas {
 
 /// The tags a file or folder can carry. They are kept by Kept and show only in Kept.
 pub const TAGS: [(&str, u32); 7] = [("Red", 0xE5484D), ("Orange", 0xF08C2E), ("Yellow", 0xE9B824), ("Green", 0x46A758), ("Blue", 0x3E8BF0), ("Purple", 0x9A63D9), ("Grey", 0x8B8D98)];
+
+/// What the pictures of the screen behind opened windows take.
+pub fn weigh() -> Vec<(&'static str, usize)> {
+    vec![
+        ("screen behind the notch", ASIDE.with(|a| a.borrow().as_ref().map_or(0, |a| a.1.len()))),
+        ("screen behind the last panel", STRIP.lock().ok().and_then(|s| s.as_ref().map(|s| s.4.pixels.len())).unwrap_or(0)),
+        ("screen behind the last panel, for liquid glass", SEEN.lock().ok().and_then(|s| s.as_ref().map(|s| s.sharp.pixels.len() + s.soft.pixels.len())).unwrap_or(0)),
+    ]
+}

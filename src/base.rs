@@ -212,6 +212,43 @@ fn run(file: &str, arguments: &str) -> bool {
     unsafe { ShellExecuteExW(&mut info).is_ok() }
 }
 
+// ---------------------------------------------------------------- the screens
+
+/// A screen: the whole of it, and what the bars leave of it.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Screen {
+    pub all: RECT,
+    pub free: RECT,
+    pub first: bool,
+}
+
+/// The screen the mouse is on: where something was asked for, there it opens.
+pub fn here() -> Screen {
+    use windows::Win32::Graphics::Gdi::*;
+    let mut at = POINT::default();
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at);
+        _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY), &mut about);
+    }
+    Screen { all: about.rcMonitor, free: about.rcWork, first: about.dwFlags & 1 != 0 }
+}
+
+/// Brings a window of ours to that screen before it is measured, so that it has the letters and lines of that screen.
+/// Its size follows; it answers with the screen.
+pub fn come_here(window: HWND) -> Screen {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let (screen, mut now) = (here(), RECT::default());
+    unsafe {
+        _ = GetWindowRect(window, &mut now);
+        let a = screen.all;
+        if now.left < a.left || now.left >= a.right || now.top < a.top || now.top >= a.bottom {
+            _ = SetWindowPos(window, None, a.left + 8, a.top + 8, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    screen
+}
+
 // ---------------------------------------------------------------- the registry, only the person's own part
 
 pub fn reg_number(key: &str, name: &str) -> Option<u32> {

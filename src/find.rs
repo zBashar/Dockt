@@ -561,6 +561,8 @@ struct Find {
     turned: (usize, u64),
     hwnd: HWND,
     canvas: Canvas,
+    /// The screen it was asked for on.
+    screen: Screen,
     look: Look,
     square: bool,
     typed: String,
@@ -1026,23 +1028,25 @@ impl Find {
     /// The window: always the same size, next to the bar, in the middle. The surface on it is as tall as what it shows.
     fn size(&mut self) {
         unsafe {
-            let scale = self.canvas.scale();
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
+            // On the screen it was asked for on; the notch has gone there already.
+            if !IsWindowVisible(self.hwnd).as_bool() || self.screen == Screen::default() {
+                self.screen = come_here(self.hwnd);
+                self.canvas.resize();
+            }
+            let (scale, area, all) = (self.canvas.scale(), self.screen.free, self.screen.all);
             let gap = (10. * scale) as i32;
             // About half the screen at the most; on a small screen what the start needs, as far as there is room.
             let room = (area.bottom - area.top - 2 * gap) as f32 / scale;
             if self.notch.is_some() {
                 // Where the board of the notch is, so that one grows out of the other; about half the screen tall.
-                let screen = GetSystemMetrics(SM_CXSCREEN);
                 let mut old = RECT::default();
                 if let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
                     _ = GetWindowRect(notch, &mut old);
                 }
                 let w = if old.right > old.left { old.right - old.left } else { ((WIDTH + 2. * crate::notch::ROOM) * scale) as i32 };
-                self.cap = TALL.min(area.bottom as f32 / scale - crate::notch::TOP - HEAD - 16.);
-                (self.top, self.rest) = (true, ((screen - w) / 2, 0));
-                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, 0, w, (ALL * scale) as i32, SWP_NOACTIVATE);
+                self.cap = TALL.min((area.bottom - all.top) as f32 / scale - crate::notch::TOP - HEAD - 16.);
+                (self.top, self.rest) = (true, ((all.left + all.right - w) / 2, all.top));
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, (ALL * scale) as i32, SWP_NOACTIVATE);
                 self.canvas.own_rows.set((crate::notch::STRIP * scale) as usize);
                 self.canvas.resize();
                 return;
@@ -1088,8 +1092,8 @@ impl Find {
         self.notch = still_here.or(lent.map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.) }));
         self.size();
         if let (Some(g), Some((shape, round, open))) = (&mut self.notch, lent) {
-            let (s, x) = (self.canvas.scale(), self.rest.0);
-            let own = |r: RECT| rect((r.left - x) as f32 / s, r.top as f32 / s, (r.right - x) as f32 / s, r.bottom as f32 / s);
+            let (s, (x, y)) = (self.canvas.scale(), self.rest);
+            let own = |r: RECT| rect((r.left - x) as f32 / s, (r.top - y) as f32 / s, (r.right - x) as f32 / s, (r.bottom - y) as f32 / s);
             let mut size = RECT::default();
             unsafe { _ = GetClientRect(self.hwnd, &mut size) };
             (g.from, g.round, g.clock) = (own(shape), round, 15. + 57. * open);
@@ -1370,7 +1374,7 @@ impl Find {
         self.canvas.through(shape, own, end, round.max(crate::notch::ROUND), &self.look);
         let s = self.canvas.scale();
         let on = |v: f32| (v * s).round() as i32;
-        GLASS.set(Some((RECT { left: self.rest.0 + on(shape.l), top: on(shape.t), right: self.rest.0 + on(shape.r), bottom: on(shape.b) }, own)));
+        GLASS.set(Some((RECT { left: self.rest.0 + on(shape.l), top: self.rest.1 + on(shape.t), right: self.rest.0 + on(shape.r), bottom: self.rest.1 + on(shape.b) }, own)));
         // ---- the clock: from the size it had to a quiet one at the top, and back into the notch.
         let (time, _) = crate::bar::clock_now(Settings::load().seconds);
         let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
@@ -2082,7 +2086,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

@@ -289,12 +289,12 @@ impl Edit {
             self.light = crate::colour::place(c).2;
         }
         unsafe {
+            // On the screen it was asked for on.
+            let area = come_here(self.hwnd).free;
             self.canvas.fit(1.);
             self.canvas.resize();
             let scale = self.canvas.scale();
             // Inside the room the bar and the dock leave, with a little to spare.
-            let mut area = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
             let gap = (rules::GAP * scale) as i32;
             let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left - 2 * gap), ((TALL * scale) as i32).min(area.bottom - area.top - 2 * gap));
             // With less room than it wants, all of it is drawn smaller, so that nothing is cut off.
@@ -344,21 +344,12 @@ impl Edit {
         }
     }
 
-    /// The style of this tile is worn everywhere for as long as the mouse or the arrow keys are on it.
-    fn try_on(&mut self, style: Option<usize>) {
-        self.tries = style;
-        if crate::settings::try_on(style, self.settings.look) {
-            let theme = Settings::load().theme();
-            self.look = Look::read(&theme);
-            self.square = theme.square();
-            _ = self.canvas.set_fonts(&theme);
-            unsafe {
-                if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
-                    _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(1), LPARAM(0));
-                }
-            }
+    /// The tile the arrow keys stand on. Nothing is worn before Enter or a press.
+    fn stand(&mut self, style: Option<usize>) {
+        if self.tries != style {
+            self.tries = style;
+            self.redraw();
         }
-        self.redraw();
     }
 
     /// The style, the colour and light or dark as they are, before one of them changes.
@@ -382,7 +373,7 @@ impl Edit {
             }
             (s.look, s.colour, s.dark, s.more, s.left) = (was.look, was.colour, was.dark, was.more, was.left);
             self.paper = 0;
-            self.try_on(None);
+            self.stand(None);
             return self.apply();
         }
         self.redraw();
@@ -394,7 +385,7 @@ impl Edit {
         }
         if matches!(hit, Hit::Look(_) | Hit::Shade(_)) || hit == Hit::Plain && self.page == 0 {
             self.note();
-            self.try_on(None);
+            self.stand(None);
         }
         if !matches!(hit, Hit::Find | Hit::Found(_)) {
             self.led = None;
@@ -1654,8 +1645,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if hot != e.hot {
                         e.hot = hot;
                         e.redraw();
-                        // Resting on a style tries it on; going away takes it off.
-                        SetTimer(Some(hwnd), 7, 120, None);
                         let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                         _ = TrackMouseEvent(&mut track);
                     }
@@ -1664,20 +1653,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSELEAVE => {
                 with(|e| {
                     e.hot = None;
-                    e.try_on(None);
+                    e.stand(None);
                 });
             }
-            WM_TIMER if w.0 == 7 => {
-                _ = KillTimer(Some(hwnd), 7);
-                with(|e| {
-                    let on = if let Some(Hit::Look(i)) = e.hot { Some(i) } else { None };
-                    if on != e.tries {
-                        e.try_on(on);
-                    }
-                });
-            }
-            // Closed with a style tried on: it goes back too, once the closing is done.
-            WM_SHOWWINDOW if w.0 == 0 => _ = PostMessageW(Some(hwnd), WM_MOUSELEAVE, WPARAM(0), LPARAM(0)),
             WM_CHAR => {
                 with(|e| {
                     let did = match e.focus {
@@ -1711,13 +1689,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             return true;
                         }
                         VK_ESCAPE if e.tries.is_some() => {
-                            e.try_on(None);
+                            e.stand(None);
                             return true;
                         }
                         _ => return false,
                     };
                     if let Some(to) = to.filter(|t| *t < STYLES.len()) {
-                        e.try_on(Some(to));
+                        e.stand(Some(to));
                     }
                     true
                 });
