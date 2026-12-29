@@ -54,8 +54,11 @@ foreach ($style in $Styles) {
   Tell 13 62; Start-Sleep 2; Measure-It "$style volume song" "DocktNotch" 15; Start-Sleep 5
   Tell 0; Start-Sleep 1; Tell 13 62; Start-Sleep 2; Measure-It "$style volume" "DocktPop"; Start-Sleep 4
   Tell 10 40; Start-Sleep 2; Measure-It "$style brightness" "DocktPop"; Start-Sleep 4
-  Tell 1; Start-Sleep 1; Mouse $middle 14; Start-Sleep 3; Measure-It "$style board" "DocktNotch"; Mouse 200 500; Start-Sleep 2
-  Win; Start-Sleep 3; Measure-It "$style Start" "DocktFind"; Escape; Start-Sleep 1; Escape; Start-Sleep 1
+  Tell 1; Start-Sleep 1; Mouse $middle 14; Start-Sleep 3; Measure-It "$style board" "DocktNotch"; Start-Sleep -Milliseconds 700; Measure-It "$style board again" "DocktNotch"; Mouse 200 500; Start-Sleep 2
+  Win; Start-Sleep 3; Measure-It "$style Start" "DocktFind" -20
+  # Start's parts are drawn one by one: its foot has to stand 16 from both sides of its 700.
+  if (@(Get-Content "$env:DOCKT_FOLDER\ruler-DocktFind.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^room box 668x44" }).Count) { "ok      $style Start: 16 at both sides" } else { "FAILED  $style Start: its foot does not end 16 from the sides"; $script:fails++ }
+  Escape; Start-Sleep 1; Escape; Start-Sleep 1
   Tell 11; Start-Sleep 2; Measure-It "$style notification" "DocktToast"; Start-Sleep 7
   $dock = [L]::Where((Window "DocktDock")); Measure-It "$style dock" "DocktDock" 2.5
   Mouse $middle ($dock[3] - 40); Start-Sleep 1; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2; Measure-It "$style menu" "DocktMenu" 6; Escape; Start-Sleep 1; Mouse 200 500

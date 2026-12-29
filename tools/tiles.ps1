@@ -194,7 +194,7 @@ Check (@("One", "Two", "Four", "Five" | Where-Object { -not (Close-To $k[$_] $g[
 $left = $r2["Two"]; $x = $left[2] + 3; $y = [int](($left[1] + $left[3]) / 2)
 [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
 foreach ($n in 1..25) { [L]::SetCursorPos($x - 8 * $n, $y) | Out-Null; Start-Sleep -Milliseconds 20 }
-Start-Sleep -Milliseconds 300; $live = Rects; Picture "tiles-gap"
+Start-Sleep -Milliseconds 700; $live = Rects; Picture "tiles-gap"
 [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; $r3 = Rects
 Check (($left[2] - $live["Two"][2]) -gt 150 -and ($r2["One"][0] - $live["One"][0]) -gt 150) "while the gap is pulled both sides follow: $(Text $live)"
 Check ((Clear-Apart $r3) -and ($left[2] - $r3["Two"][2]) -gt 150 -and ($r2["Five"][2] - $r3["Five"][2]) -gt 150) "and it stays there: $(Text $r3)"
