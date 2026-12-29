@@ -1676,9 +1676,9 @@ impl Tiles {
 
     fn fly(&mut self, window: isize, icon: Four, down: bool) {
         if let Some(f) = self.flights.iter_mut().find(|f| f.window == window) {
-            // Pressed again on the way: it turns round. While it goes down the window itself is still open, so that the
-            // same press asks for the same again.
-            if f.down != down || down && f.told == 0 {
+            // Pressed again on the way: it turns round. While it goes down the window itself is still open, and for a moment
+            // after it was told to go, so that the same press asks for the same again.
+            if f.down != down || down {
                 let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
                 f.since = ticks() - ((1. - p) * DOWN) as u64;
                 (f.from, f.to, f.down, f.told) = (f.to, f.from, !f.down, 0);

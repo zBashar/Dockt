@@ -148,8 +148,10 @@ pub struct Host {
     edge: Four,
     dots: f32,
     drawn: Option<(RECT, [Piece; 4], u8)>,
-    /// What it showed last, as a still picture over it; 0: none.
+    /// What it showed last, as a still picture over it; 0: none. And how far in it lies from
+    /// the corner of the whole picture.
     still: isize,
+    into: [f32; 2],
 }
 
 impl Host {
@@ -211,6 +213,10 @@ impl Host {
         if larger {
             place();
         }
+        if self.still != 0 {
+            let to = [self.at[0] + self.into[0], self.at[1] + self.into[1]].map(|v| v.round() as i32);
+            unsafe { _ = SetWindowPos(hwnd(self.still), None, to[0], to[1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+        }
         self.drawn = next;
     }
 
@@ -246,6 +252,7 @@ impl Host {
             let yes: BOOL = true.into();
             _ = DwmSetWindowAttribute(own, DWMWA_TRANSITIONS_FORCEDISABLED, &yes as *const _ as *const _, 4);
             self.still = own.0 as isize;
+            self.into = [r.left as f32 - self.at[0], r.top as f32 - self.at[1]];
         }
     }
 
@@ -414,7 +421,7 @@ impl Stage {
         .unwrap_or_default();
         let dots = if size.cx > 0 && whole.right - whole.left > 200 { size.cx as f32 / (whole.right - whole.left) as f32 } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
-        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0 });
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0, into: [0.; 2] });
         self.hosts.last_mut()
     }
 

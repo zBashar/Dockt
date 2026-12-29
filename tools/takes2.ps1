@@ -1,13 +1,16 @@
 # Takes for the launch videos of the final look: a screen of 2880 x 1620 at 150 %, which this machine gets from a free driver.
 # What only the notch and Start do is drawn picture by picture; where windows of other programs move, time runs ten times
 # slower for Dockt while the screen is filmed. No pointer in the picture; its places are written down with their time.
-param([string]$Exe = ".\Dockt.exe", [string]$Pictures = ".", [string]$Signs = ".", [int]$Slow = 10, [string]$Only = "")
+param([string]$Exe = ".\Dockt.exe", [string]$Pictures = ".", [string]$Signs = ".", [int]$Slow = 10, [string]$Only = "", [string]$Old = "")
 $ErrorActionPreference = "Continue"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class L {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+  [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+  public static int Black(IntPtr s, int stride, int w, int h) { int n = 0; for (int y = 60; y < h - 140; y += 8) for (int x = 2; x < w; x += 8) if ((Marshal.ReadInt32(s, y * stride + x * 4) & 0xFFFFFF) == 0) n++; return n; }
+  [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int memcmp(byte[] a, byte[] b, UIntPtr n);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -127,7 +130,9 @@ $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 [IO.File]::WriteAllLines("$env:DOCKT_FOLDER\pins.txt", [string[]]@("Kept", "Snipt", "Typt" | ForEach-Object { $f = "$env:ProgramFiles\$_\$_.exe"; "$($f.ToLower())`t$_`t$f" }) + "$($edge.ToLower())`tMicrosoft Edge`t$edge")
 
 # ---- picture by picture: the notch and Start
-$none = [IntPtr]::Zero; $area = New-Object Drawing.Rectangle 0, 0, $W, $H; $bytes = New-Object byte[] ($W * $H * 4)
+$none = [IntPtr]::Zero; $area = New-Object Drawing.Rectangle 0, 0, $W, $H; $bytes = New-Object byte[] ($W * $H * 4); $twin = New-Object byte[] ($W * $H * 4)
+# Time stands still for Dockt between two steps: once two pictures in a row are the same, none of them was caught half drawn.
+function Grab($into) { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $d = $b.LockBits($area, 1, $b.PixelFormat); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $into, 0, $into.Length); $b.UnlockBits($d) }
 function Take($name, $wall, $frames, $song, $plan) {
   if ($Only -and $name -notmatch $Only) { return }
   Wall $wall; $env:DOCKT_FILM = "1"; At 60 1100; Start-Dockt "Liquid Glass" 1; $n = Notch; $start = Start-Window; Tell $song
@@ -137,11 +142,13 @@ function Take($name, $wall, $frames, $song, $plan) {
     [L]::SendMessageTimeoutW($n, 0x806A, [IntPtr](16 + [int]([Math]::Abs($f) % 3 -gt 0)), $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
     [L]::SendMessageTimeoutW($start, 0x8024, [IntPtr]::Zero, $none, 0, 4000, [ref]$none) | Out-Null; $none = [IntPtr]::Zero
     if ($f -ge 0) {
-      $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $d = $b.LockBits($area, 1, $b.PixelFormat); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $bytes, 0, $bytes.Length); $b.UnlockBits($d)
+      [L]::DwmFlush() | Out-Null; Grab $bytes
+      foreach ($try in 1..6) { Grab $twin; if ([L]::memcmp($bytes, $twin, [UIntPtr]$bytes.Length) -eq 0) { break }; $script:torn++; $bytes, $twin = $twin, $bytes }
       $film.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
       if ($f -eq [int]($frames / 2)) { See "half $name" }
     }
   }
+  "$name was caught half drawn $($script:torn) times and taken again"; $script:torn = 0
   $film.StandardInput.Close(); $film.WaitForExit(120000) | Out-Null; "$name $((Get-Item "$out\$name.mp4").Length)"; Stop-Dockt; Remove-Item Env:DOCKT_FILM
 }
 $script:to = @{}
@@ -210,6 +217,19 @@ Film "6 dock" amber {
   $first = $items[0]; $last = $items[-1]; $k = $items | Where-Object { ($_ -join " ") -match "Kept" } | Select-Object -First 1
   Hand $first[1] 1500 $first[1] $first[2] 250; Hand $first[1] $first[2] $last[1] $last[2] 1400; Hand $last[1] $last[2] $first[1] $first[2] 1100
   if ($k) { Hand $first[1] $first[2] $k[1] $k[2] 300; [L]::SetForegroundWindow((Find "Kept")) | Out-Null; Rest 300; Mark "Kept goes down"; Down; Up; Rest 1400; Mark "Kept comes back"; Down; Up; Rest 1200; Hand $k[1] $k[2] $k[1] 1300 300 }; Off
+}
+# The black browser was seen in this very scene: six times aside and back with the version of the update page and with this one.
+function Black { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $d = $b.LockBits($area, 1, $b.PixelFormat); $n = [L]::Black($d.Scan0, $d.Stride, $W, $H); $b.UnlockBits($d); $n }
+function WinD { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); Key 0x44; [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
+function Most($ms) { $watch = [Diagnostics.Stopwatch]::StartNew(); $most = 0; while ($watch.ElapsedMilliseconds -lt $ms) { $most = [Math]::Max($most, (Black)) }; $most }
+if ($Only -match "8 Win") {
+  Wall crimson; $new = $Exe
+  foreach ($turn in @(@($Old, "before", 10), @($new, "now", 10), @($Old, "before, real speed", 1), @($new, "now, real speed", 1)) | Where-Object { $_[0] }) {
+    $Exe = $turn[0]; $env:DOCKT_SLOW = "$($turn[2])"; Off; Spread; Start-Dockt "Liquid Glass" 1; Start-Sleep 5; Spread; Start-Sleep 3; $line = "$($turn[1]): at first $(Black)"
+    foreach ($round in 1..6) { WinD; $a = Most (700 * $turn[2]); Start-Sleep 2; $c = Black; WinD; $d = Most (700 * $turn[2]); Start-Sleep 2; $line += " | aside $a, resting $c, back $d" }
+    "BLACK $line"; Stop-Dockt
+  }
+  $Exe = $new; $env:DOCKT_SLOW = "$Slow"
 }
 Film "8 Win+D" crimson {
   Mark "aside"; [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); Key 0x44; [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero); Rest 1800

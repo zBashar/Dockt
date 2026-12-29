@@ -792,9 +792,9 @@ if (-not $env:DOCKT_COVERED) {
   # Once round first, so that what is made once (fonts, pictures of icons) is not counted as growth.
   foreach ($round in 1..3) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Tap 0x5B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 400; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 300 }
   $before = Mem
-  foreach ($round in 1..25) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Tap 0x5B; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 350; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 250 }
+  $steps = @(); foreach ($round in 1..25) { if ($round % 5 -eq 0) { $steps += Mem }; Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Tap 0x5B; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 350; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 250 }
   Start-Sleep 2; $after = Mem
-  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $after MB after"
+  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $after MB after, on the way $($steps -join ' ')"
   if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
 }
 # ---- an update from the last published version: its settings file, pins and lists as that version wrote them all stay.

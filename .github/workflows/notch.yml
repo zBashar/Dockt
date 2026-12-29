@@ -253,7 +253,9 @@ jobs:
       - shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./tools/takes2.ps1 build\Dockt.exe -Pictures tools\takes2 -Signs tools\takes -Only "${{ contains(github.event.head_commit.message, 'two of them again') && '4 tiling|7 Windows' || contains(github.event.head_commit.message, 'the desktop again') && '8 Win' || '' }}"
+        run: |
+          New-Item -ItemType Directory -Force before | Out-Null; curl.exe -sSL -o before\Dockt.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          ./tools/takes2.ps1 build\Dockt.exe -Pictures tools\takes2 -Signs tools\takes -Only "${{ contains(github.event.head_commit.message, 'the notch and the desktop again') && '^[1235] |8 moon|8 Win' || contains(github.event.head_commit.message, 'two of them again') && '4 tiling|7 Windows' || contains(github.event.head_commit.message, 'the desktop again') && '8 Win' || contains(github.event.head_commit.message, 'the notch again') && '^[1235] |8 moon' || '' }}" -Old before\Dockt.exe
       - uses: actions/upload-artifact@v7
         with:
           name: takes
