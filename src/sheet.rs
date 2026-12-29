@@ -1395,7 +1395,7 @@ impl Sheet {
                 let words = if sure { "Confirm" } else { "End" };
                 let w = self.canvas.measure(&crate::words::said(words), Font::Small) + 20.;
                 let chip = rect(right - w, row.t + 8., right, row.b - 8.);
-                self.canvas.fill(chip, if sure { look.danger } else { alpha(look.text, if self.hot == Some(Hit::End(n)) { 0.2 } else { 0.1 }) }, round(crate::rules::ROW));
+                self.canvas.fill(chip, if sure { crate::look::on_white(look.danger) } else { alpha(look.text, if self.hot == Some(Hit::End(n)) { 0.2 } else { 0.1 }) }, round(crate::rules::ROW));
                 self.canvas.text_in(words, chip, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
                 self.zones.push((chip, Hit::End(n)));
                 right = chip.l - 10.;

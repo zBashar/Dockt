@@ -917,11 +917,11 @@ impl Stack {
         let round = if self.square { 0. } else { crate::rules::PANEL };
         let whole = rect(0., 0., w, h);
         self.canvas.surface(whole, round, &look);
-        // The whole name of what lies under the mouse stands in the head, where there is room for it.
-        // The head always says which folder this is; the whole name of what lies under the mouse stands beside it.
+        // The head always says which folder this is; the whole name of what lies under the mouse stands beside it where
+        // the grid has to shorten it.
         let named = self.canvas.measure(&self.name, Font::Strong);
         self.canvas.text(&self.name, rect(PAD + 4., 0., PAD + 8. + named, HEAD), Font::Strong, look.text);
-        if let Some(thing) = self.hot.and_then(|i| self.things.get(i)) {
+        if let Some(thing) = self.hot.and_then(|i| self.things.get(i)).filter(|t| self.lines.get(&t.0).is_some_and(|(a, b)| a.contains('\u{2026}') || b.contains('\u{2026}'))) {
             self.canvas.text(&crate::words::file_name(&thing.0, 60), rect(PAD + 22. + named, 0., w - if self.ordered || self.folder == BIN { 234. } else { 130. }, HEAD), Font::Small, look.dim);
         }
         let bin = self.folder == BIN;
@@ -937,7 +937,7 @@ impl Stack {
             // What cannot be undone asks first: the button turns into the question.
             let asks = n == EMPTY && ticks() < self.sure || n == DELETE && ticks() < self.sure_gone;
             match n {
-                _ if asks => plate(n, r, "Confirm", look.danger, white),
+                _ if asks => plate(n, r, "Confirm", crate::look::on_white(look.danger), white),
                 usize::MAX => plate(n, r, "Show all", quiet(n), look.text),
                 EMPTY => plate(n, r, "Empty", quiet(n), look.text),
                 NEWEST => plate(n, r, "Newest first", quiet(n), look.text),

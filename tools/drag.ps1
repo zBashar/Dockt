@@ -67,7 +67,8 @@ Open-It; $first = Names; "things: $($first -join ', ')"; Check ($first[0] -eq "o
 # ---- out: one with a single quick pull, then two chosen with Ctrl, then onto the desktop
 $s = Spot "two.txt"; To $s[0] $s[1]; Start-Sleep -Milliseconds 250; Down; Start-Sleep -Milliseconds 40; To $ox $oy; Start-Sleep -Milliseconds 300; To ($ox + 5) $oy; Start-Sleep -Milliseconds 400; Picture "drag-out"; Up
 $g = Got; Check ("$g" -eq "two.txt") "a quick pull carries a file into another program: $g"; Start-Sleep 1
-Open-It; Key 0x11; foreach ($n in "three.txt", "five.txt") { $s = Spot $n; To $s[0] $s[1]; Start-Sleep -Milliseconds 150; Down; Up; Start-Sleep -Milliseconds 200 }; Key 0x11 $true
+# The first with a plain press, which leaves what the pull had chosen, the second with Ctrl.
+Open-It; foreach ($n in "three.txt", "five.txt") { if ($n -eq "five.txt") { Key 0x11 }; $s = Spot $n; To $s[0] $s[1]; Start-Sleep -Milliseconds 150; Down; Up; Start-Sleep -Milliseconds 200 }; Key 0x11 $true
 Check (Is "chosen 2") "Ctrl chooses two files"; $s = Spot "five.txt"; To $s[0] $s[1]; Down; Go $s[0] $s[1] $ox $oy; Start-Sleep -Milliseconds 400; Picture "drag-two"; Up
 $g = Got; Check (("$($g | Sort-Object)") -eq "five.txt three.txt") "both are carried together: $g"; Start-Sleep 1
 Open-It; $s = Spot "eight.txt"; To $s[0] $s[1]; Down; Go $s[0] $s[1] 420 120; Start-Sleep -Milliseconds 500; Up; Start-Sleep 2

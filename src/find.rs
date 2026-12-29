@@ -1684,8 +1684,8 @@ impl Find {
         let go = rect(cancel.r + rules::GAP, cancel.t, card.r - pad, cancel.b);
         self.canvas.fill(cancel, alpha(look.text, 0.1), round(rules::ROW + 2.));
         self.canvas.text_in("Cancel", cancel, Font::Strong, look.text, Align::Center, false);
-        self.canvas.fill(go, if i >= 2 { look.danger } else { look.accent }, round(rules::ROW + 2.));
-        self.canvas.text_in(does, go, Font::Strong, rgb(0xFFFFFF, 1.), Align::Center, false);
+        self.canvas.fill(go, if i >= 2 { crate::look::on_white(look.danger) } else { look.accent }, round(rules::ROW + 2.));
+        self.canvas.text_in(does, go, Font::Strong, if i >= 2 { rgb(0xFFFFFF, 1.) } else { look.on_accent }, Align::Center, false);
         self.ask = [cancel, go];
     }
 

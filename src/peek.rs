@@ -215,7 +215,7 @@ impl Peek {
             self.canvas.text(title, rect(card.l + 4., card.t, cross.l - 4., card.t + NAME), Font::Small, alpha(if hot.is_some() { look.text } else { look.dim }, risen));
             if let Some((_, on_cross)) = hot {
                 if on_cross {
-                    self.canvas.fill(cross.inset(2., 3.), look.danger, if self.square { 0. } else { crate::rules::CHIP });
+                    self.canvas.fill(cross.inset(2., 3.), crate::look::on_white(look.danger), if self.square { 0. } else { crate::rules::CHIP });
                 }
                 self.canvas.icon(0xE711, *cross, 10., if on_cross { rgb(0xFFFFFF, 1.) } else { look.dim });
             }

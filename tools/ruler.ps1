@@ -28,6 +28,8 @@ $fails = 0
 # What a window drew last: its rooms, checked, and what it shows, twice as large.
 function Measure-It($name, $class, $least = 12) {
   $lines = @(Get-Content "$env:DOCKT_FOLDER\ruler-$class.txt" -ErrorAction SilentlyContinue)
+  # Read in the moment it is being written it is empty: once more.
+  if (-not $lines.Count) { Start-Sleep -Milliseconds 150; $lines = @(Get-Content "$env:DOCKT_FOLDER\ruler-$class.txt" -ErrorAction SilentlyContinue) }
   if (-not $lines.Count) { "FAILED  ${name}: nothing measured"; $script:fails++; return }
   $rooms = @($lines | Where-Object { $_ -match "^room " }); $rooms | Select-Object -First 40 | ForEach-Object { "$name  $_" }
   # The body: the largest of them.
