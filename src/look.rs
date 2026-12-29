@@ -144,6 +144,133 @@ fn water(dark: bool) -> &'static crate::kit::Tints {
 /// A pane that was made: how big, how round, light or dark, where on the ground and which ground.
 type Made = (usize, usize, u32, bool, i32, i32, u64);
 
+/// A part of the screen, taken and made soft for what will lie over it.
+struct Taken {
+    at: RECT,
+    by: f32,
+    light: f32,
+    along: Vec<f32>,
+    picture: Picture,
+    seen: Option<Seen>,
+    panes: Vec<(Made, Picture)>,
+    raw: Vec<u8>,
+}
+
+/// Takes a picture of a part of the screen. Knows nothing of any window, so that it can be done beside the drawing.
+fn take(at: RECT, scale: f32, own: usize, drops: bool, kept: Option<Vec<u8>>, first: &[Made]) -> Option<Taken> {
+    use crate::glass::{smaller, smear};
+    let (w, h) = (at.right - at.left, at.bottom - at.top);
+    if w <= 0 || h <= 0 || w > 8000 || h > 4000 {
+        return None;
+    }
+    let mut raw = match kept {
+        Some(kept) => kept,
+        None => grab(at)?,
+    };
+    let (w, h) = (w as usize, h as usize);
+    if own > 0 && own * 2 <= h {
+        let row = w * 4;
+        for y in 0..own {
+            raw.copy_within((2 * own - 1 - y) * row..(2 * own - y) * row, y * row);
+        }
+    }
+    let soften = |pixels: &mut [u8], w: usize, h: usize, reach: usize, times: usize| {
+        for _ in 0..times {
+            smear(pixels, w, h, reach, false);
+            smear(pixels, w, h, reach, true);
+        }
+    };
+    // A big panel blurs more than a small one, as glass does that lies further from what is behind: a bright window
+    // behind it becomes a soft glow, not a block with edges. All of it is blurred at a part of its size and stretched
+    // again when drawn: the same to the eye, and many times quicker.
+    let big = h as f32 / scale > 260.;
+    let half = smaller(&raw, w, h, 2);
+    let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
+    let (by, mut soft, sw, sh) = if big { (4usize, smaller(&half, hw, hh, 2), (hw / 2).max(1), (hh / 2).max(1)) } else { (2, half.clone(), hw, hh) };
+    let mut seen = None;
+    if drops {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let reach = (if big { crate::lens::SOFT } else { crate::lens::SOFT * 0.7 } * scale / by as f32).round().max(1.) as usize;
+        soften(&mut soft, sw, sh, reach, 2);
+        // Only so soft that the bent rim reads as thick glass and not as letters. A big part is kept at half its size:
+        // at the rim that cannot be told.
+        let (near, mut edge, ew, eh) = if w * h > 300_000 { (2., half, hw, hh) } else { (1., raw.clone(), w, h) };
+        soften(&mut edge, ew, eh, (crate::lens::EDGE * scale / near).round().max(1.) as usize, 2);
+        seen = Some(Seen {
+            // Odd, and far from the numbers of the desktop's pictures.
+            id: (1 << 40) + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            sharp: std::sync::Arc::new(Picture { key: String::new(), width: ew as i32, height: eh as i32, pixels: edge }),
+            soft: std::sync::Arc::new(Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft.clone() }),
+            by: ((near, near), (by as f32, by as f32)),
+        });
+    } else {
+        soften(&mut soft, sw, sh, ((if big { 16. } else { 7. } * scale) as usize / by).max(2), if big { 3 } else { 2 });
+    }
+    let bright = |p: &[u8]| (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10;
+    let mean = |(sum, n): (u64, u64)| sum as f32 / n.max(1) as f32 / 255.;
+    let light = mean(soft.chunks_exact(4).step_by(23).fold((0, 0), |m, p| (m.0 + bright(p), m.1 + 1)));
+    let along = (0..64usize).map(|c| {
+        let from = c * sw / 64;
+        let to = ((c + 1) * sw / 64).max(from + 1).min(sw);
+        let mut all = (0, 0);
+        for y in (0..sh).step_by(5) {
+            for x in (from..to).step_by(3) {
+                all = (all.0 + bright(&soft[(y * sw + x) * 4..]), all.1 + 1);
+            }
+        }
+        mean(all)
+    }).collect();
+    let panes = seen.as_ref().map_or_else(Vec::new, |seen| first.iter().map(|key| {
+        let key: Made = (key.0, key.1, key.2, key.3, key.4, key.5, seen.id);
+        (key, poured(&key, seen, scale))
+    }).collect());
+    Some(Taken { at, by: by as f32, light, along, picture: Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft }, seen, panes, raw })
+}
+
+/// The points of the screen in this box, as they are right now.
+fn grab(at: RECT) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::*;
+    let (w, h) = (at.right - at.left, at.bottom - at.top);
+    let mut made = None;
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        if let Ok(bitmap) = CreateDIBSection(Some(memory), &about, DIB_RGB_COLORS, &mut bits, None, 0)
+            && !bits.is_null()
+        {
+            let old = SelectObject(memory, bitmap.into());
+            if BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
+                _ = GdiFlush();
+                let mut pixels = std::slice::from_raw_parts(bits as *const u8, w as usize * h as usize * 4).to_vec();
+                for p in pixels.chunks_exact_mut(4) {
+                    p[3] = 255;
+                }
+                made = Some(pixels);
+            }
+            SelectObject(memory, old);
+            _ = DeleteObject(bitmap.into());
+        }
+        _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+    }
+    made
+}
+
+/// The pane of liquid glass that belongs to this key, over what was seen.
+fn poured(key: &Made, seen: &Seen, scale: f32) -> Picture {
+    use crate::liquid::*;
+    let ground = |p: &'_ Picture, by| -> (usize, usize, (f32, f32)) { (p.width as usize, p.height as usize, by) };
+    let ((ew, eh, eb), (sw, sh, sb)) = (ground(&seen.sharp, seen.by.0), ground(&seen.soft, seen.by.1));
+    let under = Under {
+        sharp: Ground { pixels: &seen.sharp.pixels, wide: ew, tall: eh, by: eb },
+        soft: Ground { pixels: &seen.soft.pixels, wide: sw, tall: sh, by: sb },
+        at: (key.4 as f32, key.5 as f32),
+    };
+    Picture { key: String::new(), width: key.0 as i32, height: key.1 as i32, pixels: pane(&under, key.0, key.1, key.2 as f32 / 4., scale, water(key.3)) }
+}
+
 /// How a sign stands: turned (in rounds) about a point above or below its middle, how large, and moved, both counted in
 /// its own size.
 #[derive(Clone, Copy, PartialEq)]
@@ -674,6 +801,8 @@ pub struct Canvas {
     wall: Rc<RefCell<Option<(u64, ID2D1Bitmap)>>>,
     /// What really was on the screen where the window is, taken just before it showed: for glass over open windows.
     behind: Rc<RefCell<Option<ID2D1Bitmap>>>,
+    /// A picture that is being taken beside the drawing, and since when.
+    coming: RefCell<Option<(std::sync::mpsc::Receiver<Taken>, u64)>>,
     /// How bright that picture is, 0 to 1: bright things behind call for more tint, so that words stay readable.
     behind_light: std::cell::Cell<f32>,
     behind_by: std::cell::Cell<f32>,
@@ -851,7 +980,7 @@ impl Canvas {
                 behind: Default::default(),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
-                behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0), aside: Cell::new(0), floats: Cell::new(false),
+                behind_at: std::cell::Cell::new(None), coming: RefCell::new(None), own_rows: Cell::new(0), aside: Cell::new(0), floats: Cell::new(false),
                 behind_along: Default::default(),
                 wide: Cell::new(0.),
                 drops: Cell::new(false),
@@ -1575,59 +1704,59 @@ impl Canvas {
         }
     }
 
-    /// A pane of liquid glass over what is really behind the window, or over the desktop's picture. False: it could not
-    /// be made.
-    fn sheet(&self, r: Rect, radius: f32, dark: bool) -> bool {
-        use crate::liquid::*;
+    /// What tells one pane from another, and where it lies in the window. `from`: where the ground begins on the screen.
+    fn keyed(&self, r: Rect, radius: f32, dark: bool, from: (i32, i32), id: u64) -> (Made, Rect) {
         let r = self.flip(r);
         let scale = self.scale();
         let (x, y) = ((r.l * scale).round() as i32, (r.t * scale).round() as i32);
-        let (w, h) = (((r.r * scale).round() as i32 - x).max(0) as usize, ((r.b * scale).round() as i32 - y).max(0) as usize);
-        if w == 0 || h == 0 || w * h > 12_000_000 {
-            return false;
-        }
+        let (w, h) = (((r.r * scale).round() as i32 - x).max(0), ((r.b * scale).round() as i32 - y).max(0));
         let mut at = RECT::default();
         unsafe { _ = GetWindowRect(self.window, &mut at) };
+        let there = Rect { l: x as f32 / scale, t: y as f32 / scale, r: (x + w) as f32 / scale, b: (y + h) as f32 / scale };
+        ((w as usize, h as usize, (radius * scale * 4.) as u32, dark, at.left + x - from.0, at.top + y - from.1, id), there)
+    }
+
+    /// A pane of liquid glass over what is really behind the window, or over the desktop's picture, and its place.
+    fn pane_of(&self, r: Rect, radius: f32, dark: bool) -> Option<(ID2D1Bitmap, Rect)> {
         let seen = self.seen.borrow().clone();
         // Where the pane lies on the picture: on the part of the screen that was taken, or on the whole screen.
-        let from = if seen.is_some() { self.behind_at.get().unwrap_or((at.left, at.top)) } else { (0, 0) };
+        let from = if seen.is_some() {
+            self.behind_at.get().unwrap_or_else(|| {
+                let mut at = RECT::default();
+                unsafe { _ = GetWindowRect(self.window, &mut at) };
+                (at.left, at.top)
+            })
+        } else {
+            (0, 0)
+        };
         let seen = seen.unwrap_or_else(|| {
             let ((id, soft), (_, sharp)) = (crate::glass::wall_of(crate::glass::SOFT), crate::glass::wall_of(crate::glass::SHARP));
             let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32) };
             let by = |p: &Picture| (screen.0 / p.width.max(1) as f32, screen.1 / p.height.max(1) as f32);
             Seen { id, by: (by(&sharp), by(&soft)), sharp, soft }
         });
-        let place = (at.left + x - from.0, at.top + y - from.1);
-        let key: Made = (w, h, (radius * scale * 4.) as u32, dark, place.0, place.1, seen.id);
-        let there = Rect { l: x as f32 / scale, t: y as f32 / scale, r: (x + w as i32) as f32 / scale, b: (y + h as i32) as f32 / scale };
+        let (key, there) = self.keyed(r, radius, dark, from, seen.id);
+        if key.0 == 0 || key.1 == 0 || key.0 * key.1 > 12_000_000 {
+            return None;
+        }
         let mut panes = self.panes.borrow_mut();
-        let bitmap = match panes.iter().position(|p| p.0 == key) {
-            Some(n) => {
-                let pane = panes.remove(n);
-                panes.push(pane);
-                panes.last().map(|p| p.1.clone())
-            }
-            None => {
-                let ground = |p: &'_ std::sync::Arc<Picture>, by| (p.clone(), by);
-                let ((sharp, sharp_by), (soft, soft_by)) = (ground(&seen.sharp, seen.by.0), ground(&seen.soft, seen.by.1));
-                let under = Under {
-                    sharp: Ground { pixels: &sharp.pixels, wide: sharp.width as usize, tall: sharp.height as usize, by: sharp_by },
-                    soft: Ground { pixels: &soft.pixels, wide: soft.width as usize, tall: soft.height as usize, by: soft_by },
-                    at: (place.0 as f32, place.1 as f32),
-                };
-                let pixels = pane(&under, w, h, radius * scale, scale, water(dark));
-                let made = self.bitmap(&Picture { key: String::new(), width: w as i32, height: h as i32, pixels });
-                if let Some(b) = &made {
-                    if panes.len() > 24 {
-                        panes.remove(0);
-                    }
-                    panes.push((key, b.clone()));
-                }
-                made
-            }
-        };
-        let Some(bitmap) = bitmap else { return false };
-        unsafe { self.t().DrawBitmap(&bitmap, Some(&there.d2d()), 1., D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        if let Some(n) = panes.iter().position(|p| p.0 == key) {
+            let pane = panes.remove(n);
+            panes.push(pane.clone());
+            return Some((pane.1, there));
+        }
+        let made = self.bitmap(&poured(&key, &seen, self.scale()))?;
+        if panes.len() > 24 {
+            panes.remove(0);
+        }
+        panes.push((key, made.clone()));
+        Some((made, there))
+    }
+
+    /// Draws such a pane, this much there. False: it could not be made.
+    fn sheet(&self, r: Rect, radius: f32, dark: bool, much: f32) -> bool {
+        let Some((bitmap, there)) = self.pane_of(r, radius, dark) else { return false };
+        unsafe { self.t().DrawBitmap(&bitmap, Some(&there.d2d()), much, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
         true
     }
 
@@ -1712,147 +1841,77 @@ impl Canvas {
 
     /// The same for a part of the screen the window will move about in.
     pub fn snap_of(&self, at: RECT) {
-        use windows::Win32::Graphics::Gdi::*;
         let began = std::time::Instant::now();
-        struct Noted(std::time::Instant);
-        impl Drop for Noted {
-            fn drop(&mut self) {
-                let took = self.0.elapsed().as_micros() as u64;
-                let mut s = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
-                *s = (s.0 + 1, s.1 + took, s.2.max(took));
-            }
-        }
-        let _noted = Noted(began);
         *self.behind.borrow_mut() = None;
         self.behind_light.set(0.);
         self.behind_at.set(Some((at.left, at.top)));
-        unsafe {
-            let (w, h) = (at.right - at.left, at.bottom - at.top);
-            if w <= 0 || h <= 0 || w > 8000 || h > 4000 {
-                return;
-            }
-            let screen = GetDC(None);
-            let memory = CreateCompatibleDC(Some(screen));
-            let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            if let Ok(bitmap) = CreateDIBSection(Some(memory), &about, DIB_RGB_COLORS, &mut bits, None, 0)
-                && !bits.is_null()
-            {
-                let old = SelectObject(memory, bitmap.into());
-                let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
-                if kept.is_some() || BitBlt(memory, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY).is_ok() {
-                    let mut pixels = kept.unwrap_or_else(|| std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec());
-                    if self.aside.get() == 1 {
-                        ASIDE.with(|k| *k.borrow_mut() = Some((at, pixels.clone())));
-                    }
-                    for p in pixels.chunks_exact_mut(4) {
-                        p[3] = 255;
-                    }
-                    let (row, own) = (w as usize * 4, self.own_rows.get());
-                    if own > 0 && own * 2 <= h as usize {
-                        for y in 0..own {
-                            pixels.copy_within((2 * own - 1 - y) * row..(2 * own - y) * row, y * row);
-                        }
-                    }
-                    if self.drops.get() {
-                        self.see(&pixels, w as usize, h as usize);
-                    }
-                    // A big panel blurs more than a small one, as glass does that lies further from what is behind:
-                    // a bright window behind it becomes a soft glow, not a block with edges.
-                    let big = h as f32 / self.scale() > 260.;
-                    // Blurred at a part of its size and stretched again when drawn: the same to the eye, and many
-                    // times quicker, so that the panel is there at once after the press.
-                    let by = if big { 4usize } else { 2 };
-                    let (sw, sh) = ((w as usize / by).max(1), (h as usize / by).max(1));
-                    let mut small = vec![0u8; sw * sh * 4];
-                    for y in 0..sh {
-                        for x in 0..sw {
-                            let mut sum = [0u32; 3];
-                            for dy in 0..by {
-                                let from = ((y * by + dy) * w as usize + x * by) * 4;
-                                for dx in 0..by {
-                                    for c in 0..3 {
-                                        sum[c] += pixels[from + dx * 4 + c] as u32;
-                                    }
-                                }
-                            }
-                            let to = (y * sw + x) * 4;
-                            for c in 0..3 {
-                                small[to + c] = (sum[c] / (by * by) as u32) as u8;
-                            }
-                            small[to + 3] = 255;
-                        }
-                    }
-                    let (pixels, w, h) = (&mut small, sw as i32, sh as i32);
-                    self.behind_by.set(by as f32);
-                    let reach = ((if big { 16. } else { 7. } * self.scale()) as usize / by).max(2);
-                    for _ in 0..if big { 3 } else { 2 } {
-                        crate::glass::smear(pixels, w as usize, h as usize, reach, false);
-                        crate::glass::smear(pixels, w as usize, h as usize, reach, true);
-                    }
-                    let pixels = small;
-                    let (mut sum, mut n) = (0u64, 0u64);
-                    for p in pixels.chunks_exact(4).step_by(23) {
-                        (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
-                    }
-                    self.behind_light.set(sum as f32 / n.max(1) as f32 / 255.);
-                    *self.behind_along.borrow_mut() = (0..64usize).map(|c| {
-                        let (from, to) = (c * w as usize / 64, ((c + 1) * w as usize / 64).max(c * w as usize / 64 + 1).min(w as usize));
-                        let (mut sum, mut n) = (0u64, 0u64);
-                        for y in (0..h as usize).step_by(5) {
-                            for x in (from..to).step_by(3) {
-                                let p = &pixels[(y * w as usize + x) * 4..];
-                                (sum, n) = (sum + (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10, n + 1);
-                            }
-                        }
-                        sum as f32 / n.max(1) as f32 / 255.
-                    }).collect();
-                    let picture = Picture { key: String::new(), width: w, height: h, pixels };
-                    *self.behind.borrow_mut() = self.bitmap(&picture);
-                    if let Ok(mut strip) = STRIP.lock() {
-                        *strip = Some(((at.left, at.top), by as f32, self.behind_light.get(), self.behind_along.borrow().clone(), picture));
-                    }
-                }
-                SelectObject(memory, old);
-                _ = DeleteObject(bitmap.into());
-            }
-            _ = DeleteDC(memory);
-            ReleaseDC(None, screen);
+        *self.coming.borrow_mut() = None;
+        let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
+        if let Some(taken) = take(at, self.scale(), self.own_rows.get(), self.drops.get(), kept, &[]) {
+            self.put(taken);
         }
+        let took = began.elapsed().as_micros() as u64;
+        let mut s = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+        *s = (s.0 + 1, s.1 + took, s.2.max(took));
     }
 
-    /// Keeps what is behind for liquid glass: nearly sharp for the rim, and soft for the middle.
-    fn see(&self, pixels: &[u8], w: usize, h: usize) {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        // A big part of the screen is kept at half its size: at the rim that cannot be told.
-        let by = if w * h > 1_200_000 { 2 } else { 1 };
-        let (ew, eh) = ((w / by).max(1), (h / by).max(1));
-        let mut edge = crate::glass::smaller(pixels, w, h, by);
-        // Only so soft that the bent rim reads as thick glass and not as letters.
-        let reach = (crate::lens::EDGE * self.scale() / by as f32).round().max(1.) as usize;
-        for _ in 0..2 {
-            crate::glass::smear(&mut edge, ew, eh, reach, false);
-            crate::glass::smear(&mut edge, ew, eh, reach, true);
+    /// The same beside the drawing, so that nothing that moves stands still for it. The panes that will be needed first
+    /// (their place, how round) are made there too. `awaits` tells when it is there.
+    pub fn snap_soon(&self, at: RECT, first: &[(Rect, f32)], dark: bool) {
+        let (scale, own, drops) = (self.scale(), self.own_rows.get(), self.drops.get());
+        let first: Vec<Made> = if drops { first.iter().map(|(r, round)| self.keyed(*r, *round, dark, (at.left, at.top), 0).0).collect() } else { Vec::new() };
+        let (give, get) = std::sync::mpsc::channel();
+        *self.coming.borrow_mut() = Some((get, ticks()));
+        std::thread::spawn(move || {
+            if let Some(taken) = take(at, scale, own, drops, None, &first) {
+                _ = give.send(taken);
+            }
+        });
+    }
+
+    /// One was asked for a moment ago and is still good.
+    pub fn snapping(&self) -> bool {
+        self.coming.borrow().as_ref().is_some_and(|c| ticks() - c.1 < 700)
+    }
+
+    /// What `snap_soon` was asked for is not there yet. Once it is, it is taken over; what takes too long is left.
+    pub fn awaits(&self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let mut coming = self.coming.borrow_mut();
+        let Some((get, since)) = coming.as_ref() else { return false };
+        match get.try_recv() {
+            Ok(taken) => self.put(taken),
+            Err(TryRecvError::Empty) if ticks() - since < 220 => return true,
+            Err(_) => {}
         }
-        let sharp = Picture { key: String::new(), width: ew as i32, height: eh as i32, pixels: edge };
-        let (sw, sh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut soft = crate::glass::smaller(pixels, w, h, 2);
-        let reach = ((if h as f32 / self.scale() > 260. { crate::lens::SOFT } else { crate::lens::SOFT * 0.7 }) * self.scale() / 2.).round().max(1.) as usize;
-        for _ in 0..2 {
-            crate::glass::smear(&mut soft, sw, sh, reach, false);
-            crate::glass::smear(&mut soft, sw, sh, reach, true);
+        *coming = None;
+        false
+    }
+
+    fn put(&self, taken: Taken) {
+        self.behind_at.set(Some((taken.at.left, taken.at.top)));
+        self.behind_by.set(taken.by);
+        self.behind_light.set(taken.light);
+        *self.behind_along.borrow_mut() = taken.along.clone();
+        *self.behind.borrow_mut() = self.bitmap(&taken.picture);
+        if self.aside.get() == 1 {
+            ASIDE.with(|k| *k.borrow_mut() = Some((taken.at, taken.raw)));
         }
-        let seen = Seen {
-            // Odd, and far from the numbers of the desktop's pictures.
-            id: (1 << 40) + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            sharp: std::sync::Arc::new(sharp),
-            soft: std::sync::Arc::new(Picture { key: String::new(), width: sw as i32, height: sh as i32, pixels: soft }),
-            by: ((by as f32, by as f32), (2., 2.)),
-        };
-        if let Ok(mut last) = SEEN.lock() {
-            *last = Some(seen.clone());
+        if let Some(seen) = taken.seen {
+            let mut panes = self.panes.borrow_mut();
+            for (key, picture) in taken.panes {
+                if let Some(b) = self.bitmap(&picture) {
+                    panes.push((key, b));
+                }
+            }
+            if let Ok(mut last) = SEEN.lock() {
+                *last = Some(seen.clone());
+            }
+            *self.seen.borrow_mut() = Some(seen);
         }
-        *self.seen.borrow_mut() = Some(seen);
+        if let Ok(mut strip) = STRIP.lock() {
+            *strip = Some(((taken.at.left, taken.at.top), taken.by, taken.light, taken.along, taken.picture));
+        }
     }
 
     /// Takes over what another of our windows took of the same part of the screen: that window still stands there, and a
@@ -1873,6 +1932,7 @@ impl Canvas {
 
     /// Forgets the picture taken by `snap`.
     pub fn unsnap(&self) {
+        *self.coming.borrow_mut() = None;
         *self.seen.borrow_mut() = None;
         *self.behind.borrow_mut() = None;
     }
@@ -2149,7 +2209,7 @@ impl Canvas {
             }
             Shape::Liquid => {
                 // Windows' "Transparency effects" are off, or the picture is not there: the same shape, solid.
-                if !look.glass || !self.sheet(r, radius, look.dark) {
+                if !look.glass || !self.sheet(r, radius, look.dark, 1.) {
                     self.filled_box(r, solid, radius);
                     self.outlined(r, look.panel_line, radius, 1.);
                 }
@@ -2248,25 +2308,34 @@ impl Canvas {
             return self.surface(r, radius, look);
         }
         let t = self.t();
-        let begun = self.within(r, radius);
-        // Larger than what it becomes: the glass reaches as far as the shape, and turns into the last one on the way.
-        // The same one all the way, so that not every picture asks for another glass.
+        // How far the shape reaches beyond what it becomes. A little, as when it swings past its end: the same glass is
+        // drawn out with it. More: glass that reaches as far as the shape, the same one all the way, so that not every
+        // picture asks for another.
         let more = (whole.l - r.l).max(r.r - whole.r).max(r.b - whole.b).max(0.);
-        if more > 1. {
-            let (far, deep) = (if whole.l - r.l > 280. { 460. } else { 300. }, if r.b > whole.b { 240. } else { 0. });
-            self.surface(rect(whole.l - far, whole.t, whole.r + far, whole.b + deep), round, look);
+        let of = if more > 40. { rect(whole.l - if whole.l - r.l > 280. { 460. } else { 300. }, whole.t, whole.r + if whole.l - r.l > 280. { 460. } else { 300. }, whole.b + 240.) } else { whole };
+        let Some((pane, there)) = self.pane_of(of, look.corner(round, of.h()), look.dark) else { return self.surface(r, radius, look) };
+        let shape = self.flip(rect(r.l, r.t, r.r.max(r.l), r.b.max(r.t)));
+        let (corner, onto) = (self.panel_corner(r, radius), rect(there.l.min(shape.l), there.t.min(shape.t), there.r.max(shape.r), there.b.max(shape.b)));
+        // Filled with the pane instead of cut out of it: a cut needs a second picture as large as the window every time.
+        unsafe {
+            let size = pane.GetSize();
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: onto.w() / size.width.max(1.), m12: 0., m21: 0., m22: onto.h() / size.height.max(1.), m31: onto.l, m32: onto.t } };
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            if let Ok(brush) = t.CreateBitmapBrush(&pane, Some(&how), Some(&lay)) {
+                t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: shape.d2d(), radiusX: corner, radiusY: corner }, &brush);
+            }
         }
-        // The last one has a rim of its own: it comes only where the two rims lie on each other.
-        let last = self.faint(1. - (more / 8.).min(1.));
-        if more < 8. {
-            self.surface(whole, round, look);
-        }
-        self.whole_again(last);
-        self.whole_again(begun);
         let r = self.flip(r).inset(0.5, 0.5);
         let ink = |a: f32| rgb(0xFFFFFF, if look.dark { a } else { a * 2.2 });
         if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.b), &[(0., ink(0.34)), (0.4, ink(0.08)), (1., ink(0.2))]) {
             unsafe { t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius - 0.5, radiusY: radius - 0.5 }, &b, 1., None) }
+        }
+    }
+
+    /// The ground of a shape that has just become another one, on its way out: this much of it is still there.
+    pub fn parting(&self, r: Rect, radius: f32, much: f32, look: &Look) {
+        if self.drops.get() && !look.square && look.glass && much > 0. {
+            self.sheet(r, look.corner(radius, r.h()), look.dark, much);
         }
     }
 

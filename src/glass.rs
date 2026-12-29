@@ -55,16 +55,22 @@ pub fn smaller(pixels: &[u8], wide: usize, tall: usize, by: usize) -> Vec<u8> {
     }
     let (w, h) = ((wide / by).max(1), (tall / by).max(1));
     let mut small = vec![255u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            for c in 0..3 {
-                let mut sum = 0u32;
-                for dy in 0..by {
-                    for dx in 0..by {
-                        sum += pixels[((y * by + dy).min(tall - 1) * wide + (x * by + dx).min(wide - 1)) * 4 + c] as u32;
+    let mut sums = vec![0u32; w * 3];
+    for (y, to) in small.chunks_exact_mut(w * 4).enumerate() {
+        sums.fill(0);
+        for dy in 0..by {
+            let from = (y * by + dy).min(tall - 1) * wide * 4;
+            for (group, sum) in pixels[from..from + wide * 4].chunks(by * 4).zip(sums.chunks_exact_mut(3)) {
+                for p in group.chunks_exact(4) {
+                    for c in 0..3 {
+                        sum[c] += p[c] as u32;
                     }
                 }
-                small[(y * w + x) * 4 + c] = (sum / (by * by) as u32) as u8;
+            }
+        }
+        for (to, sum) in to.chunks_exact_mut(4).zip(sums.chunks_exact(3)) {
+            for c in 0..3 {
+                to[c] = (sum[c] / (by * by) as u32) as u8;
             }
         }
     }

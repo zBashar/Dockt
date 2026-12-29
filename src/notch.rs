@@ -414,7 +414,9 @@ impl Notch {
                 (way.at, way.speed) = (to(aim), 0.);
             }
         }
-        let mut moves = self.open.step(now, to(self.wants), if self.wants { pour::OPEN } else { pour::SHUT });
+        // It sets off with the glass it will have: a few hundredths of a second at most, and none after a rest of the mouse.
+        let waits = self.wants && self.open.at < 0.02 && self.canvas.awaits();
+        let mut moves = self.open.step(now, to(self.wants && !waits), if self.wants { pour::OPEN } else { pour::SHUT }) | waits;
         // What is on the board comes when there is room for it, and is gone before the board is small.
         // On the way back it stays on the glass until that is nearly small, so that the glass is never an empty block.
         let there = self.wants && self.open.at > 0.05;
@@ -562,6 +564,9 @@ impl Notch {
                 self.rests = 0;
             } else if self.rests == 0 {
                 self.rests = now;
+                if on_small && !self.canvas.snapping() {
+                    self.prepare();
+                }
             }
             if on_small && now - self.rests >= if self.open.at > 0.05 { 0 } else { REST } && !pressed {
                 self.reveal(false);
@@ -619,12 +624,8 @@ impl Notch {
         // A menu that is still up belonged to what was there before.
         crate::menu::hide();
         (self.wants, self.tunes, self.away, self.rests) = (true, false, 0, 0);
-        if self.open.at < 0.02 && self.look.sees() {
-            let mut at = RECT::default();
-            unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
-            // As tall as Start may be, which can follow the board.
-            at.bottom = at.top + (crate::find::ALL * self.canvas.scale()) as i32;
-            self.canvas.snap_of(at);
+        if !self.canvas.snapping() {
+            self.prepare();
         }
         self.let_through(false);
         unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
@@ -632,6 +633,19 @@ impl Notch {
         crate::pop::press(crate::pop::GONE);
         self.ask();
         self.wake();
+    }
+
+    /// Glass takes its picture of what is behind while the mouse rests on the small notch, beside everything that moves.
+    fn prepare(&mut self) {
+        if self.open.at >= 0.02 || !self.look.sees() {
+            return;
+        }
+        let mut at = RECT::default();
+        unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
+        // As tall as Start may be, which can follow the board.
+        at.bottom = at.top + (crate::find::ALL * self.canvas.scale()) as i32;
+        let b = self.board();
+        self.canvas.snap_soon(at, &[(b, self.look.corner(ROUND, b.h()))], self.look.dark);
     }
 
     /// Something else was opened from here: the board goes, once, and does not come back under a mouse that lies there.
@@ -1010,22 +1024,27 @@ impl Notch {
             let (b, half) = (self.board(), self.board_aim() / 2.);
             let still = self.spread.rests(half / 50.) && self.shelf.rests(self.arranges as u8 as f32);
             let whole = if still { b } else { rect(ROOM.min(b.l), b.t, (ROOM + self.most).max(b.r), TOP + TALL + if self.shelf.at > 0. { SHELF } else { 0. }) };
-            // Small, it is of the same piece as its droplet; what it is made of as a board comes over that as it grows.
-            let grown = pour::soft(self.open.at, 0.01, 0.3);
+            // Small, it is of the same piece as its droplet, and that piece goes out within the first bit of the way.
+            let grown = pour::soft(self.open.at, 0.005, 0.09);
             if grown > 0. {
                 self.canvas.through(shape, round, whole, ROUND, &look);
-            }
-            if grown < 1. {
-                let begun = self.canvas.faint(1. - grown);
+                let pill = self.pill();
+                self.canvas.parting(pill, if self.square { 0. } else { pill.h() / 2. }, 1. - grown, &look);
+            } else {
                 self.canvas.surface(shape, round, &look);
-                self.canvas.whole_again(begun);
             }
         }
         // ---- what stands on it
         if self.full.at > 0.01 {
-            let begun = self.canvas.within(shape, round);
+            // Grown, all of it lies within. On the way a straight cut is enough: nothing stands in the corners.
+            let cut = self.open.at < 0.98 || self.shelf.at > 0.01 && self.shelf.at < 0.99;
+            if cut {
+                self.canvas.push(rect(shape.l + 3., shape.t, shape.r - 3., shape.b - 3.));
+            }
             self.things();
-            self.canvas.whole_again(begun);
+            if cut {
+                self.canvas.pop();
+            }
         }
         self.clock(shape);
         self.cover_and_song(song);

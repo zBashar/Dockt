@@ -22,10 +22,11 @@ $env:DOCKT_QUIET = "1"; $env:KASHKOOL_STYLE = "$PWD\motion-style"; New-Item -Ite
 function Now { [Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / [Diagnostics.Stopwatch]::Frequency }
 function Mouse($x, $y) { [L]::SetCursorPos($x, $y) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero) }
 function Post($class, $message, $w) { [L]::PostMessageW([L]::FindWindowW($class, [NullString]::Value), $message, [IntPtr]$w, [IntPtr]::Zero) | Out-Null }
+function Win { [L]::keybd_event(0x5B, 0, 1, [IntPtr]::Zero); [L]::keybd_event(0x5B, 0, 3, [IntPtr]::Zero) }
 $dock = { $r = New-Object L+R; [L]::GetWindowRect([L]::FindWindowW("DocktDock", [NullString]::Value), [ref]$r) | Out-Null; $r }
 $moves = @(
   @("notch opens", { Mouse $middle 14 }), @("notch closes", { Mouse 200 500 }),
-  @("Start opens", { Post "Dockt" 0x801E 0 }), @("Start closes", { Post "Dockt" 0x801E 0 }),
+  @("Start opens", { Win }), @("Start closes", { Win }),
   @("settings open", { Post "DocktEdit" 0x803C 1 }), @("settings turn", { Post "DocktEdit" 0x803C 3 }), @("settings close", { Post "DocktEdit" 0x10 0 }),
   @("menu opens", { Mouse $middle 14; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero) }), @("menu closes", { [L]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); [L]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Mouse 200 500 }),
   @("over the dock", { $r = & $dock; foreach ($n in 0..55) { Mouse ([int]($middle - 220 + 8 * $n)) ([int]($r.b - 40)); Start-Sleep -Milliseconds 8 }; Mouse 200 500 })
