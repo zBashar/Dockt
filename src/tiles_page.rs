@@ -153,7 +153,7 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if hot { 0.16 } else { 0.10 }), small);
                 let plan = if self.settings.tiling { self.settings.tile_screens.iter().find(|s| s.0 == screens[i].1).map_or(Some(self.settings.layout), |s| s.1) } else { None };
                 match plan {
-                    Some(l) => mini(&self.canvas, self.canvas.flip(r).inset(5., 5.), &layout::build(l, 5, &own), look.accent, alpha(look.accent, 0.55), self.square),
+                    Some(l) => mini(&self.canvas, self.canvas.flip(r).inset(5., 5.), &layout::build(l, layout::shown(l, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
                     None => self.canvas.text_in("Off", r, Font::Small, look.dim, Align::Center, false),
                 }
                 if chosen {
@@ -209,7 +209,7 @@ impl Edit {
             let w = (spot.w() - 20.).min((spot.h() - 8.) * shape);
             let h = (w / shape).min(spot.h() - 8.);
             let (mx, my) = ((spot.l + spot.r) / 2., (spot.t + spot.b) / 2.);
-            let tree = if id >= OWN { own[n - 1 - LAYOUTS.len()].tree.clone() } else { layout::build(id, if id == 4 { 4 } else if id == 3 { 3 } else { 5 }, &own) };
+            let tree = if id >= OWN { own[n - 1 - LAYOUTS.len()].tree.clone() } else { layout::build(id, layout::shown(id, &own), &own) };
             let ink = if on { look.accent } else { alpha(look.text, 0.42) };
             mini(&self.canvas, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), &tree, ink, Color { a: ink.a * 0.6, ..ink }, self.square);
             if id >= OWN && matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {

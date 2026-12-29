@@ -367,6 +367,16 @@ pub fn lay(node: &Node, r: Four, half: f32, moved: &dyn Fn(u32, f32) -> f32, lea
     }
 }
 
+/// With how many windows a layout is shown in small, so that it is known at once.
+pub fn shown(layout: usize, own: &[Own]) -> usize {
+    match layout {
+        3 => 3,
+        0 | 4 | 7 => 4,
+        l if l >= OWN => own.iter().find(|o| OWN + o.id == l).map_or(4, |o| leaves(&o.tree)),
+        _ => 5,
+    }
+}
+
 /// The nearest window in a direction (0 left, 1 up, 2 right, 3 down), from the middle of one.
 pub fn beside(all: &[(usize, Four)], from: Four, way: usize) -> Option<usize> {
     let middle = |r: &Four| [(r[0] + r[2]) / 2., (r[1] + r[3]) / 2.];

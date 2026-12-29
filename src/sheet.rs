@@ -1932,7 +1932,7 @@ impl Sheet {
                         let small = if self.square { 0. } else { 5. };
                         self.canvas.fill(place, alpha(look.text, if self.hot == Some(Hit::Screen(i)) { 0.18 } else { 0.10 }), small);
                         match plan(screens[i].1) {
-                            Some(n) => mini(&self.canvas, self.canvas.flip(place).inset(4., 4.), &crate::layout::build(n, 5, &own), look.accent, alpha(look.accent, 0.55), self.square),
+                            Some(n) => mini(&self.canvas, self.canvas.flip(place).inset(4., 4.), &crate::layout::build(n, crate::layout::shown(n, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
                             None => self.canvas.text_in("Off", place, Font::Small, second, Align::Center, false),
                         }
                         if self.screen.is_none_or(|s| s == i) {
@@ -1957,7 +1957,7 @@ impl Sheet {
                     self.plate(card, Some(Hit::Layout(id)), crate::rules::CARD, false);
                     let (w, h) = { let w = (wide - 16.).min(38. * shape); (w, w / shape) };
                     let (mx, my) = ((card.l + card.r) / 2., card.t + 28.);
-                    let tree = crate::layout::build(id, match id { 3 => 3, 4 => 4, id if id >= crate::layout::OWN => own.iter().find(|o| crate::layout::OWN + o.id == id).map_or(4, |o| crate::layout::leaves(&o.tree)), _ => 5 }, &own);
+                    let tree = crate::layout::build(id, crate::layout::shown(id, &own), &own);
                     let ink = if on { look.accent } else { alpha(look.text, 0.42) };
                     mini(&self.canvas, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), &tree, ink, alpha(ink, ink.a * 0.6), self.square);
                     self.canvas.text_in(&name, rect(card.l + 2., card.b - 24., card.r - 2., card.b - 4.), Font::Small, if on { look.text } else { second }, Align::Center, false);
