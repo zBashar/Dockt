@@ -275,6 +275,9 @@ struct Tile {
     late: u64,
     /// See `slow`; looked up once.
     late_drawer: std::cell::OnceCell<bool>,
+    /// How long it lately took from being asked for a size to having it, in thousandths of a second.
+    pace: std::cell::Cell<f32>,
+    come: std::cell::Cell<bool>,
 }
 
 fn near(a: Four, b: Four, by: f32) -> bool {
@@ -286,6 +289,13 @@ impl Tile {
     fn slow(&self) -> bool {
         *self.late_drawer.get_or_init(|| crate::tasks::class_of(hwnd(self.window)).starts_with("Chrome_WidgetWin"))
     }
+
+    /// It has had the time it needs to draw itself at its last size. A heavy program (150 ms for a size) is asked as
+    /// seldom as it can follow; its picture glides on meanwhile.
+    fn rested(&self, now: u64) -> bool {
+        let needs = (self.pace.get() * 1.25).max(if self.slow() { DRAWS as f32 } else { 0. });
+        self.asked.is_none_or(|a| now.saturating_sub(a.1) as f32 >= needs)
+    }
 }
 
 /// Asks a window to go there. False: Windows does not let this program move it.
@@ -296,6 +306,7 @@ fn put(tile: &mut Tile, to: Four) -> bool {
         return true;
     }
     tile.asked = Some((r, ticks()));
+    tile.come.set(false);
     unsafe { SetWindowPos(hwnd(tile.window), None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }.is_ok()
 }
 
@@ -304,7 +315,13 @@ fn ready(tile: &Tile) -> bool {
     let Some((asked, at)) = tile.asked else { return true };
     let mut now = RECT::default();
     unsafe { _ = GetWindowRect(hwnd(tile.window), &mut now) };
-    now == asked || ticks().saturating_sub(at) > 60
+    let took = ticks().saturating_sub(at);
+    if now == asked && !tile.come.replace(true) {
+        // Slower counts at once, quicker only bit by bit.
+        tile.pace.set((took as f32).max(tile.pace.get() * 0.8));
+    }
+    // One that never takes the size it was given is not waited for without end.
+    now == asked || took > 400
 }
 
 /// Windows that can lie in a layout: ordinary ones whose size can be changed.
@@ -537,7 +554,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -719,7 +736,7 @@ impl Tiles {
             // A new window gets its last size at once and only its picture grows: so it is drawn before it is seen.
             let to = if t.new { aim } else { t.at };
             if part >= 1. {
-                if live && smooth && t.slow() && t.asked.is_some_and(|a| now.saturating_sub(a.1) < DRAWS) {
+                if live && smooth && !t.rested(now) {
                     continue;
                 }
                 if ready(t) || !smooth {
@@ -728,7 +745,7 @@ impl Tiles {
                     }
                     (t.moving, t.new, t.late) = (false, false, now);
                 }
-            } else if ready(t) && !(live && t.slow() && t.asked.is_some_and(|a| now.saturating_sub(a.1) < DRAWS)) && !put(t, to) {
+            } else if ready(t) && t.rested(now) && !put(t, to) {
                 lost.push(t.window);
             }
         }
