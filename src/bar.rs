@@ -399,6 +399,29 @@ pub fn sky_waits() -> String {
     with(|b| b.settings.town.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Choose a city".into())
 }
 
+/// Reads the weather again when what is known is older than this many seconds, at most once a minute.
+pub fn weather_again(older: u64) {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = weather::unix();
+    with(|b| {
+        if !b.settings.town.is_empty() && now.saturating_sub(b.weather.at) > older && now.saturating_sub(ASKED.swap(now, std::sync::atomic::Ordering::Relaxed)) > 60 {
+            _ = b.towns.send(b.settings.town.clone());
+        }
+    });
+}
+
+/// "17:05" as the clock writes it.
+pub fn hour_said(at: &str) -> String {
+    at.split_once(':').and_then(|(h, m)| Some(time_said(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?))).unwrap_or_default()
+}
+
+/// When the weather was read, as the clock writes it.
+pub fn weather_read(w: &Weather) -> String {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let minutes = now.wHour as i64 * 60 + now.wMinute as i64 - (weather::unix().saturating_sub(w.at) / 60) as i64;
+    time_said(minutes.rem_euclid(1440) as u32)
+}
+
 /// A time of day in minutes, as the clock writes it.
 pub fn time_said(minutes: u32) -> String {
     let at = windows::Win32::Foundation::SYSTEMTIME { wYear: 2026, wMonth: 1, wDay: 1, wHour: (minutes / 60) as u16, wMinute: (minutes % 60) as u16, ..Default::default() };
@@ -546,12 +569,42 @@ fn local_clock() -> String {
     format!("{:02}:{:02}", now.wHour, now.wMinute)
 }
 
-/// What the moon is called tonight and how much of it is lit, in parts of a hundred.
-/// How far the moon is on its round: 0 new, a half full, 1 new again.
+/// How far the moon is on its round at this second of the world's clock: 0 new, a half full, 1 new again. It is the angle
+/// between moon and sun with the largest of the moon's swings (after Meeus, Astronomical Algorithms, 48): on a round that is
+/// the same every month the lit part was wrong by up to a tenth.
+pub fn moon_at(seconds: f64) -> f64 {
+    let d = (seconds - 946_728_000.) / 86400.;
+    let turn = |at: f64, by: f64| (at + by * d).to_radians();
+    let (away, sun, moon) = (turn(297.8501921, 12.19074912), turn(357.5291092, 0.98560028), turn(134.9633964, 13.06499295));
+    let swings = 6.289 * moon.sin() - 2.1 * sun.sin() + 1.274 * (2. * away - moon).sin() + 0.658 * (2. * away).sin() + 0.214 * (2. * moon).sin() + 0.11 * away.sin();
+    ((away.to_degrees() + swings) / 360.).rem_euclid(1.)
+}
+
+fn world_now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64())
+}
+
 pub fn moon_round() -> f64 {
-    // A new moon was on 6 January 2000 at 18:14 by the world's clock; one round takes 29.530588 days.
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64());
-    ((seconds - 947_182_440.) / 86400. / 29.530588).rem_euclid(1.)
+    moon_at(world_now())
+}
+
+const ROUND: f64 = 29.530588 * 86400.;
+
+/// The second at which it next comes to this part of its round.
+fn moon_when(from: f64, aim: f64) -> f64 {
+    let mut at = from + (aim - moon_at(from)).rem_euclid(1.) * ROUND;
+    for _ in 0..6 {
+        at += ((aim - moon_at(at) + 0.5).rem_euclid(1.) - 0.5) * ROUND;
+    }
+    if at < from { moon_when(from + 5. * 86400., aim) } else { at }
+}
+
+/// In how many days, by the calendar, it next comes to this part of its round.
+pub fn moon_in(aim: f64) -> i64 {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let today = now.wHour as f64 * 3600. + now.wMinute as f64 * 60. + now.wSecond as f64;
+    let from = world_now();
+    ((moon_when(from, aim) - from + today) / 86400.).floor() as i64
 }
 
 /// The near side of the moon as the earth sees it, north up: 256 by 256 shades of grey, made from NASA's map of the
@@ -666,20 +719,33 @@ pub fn draw_moon(c: &Canvas, at: Dot, radius: f32, round: f64, _look: &Look) {
     c.moon(at, radius, round);
 }
 
+/// What the moon is called tonight and how much of it is lit, in parts of a hundred.
 pub fn moon() -> (&'static str, u32) {
-    let round = moon_round();
+    moon_named(moon_round())
+}
+
+fn moon_named(round: f64) -> (&'static str, u32) {
     let lit = ((1. - (round * std::f64::consts::TAU).cos()) / 2. * 100.).round() as u32;
-    let name = match (round * 8. + 0.5) as u32 % 8 {
-        0 => "New moon",
-        1 => "Waxing crescent",
-        2 => "First quarter",
-        3 => "Waxing gibbous",
-        4 => "Full moon",
-        5 => "Waning gibbous",
-        6 => "Last quarter",
-        _ => "Waning crescent",
+    // The four turns have their name only within half a day of the moment itself, or the name and the figure disagree.
+    let near = (round * 4. + 0.5).rem_euclid(1.) - 0.5;
+    let name = if near.abs() < 0.5 / 29.530588 * 4. {
+        ["New moon", "First quarter", "Full moon", "Last quarter"][(round * 4.).round() as usize % 4]
+    } else {
+        ["Waxing crescent", "Waxing gibbous", "Waning gibbous", "Waning crescent"][(round * 4.) as usize % 4]
     };
     (name, lit)
+}
+
+#[test]
+fn the_moon_is_where_it_should_be() {
+    let near = |seconds: f64, aim: f64| assert!(((moon_at(seconds) - aim + 0.5).rem_euclid(1.) - 0.5).abs() < 0.004, "{}", moon_at(seconds));
+    near(947_182_440., 0.); // new, 6 January 2000, 18:14
+    near(1_798_075_680., 0.5); // full, 24 December 2026, 01:28
+    near(1_798_657_140., 0.75); // last quarter, 30 December 2026, 18:59
+    assert_eq!(moon_named(moon_at(1_798_586_160.)).0, "Waning gibbous"); // the evening before
+    assert!((moon_when(1_798_586_160., 0.75) - 1_798_657_140.).abs() < 7200.);
+    assert_eq!(moon_named(0.7501), ("Last quarter", 50));
+    assert_eq!(moon_named(0.9999).0, "New moon");
 }
 
 /// Today's date as it names the file line, and the minutes at the screen noted for it so far.
@@ -766,8 +832,8 @@ fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
 fn clock(seconds: bool) -> (String, String) {
     let (mut time, mut date) = ([0u16; 64], [0u16; 64]);
     // Test pictures may show a time of their own: "21:41".
-    let set = std::env::var("DOCKT_CLOCK").ok().filter(|_| crate::base::demo()).and_then(|c| c.split_once(':').and_then(|(h, m)| Some((h.parse().ok()?, m.parse().ok()?))));
-    let at = set.map(|(h, m)| windows::Win32::Foundation::SYSTEMTIME { wYear: 2026, wMonth: 1, wDay: 1, wHour: h, wMinute: m, ..Default::default() });
+    let set = std::env::var("DOCKT_CLOCK").ok().filter(|_| crate::base::demo()).and_then(|c| { let p: Vec<u16> = c.split(':').filter_map(|n| n.parse().ok()).collect(); (p.len() > 1).then(|| (p[0], p[1], p.get(2).copied().unwrap_or(0))) });
+    let at = set.map(|(h, m, s)| windows::Win32::Foundation::SYSTEMTIME { wYear: 2026, wMonth: 1, wDay: 1, wHour: h, wMinute: m, wSecond: s, ..Default::default() });
     unsafe {
         GetTimeFormatEx(crate::words::locale(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, at.as_ref().map(|a| a as *const _), None, Some(&mut time));
         GetDateFormatEx(crate::words::locale(), ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut date), None);
@@ -2921,6 +2987,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| {
                     // Nothing came: the last word on the same town still stands.
                     if weather.town.is_empty() && !b.weather.town.is_empty() {
+                        b.weather.offline = true;
+                        b.redraw();
                         return;
                     }
                     b.weather = *weather;

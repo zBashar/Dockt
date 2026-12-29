@@ -204,6 +204,55 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/wall.ps1 build\Dockt.exe -Old before\Dockt.exe -Look -Only "${{ contains(github.event.head_commit.message, 'films only') && 'film,flip,copy' || 'still,scene,page,film,flip,copy' }}"
+  # An empty window over two screens, as overlays have it: nothing turns black, when a commit asks for it.
+  veil:
+    needs: build
+    if: contains(github.event.head_commit.message, 'invisible window')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/veil.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Both ends of the dock are whole, in every style, when a commit asks for it.
+  ends:
+    needs: build
+    if: contains(github.event.head_commit.message, 'dock ends')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/ends.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Every tile of the board opens its own page, and the longest time fits, when a commit asks for it.
+  board:
+    needs: build
+    if: contains(github.event.head_commit.message, 'board pressed')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./tools/board.ps1 build\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build

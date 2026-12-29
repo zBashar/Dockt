@@ -116,8 +116,7 @@ pub fn sky() -> Vec<(i64, &'static str)> {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let today = number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
     let mut all: Vec<(i64, &'static str)> = Vec::new();
-    let round = crate::bar::moon_round();
-    let to = |aim: f64| (((aim - round).rem_euclid(1.)) * 29.530588).round() as i64;
+    let to = crate::bar::moon_in;
     all.push((to(0.5), "Full moon"));
     all.push((to(0.), "New moon"));
     all.push((to(0.25), "First quarter"));

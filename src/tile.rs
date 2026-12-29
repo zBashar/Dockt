@@ -1641,6 +1641,11 @@ impl Tiles {
             if let Ok(mut gone) = GONE.lock() {
                 gone.clear();
             }
+            // Each program opens its windows again in its own time: the last one would lie on top.
+            if let Some(g) = &g {
+                crate::glide::in_order(&g.all.iter().map(|a| a.0).collect::<Vec<_>>());
+                unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
+            }
             self.stage.over = false;
             self.stage.down();
             self.count("home");

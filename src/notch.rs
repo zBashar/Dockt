@@ -686,7 +686,7 @@ impl Notch {
         // ---- the clock in two sizes, so that it is sharp small and large, and the cover
         let time = self.small().0;
         for large in [false, true] {
-            let size = if large { 72. } else { 15. };
+            let size = if large { self.tall() } else { 15. };
             let (middle, half) = (dot(self.middle(), TOP + 58.), self.canvas.figures_wide(&time) * size / 2. + 8.);
             let r = rect(middle.x - half, middle.y - size * 0.8, middle.x + half, middle.y + size * 0.8);
             on.extend(self.canvas.stage_layer(Lies::Over, r, || self.canvas.figures(&time, middle, size, look.text)).map(|r| (On::Clock(large), r)));
@@ -833,7 +833,7 @@ impl Notch {
             On::Side(false, far) => Stand::onto(r, rect(shape.l + c, if far { shape.b - 3. } else { shape.t }, (shape.r - c).max(shape.l + c), if far { shape.b } else { shape.t + 3. }), 1.),
             On::Side(true, far) => Stand::onto(r, rect(if far { shape.r - 3. } else { shape.l }, shape.t + c, if far { shape.r } else { shape.l + 3. }, (shape.b - c).max(shape.t + c)), 1.),
             On::Clock(large) => {
-                let k = size / if large { 72. } else { 15. };
+                let k = size / if large { self.tall() } else { 15. };
                 let (w, h) = (r.w() * k / 2., r.h() * k / 2.);
                 // The place it was drawn around is the middle of its layer but for a part of a point.
                 let (x, y) = (middle.x + ((r.l + r.r) / 2. - self.middle()) * k, middle.y + ((r.t + r.b) / 2. - TOP - 58.) * k);
@@ -1027,6 +1027,7 @@ impl Notch {
             self.prepare();
         }
         self.let_through(false);
+        crate::bar::weather_again(1800);
         unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
         crate::toast::aside(self.on_screen(self.board()));
         crate::pop::press(crate::pop::GONE);
@@ -1079,7 +1080,8 @@ impl Notch {
             1 => *h == Hit::Notes,
             3 => matches!(h, Hit::Part(_)),
             4 => *h == Hit::Screen,
-            5 => matches!(h, Hit::Sky | Hit::Moon),
+            5 => *h == Hit::Moon,
+            6 => *h == Hit::Sky,
             _ => false,
         });
         if let Some(hit) = hit {
@@ -1227,7 +1229,7 @@ impl Notch {
         let middle = ((own.l + own.r) / 2.).clamp(b.l + 14. + half, b.r - 14. - half);
         // The large clock stays free: a page steps to its side, or goes under it where there is no room for that.
         let (time, _) = self.small();
-        let (m, clock) = (self.middle(), self.canvas.figures_wide(&time) * 36. + 16.);
+        let (m, clock) = (self.middle(), self.canvas.figures_wide(&time) * self.tall() / 2. + 16.);
         let (l, r) = if middle >= m { ((middle - half).max(m + clock), b.r - 14.) } else { (b.l + 14., (middle + half).min(m - clock)) };
         let beside = large && page != crate::sheet::LARGE + 1 && r - l >= 340.;
         let over = if beside {
@@ -1373,7 +1375,11 @@ impl Notch {
                 None => self.page(NOTES, hit),
             },
             Hit::Notes => self.page(NOTES, hit),
-            Hit::Sky | Hit::Moon => self.page(crate::sheet::LARGE + 5, hit),
+            Hit::Sky => {
+                crate::bar::weather_again(600);
+                self.page(crate::sheet::LARGE + 6, hit);
+            }
+            Hit::Moon => self.page(crate::sheet::LARGE + 5, hit),
             Hit::Screen => self.page(crate::sheet::LARGE + 4, hit),
             Hit::Part(_) => self.page(crate::sheet::LARGE + 3, hit),
         }
@@ -1518,10 +1524,18 @@ impl Notch {
         self.canvas.figures(&self.small().0, at, size, alpha(text, text.a * self.clock_there()));
     }
 
+    /// How large the clock stands on the board: 72, and less when the time is longer, with seconds and AM or PM, so that it
+    /// never leaves the middle column.
+    fn tall(&self) -> f32 {
+        let (time, _) = self.small();
+        let wide: String = time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        (crate::board::MIDDLE / self.canvas.figures_wide(&wide).max(0.1)).min(72.)
+    }
+
     fn clock_way(&self, shape: Rect) -> (Dot, f32) {
         let p = self.open.at;
         let (m, small) = (self.middle(), (shape.b.min(TOP + SMALL + 3.) + TOP) / 2.);
-        (dot(m, mix(small, TOP + 30. + 28., p)), mix(15., 72., p))
+        (dot(m, mix(small, TOP + 30. + 28., p)), mix(15., self.tall(), p))
     }
 
     /// The cover travels from its end of the small notch to its place on the board; the rest of the song comes after it.
@@ -2391,7 +2405,7 @@ impl Notch {
             self.closer(sign, 0.);
             self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
             self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
-            let day = w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1));
+            let day = if w.offline { format!(", {}", crate::bar::weather_read(&w)) } else { w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1)) };
             self.canvas.text(&format!("{}{day}", crate::words::said(&w.town)), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
         }
     }
@@ -2409,8 +2423,9 @@ impl Notch {
         self.canvas.large(&format!("{lit}%"), rect(r.l + 88., y + 16., r.r + 12., y + 44.), 20., true, look.text, Align::Left);
         self.canvas.text("lit", rect(r.l + 88., y + 42., r.r + 12., y + 60.), Font::Small, look.dim);
         self.canvas.text(name, rect(r.l, y + 92., r.r + 8., y + 112.), Font::Strong, look.text);
-        let (what, days) = if round < 0.5 { ("Full moon in {} days", (0.5 - round) * 29.530588) } else { ("New moon in {} days", (1. - round) * 29.530588) };
-        self.canvas.text(&crate::words::with(what, &[&format!("{days:.0}")]), rect(r.l, y + 111., r.r + 8., y + 130.), Font::Small, look.dim);
+        let (full, new) = (crate::bar::moon_in(0.5), crate::bar::moon_in(0.));
+        let (what, days) = if full < new && full > 0 { ("Full moon in {} days", full) } else { ("New moon in {} days", new) };
+        self.canvas.text(&crate::words::with(what, &[&days.to_string()]), rect(r.l, y + 111., r.r + 8., y + 130.), Font::Small, look.dim);
     }
 
     /// The time at the screen today, hour by hour.
@@ -2445,45 +2460,9 @@ impl Notch {
         self.zones.push((r, hit));
     }
 
-    /// The sky in colour: a sun, clouds, rain, snow or lightning.
     fn weather_sign(&self, at: Dot, code: u32) {
-        let c = &self.canvas;
         let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
-        let night = !(6..18).contains(&hour);
-        let clouded = code >= 2;
-        let sun = if clouded { dot(at.x - 8., at.y - 6.) } else { at };
-        if code <= 2 {
-            if night {
-                c.moon(sun, if clouded { 13. } else { 18. }, crate::bar::moon_round());
-            } else {
-                c.sky(sun, if clouded { 21. } else { 28. }, 0);
-            }
-        }
-        if clouded {
-            let (x, y) = (at.x + 2., at.y + 6.);
-            let (top, low) = if code >= 51 { (rgb(0xE3E7EF, 1.), rgb(0x9AA3B5, 1.)) } else { (rgb(0xFFFFFF, 1.), rgb(0xC3CAD8, 1.)) };
-            // One outline, so that no edges show inside the cloud.
-            let (mut line, puffs) = (vec![(x - 17., y + 11.)], [(x - 11., y + 3., 8.), (x + 1., y - 4., 11.), (x + 13., y + 3., 8.)]);
-            for i in 0..=34 {
-                let px = x - 19. + i as f32 * 40. / 34.;
-                let up = puffs.iter().filter_map(|p| { let d: f32 = p.2 * p.2 - (px - p.0).powi(2); (d > 0.).then(|| p.1 - d.sqrt()) }).fold(y + 11., f32::min);
-                line.push((px, up.min(y + 11.)));
-            }
-            line.push((x + 19., y + 11.));
-            c.filled(&line, top, low);
-            let wet = rgb(0x5AA9F5, 1.);
-            for i in 0..3 {
-                let (px, py) = (x - 10. + i as f32 * 9., y + 15.);
-                match code {
-                    71..=77 | 85 | 86 => c.circle(dot(px, py + 2.), 1.8, rgb(0xFFFFFF, 1.)),
-                    51..=99 => c.line(dot(px + 1.5, py), dot(px - 1., py + 6.), wet, 2.),
-                    _ => {}
-                }
-            }
-            if code >= 95 {
-                c.filled(&[(x + 1., y + 8.), (x - 5., y + 18.), (x, y + 18.), (x - 2., y + 26.), (x + 6., y + 15.), (x + 1., y + 15.), (x + 5., y + 8.)], rgb(0xFFE07A, 1.), rgb(0xFFB52E, 1.));
-            }
-        }
+        weather_sign(&self.canvas, at, code, !(6..18).contains(&hour));
     }
 
     // ------------------------------------------------------------ the PC as living parts
@@ -2671,6 +2650,8 @@ impl Notch {
         let mut out = format!("open {:.3}\r\nwants {}\r\npinned {}\r\nthrough {}\r\nshape {}\r\nsmall {}\r\nboard {}\r\n", self.open.at, self.wants as u8, self.pinned as u8, self.through as u8, on(shape), on(self.pill()), on(self.board()));
         out += &format!("visits {}\r\nhot {:?}\r\n", self.visits.is_some() as u8, self.hot);
         out += &format!("arranges {}\r\nboard is {}\r\n", self.arranges as u8, self.board.text());
+        let (time, _) = self.small();
+        out += &format!("time {time_wide:.0} {size:.0} {time}\r\npage {:?}\r\nweather {} offline: {}\r\n", crate::sheet::on_now(), self.given.weather.town, self.given.weather.offline, time_wide = self.canvas.figures_wide(&time) * self.tall(), size = self.tall());
         out += &format!("song {:.3}\r\nwith {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, if self.song.at > 0.01 { on(self.pill()) } else { String::new() }, self.tune.at, self.side.at, self.aside);
         for (r, hit) in &self.zones {
             out += &format!("zone {} {hit:?}\r\n", on(if self.full.at > 0.01 { self.canvas_flip(*r) } else { *r }));
@@ -3072,6 +3053,44 @@ pub fn escape() {
             if n.arranges { n.press(Hit::Done) } else { n.shut() }
         }
     });
+}
+
+/// The sky in colour: a sun, clouds, rain, snow or lightning.
+pub fn weather_sign(c: &Canvas, at: Dot, code: u32, night: bool) {
+    let clouded = code >= 2;
+    let sun = if clouded { dot(at.x - 8., at.y - 6.) } else { at };
+    if code <= 2 {
+        if night {
+            c.moon(sun, if clouded { 13. } else { 18. }, crate::bar::moon_round());
+        } else {
+            c.sky(sun, if clouded { 21. } else { 28. }, 0);
+        }
+    }
+    if clouded {
+        let (x, y) = (at.x + 2., at.y + 6.);
+        let (top, low) = if code >= 51 { (rgb(0xE3E7EF, 1.), rgb(0x9AA3B5, 1.)) } else { (rgb(0xFFFFFF, 1.), rgb(0xC3CAD8, 1.)) };
+        // One outline, so that no edges show inside the cloud.
+        let (mut line, puffs) = (vec![(x - 17., y + 11.)], [(x - 11., y + 3., 8.), (x + 1., y - 4., 11.), (x + 13., y + 3., 8.)]);
+        for i in 0..=34 {
+            let px = x - 19. + i as f32 * 40. / 34.;
+            let up = puffs.iter().filter_map(|p| { let d: f32 = p.2 * p.2 - (px - p.0).powi(2); (d > 0.).then(|| p.1 - d.sqrt()) }).fold(y + 11., f32::min);
+            line.push((px, up.min(y + 11.)));
+        }
+        line.push((x + 19., y + 11.));
+        c.filled(&line, top, low);
+        let wet = rgb(0x5AA9F5, 1.);
+        for i in 0..3 {
+            let (px, py) = (x - 10. + i as f32 * 9., y + 15.);
+            match code {
+                71..=77 | 85 | 86 => c.circle(dot(px, py + 2.), 1.8, rgb(0xFFFFFF, 1.)),
+                51..=99 => c.line(dot(px + 1.5, py), dot(px - 1., py + 6.), wet, 2.),
+                _ => {}
+            }
+        }
+        if code >= 95 {
+            c.filled(&[(x + 1., y + 8.), (x - 5., y + 18.), (x, y + 18.), (x - 2., y + 26.), (x + 6., y + 15.), (x + 1., y + 15.), (x + 5., y + 8.)], rgb(0xFFE07A, 1.), rgb(0xFFB52E, 1.));
+        }
+    }
 }
 
 fn clock_of(canvas: &Canvas, seconds: bool) -> (String, f32) {
