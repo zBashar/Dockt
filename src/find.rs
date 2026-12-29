@@ -46,7 +46,7 @@ const HEAD: f32 = 46.;
 pub const ALL: f32 = crate::notch::TOP + HEAD + TALL + crate::notch::ROOM;
 /// The window is never asked to be lower than this, where the screen has the room.
 const TALL: f32 = 600.;
-const PAD: f32 = 18.;
+const PAD: f32 = rules::PAD;
 const TILE: f32 = 86.;
 const CELL: f32 = 96.;
 /// In the Mac look: the room between the search field and the programs, each a glass piece of its own, and a cell
@@ -55,6 +55,8 @@ const MAC_GAP: f32 = 10.;
 const MAC_CELL: f32 = 112.;
 const COLUMNS: usize = 6;
 const STRIP: f32 = 44.;
+/// Between the tiles.
+const GAP: f32 = rules::CARD_PAD;
 /// How tall a line of the files opened lately is: a name and under it the folder.
 const LATELY: f32 = 40.;
 const FIELD: f32 = 52.;
@@ -758,12 +760,12 @@ impl Find {
     fn plan(&self) -> (usize, usize, f32) {
         if self.look.mac {
             // Nothing but the programs, in a calm grid, and the foot.
-            let tall = |rows: usize| FIELD + MAC_GAP + 14. + 30. + rows as f32 * MAC_CELL + 8. + 12. + STRIP + 10.;
+            let tall = |rows: usize| FIELD + MAC_GAP + 14. + 30. + rows as f32 * MAC_CELL + 8. + 12. + STRIP + PAD;
             let rows = [3, 2].into_iter().find(|r| tall(*r) <= self.cap).unwrap_or(1);
             return (rows, 0, tall(rows).min(self.cap));
         }
         let files = self.lately.len().div_ceil(2).min(2);
-        let tall = |pinned: usize, recent: usize| FIELD + 14. + TILE + 14. + 30. + pinned as f32 * CELL + 8. + if recent > 0 { 26. + recent as f32 * LATELY + 10. } else { 0. } + 34. + 12. + STRIP + 10.;
+        let tall = |pinned: usize, recent: usize| FIELD + PAD + TILE + PAD + 30. + pinned as f32 * CELL + 8. + if recent > 0 { 26. + recent as f32 * LATELY + 10. } else { 0. } + 34. + PAD + STRIP + PAD;
         [(2, files), (2, files.min(1)), (2, 0)].into_iter().find(|p| tall(p.0, p.1) <= self.cap).map_or((1, 0, tall(1, 0).min(self.cap)), |p| (p.0, p.1, tall(p.0, p.1)))
     }
 
@@ -1411,13 +1413,13 @@ impl Find {
     fn inner(&mut self, whole: Rect, below: Rect, mac: bool) {
         let (o, look) = (whole.t, self.look);
         self.canvas.push(whole);
-        self.canvas.icon(glyph::SEARCH, rect(PAD - 6., o, PAD + 28., o + FIELD), 16., look.dim);
+        self.canvas.icon(glyph::SEARCH, rect(PAD, o, PAD + 16., o + FIELD), 16., look.dim);
         // A chip that says which key closes it. A press on it does the same.
         let esc_w = self.canvas.measure("esc", Font::Small) + 14.;
         self.esc = rect(whole.r - PAD - esc_w, o + FIELD / 2. - 10., whole.r - PAD, o + FIELD / 2. + 10.);
         self.canvas.fill(self.esc, alpha(look.text, 0.08), if self.square { 0. } else if mac { 10. } else { rules::CHIP });
         self.canvas.text_in("esc", self.esc, Font::Small, alpha(look.text, rules::SECOND), Align::Center, false);
-        let field = rect(PAD + 34., o, self.esc.l - 10., o + FIELD);
+        let field = rect(PAD + 16. + GAP, o, self.esc.l - GAP, o + FIELD);
         self.line = field;
         self.field.draw(&self.canvas, &self.typed, "Search apps, files and settings", field, Font::Body, &look);
         if !mac {
@@ -1830,14 +1832,14 @@ impl Find {
         let arrive = |c: &Canvas, place: usize| c.part(rules::content(since, place), 6.);
 
         // ---- four tiles: the time, the weather, what plays, the PC
-        let mut y = whole.t + FIELD + 14.;
+        let mut y = whole.t + FIELD + if look.mac && !self.square { 14. } else { PAD };
         let (pinned, recent, _) = self.plan();
         arrive(&self.canvas, 0);
-        let tile_w = (r - l - 3. * 10.) / 4.;
+        let tile_w = (r - l - 3. * GAP) / 4.;
         let mac = look.mac && !self.square;
         let cell_h = if mac { MAC_CELL } else { CELL };
         for n in 0..if mac { 0 } else { 4 } {
-            let t = rect(l + n as f32 * (tile_w + 10.), y, l + n as f32 * (tile_w + 10.) + tile_w, y + TILE);
+            let t = rect(l + n as f32 * (tile_w + GAP), y, l + n as f32 * (tile_w + GAP) + tile_w, y + TILE);
             self.plate(t, Hit::Tile(n), 14., 0.055);
             zones.push((t, Hit::Tile(n)));
             let inner = t.inset(14., 10.);
@@ -1931,18 +1933,19 @@ impl Find {
             }
         }
         if !mac {
-            y += TILE + 14.;
+            y += TILE + PAD;
         }
 
         // ---- the programs: the ones used most, or all of them
         arrive(&self.canvas, 1);
-        let strip = whole.b - STRIP - 10.;
+        let strip = whole.b - STRIP - PAD;
         let head = rect(l, y, r, y + 26.);
         self.canvas.text(if self.every { "All apps" } else { "Pinned" }, head, Font::Small, alpha(look.text, rules::LABEL + 0.1));
         // The way to the other list: quiet words like the label, with a ground only under the mouse.
         let words = if self.every { "Pinned" } else { "All apps" };
         let chip_w = self.canvas.measure(&crate::words::said(words), Font::Small) + 30.;
-        let chip = rect(r - chip_w, y + 1., r, y + 25.);
+        // Its arrow ends where the tiles end; the ground under the mouse reaches a little further.
+        let chip = rect(r - chip_w, y + 1., r + 8., y + 25.);
         self.plate(chip, Hit::Every, rules::ROW, 0.);
         self.canvas.text_in(words, rect(chip.l + 8., chip.t, chip.r - 20., chip.b), Font::Small, alpha(look.text, if self.hot == Some(Hit::Every) { 1. } else { rules::SECOND }), Align::Right, false);
         self.canvas.icon(if self.every { 0xE76B } else { 0xE76C }, rect(chip.r - 20., chip.t, chip.r - 4., chip.b), 8., alpha(look.text, rules::SECOND));
@@ -2024,8 +2027,9 @@ impl Find {
         // ---- the strip at the bottom: who is at the PC, and the buttons
         arrive(&self.canvas, 4);
         // A card of its own, like the tiles: the name at one end, the signs at the other.
-        let (l, r) = (10. + 10., whole.r - 10. - 4.);
-        self.canvas.fill(rect(10., strip, whole.r - 10., strip + STRIP), if look.back == DROP { look.plate() } else { alpha(look.text, 0.06) }, if self.square { 0. } else if mac { STRIP / 2. } else { rules::CARD });
+        let (l, r) = (PAD + 9., whole.r - PAD - 2.);
+        let round = if self.square { 0. } else if mac { STRIP / 2. } else { rules::inner(crate::kit::NOTCH_ROUND, PAD) };
+        self.canvas.fill(rect(PAD, strip, whole.r - PAD, strip + STRIP), if look.back == DROP { look.plate() } else { alpha(look.text, 0.06) }, round);
         let cy = strip + STRIP / 2.;
         let user = std::env::var("USERNAME").unwrap_or_default();
         self.canvas.circle(dot(l + 13., cy), 13., alpha(look.text, 0.12));
@@ -2046,7 +2050,7 @@ impl Find {
             _ => user.clone(),
         };
         // The name and the picture open the settings of Windows; the gear opens Dockt's own.
-        let who = rect(10., strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
+        let who = rect(PAD, strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
         zones.push((who, Hit::Settings));
         self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);

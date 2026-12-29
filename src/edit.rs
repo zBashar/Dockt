@@ -35,7 +35,7 @@ const TALL: f32 = 640.;
 const SECTIONS: f32 = 200.;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const LEFT: f32 = SECTIONS + 16.;
-const RIGHT: f32 = WIDE - 20.;
+const RIGHT: f32 = WIDE - 16.;
 const HEAD: f32 = 64.;
 /// The small pictures of what goes with a style.
 const OFFER: (f32, f32) = (92., 54.);

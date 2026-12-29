@@ -72,7 +72,9 @@ pub fn rooms(all: &[Item]) -> Vec<(Item, [f32; 4])> {
     for (n, a) in all.iter().enumerate().filter(|(_, a)| matches!(a.kind, Kind::Ground | Kind::Box)) {
         let mut sides = [f32::MAX; 4];
         for (m, b) in all.iter().enumerate() {
-            let same = (b.r.w() > a.r.w() - 8. && b.r.h() > a.r.h() - 8.) || m == n;
+            // The frame inside a glass frame and a hard shadow are part of the body.
+            let own = if b.kind == Kind::Box { 16. } else { 8. };
+            let same = (b.r.w() > a.r.w() - own && b.r.h() > a.r.h() - own) || m == n;
             if same || !within(b.r, a.r) {
                 continue;
             }

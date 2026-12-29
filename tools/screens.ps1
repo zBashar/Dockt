@@ -21,6 +21,11 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out P p);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  public static string Under() { P p; GetCursorPos(out p); var s = new System.Text.StringBuilder(99); GetClassNameW(WindowFromPoint(p), s, 99); return s.ToString(); }
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
@@ -110,6 +115,14 @@ function Carry($from, $tx, $ty, $steps = 40) {
   $r = [L]::Seen((Find $from)); $x = ($r[0] + $r[2]) / 2; $y = $r[1] + $(if ($x -ge $two.Left) { 34 } else { 12 }); [L]::SetCursorPos([int]$x, [int]$y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60
   foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / $steps), [int]($y + ($ty - $y) * $n / $steps)) | Out-Null; Start-Sleep -Milliseconds 20 }
 }
+# The same, written down step by step.
+function Trace($from, $tx, $ty, $steps) {
+  $h = Find $from; $r = [L]::Seen($h); $x = ($r[0] + $r[2]) / 2; $y = $r[1] + 34; $w = [Diagnostics.Stopwatch]::StartNew()
+  function Say($what) { "      trace $($w.ElapsedMilliseconds) ${what}: $([L]::Seen($h) -join ',') zoomed $([L]::IsZoomed($h)) mouse $([Windows.Forms.Cursor]::Position) under it $([L]::Under())" }
+  [L]::SetCursorPos([int]$x, [int]$y) | Out-Null; Start-Sleep -Milliseconds 300; Say "there"; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; Say "down"
+  foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / $steps), [int]($y + ($ty - $y) * $n / $steps)) | Out-Null; Start-Sleep -Milliseconds 20; Say "step $n" }
+  [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); foreach ($n in 1..12) { Start-Sleep -Milliseconds 180; Say "after" }
+}
 function Let-Go { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 2200 }
 function In($n, $s) { $r = [L]::Seen((Find $n)); $m = ($r[0] + $r[2]) / 2; $m -ge $s.Left -and $m -lt $s.Right }
 function Lie($names1, $names2, $what) {
@@ -128,7 +141,7 @@ foreach ($count in 0, 1, 2, 3) {
   $r = [L]::Seen((Find "A")); foreach ($n in 1..30) { [L]::SetCursorPos([int]($two.Left + 1000 + ($one.Left + 250 - $two.Left - 1000) * $n / 30), [int]($two.Top + 500 - 100 * $n / 30)) | Out-Null; Start-Sleep -Milliseconds 20 }; Start-Sleep -Milliseconds 1300; Lie @("B", "C") $stay "$count there, back over its own"; Let-Go; Lie $first $stay "$count there, let go on its own screen"
   # Over and let go, slowly and in one quick move, in the middle and on the free strip at the top.
   Carry "A" ($two.Left + 3000) ($two.Top + 600); Start-Sleep -Milliseconds 500; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, carried over"; Picture "carried-$count"
-  Carry "A" ($one.Left + 300) ($one.Top + 300) 6; Let-Go; Lie $first $stay "$count there, thrown back"
+  if ($count -eq 0) { Trace "A" ($one.Left + 300) ($one.Top + 300) 6 } else { Carry "A" ($one.Left + 300) ($one.Top + 300) 6; Let-Go }; Lie $first $stay "$count there, thrown back"
   Carry "A" ($two.Left + 2500) ($two.Top + 40) 5; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, thrown to the strip at the top"
   # By Windows' own keys.
   Key 0x5B; Key 0x10; Tap 0x25; Key 0x10 $true; Key 0x5B $true; Start-Sleep 3; if (-not (In "A" $one)) { "      Windows+Shift+Left did not bring it" ; Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go }; Lie $first $stay "$count there, back by Windows+Shift+Left"

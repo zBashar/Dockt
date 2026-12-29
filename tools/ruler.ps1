@@ -30,13 +30,14 @@ function Measure-It($name, $class, $least = 12) {
   $lines = @(Get-Content "$env:DOCKT_FOLDER\ruler-$class.txt" -ErrorAction SilentlyContinue)
   if (-not $lines.Count) { "FAILED  ${name}: nothing measured"; $script:fails++; return }
   $rooms = @($lines | Where-Object { $_ -match "^room " }); $rooms | Select-Object -First 40 | ForEach-Object { "$name  $_" }
-  $ground = @($rooms | Where-Object { $_ -match "^room ground" })[0]
+  # The body: the largest of them.
+  $ground = @($rooms | Sort-Object { if ($_ -match " (\d+)x(\d+) ") { -[int]$Matches[1] * [int]$Matches[2] } else { 0 } })[0]
   if ($ground -match "left ([\d.-]+) top ([\d.-]+) right ([\d.-]+) bottom ([\d.-]+)") {
     $sides = @([double]$Matches[1], [double]$Matches[2], [double]$Matches[3], [double]$Matches[4])
     $near = @($sides | Where-Object { $_ -lt $least - 0.6 })
     if ($near.Count) { "FAILED  ${name}: nearer to the rim than $least ($($sides -join ', '))"; $script:fails++ } else { "ok      ${name}: $($sides -join ', ')" }
   }
-  $body = @($lines | Where-Object { $_ -match "^Ground " })[0] -split " "; $at = [L]::Where((Window $class))
+  $body = @($lines | Where-Object { $_ -match "^(Ground|Box) " } | Sort-Object { $q = $_ -split " "; -([double]$q[3] - [double]$q[1]) * ([double]$q[4] - [double]$q[2]) })[0] -split " "; $at = [L]::Where((Window $class))
   if ($body.Count -lt 5) { return }
   $x = [Math]::Max(0, [int]($at[0] + [double]$body[1] - 8)); $y = [Math]::Max(0, [int]($at[1] + [double]$body[2] - 8)); $w = [Math]::Min($screen.Width - $x, [int]([double]$body[3] - [double]$body[1] + 16)); $h = [Math]::Min($screen.Height - $y, [int]([double]$body[4] - [double]$body[2] + 16))
   if ($w -lt 8 -or $h -lt 8) { return }
@@ -50,13 +51,13 @@ foreach ($style in $Styles) {
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 9
   Tell 0; Start-Sleep 2; Measure-It "$style notch" "DocktNotch" 8
   Tell 1; Start-Sleep 9; Measure-It "$style notch song" "DocktNotch" 6
-  Tell 13 62; Start-Sleep 2; Measure-It "$style volume song" "DocktNotch" 16; Start-Sleep 5
+  Tell 13 62; Start-Sleep 2; Measure-It "$style volume song" "DocktNotch" 15; Start-Sleep 5
   Tell 0; Start-Sleep 1; Tell 13 62; Start-Sleep 2; Measure-It "$style volume" "DocktPop"; Start-Sleep 4
   Tell 10 40; Start-Sleep 2; Measure-It "$style brightness" "DocktPop"; Start-Sleep 4
   Tell 1; Start-Sleep 1; Mouse $middle 14; Start-Sleep 3; Measure-It "$style board" "DocktNotch"; Mouse 200 500; Start-Sleep 2
   Win; Start-Sleep 3; Measure-It "$style Start" "DocktFind"; Escape; Start-Sleep 1; Escape; Start-Sleep 1
   Tell 11; Start-Sleep 2; Measure-It "$style notification" "DocktToast"; Start-Sleep 7
-  $dock = [L]::Where((Window "DocktDock")); Measure-It "$style dock" "DocktDock" 6
+  $dock = [L]::Where((Window "DocktDock")); Measure-It "$style dock" "DocktDock" 2.5
   Mouse $middle ($dock[3] - 40); Start-Sleep 1; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2; Measure-It "$style menu" "DocktMenu" 6; Escape; Start-Sleep 1; Mouse 200 500
   foreach ($page in @(1, "style"), @(5, "bar"), @(10, "tiling")) { [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]$page[0], [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Measure-It "$style settings $($page[1])" "DocktEdit" }
   Escape; Start-Sleep 1

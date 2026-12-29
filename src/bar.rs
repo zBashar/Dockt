@@ -2860,6 +2860,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_READ => {
                 crate::desk::read();
                 crate::second::read();
+                crate::live::read();
                 if w.0 == 1 {
                     // A style is only tried on or taken off again: nothing else is read anew.
                     with(|b| {
