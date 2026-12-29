@@ -1060,6 +1060,17 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     # The widget may still be settling on its line: the place is read again until what is kept says the same.
     $kept = Wait { $script:d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "; (Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1 } 6
     Check $kept "and its place is kept"
+    # Again and again: once in many times it was left lying where the mouse let go of it.
+    $lost = 0
+    foreach ($round in 1..8) {
+      $side = if ($round % 2) { -1 } else { 1 }
+      $cx = ([int]$script:d[2] + [int]$script:d[4]) / 2; $cy = ([int]$script:d[3] + [int]$script:d[5]) / 2
+      [W]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 200; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 100
+      foreach ($n in 1..9) { [W]::mouse_event(1, (3 * $side), (5 * $side), 0, 0); Start-Sleep -Milliseconds 15 }
+      [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 900
+      if (-not (Wait { $script:d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "; (Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1 } 4)) { $lost++ }
+    }
+    Check ($lost -eq 0) "carried eight times more it always glides to its place: $lost left beside it"
     Snap "desk-carried"
   }
   # A window opened over them lies above them.
