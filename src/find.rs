@@ -1619,7 +1619,7 @@ impl Find {
         // From the size it had to a quiet one at the top, and back into the notch.
         let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
         // Out of the open board it waits until what was on it has gone.
-        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
+        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.03, 0.45) };
         // Back the same way it came: it goes as the room for it goes, and never leaves an empty shape behind.
         let clear = pour::soft(p, from, to);
         OnWay { shape, round, clock: dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), size: mix(size, 20., p), clear }

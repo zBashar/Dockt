@@ -820,6 +820,8 @@ impl Tiles {
         // Where it comes from can be another screen than where it goes.
         touched.extend(go.iter().map(|g| screen_of(self.all[g.0].window)));
         self.cover(&touched);
+        // Both sides of a line that was let go settle together, else the gap between them would open for a moment.
+        let next = if self.pulled { 0 } else { NEXT };
         let mut turn = 0;
         for (i, to) in go {
             if self.all[i].large {
@@ -849,14 +851,14 @@ impl Tiles {
                 (t.at, t.from, t.new) = (from, from, true);
                 continue;
             }
-            self.send(i, to, self.long(TIME), turn * NEXT);
+            self.send(i, to, self.long(TIME), turn * next);
             turn += 1;
         }
         for i in home {
             // Out of the layout: back to where it was before, one a little after the other.
             self.all[i].tiled = false;
             let to = if self.all[i].full { monitor(self.all[i].screen).1 } else { self.all[i].before };
-            self.send(i, to, self.long(TIME), turn * NEXT);
+            self.send(i, to, self.long(TIME), turn * next);
             turn += 1;
         }
     }
@@ -1133,26 +1135,37 @@ impl Tiles {
         let Some(held) = &self.held else { return };
         let (window, chosen) = (held.window, held.place);
         let Some(at) = self.all.iter().position(|t| t.window == window && t.here) else { return };
+        if self.all[at].large {
+            // Pulled off the top of the screen, it does not fill it any more.
+            self.all[at].large = unsafe { IsZoomed(hwnd(window)) }.as_bool();
+        }
         if self.all[at].float || self.all[at].large {
             return;
         }
         let p = mouse();
         let screen = unsafe { MonitorFromPoint(POINT { x: p[0] as i32, y: p[1] as i32 }, MONITOR_DEFAULTTONEAREST).0 as isize };
-        let place = match self.rule(screen) {
+        let mut mine = self.on_screen(screen);
+        let place = match self.rule(screen).filter(|_| mine.iter().any(|&i| i != at)) {
             None => Some((screen, None)),
             Some(layout) => {
-                let mine = self.on_screen(screen);
-                if mine.iter().all(|&i| i == at) {
-                    Some((screen, None))
-                } else {
-                    // Between two places a strip belongs to neither: there the last choice stays, so nothing flickers.
-                    let edge = if now { 0. } else { 22. * scale_of(screen) };
-                    self.plan_of(screen, layout, &mine).into_iter().find_map(|(n, r)| {
-                        let place = (screen, Some(n));
-                        let e = if chosen == Some(place) { 0. } else { edge };
-                        (p[0] >= r[0] + e && p[0] < r[2] - e && p[1] >= r[1] + e && p[1] < r[3] - e).then_some(place)
-                    })
+                // On another screen than its own the places are those with one window more.
+                if !mine.contains(&at) {
+                    mine.push(at);
                 }
+                // Between two places a strip belongs to neither: there the last choice stays, so nothing flickers.
+                let edge = if now { 0. } else { 22. * scale_of(screen) };
+                let all = self.plan_of(screen, layout, &mine);
+                let in_it = all.iter().find_map(|(n, r)| {
+                    let place = (screen, Some(*n));
+                    let e = if chosen == Some(place) { 0. } else { edge };
+                    (p[0] >= r[0] + e && p[0] < r[2] - e && p[1] >= r[1] + e && p[1] < r[3] - e).then_some(place)
+                });
+                // Just come to this screen, or let go on a strip of it: the nearest place, never one on the last screen.
+                in_it.or_else(|| {
+                    let far = |r: &Four| [0, 1].map(|i| (r[i] - p[i]).max(p[i] - r[i + 2]).max(0.)).iter().sum::<f32>();
+                    let near = all.iter().min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
+                    near.filter(|_| chosen.is_none_or(|c| c.0 != screen)).map(|(n, _)| (screen, Some(*n)))
+                })
             }
         };
         let Some(held) = &mut self.held else { return };
@@ -1168,10 +1181,10 @@ impl Tiles {
         (held.place, held.want) = (Some(place), None);
         self.as_before();
         let Some(at) = self.all.iter().position(|t| t.window == window) else { return };
-        match place.1.and_then(|n| self.on_screen(place.0).get(n).copied()) {
-            Some(over) if over != at => self.swap(at, over),
-            Some(_) => {}
-            None => self.all[at].screen = place.0,
+        if self.all[at].screen != place.0 {
+            self.carry(at, place.0, place.1);
+        } else if let Some(over) = place.1.and_then(|n| self.on_screen(place.0).get(n).copied()).filter(|o| *o != at) {
+            self.all.swap(at, over);
         }
         self.lay(false);
     }
@@ -1198,7 +1211,7 @@ impl Tiles {
                 // It stays where it is put, over the others or beside them, and they share its room.
                 if let Some(t) = self.held.as_ref().map(|h| h.window).and_then(|w| self.all.iter_mut().find(|t| t.window == w && !t.large)) {
                     (t.float, t.tiled, t.aim, t.moving) = (true, false, None, false);
-                    t.before = seen(t.window).0;
+                    (t.before, t.screen) = (seen(t.window).0, screen_of(t.window));
                 }
                 self.held = None;
                 return self.lay(false);
@@ -1211,6 +1224,7 @@ impl Tiles {
         let p = mouse();
         let screen = unsafe { MonitorFromPoint(POINT { x: p[0] as i32, y: p[1] as i32 }, MONITOR_DEFAULTTONEAREST).0 as isize };
         let whole = held.edges == Some([false; 4]);
+        let was = held.base.iter().find(|b| b.0 == held.window).map_or(self.all[at].screen, |b| b.1);
         self.all[at].large = unsafe { IsZoomed(hwnd(held.window)) }.as_bool();
         if !self.all[at].tiled {
             // One that floats lies where it is put.
@@ -1220,9 +1234,18 @@ impl Tiles {
             }
         }
         if self.all[at].large {
-            return;
+            // Let go at the top of a screen it fills that one, and has its place there.
+            if whole && self.all[at].screen != screen {
+                self.carry(at, screen, None);
+            }
+            if let Some(at) = self.all.iter().position(|t| t.window == held.window) {
+                self.settles(at, was);
+                self.all[at].aim = None;
+            }
+            return self.lay(false);
         }
         if whole {
+            self.settles(at, was);
             if self.rule(screen).is_none() {
                 // To a screen without tiling: it stays where it was let go.
                 let now = seen(held.window).0;
@@ -1241,10 +1264,28 @@ impl Tiles {
         }
     }
 
-    fn swap(&mut self, a: usize, b: usize) {
-        let (x, y) = (self.all[a].screen, self.all[b].screen);
-        (self.all[a].screen, self.all[b].screen) = (y, x);
-        self.all.swap(a, b);
+    /// To another screen, as the window with this number there: those from there on move up by one, and none leaves.
+    fn carry(&mut self, at: usize, screen: isize, n: Option<usize>) {
+        let mut t = self.all.remove(at);
+        t.screen = screen;
+        let others = self.on_screen(screen);
+        let to = n.and_then(|n| others.get(n).copied()).or(others.last().map(|l| l + 1)).unwrap_or(self.all.len());
+        self.all.insert(to, t);
+    }
+
+    /// It belongs to another screen for good. Once tiling is off it goes back to a place there, not to the old screen.
+    fn settles(&mut self, at: usize, was: isize) {
+        let t = &mut self.all[at];
+        if t.screen == was {
+            return;
+        }
+        let (a, b) = (monitor(was).1, monitor(t.screen).1);
+        for i in 0..2 {
+            let wide = (t.before[i + 2] - t.before[i]).min(b[i + 2] - b[i]);
+            let from = (b[i] + t.before[i] - a[i]).min(b[i + 2] - wide).max(b[i]);
+            (t.before[i], t.before[i + 2]) = (from, from + wide);
+        }
+        (t.least, t.learnt, t.again) = (least(t.window), None, 0);
     }
 
     /// Now and then: a window that moved by itself is put back, a few times at most, and a screen whose room is
@@ -1261,11 +1302,20 @@ impl Tiles {
         }
         // Brought to another screen in some other way than by hand (a key, a program itself): it belongs there now.
         let mut other = false;
-        for t in self.all.iter_mut().filter(|t| t.here && !t.moving && !t.large) {
-            let screen = screen_of(t.window);
-            if screen != t.screen {
-                (t.screen, t.aim, t.asked, t.at) = (screen, None, None, seen(t.window).0);
-                other = true;
+        for i in 0..self.all.len() {
+            let (window, was) = (self.all[i].window, self.all[i].screen);
+            if !self.all[i].here || self.all[i].moving || screen_of(window) == was {
+                continue;
+            }
+            other = true;
+            self.all[i].screen = screen_of(window);
+            self.settles(i, was);
+            let free = self.rule(self.all[i].screen).is_none();
+            let t = &mut self.all[i];
+            (t.aim, t.asked, t.at) = (None, None, seen(window).0);
+            if free && !t.large {
+                // Without tiling there it stays where it was brought.
+                (t.tiled, t.before, t.full) = (false, t.at, false);
             }
         }
         if other {
@@ -1319,7 +1369,17 @@ impl Tiles {
                 match beside(&places, from, n % 4) {
                     Some(to) if n < 4 => crate::tasks::show(self.all[to].window),
                     Some(to) if self.all[at].tiled => {
-                        self.swap(at, to);
+                        let there = self.all[to].screen;
+                        if there == screen {
+                            self.all.swap(at, to);
+                        } else {
+                            // On the next screen it gets a place of its own: nobody has to leave for it.
+                            let n = self.on_screen(there).iter().position(|&i| i == to);
+                            self.carry(at, there, n);
+                            if let Some(at) = self.all.iter().position(|t| t.window == front) {
+                                self.settles(at, screen);
+                            }
+                        }
                         self.lay(false);
                     }
                     // Nothing lies there, but perhaps a screen without windows.
@@ -1327,6 +1387,7 @@ impl Tiles {
                         let empty: Vec<(usize, Four)> = screens().iter().enumerate().filter(|(_, s)| s.0 != screen).map(|(i, s)| (i, s.2)).collect();
                         if let Some(to) = beside(&empty, from, n % 4) {
                             self.all[at].screen = screens()[to].0;
+                            self.settles(at, screen);
                             self.lay(false);
                         }
                     }
@@ -1357,7 +1418,7 @@ impl Tiles {
             }
             11 => {
                 if let Some(first) = self.on_screen(screen).first().copied().filter(|f| *f != at && self.all[at].tiled) {
-                    self.swap(at, first);
+                    self.all.swap(at, first);
                     self.lay(false);
                 }
             }

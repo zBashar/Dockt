@@ -10,10 +10,17 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [StructLayout(LayoutKind.Sequential)] public struct MI { public int s; public R m; public R w; public int f; }
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(P p, uint f);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr h, ref MI m);
+  public static int[] Screen(int x, int y) { var p = new P(); p.x = x; p.y = y; var m = new MI(); m.s = 40; GetMonitorInfoW(MonitorFromPoint(p, 2), ref m); return new int[] { m.m.l, m.m.t, m.m.r - m.m.l, m.m.b - m.m.t }; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
@@ -24,7 +31,7 @@ public static class L {
   public static int Size(string d, int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsExW(d, m, IntPtr.Zero, 1, IntPtr.Zero); }
 }
 "@
-[L]::SetProcessDPIAware() | Out-Null
+[L]::SetProcessDPIAware() | Out-Null; [L]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
 # ---- the second screen
 New-Item -ItemType Directory -Force C:\VirtualDisplayDriver, "$PWD\vdd" | Out-Null
 [IO.File]::WriteAllText("C:\VirtualDisplayDriver\vdd_settings.xml", "<?xml version='1.0' encoding='utf-8'?><vdd_settings><monitors><count>1</count></monitors><gpu><friendlyname>default</friendlyname></gpu><global><g_refresh_rate>60</g_refresh_rate></global><resolutions><resolution><width>5120</width><height>1440</height><refresh_rate>60</refresh_rate></resolution><resolution><width>1920</width><height>1080</height><refresh_rate>60</refresh_rate></resolution></resolutions></vdd_settings>")
@@ -49,7 +56,7 @@ if (-not $other) { "FAILED  there is no second screen"; exit 1 }
 "to 5120x1440: $([L]::Size($other.DeviceName, 5120, 1440))"; Start-Sleep 4
 Add-Type -Name M -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);'
 $all = [L].Assembly; $code = [Windows.Forms.Screen].GetField("s_screens", "NonPublic,Static"); if ($code) { $code.SetValue($null, $null) }
-$one = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $two = ([Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1).Bounds; "one $one two $two"
+$one = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $two = ([Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1).Bounds; $k = [L]::Screen(($two.Left + 20), ($two.Top + 20)); $two = New-Object Drawing.Rectangle $k[0], $k[1], $k[2], $k[3]; "one $one two $two"
 $fails = 0; function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 function Picture($name) {
@@ -97,8 +104,46 @@ Set-It "tile_screens=$($k1[1]):2;$($k2[1]):4"; $a = Rects $first; $b = Rects $se
 # ---- aside: each to the edges of its own screen
 Win 0x44; Start-Sleep -Milliseconds 200; Picture "aside-half"; Start-Sleep 2; Picture "aside"; Win 0x44; Start-Sleep 3; $c = Rects $first; $d = Rects $second
 Check ((Text $c) -eq (Text $a) -and (Text $d) -eq (Text $b)) "Windows+D and back on both: $(Text $c) | $(Text $d)"
-# ---- pulled from one screen to the other
-$r = $c["A"]; $x = ($r[0] + $r[2]) / 2; $y = $r[1] + 12; $tx = $two.Left + 2000; $ty = $two.Top + 500; At $x $y; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); foreach ($n in 1..40) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / 40), [int]($y + ($ty - $y) * $n / 40)) | Out-Null; Start-Sleep -Milliseconds 20 }; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2
-$a = Rects $first; $b = Rects $second; Picture "carried"; "carried over: $(Text $a) | $(Text $b)"; State | Where-Object { $_ -match "^glide" }
+# ---- pulled from one screen to the other: it moves there, the others make room for it, and nobody is sent back
+function Carry($from, $tx, $ty, $steps = 40) {
+  $r = [L]::Seen((Find $from)); $x = ($r[0] + $r[2]) / 2; $y = $r[1] + 12; [L]::SetCursorPos([int]$x, [int]$y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60
+  foreach ($n in 1..$steps) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / $steps), [int]($y + ($ty - $y) * $n / $steps)) | Out-Null; Start-Sleep -Milliseconds 20 }
+}
+function Let-Go { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 2200 }
+function In($n, $s) { $r = [L]::Seen((Find $n)); $m = ($r[0] + $r[2]) / 2; $m -ge $s.Left -and $m -lt $s.Right }
+function Lie($names1, $names2, $what) {
+  $a = Rects $names1; $b = Rects $names2
+  Check ((@($names1 | Where-Object { -not (In $_ $one) }).Count -eq 0) -and (@($names2 | Where-Object { -not (In $_ $two) }).Count -eq 0) -and (Fits $a $one) -and (Fits $b $two)) "${what}: $(Text $a) | $(Text $b)"
+}
+function Away($names) { foreach ($n in $names) { [L]::ShowWindow((Find $n), 7) | Out-Null }; Start-Sleep -Milliseconds 1800 }
+function Again($names) { foreach ($n in $names) { [L]::ShowWindow((Find $n), 4) | Out-Null }; Start-Sleep -Milliseconds 1800 }
+Set-It "tile_screens=", "layout=0"
+$two4 = $second
+foreach ($count in 0, 1, 2, 3) {
+  $stay = @($two4 | Select-Object -First $count); Away @($two4 | Select-Object -Skip $count); Lie $first $stay "$count windows on the other screen, before"
+  # Over the other screen, still in the hand: there is room for it already, and the gap it left is closed.
+  Carry "A" ($two.Left + 1000) ($two.Top + 500); Start-Sleep -Milliseconds 1300; Lie @("B", "C") $stay "$count there, in the hand over it"; Picture "over-$count"
+  # Back again during the same pull: as if nothing had been.
+  $r = [L]::Seen((Find "A")); foreach ($n in 1..30) { [L]::SetCursorPos([int]($two.Left + 1000 + ($one.Left + 250 - $two.Left - 1000) * $n / 30), [int]($two.Top + 500 - 100 * $n / 30)) | Out-Null; Start-Sleep -Milliseconds 20 }; Start-Sleep -Milliseconds 1300; Lie @("B", "C") $stay "$count there, back over its own"; Let-Go; Lie $first $stay "$count there, let go on its own screen"
+  # Over and let go, slowly and in one quick move, in the middle and on the free strip at the top.
+  Carry "A" ($two.Left + 3000) ($two.Top + 600); Start-Sleep -Milliseconds 500; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, carried over"; Picture "carried-$count"
+  Carry "A" ($one.Left + 300) ($one.Top + 300) 6; Let-Go; Lie $first $stay "$count there, thrown back"
+  Carry "A" ($two.Left + 2500) ($two.Top + 40) 5; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, thrown to the strip at the top"
+  # By Windows' own keys.
+  Key 0x5B; Key 0x10; Tap 0x25; Key 0x10 $true; Key 0x5B $true; Start-Sleep 3; if (-not (In "A" $one)) { "      Windows+Shift+Left did not bring it" ; Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go }; Lie $first $stay "$count there, back by Windows+Shift+Left"
+  # Moved there by its own program.
+  [L]::SetWindowPos((Find "A"), [IntPtr]::Zero, ($two.Left + 700), ($two.Top + 300), 900, 700, 0x14) | Out-Null; Start-Sleep 3; Lie @("B", "C") (@("A") + $stay) "$count there, brought by its program"
+  # Escape: back to where it was.
+  Carry "A" ($one.Left + 300) ($one.Top + 300); Start-Sleep -Milliseconds 700; Tap 0x1B; Start-Sleep -Milliseconds 300; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, Escape"
+  # One that filled its screen, taken off its top.
+  Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go; [L]::ShowWindow((Find "A"), 3) | Out-Null; Start-Sleep 2; Carry "A" ($two.Left + 1500) ($two.Top + 600); Start-Sleep -Milliseconds 500; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, one that had filled its screen"
+  Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go; Again @($two4 | Select-Object -Skip $count); Lie $first $two4 "all as before"
+}
+# A screen without tiling: it stays there where it is put.
+Set-It "tile_screens=$($k2[1]):off"; Carry "A" ($two.Left + 1000) ($two.Top + 500); Let-Go; Check ((In "A" $two) -and (Fits (Rects @("B", "C")) $one)) "no tiling there: it stays where it was let go: $(Text (Rects $first))"
+[L]::SetWindowPos((Find "B"), [IntPtr]::Zero, ($two.Left + 1700), ($two.Top + 300), 900, 700, 0x14) | Out-Null; Start-Sleep 3; Check (In "B" $two) "no tiling there, brought by its program: $(Text (Rects $first))"
+State | Where-Object { $_ -match "^glide" }
+# Tiling off: nobody goes back to a screen it has left.
+Set-It "tile_screens="; Set-It "tiling=0"; Start-Sleep 2; Check ((In "A" $two) -and (In "B" $two) -and (In "C" $one)) "tiling off: each stays on its screen: $(Text (Rects $first))"; Picture "off"
 [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

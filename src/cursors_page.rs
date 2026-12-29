@@ -11,8 +11,8 @@ const SIZES: [(u32, &str); 4] = [(100, "Windows default"), (125, "Larger"), (150
 const NAMES: [&str; 14] = ["Normal select", "Link select", "Text select", "Busy", "Working in background", "Precision select", "Alternate select", "Diagonal resize 1", "Diagonal resize 2", "Horizontal resize", "Vertical resize", "Move", "Unavailable", "Help select"];
 /// The moods a set plays under the mouse: which cursor, and for how long.
 const MOODS: [(usize, u64); 6] = [(0, 420), (0, 560), (1, 900), (2, 760), (3, 1500), (4, 1300)];
-/// How far a press is in, over its time: in, held for a moment, out with a small spring.
-const PRESS: [f32; 12] = [0., 0.45, 0.85, 1., 1., 1., 0.55, 0.1, -0.3, -0.38, -0.18, 0.];
+/// How far a press is in, over its time: in, held for a moment, and calmly out.
+const PRESS: [f32; 10] = [0., 0.45, 0.85, 1., 1., 1., 0.65, 0.35, 0.12, 0.];
 /// At most so many pictures are drawn anew in one go, so that the page never stands still.
 const AT_ONCE: usize = 5;
 

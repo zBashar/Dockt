@@ -1,6 +1,6 @@
 //! The notch: one shape in the middle of the top edge. Small, it is the clock. The mouse on it, and it grows into a
 //! board with everything at once: the song and the settings, the clock with the days and what arrived, the sky, and
-//! the PC as living parts. A song that plays pulls a droplet out of its left side, a timer one out of its right.
+//! the PC as living parts. While a song plays it is wider, its cover at one end and moving bars at the other; a timer pulls a droplet out of its right.
 //!
 //! All of it is one window that never changes its size, so nothing is ever handed from one window to another. While
 //! the board is shut the window lets the mouse through, and the strip of the bar under it hears the mouse. The bar
@@ -45,15 +45,17 @@ pub const TOP: f32 = crate::kit::NOTCH_GAP;
 pub const SMALL: f32 = crate::kit::NOTCH_HIGH;
 /// The strip that is kept free for it: as much air under the pill as over it.
 pub const STRIP: f32 = SMALL + 2. * TOP;
-/// The cover in the small droplet: as far from its rim at the end as above and below, and round like it.
+/// The cover in the small notch: as far from its rim at the end as above and below, and round like it.
 const COVER: f32 = 20.;
-/// The droplet of the song: the cover, the bars that move with it, the room between and at the ends.
-const SONG: f32 = (SMALL - COVER) / 2. + COVER + 8. + BARS + END;
+/// How much wider the notch is at each side while a song plays: the cover at one end, the bars that move with the song at
+/// the other, and as much room at both, so that the clock stays where it was.
+const SONG: f32 = 27.;
 const BARS: f32 = 19.5;
 const END: f32 = 12.;
 /// The song's own board, and how much more it is with the sound at its foot.
 const TUNE: (f32, f32) = (330., 116.);
 const LOUD: f32 = 42.;
+const TUNE_ROUND: f32 = 24.;
 /// Room beside and under the board, for its shadow of light and for swinging a little over.
 pub const ROOM: f32 = 24.;
 /// How round the board is.
@@ -68,7 +70,7 @@ const GRACE: f32 = 14.;
 #[derive(Clone, Default)]
 pub struct Given {
     pub song: Option<crate::media::Song>,
-    /// It has its droplet: it plays, or was paused a moment ago.
+    /// It is shown beside the clock: it plays, or was paused a moment ago.
     pub shown: bool,
     /// Which cover it is; another number, another picture.
     pub cover: u64,
@@ -161,14 +163,13 @@ enum Hit {
 /// What moves over the stage while the board comes and goes, each a layer of its own.
 #[derive(Clone, Copy)]
 enum On {
-    /// What goes in under the growing shape: the droplet of the song, or that of the timer.
-    Droplet(bool, Rect),
-    /// What stays as it is: the small notch and the clock while the song's board moves.
-    Still,
+    /// What goes in under the growing shape: the droplet of the timer.
+    Droplet(Rect),
     Glass,
-    /// The words and keys of the song's board, and the bars in its droplet.
+    /// The words and keys of the song's board, and the bars at the end of the small notch.
     Words,
-    Bars,
+    /// And where the end of the notch was when they were drawn.
+    Bars(f32),
     /// The piece the small notch was made of.
     Pill,
     /// A part of the board, or the day; and how much of it there would be at rest.
@@ -213,7 +214,7 @@ struct Notch {
     pulled: Option<Pulled>,
     pressed_at: Option<(Dot, Option<usize>)>,
     /// How far the board is open, how much there is of what is on it, how swollen the small notch is, how far the
-    /// droplet of the song and the one of the timer are out, and how far the song's own small board is open.
+    /// song beside the clock and the droplet of the timer are out, and how far the song's own small board is open.
     open: Way,
     full: Way,
     swell: Way,
@@ -227,6 +228,8 @@ struct Notch {
     /// it is and whether it is off, and the level on its way there.
     loud: Way,
     louds: u64,
+    /// The cover and the bars beside the clock: they go out when Start takes the shape.
+    tells: Way,
     volume: (u32, bool),
     level: f32,
     over: bool,
@@ -241,7 +244,7 @@ struct Notch {
     visits: Option<RECT>,
     /// Until when it stays there though it is small: something hangs from it.
     leans: u64,
-    /// Since when the mouse is on the small notch or on the droplet, and since when it is away.
+    /// Since when the mouse is on the small notch, and since when it is away.
     rests: u64,
     away: u64,
     /// The song as it was last, so that it leaves as it was; since when it is gone.
@@ -253,8 +256,8 @@ struct Notch {
     hides: bool,
     /// Which cover it is, and it as pictures of three sizes: a large one squeezed small would flicker as it grows.
     cover: (u64, Vec<ID2D1Bitmap>),
-    /// The droplet of the song and the one on the right have come off, and hang on again only on their way back.
-    parted: [bool; 2],
+    /// The droplet has come off, and hangs on again only on its way back.
+    parted: bool,
     zones: Vec<(Rect, Hit)>,
     /// What can be pressed on the things that are only pictures while all moves.
     kept: HashMap<usize, Vec<(Rect, Hit)>>,
@@ -330,7 +333,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 fn between(a: Rect, b: Rect, t: f32) -> Rect {
     rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t))
 }
-/// Where the cover is in the small droplet.
+/// Where the cover is in the small notch.
 fn small_cover(r: Rect) -> Rect {
     let in_it = (SMALL - COVER) / 2.;
     rect(r.l + in_it, TOP + in_it, r.l + in_it + COVER, TOP + in_it + COVER)
@@ -420,8 +423,13 @@ impl Notch {
         clock_of(&self.canvas, self.settings.seconds)
     }
 
+    /// How wide the small notch is, with the song in it or without.
+    fn wide(&self) -> f32 {
+        self.small().1 + 2. * SONG * self.song.at.max(0.)
+    }
+
     fn pill(&self) -> Rect {
-        let (m, w) = (self.middle(), self.small().1 + 12. * self.swell.at);
+        let (m, w) = (self.middle(), self.wide() + 12. * self.swell.at);
         rect(m - w / 2., TOP, m + w / 2., TOP + SMALL + 3. * self.swell.at)
     }
 
@@ -432,23 +440,22 @@ impl Notch {
 
     /// The one shape as it is right now, and how round.
     fn shape(&self) -> (Rect, f32) {
-        let (small, board, p) = (self.pill(), self.board(), self.open.at);
+        let (small, board, p) = (self.tuned(), self.board(), self.open.at);
         let r = between(small, board, p);
         let r = rect(r.l, TOP, r.r, r.b.max(TOP + SMALL));
-        (r, if self.square { 0. } else { mix(small.h() / 2., ROUND, p.clamp(0., 1.)).min(r.h() / 2.) })
+        (r, if self.square { 0. } else { mix(mix(SMALL / 2., TUNE_ROUND, self.tune.at.clamp(0., 1.)), ROUND, p.clamp(0., 1.)).min(r.h() / 2.) })
     }
 
-    /// The droplet of the song (or, `right`, of the timer) as it is right now, `None` while it is within the notch.
-    fn drop(&self, shape: Rect, right: bool) -> Option<Rect> {
-        let out = if right { self.side.at } else { self.song.at };
+    /// The droplet of the timer as it is right now, `None` while it is within the notch.
+    fn drop(&self, shape: Rect) -> Option<Rect> {
+        let out = self.side.at;
         if out < 0.01 {
             return None;
         }
         let grown = pour::soft(out, 0., 0.9);
-        let (w, h) = (mix(24., if right { self.side_wide() } else { SONG }, grown), mix(22., SMALL, grown));
-        let gap = mix(-30., 8., out);
-        let top = TOP + (SMALL - h) / 2.;
-        Some(if right { rect(shape.r + gap, top, shape.r + gap + w, top + h) } else { rect(shape.l - gap - w, top, shape.l - gap, top + h) })
+        let (w, h) = (mix(24., self.side_wide(), grown), mix(22., SMALL, grown));
+        let (gap, top) = (mix(-30., 8., out), TOP + (SMALL - h) / 2.);
+        Some(rect(shape.r + gap, top, shape.r + gap + w, top + h))
     }
 
     fn side_wide(&self) -> f32 {
@@ -456,13 +463,19 @@ impl Notch {
     }
 
     /// The song's own small board when it is all there.
-    fn tune_full(&self, drop: Rect) -> Rect {
-        rect(drop.r - TUNE.0, TOP, drop.r, TOP + TUNE.1 + LOUD * self.loud.at.clamp(0., 1.))
+    fn tune_full(&self) -> Rect {
+        let m = self.middle();
+        rect(m - TUNE.0 / 2., TOP, m + TUNE.0 / 2., TOP + TUNE.1 + LOUD * self.loud.at.clamp(0., 1.))
     }
 
-    /// The song's own small board, grown out of its droplet: its right end stays where the droplet's is.
-    fn tuned(&self, drop: Rect) -> Rect {
-        between(drop, self.tune_full(drop), self.tune.at)
+    /// The small notch, or what of the song's own board has grown out of it.
+    fn tuned(&self) -> Rect {
+        if self.tune.at == 0. { self.pill() } else { between(self.pill(), self.tune_full(), self.tune.at) }
+    }
+
+    /// How much there is of the small clock: the song's own board takes its place.
+    fn clock_there(&self) -> f32 {
+        (1. - pour::soft(self.tune.at, 0.05, 0.35)).max(pour::soft(self.open.at, 0.2, 0.6))
     }
 
     // ------------------------------------------------------------ moving
@@ -521,7 +534,7 @@ impl Notch {
         moves
     }
 
-    /// The board, what is on it and the droplets a step further. Worked out ahead too, for the compositor.
+    /// The board, what is on it and the droplet a step further. Worked out ahead too, for the compositor.
     fn glide(&mut self, now: u64, waits: bool) -> bool {
         let to = |on: bool| if on { 1. } else { 0. };
         let mut moves = self.open.step(now, to(self.wants && !waits), if self.wants { pour::OPEN } else { pour::SHUT });
@@ -533,11 +546,12 @@ impl Notch {
             self.full.at = self.full.at.min(pour::soft(self.open.at, 0.04, 0.5));
         }
         moves |= self.swell.step(now, to(self.over && !self.wants), pour::SWELL);
-        // The droplets are part of the one shape while the board is open.
+        // The droplet is part of the one shape while the board is open.
         let shut = !self.wants && !self.lent && self.open.at < 0.1 && self.staged.as_ref().is_none_or(|s| s.card);
-        // Only the first screen has the song beside its clock.
-        let song = shut && self.visits.is_none() && self.last.is_some() && (self.given.shown || self.tunes || now.saturating_sub(self.gone) < 1500);
+        // Only the first screen has the song beside its clock. Under the open board the notch keeps the width it has.
+        let song = self.visits.is_none() && self.last.is_some() && (self.given.shown || self.tunes || now.saturating_sub(self.gone) < 1500);
         moves |= self.song.step(now, to(song), if song { pour::PULL } else { (0.34, 0.95) });
+        moves |= self.tells.step(now, to(!self.lent), if self.lent { (0.16, 1.) } else { (0.3, 1.) });
         let side = shut && !self.beside().is_empty();
         moves |= self.side.step(now, to(side), if side { pour::PULL } else { (0.34, 0.95) });
         moves |= self.tune.step(now, to(self.tunes && song), if self.tunes { (0.46, 0.88) } else { (0.38, 1.) });
@@ -606,7 +620,7 @@ impl Notch {
         }
     }
 
-    /// The same for the song's own board: its droplet is out and at rest, and so is the sound at its foot.
+    /// The same for the song's own board: the notch has its full width, and so is the sound at its foot.
     fn plain_card(&self) -> bool {
         self.canvas.stages()
             && self.look.shape != Shape::Kashkool
@@ -617,6 +631,7 @@ impl Notch {
             && self.visits.is_none()
             && self.given.shown
             && self.song.rests(1.)
+            && self.tells.rests(1.)
             && self.side.rests(!self.beside().is_empty() as u8 as f32)
             && (self.tune.at < 0.02 || self.loud.rests((self.louds > 0) as u8 as f32))
     }
@@ -641,10 +656,10 @@ impl Notch {
         self.canvas.touched(None);
         self.canvas.mirror(false, self.most + 2. * ROOM);
         let (look, board, pill) = (self.look, self.board(), self.pill());
-        let (shape, round) = self.shape();
+        let (shape, _) = self.shape();
         let mut on = Vec::new();
         if card {
-            if self.set_card(&mut on, shape, round) && self.canvas.unseen() && self.canvas.stage_ready() {
+            if self.set_card(&mut on, shape) && self.canvas.unseen() && self.canvas.stage_ready() {
                 self.staged = Some(Staged { card, opens: self.tunes, on, drawn: None, level: self.level });
                 self.play(now);
             }
@@ -652,17 +667,7 @@ impl Notch {
         }
         crate::parts::look();
         self.live(1500.);
-        for right in [false, true] {
-            if let Some(d) = self.drop(shape, right) {
-                let layer = self.canvas.stage_layer(Lies::Under, d.inset(-2., -2.), || {
-                    self.canvas.surface(d, if self.square { 0. } else { d.h() / 2. }, &look);
-                    if right {
-                        self.timer(d);
-                    }
-                });
-                on.extend(layer.map(|r| (On::Droplet(right, d), r)));
-            }
-        }
+        self.set_timer(&mut on, shape);
         let round = if self.square { 0. } else { ROUND };
         on.extend(self.canvas.stage_layer(Lies::Within, board, || self.canvas.bare(board, round, &look)).map(|r| (On::Glass, r)));
         if self.canvas.drops.get() && look.glass && !self.square {
@@ -693,6 +698,7 @@ impl Notch {
             let r = rect(middle.x - half, middle.y - size * 0.8, middle.x + half, middle.y + size * 0.8);
             on.extend(self.canvas.stage_layer(Lies::Over, r, || self.canvas.figures(&time, middle, size, look.text)).map(|r| (On::Clock(large), r)));
         }
+        self.set_bars(&mut on, pill);
         if self.last.is_some() {
             let spot = self.canvas_flip(self.cover_place());
             on.extend(self.canvas.stage_layer(Lies::Over, spot.inset(-2., -2.), || self.cover_on(spot, if self.square { 0. } else { 14. }, 1.)).map(|r| (On::Cover, r)));
@@ -702,6 +708,25 @@ impl Notch {
         }
         self.staged = Some(Staged { card, opens: self.wants, on, drawn: None, level: self.level });
         self.play(now);
+    }
+
+    /// The droplet of the timer, under all that grows.
+    fn set_timer(&self, on: &mut Vec<(On, Rect)>, shape: Rect) {
+        if let Some(d) = self.drop(shape) {
+            let layer = self.canvas.stage_layer(Lies::Under, d.inset(-2., -2.), || {
+                self.canvas.surface(d, if self.square { 0. } else { d.h() / 2. }, &self.look);
+                self.timer(d);
+            });
+            on.extend(layer.map(|r| (On::Droplet(d), r)));
+        }
+    }
+
+    /// The bars of the song at the end of the small notch.
+    fn set_bars(&self, on: &mut Vec<(On, Rect)>, pill: Rect) {
+        if let Some(song) = self.last.as_ref().filter(|_| self.song.at > 0.5) {
+            let bars = rect(pill.r - END - BARS - 1., TOP, pill.r - END + 1., TOP + SMALL);
+            on.extend(self.canvas.stage_layer(Lies::Over, bars, || self.bars(pill, song.playing, 1.)).map(|r| (On::Bars(pill.r), r)));
+        }
     }
 
     /// The line around it, in eight pieces.
@@ -729,26 +754,13 @@ impl Notch {
         }
     }
 
-    /// The layers of the song's own board: the notch and the droplet of the timer stay as they are beside it.
-    fn set_card(&mut self, on: &mut Vec<(On, Rect)>, shape: Rect, round: f32) -> bool {
-        let Some(d) = self.drop(shape, false) else {
-            self.canvas.unseen();
-            return false;
-        };
-        let (look, whole, own) = (self.look, self.tune_full(d), if self.square { 0. } else { 24. });
-        on.extend(self.canvas.stage_layer(Lies::Under, shape.inset(-2., -2.), || {
-            self.canvas.surface(shape, round, &look);
-            self.clock(shape);
-        }).map(|r| (On::Still, r)));
-        if let Some(t) = self.drop(shape, true) {
-            on.extend(self.canvas.stage_layer(Lies::Under, t.inset(-2., -2.), || {
-                self.canvas.surface(t, if self.square { 0. } else { t.h() / 2. }, &look);
-                self.timer(t);
-            }).map(|r| (On::Still, r)));
-        }
+    /// The layers of the song's own board.
+    fn set_card(&mut self, on: &mut Vec<(On, Rect)>, shape: Rect) -> bool {
+        let (look, whole, own, pill) = (self.look, self.tune_full(), if self.square { 0. } else { TUNE_ROUND }, self.pill());
+        self.set_timer(on, shape);
         on.extend(self.canvas.stage_layer(Lies::Within, whole, || self.canvas.bare(whole, own, &look)).map(|r| (On::Glass, r)));
         if self.canvas.drops.get() && look.glass && !self.square {
-            on.extend(self.canvas.stage_layer(Lies::Within, d, || self.canvas.parting(d, d.h() / 2., 1., &look)).map(|r| (On::Pill, r)));
+            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill, r)));
         }
         let Some(song) = self.last.clone() else {
             self.canvas.unseen();
@@ -761,8 +773,11 @@ impl Notch {
             on.extend(self.canvas.stage_shut(Lies::Within, aside).map(|r| (On::Words, r)));
         }
         self.set_rim(on, whole, own);
-        let bars = rect(d.r - END - BARS - 1., TOP, d.r - END + 1., TOP + SMALL);
-        on.extend(self.canvas.stage_layer(Lies::Over, bars, || self.bars(d, song.playing, 1.)).map(|r| (On::Bars, r)));
+        let time = self.small().0;
+        let (middle, half) = (dot(self.middle(), TOP + 58.), self.canvas.figures_wide(&time) * 7.5 + 8.);
+        let r = rect(middle.x - half, middle.y - 12., middle.x + half, middle.y + 12.);
+        on.extend(self.canvas.stage_layer(Lies::Over, r, || self.canvas.figures(&time, middle, 15., look.text)).map(|r| (On::Clock(false), r)));
+        self.set_bars(on, pill);
         let spot = self.card_cover(whole);
         on.extend(self.canvas.stage_layer(Lies::Over, spot.inset(-2., -2.), || self.cover_on(spot, if self.square { 0. } else { 14. }, 1.)).map(|r| (On::Cover, r)));
         true
@@ -776,7 +791,7 @@ impl Notch {
     /// Works the way out from where all stands now, and hands it over.
     fn play(&mut self, now: u64) {
         const EVERY: u64 = 8;
-        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud);
+        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells);
         let mut film = vec![self.moment()];
         for n in 1..160 {
             let moves = self.glide(now + n * EVERY, false);
@@ -785,7 +800,7 @@ impl Notch {
                 break;
             }
         }
-        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud) = was;
+        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells) = was;
         if !self.canvas.stage_play(&film, EVERY as f32) {
             self.staged = None;
             self.redraw();
@@ -794,35 +809,27 @@ impl Notch {
 
     /// Where everything on the stage is at this moment.
     fn moment(&self) -> Moment {
-        let (small, small_round) = self.shape();
-        let drop = self.drop(small, false);
+        let (shape, round) = self.shape();
         let card = self.staged.as_ref().is_some_and(|s| s.card);
-        let (shape, round, board, p) = match drop.filter(|_| card) {
-            Some(d) => {
-                let r = self.tuned(d);
-                (r, if self.square { 0. } else { mix(r.h() / 2., 24., self.tune.at.clamp(0., 1.)).min(r.h() / 2.) }, self.tune_full(d), self.tune.at)
-            }
-            None => (small, small_round, self.board(), self.open.at),
-        };
+        let (board, p) = if card { (self.tune_full(), self.tune.at) } else { (self.board(), self.open.at) };
         let k = self.canvas.corner_now(shape, round, &self.look);
         let c = if self.square { 4. } else { k };
-        let (spot, much) = self.last.as_ref().map_or((self.cover_place(), 0.), |_| self.cover_way(drop.map(|d| (self.tuned(d), d))));
+        let (spot, much) = self.last.as_ref().map_or((self.cover_place(), 0.), |_| self.cover_way());
         let (middle, size) = self.clock_way(shape);
         let stand = |on: &On, r: Rect| match *on {
-            On::Droplet(right, was) => match self.drop(shape, right) {
-                Some(d) => Stand::onto(was, d, 1. - pour::soft(p, 0.12, 0.4)),
+            On::Droplet(was) => match self.drop(shape) {
+                Some(d) => Stand::onto(was, d, if card { 1. } else { 1. - pour::soft(p, 0.12, 0.4) }),
                 None => Stand::low(0., 0.),
             },
             // Swinging past its end the glass is drawn out a little with the shape.
             On::Glass => Stand::onto(board, rect(board.l.min(shape.l), board.t, board.r.max(shape.r), board.b.max(shape.b)), 1.),
             // The small piece is drawn out with the shape while it goes over into the large one.
             On::Pill => Stand::onto(r, shape, 1. - pour::soft(p, 0.005, 0.09)),
-            On::Still => Stand::low(0., 1.),
             On::Words => {
-                let there = pour::soft(p, 0.45, 0.95);
+                let there = pour::soft(p, 0.55, 0.95);
                 Stand::low((1. - there) * 6., there)
             }
-            On::Bars => Stand { x: 0., y: 0., wide: 1., high: 1., clear: (1. - p * 2.).clamp(0., 1.) },
+            On::Bars(end) => Stand { x: shape.r - end, y: 0., wide: 1., high: 1., clear: self.bars_there() },
             On::Part(part, at, there) => {
                 let there = (there * self.comes(part, at)).clamp(0., 1.);
                 Stand::low((1. - there) * 10., there)
@@ -838,7 +845,7 @@ impl Notch {
                 let (w, h) = (r.w() * k / 2., r.h() * k / 2.);
                 // The place it was drawn around is the middle of its layer but for a part of a point.
                 let (x, y) = (middle.x + ((r.l + r.r) / 2. - self.middle()) * k, middle.y + ((r.t + r.b) / 2. - TOP - 58.) * k);
-                Stand::onto(r, rect(x - w, y - h, x + w, y + h), if large { pour::soft(size, 15.5, 24.) } else { 1. - pour::soft(size, 20., 30.) })
+                Stand::onto(r, rect(x - w, y - h, x + w, y + h), if large { pour::soft(size, 15.5, 24.) } else { (1. - pour::soft(size, 20., 30.)) * self.clock_there() })
             }
             On::Cover => {
                 let was = if card { self.card_cover(board) } else { self.canvas_flip(self.cover_place()) };
@@ -909,7 +916,7 @@ impl Notch {
             let p = self.mouse();
             let (shape, _) = self.shape();
             let on = |r: Rect| p.x >= r.l - 4. && p.x < r.r + 4. && p.y < r.b + 2.;
-            if !on(shape) && !self.drop(shape, false).is_some_and(on) {
+            if !on(shape) {
                 return;
             }
         }
@@ -922,7 +929,6 @@ impl Notch {
         let (now, p) = (ticks(), self.mouse());
         let (shape, _) = self.shape();
         let within = |r: Rect, more: f32| p.x >= r.l - more && p.x < r.r + more && p.y < r.b + more;
-        let drop = self.drop(shape, false);
         let pressed = unsafe { [VK_LBUTTON, VK_RBUTTON].iter().any(|b| GetAsyncKeyState(b.0 as i32) as u16 & 0x8000 != 0) };
         let (was, tuned) = (self.over, self.tunes);
         self.spent &= within(shape, 4.);
@@ -951,14 +957,15 @@ impl Notch {
         } else {
             // What lies over the strip, like the settings, has the mouse for itself.
             let free = self.barred.is_none() && !crate::menu::up() && uncovered();
-            let on_small = free && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
-            let on_song = free && !on_small && drop.is_some_and(|d| within(if self.tunes { self.tuned(d) } else { d }, if self.tunes { GRACE } else { 2. }));
+            // On the song's own board the sound is set by hand: the large one does not come over it.
+            let on_song = free && self.tunes && within(shape, GRACE);
+            let on_small = free && !self.tunes && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
             self.over = on_small;
-            if !on_small && !on_song {
+            if !on_small {
                 self.rests = 0;
             } else if self.rests == 0 {
                 self.rests = now;
-                if on_small && !self.canvas.snapping() {
+                if !self.canvas.snapping() {
                     self.prepare();
                 }
             }
@@ -966,7 +973,6 @@ impl Notch {
                 self.reveal(false);
             } else if on_song {
                 self.away = 0;
-                self.tunes |= now - self.rests >= REST && !pressed;
             } else if self.tunes && (self.held.is_some() || now < self.louds) {
                 self.away = 0;
             } else if self.tunes {
@@ -979,7 +985,7 @@ impl Notch {
         }
         if !self.wants && (self.tunes || tuned) {
             // Beside the song's board the mouse is for what lies behind.
-            let on = self.tunes && drop.is_some_and(|d| within(self.tuned(d), 0.));
+            let on = self.tunes && within(shape, 0.);
             self.let_through(!on && self.held.is_none());
         }
         if was != self.over || self.tunes != tuned {
@@ -996,6 +1002,7 @@ impl Notch {
 
     fn go_to(&mut self, screen: Option<RECT>) {
         self.visits = screen;
+        self.song = Way::rest((screen.is_none() && self.last.is_some() && self.given.shown) as u8 as f32);
         VISITS.set(screen.map(|r| (r.left, r.top)));
         self.canvas.unsnap();
         self.place();
@@ -1049,7 +1056,7 @@ impl Notch {
     /// Something else was opened from here: the board goes, once, and does not come back under a mouse that lies there.
     fn done(&mut self) {
         if self.wants || self.open.at > 0.01 {
-            let small = self.small().1 / 2. + 12.;
+            let small = self.wide() / 2. + 12.;
             self.barred = Some(self.on_screen(rect(self.middle() - small, 0., self.middle() + small, STRIP + 4.)));
             unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
             self.shut();
@@ -1412,33 +1419,27 @@ impl Notch {
         self.zones.clear();
         let look = self.look;
         let (shape, round) = self.shape();
-        let song = self.drop(shape, false).map(|d| (self.tuned(d), d));
-        let side = self.drop(shape, true);
+        let side = self.drop(shape);
         let all = rect(-100., -100., 4000., 4000.);
-        // ---- the ground: one shape, and the droplets that hang from it or have come off.
+        // ---- the ground: one shape, and the droplet that hangs from it or has come off.
         if self.lent {
-            self.leaving(song, side);
+            self.leaving(side);
             self.canvas.end();
             return;
         }
         let mut drawn = false;
-        for (n, (r, out)) in [(song.map(|s| s.0), self.song.at), (side, self.side.at)].into_iter().enumerate() {
-            if out > 1.08 {
-                self.parted[n] = true;
-            } else if out < 0.6 {
-                self.parted[n] = false;
-            }
-            let Some(r) = r else { continue };
+        if let Some(r) = side {
+            let out = self.side.at;
+            self.parted = out > 1.08 || self.parted && out >= 0.6;
             // While they still lie in one another they are one shape, neck or not.
-            let k = pour::neck(out, self.parted[n]).max(if out < 0.75 { 0.6 } else { 0. });
-            let own = if self.square { 0. } else { mix(r.h() / 2., 24., self.tune.at.clamp(0., 1.)).min(r.h() / 2.) };
-            if k > 0.5 && self.open.at < 0.02 && self.tune.at < 0.02 && !drawn {
+            let k = pour::neck(out, self.parted).max(if out < 0.75 { 0.6 } else { 0. });
+            let own = if self.square { 0. } else { r.h() / 2. };
+            if k > 0.5 && self.open.at < 0.02 && self.tune.at < 0.02 {
                 self.canvas.joined(blob(shape, round), blob(r, own), k, false, all, &look);
                 drawn = true;
-            } else if r.l < shape.l || r.r > shape.r {
+            } else if r.r > shape.r {
                 // The growing notch runs over it: only what lies beside it yet is drawn.
-                let edge = round * 0.25;
-                self.canvas.push(if r.l < shape.l { rect(-100., -100., (shape.l + edge).max(r.l), 4000.) } else { rect((shape.r - edge).min(r.r), -100., 8000., 4000.) });
+                self.canvas.push(rect((shape.r - round * 0.25).min(r.r), -100., 8000., 4000.));
                 self.canvas.surface(r, own, &look);
                 self.canvas.pop();
             }
@@ -1449,11 +1450,14 @@ impl Notch {
             let still = self.spread.rests(half / 50.) && self.shelf.rests(self.arranges as u8 as f32);
             let whole = if still { b } else { rect(ROOM.min(b.l), b.t, (ROOM + self.most).max(b.r), TOP + TALL + if self.shelf.at > 0. { SHELF } else { 0. }) };
             // Small, it is of the same piece as its droplet, and that piece goes out within the first bit of the way.
-            let grown = pour::soft(self.open.at, 0.005, 0.09);
+            let grown = pour::soft(self.open.at, 0.005, 0.09).max(pour::soft(self.tune.at, 0.005, 0.09));
             if grown > 0. {
-                self.canvas.through(shape, round, whole, ROUND, &look);
-                let pill = self.pill();
-                self.canvas.parting(pill, if self.square { 0. } else { pill.h() / 2. }, 1. - grown, &look);
+                if self.open.at > 0.005 {
+                    self.canvas.through(shape, round, whole, ROUND, &look);
+                } else {
+                    self.canvas.through(shape, round, self.tune_full(), TUNE_ROUND, &look);
+                }
+                self.canvas.parting(shape, if self.square { 0. } else { round }, 1. - grown, &look);
             } else {
                 self.canvas.surface(shape, round, &look);
             }
@@ -1474,35 +1478,32 @@ impl Notch {
             self.canvas.forget();
         }
         self.clock(shape);
-        self.cover_and_song(song);
+        self.cover_and_song(shape);
         if let Some(r) = side {
             self.timer(r);
         }
         self.canvas.end();
     }
 
-    /// Start has the glass: the droplets go back into it, and what was on the board goes out within it, one after another.
-    fn leaving(&mut self, song: Option<(Rect, Rect)>, side: Option<Rect>) {
+    /// Start has the glass: the droplet goes back into it, and what was on the board goes out within it, one after another.
+    fn leaving(&mut self, side: Option<Rect>) {
         let Some((glass, round)) = crate::find::glass() else { return };
         let mut at = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut at) };
         let s = self.canvas.scale();
         let glass = rect((glass.left - at.left) as f32 / s, (glass.top - at.top) as f32 / s, (glass.right - at.left) as f32 / s, (glass.bottom - at.top) as f32 / s);
+        let (shape, _) = self.shape();
         if self.full.at > 0.01 {
             self.canvas.veil(pour::soft(self.full.at, 0.3, 1.));
             let begun = self.canvas.within(glass, round);
             self.things();
-            self.cover_and_song(song);
+            self.cover_and_song(shape);
             self.canvas.whole_again(begun);
         } else if self.open.at < 0.02 {
-            self.canvas.veil(self.song.at.max(self.side.at).min(1.));
-            for r in [song.map(|s| s.0), side].into_iter().flatten() {
-                if r.r < glass.l || r.l > glass.r {
-                    self.canvas.surface(r, if self.square { 0. } else { r.h() / 2. }, &self.look);
-                }
-            }
-            if song.is_some_and(|s| s.0.r < glass.l) {
-                self.cover_and_song(song);
+            self.cover_and_song(shape);
+            self.canvas.veil(self.side.at.min(1.));
+            if let Some(r) = side.filter(|r| r.r < glass.l || r.l > glass.r) {
+                self.canvas.surface(r, if self.square { 0. } else { r.h() / 2. }, &self.look);
             }
         }
     }
@@ -1510,7 +1511,8 @@ impl Notch {
     /// The clock: the same figures, small in the notch and large on the board, and all sizes on the way.
     fn clock(&self, shape: Rect) {
         let (at, size) = self.clock_way(shape);
-        self.canvas.figures(&self.small().0, at, size, self.look.text);
+        let text = self.look.text;
+        self.canvas.figures(&self.small().0, at, size, alpha(text, text.a * self.clock_there()));
     }
 
     fn clock_way(&self, shape: Rect) -> (Dot, f32) {
@@ -1519,18 +1521,18 @@ impl Notch {
         (dot(m, mix(small, TOP + 30. + 28., p)), mix(15., 72., p))
     }
 
-    /// The cover travels from the droplet to its place on the board; the rest of the song comes after it.
-    fn cover_way(&self, song: Option<(Rect, Rect)>) -> (Rect, f32) {
-        let from = song.map_or_else(|| { let r = self.shape().0; small_cover(r) }, |(r, _)| small_cover(r));
+    /// The cover travels from its end of the small notch to its place on the board; the rest of the song comes after it.
+    fn cover_way(&self) -> (Rect, f32) {
+        let (from, small) = (small_cover(self.pill()), self.tuned());
         let (out, tune, open) = (pour::soft(self.song.at, 0.35, 0.95), self.tune.at.clamp(0., 1.), self.open.at.clamp(0., 1.));
-        let tuned = song.map_or(from, |(r, _)| self.card_cover(r));
+        let tuned = self.card_cover(small);
         let spot = between(between(from, tuned, tune), self.canvas_flip(self.cover_place()), pour::soft(open, 0.1, 1.));
-        // On its way it never leaves the shape: it waits in the droplet until the notch has reached it.
+        // On its way it never leaves the shape.
         let (shape, _) = self.shape();
         let edge = mix(4., 20., open);
         let to = if open > 0.02 { spot.l.min(shape.r - edge - spot.w()).max((shape.l + edge).min(from.l)) } else { spot.l };
         let spot = rect(to, spot.t, to + spot.w(), spot.b);
-        let much = out.max(tune).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
+        let much = (out.max(tune) * self.tells.at.clamp(0., 1.)).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
         // It goes when a page comes over its column, and when the song has no place on the board.
         let covered = self.place_of(MUSIC).is_some_and(|m| m.l < self.page_over.r && m.r > self.page_over.l && m.b > self.page_over.t);
         let much = if covered { much * (1. - pour::soft(self.paged, 0., 0.45)) } else { much };
@@ -1551,25 +1553,29 @@ impl Notch {
         }
     }
 
-    fn cover_and_song(&mut self, song: Option<(Rect, Rect)>) {
+    /// How much there is of the bars: they belong to the small notch alone.
+    fn bars_there(&self) -> f32 {
+        pour::soft(self.song.at, 0.35, 0.95) * (1. - self.tune.at * 2.).max(0.) * (1. - self.open.at * 4.).max(0.) * self.tells.at.clamp(0., 1.)
+    }
+
+    fn cover_and_song(&mut self, shape: Rect) {
         let Some(playing) = self.last.clone().filter(|_| self.song.at > 0.01 || self.open.at > 0.01) else { return };
-        let (spot, much) = self.cover_way(song);
-        let (out, tune, open) = (pour::soft(self.song.at, 0.35, 0.95), self.tune.at.clamp(0., 1.), self.open.at.clamp(0., 1.));
+        let (spot, much) = self.cover_way();
+        let (tune, open) = (self.tune.at.clamp(0., 1.), self.open.at.clamp(0., 1.));
         self.cover_on(spot, if self.square { 0. } else { mix(mix(COVER / 2., 14., tune), 14., open) }, much);
-        // The bars that move with the song, in the droplet alone.
-        if let Some((r, _)) = song {
-            let there = out * (1. - tune * 2.).max(0.) * (1. - open * 4.).max(0.);
-            if there > 0.01 {
-                self.bars(r, playing.playing, there);
-            }
-            if tune > 0.05 {
-                let begun = self.canvas.within(r, 24.);
-                // It goes along with the cover, so that neither ever lies on the other.
-                self.canvas.part(pour::soft(tune, 0.45, 0.95), 6.);
-                self.words(r, &playing, pour::soft(tune, 0.45, 0.95));
-                self.canvas.part(1., 0.);
-                self.canvas.whole_again(begun);
-            }
+        // The bars that move with the song.
+        let there = self.bars_there();
+        if there > 0.01 {
+            self.bars(shape, playing.playing, there);
+        }
+        let there = pour::soft(tune, 0.55, 0.95) * (1. - open * 4.).max(0.);
+        if there > 0.01 {
+            let begun = self.canvas.within(shape, TUNE_ROUND);
+            // It goes along with the cover, so that neither ever lies on the other.
+            self.canvas.part(there, 6.);
+            self.words(self.tuned(), &playing, there);
+            self.canvas.part(1., 0.);
+            self.canvas.whole_again(begun);
         }
     }
 
@@ -1584,7 +1590,7 @@ impl Notch {
         self.sound(r, there);
     }
 
-    /// The bars that move with the song, at the right end of its droplet.
+    /// The bars that move with the song, at the right end of the small notch.
     fn bars(&self, r: Rect, playing: bool, there: f32) {
         let (look, t, y) = (self.look, ticks() as f32 / 1000., TOP + SMALL / 2.);
         for i in 0..4 {
@@ -2620,7 +2626,7 @@ impl Notch {
         let mut out = format!("open {:.3}\r\nwants {}\r\npinned {}\r\nthrough {}\r\nshape {}\r\nsmall {}\r\nboard {}\r\n", self.open.at, self.wants as u8, self.pinned as u8, self.through as u8, on(shape), on(self.pill()), on(self.board()));
         out += &format!("visits {}\r\nhot {:?}\r\n", self.visits.is_some() as u8, self.hot);
         out += &format!("arranges {}\r\nboard is {}\r\n", self.arranges as u8, self.board.text());
-        out += &format!("song {:.3}\r\ndroplet {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, self.drop(shape, false).map_or(String::new(), on), self.tune.at, self.side.at, self.aside);
+        out += &format!("song {:.3}\r\ndroplet {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, if self.song.at > 0.01 { on(self.pill()) } else { String::new() }, self.tune.at, self.side.at, self.aside);
         for (r, hit) in &self.zones {
             out += &format!("zone {} {hit:?}\r\n", on(if self.full.at > 0.01 { self.canvas_flip(*r) } else { *r }));
         }
@@ -2810,6 +2816,7 @@ pub fn start() {
             tunes: false,
             loud: Way::default(),
             louds: 0,
+            tells: Way::rest(1.),
             volume: (0, false),
             level: 0.,
             over: false,
@@ -2827,7 +2834,7 @@ pub fn start() {
             hidden: Way::default(),
             hides: false,
             cover: (0, Vec::new()),
-            parted: [false; 2],
+            parted: false,
             zones: Vec::new(),
             kept: HashMap::new(),
             hot: None,
@@ -2921,8 +2928,6 @@ pub fn pressed() {
         let (shape, _) = n.shape();
         if p.x >= shape.l - 4. && p.x < shape.r + 4. {
             n.reveal(true);
-        } else if n.drop(shape, false).is_some_and(|d| p.x >= d.l && p.x < d.r) {
-            crate::bar::media_key(crate::media::Key::PlayPause);
         }
     });
 }
@@ -2966,7 +2971,7 @@ pub fn over() {
 
 /// Where the small notch is on the screen: Start goes back to there.
 pub fn home() -> Option<RECT> {
-    with(|n| n.on_screen(rect(n.middle() - n.small().1 / 2., TOP, n.middle() + n.small().1 / 2., TOP + SMALL)))
+    with(|n| n.on_screen(rect(n.middle() - n.wide() / 2., TOP, n.middle() + n.wide() / 2., TOP + SMALL)))
 }
 
 /// Asked for from elsewhere, by a key or by Start: the board opens and stays (0), on the list of the notifications (1),
@@ -3082,8 +3087,8 @@ pub fn lean(screen: Option<RECT>, long: u64) {
     });
 }
 
-/// The sound was changed while a song plays: the droplet of the song grows into its board with the sound on it. False:
-/// there is no such droplet here now, and something else has to show it.
+/// The sound was changed while a song plays: the notch grows into the board of the song with the sound on it. False: there
+/// is no song in it now, and something else has to show it.
 pub fn loud(level: u32, off: bool, long: u64) -> bool {
     with(|n| {
         let can = n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.05 && n.visits.is_none() && n.given.shown && n.last.is_some() && n.song.at > 0.6;
@@ -3092,6 +3097,10 @@ pub fn loud(level: u32, off: bool, long: u64) -> bool {
         }
         if n.louds == 0 {
             n.level = if n.tune.at < 0.02 { level as f32 } else { n.level };
+        }
+        if n.tune.at < 0.02 {
+            // It grows with the sound on it from the first moment.
+            n.loud = Way::rest(1.);
         }
         (n.volume, n.louds, n.tunes, n.away) = ((level, off), ticks() + long, true, 0);
         unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };

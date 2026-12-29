@@ -387,10 +387,11 @@ impl Set {
     }
 
     /// One cursor as SVG on a field of 32. `at` is the place in the round for those that move; `press` how far it is
-    /// pressed in (0 not, 1 wholly, below 0 a little out again).
+    /// pressed in (0 not, 1 wholly).
     pub fn draw(&self, kind: Kind, at: f32, press: f32, hot: (f32, f32)) -> String {
-        let shape = if kind == Kind::Arrow { self.arrow(blend(self.body, self.accent, press.clamp(0., 1.) * 0.85)) } else { self.draw_shape(kind, at) };
-        let (k, (x, y)) = (1. - press * 0.14, hot);
+        let shape = if kind == Kind::Arrow { self.arrow(self.body) } else { self.draw_shape(kind, at) };
+        // A press is only felt: a little smaller, in the same colour.
+        let (k, (x, y)) = (1. - press * 0.055, hot);
         format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><g transform='translate({x} {y}) scale({k}) translate(-{x} -{y})'>{shape}</g></svg>")
     }
 }
