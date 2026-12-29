@@ -27,6 +27,10 @@ const COMES: f32 = 350.;
 const NEXT: u64 = 40;
 /// How long the windows take to the edges of the screen and back, and one into its icon.
 const ASIDE: f32 = 420.;
+/// How closely a line in the hand follows it, in thousandths of a second.
+const FOLLOWS: f32 = 13.;
+/// How long a program that draws in a second step (Chrome, Electron) needs for a picture of a new size.
+const DRAWS: u64 = 48;
 const DOWN: f32 = 320.;
 /// How long the pictures stay after the last window has arrived, so that it has drawn itself.
 const SETTLE: u64 = 90;
@@ -256,10 +260,19 @@ struct Tile {
     again: u8,
     /// When it should have arrived.
     late: u64,
+    /// See `slow`; looked up once.
+    late_drawer: std::cell::OnceCell<bool>,
 }
 
 fn near(a: Four, b: Four, by: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= by)
+}
+
+impl Tile {
+    /// Its contents come from another process than its window: they follow a new size a moment later.
+    fn slow(&self) -> bool {
+        *self.late_drawer.get_or_init(|| crate::tasks::class_of(hwnd(self.window)).starts_with("Chrome_WidgetWin"))
+    }
 }
 
 /// Asks a window to go there. False: Windows does not let this program move it.
@@ -319,6 +332,9 @@ struct Held {
     from: Four,
     mouse: [f32; 2],
     edges: Option<[bool; 4]>,
+    /// The mouse as the line follows it: a hair softer than the hand, so that no single step of the mouse is seen.
+    soft: [f32; 2],
+    seen: Option<std::time::Instant>,
 }
 
 /// The windows gone aside: where each was and where it is now, and for how long it has been going which way.
@@ -350,6 +366,8 @@ struct Flight {
 
 #[derive(Default)]
 struct Tiles {
+    /// A line between windows was pulled, for the count of pictures.
+    pulled: bool,
     plan: Plan,
     /// Every window known, in the order of their places.
     all: Vec<Tile>,
@@ -502,7 +520,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -667,6 +685,8 @@ impl Tiles {
     fn step(&mut self) {
         let now = ticks();
         let smooth = self.stage.up();
+        // A line in the hand: programs that draw late get the time to do it, their picture goes on meanwhile.
+        let live = self.held.is_some();
         let mut lost = Vec::new();
         for t in &mut self.all {
             let Some(aim) = t.aim.filter(|_| t.moving) else { continue };
@@ -682,13 +702,16 @@ impl Tiles {
             // A new window gets its last size at once and only its picture grows: so it is drawn before it is seen.
             let to = if t.new { aim } else { t.at };
             if part >= 1. {
+                if live && smooth && t.slow() && t.asked.is_some_and(|a| now.saturating_sub(a.1) < DRAWS) {
+                    continue;
+                }
                 if ready(t) || !smooth {
                     if !put(t, aim) {
                         lost.push(t.window);
                     }
                     (t.moving, t.new, t.late) = (false, false, now);
                 }
-            } else if ready(t) && !put(t, to) {
+            } else if ready(t) && !(live && t.slow() && t.asked.is_some_and(|a| now.saturating_sub(a.1) < DRAWS)) && !put(t, to) {
                 lost.push(t.window);
             }
         }
@@ -767,7 +790,8 @@ impl Tiles {
             for t in &self.all {
                 plain(t.window, false);
             }
-            self.count("tiling");
+            let what = if std::mem::take(&mut self.pulled) { "line pulled" } else { "tiling" };
+            self.count(what);
         }
         if !self.plan.on {
             self.all.clear();
@@ -858,7 +882,12 @@ impl Tiles {
         let Some(leaf) = mine.iter().position(|&i| i == at) else { return };
         let (area, half) = self.room(screen);
         let tree = build(layout, mine.len(), &self.plan.own);
-        let (key, hand) = (key_of(screen), mouse());
+        let (key, to) = (key_of(screen), mouse());
+        let Some(held) = &mut self.held else { return };
+        let time = held.seen.replace(std::time::Instant::now()).map_or(8., |t| t.elapsed().as_secs_f32() * 1000.);
+        let much = 1. - (-time / FOLLOWS).exp();
+        let hand = [0, 1].map(|i| if (to[i] - held.soft[i]).abs() < 0.3 { to[i] } else { held.soft[i] + (to[i] - held.soft[i]) * much });
+        held.soft = hand;
         let mut any = false;
         for edge in (0..4).filter(|e| edges[*e]) {
             if let Some((id, r)) = line_at(&tree, area, leaf, edge, layout_line(&self.line(screen, layout))) {
@@ -878,6 +907,18 @@ impl Tiles {
 
     /// Let go: over another window the two change places, on another screen it goes there, else it goes back.
     fn drop(&mut self) {
+        // A line that was let go still has a hair to go to where the hand left it: all beside it settle there softly.
+        if let Some(h) = self.held.as_mut().filter(|h| h.edges.is_some_and(|e| e != [false; 4])) {
+            (h.soft, h.seen) = (mouse(), None);
+            self.pulled = true;
+            let was: Vec<Four> = self.all.iter().map(|t| t.at).collect();
+            self.hold();
+            for (t, at) in self.all.iter_mut().zip(was).filter(|(t, _)| t.here && t.tiled && !t.large) {
+                if !near(t.at, at, 0.5) {
+                    (t.at, t.aim, t.moving) = (at, None, false);
+                }
+            }
+        }
         let Some(held) = self.held.take() else { return };
         let Some(at) = self.all.iter().position(|t| t.window == held.window) else { return };
         let p = mouse();
@@ -1399,7 +1440,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                                 tiles.finish();
                                 if let Some(t) = tiles.all.iter_mut().find(|t| t.window == window && t.here) {
                                     t.moving = false;
-                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None });
+                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None, soft: mouse(), seen: None });
                                 }
                             }
                             EVENT_SYSTEM_MOVESIZEEND => tiles.drop(),

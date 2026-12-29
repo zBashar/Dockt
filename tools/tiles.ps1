@@ -226,6 +226,13 @@ $some = [ordered]@{}; "Wide", "Full", "Slow" | ForEach-Object { $some[$_] = $k[$
 Check (Clear-Apart $some) "a window that stays wide, one that filled the screen and a slow one lie side by side: $(Text $k)"
 Check ($k["Wide"][2] - $k["Wide"][0] -ge 880) "the wide one keeps its smallest size and the others make room"
 foreach ($l in 6, 3, 1, 0) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 200; if ($l -eq 6) { Picture "tiles-stubborn-half" }; Start-Sleep -Milliseconds 1600 }; "with a slow program:"; Glides
+# ---- a line pulled beside a slow program, to and fro
+$k = Rects; $w = $k["Slow"]; $n2 = @("Wide", "Full" | Where-Object { [Math]::Abs($k[$_][2] - $w[0]) -lt 40 })[0]
+if ($n2) {
+  $x = $w[0] - 3; $y = [int](($w[1] + $w[3]) / 2); [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
+  foreach ($n in 1..150) { [L]::SetCursorPos([int]($x + 160 * [Math]::Sin($n / 12)), $y) | Out-Null; Start-Sleep -Milliseconds 10; if ($n -eq 60) { Picture "tiles-line-slow" } }
+  [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; "a line pulled beside a slow program:"; Glides
+} else { "no line beside the slow one: $(Text $k)" }
 # ---- the pages of the settings
 foreach ($page in 9, 10) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$page, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1800; $b = Grab; Say "settings-$page" $b; $b.Dispose() }
 Tap 0x1B; Start-Sleep -Milliseconds 600; Tap 0x1B
