@@ -869,7 +869,7 @@ impl Bar {
             all.push((0xE8B7, String::new(), if self.lists.1 == 1 { "1 file".into() } else { crate::words::with("{} files", &[&self.lists.1.to_string()]) }, "shelf"));
         }
         if own && self.awake {
-            all.push((0, "Awake".into(), "on".into(), "awake"));
+            all.push((0, "Keep awake".into(), "on".into(), "awake"));
         }
         let (day, days, week) = year_day();
         for more in list {

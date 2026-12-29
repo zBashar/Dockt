@@ -280,10 +280,10 @@ const PAGES: [(&str, &str, &str); 22] = [
 
 /// What the card says before each of them: the sign, the question, what will happen, the word on the button.
 const ASKS: [(u16, &str, &str, &str); 4] = [
-    (0xE72E, "Lock this PC?", "Your programs stay open. You need your password or PIN to come back.", "Lock"),
-    (0xE708, "Put this PC to sleep?", "Everything stays open and the PC uses very little power. A key or the power button wakes it.", "Sleep"),
-    (0xE777, "Restart this PC?", "Every program is closed and the PC starts again. Save your work first.", "Restart"),
-    (0xE7E8, "Shut down this PC?", "Every program is closed and the PC turns off. Save your work first.", "Shut down"),
+    (0xE72E, "Lock this PC?", "Your apps stay open. Sign in to continue.", "Lock"),
+    (0xE708, "Put this PC to sleep?", "Your apps stay open and the PC uses very little power.", "Sleep"),
+    (0xE777, "Restart this PC?", "All apps will close. Save your work first.", "Restart"),
+    (0xE7E8, "Shut down this PC?", "All apps will close. Save your work first.", "Shut down"),
 ];
 const POWER: [(&str, u16, &str); 4] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off")];
 
@@ -920,7 +920,7 @@ impl Find {
         }
         if let Some(seconds) = timer(&typed) {
             let focus = typed.starts_with("focus");
-            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Countdown in the pill".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
+            found.push(Found { name: crate::words::with(if focus { "Focus for {}" } else { "Timer for {}" }, &[&length(seconds)]), kind: "Shows a countdown".into(), icon: String::new(), sign: 0xE916, act: Do::Timer(seconds) });
         }
         if let Some(town) = ["weather ", "الطقس "].iter().find_map(|w| typed.strip_prefix(w)).map(str::trim).filter(|t| t.chars().count() >= 2) {
             let town: String = self.typed.trim().split_once(' ').map_or(town.to_string(), |t| t.1.trim().to_string());
@@ -934,7 +934,7 @@ impl Find {
             let thing = self.typed.trim().split_once(' ').map_or("", |t| t.1).trim_start();
             let thing = thing.strip_prefix("do ").filter(|_| typed.starts_with("to do ")).unwrap_or(thing).trim().to_string();
             if !thing.is_empty() {
-                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Stays in the pill until done".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
+                found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Shown until completed".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
             }
         }
         // ---- everything else gets points: how well the name fits, how often it was opened, and above all what was
@@ -959,7 +959,7 @@ impl Find {
             for (score, i) in programs.into_iter().take(6) {
                 let p = &self.all[i];
                 let path = format!("shell:AppsFolder\\{}", p.id);
-                let kind = if score >= 5000 { "Your shortcut" } else { "Program" };
+                let kind = if score >= 5000 { "Your shortcut" } else { "App" };
                 scored.push((score, Found { name: p.name.clone(), kind: kind.into(), icon: path.clone(), sign: 0, act: Do::Open(path) }));
             }
         }
@@ -992,16 +992,16 @@ impl Find {
             // ---- "w = whatsapp": the person's own word for a program. "w =" takes it back.
             if let Some((word, program)) = self.typed.split_once('=').map(|(w, p)| (w.trim().to_lowercase(), p.trim().to_lowercase())).filter(|(w, _)| !w.is_empty() && !w.contains(' ') && sum(&typed).is_none()) {
                 if program.is_empty() && self.shortcuts.contains_key(&word) {
-                    scored.push((9000, Found { name: crate::words::with("Forget the shortcut {}", &[&word]), kind: "Your shortcut".into(), icon: String::new(), sign: 0xE74D, act: Do::Shortcut(word, String::new()) }));
+                    scored.push((9000, Found { name: crate::words::with("Remove shortcut {}", &[&word]), kind: "Your shortcut".into(), icon: String::new(), sign: 0xE74D, act: Do::Shortcut(word, String::new()) }));
                 } else if let Some(p) = self.all.iter().filter_map(|p| fits(&p.lower, &program).map(|f| (f, p))).max_by_key(|f| f.0).map(|f| f.1) {
-                    scored.push((9000, Found { name: crate::words::with("From now on {} opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
+                    scored.push((9000, Found { name: crate::words::with("{} now opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
                 }
             }
             if typed.chars().count() >= 3 && ["wallpapers", "backgrounds", "خلفيات", "خلفية"].iter().any(|w| w.starts_with(typed.as_str())) {
-                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Pictures for the desktop, by kind".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
+                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Wallpapers by category".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
             }
             if ["forget habits", "forget my habits", "انس عاداتي"].contains(&typed.as_str()) {
-                scored.push((9000, Found { name: "Forget what was learnt from my searches".into(), kind: "Kept only on this PC".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
+                scored.push((9000, Found { name: "Clear search history".into(), kind: "Stored on this PC only".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0));
@@ -1338,7 +1338,7 @@ impl Find {
         self.canvas.text_in("esc", self.esc, Font::Small, alpha(look.text, rules::SECOND), Align::Center, false);
         let field = rect(PAD + 34., o, self.esc.l - 10., o + FIELD);
         self.line = field;
-        self.field.draw(&self.canvas, &self.typed, "Programs, files, settings, a sum, or \"timer 10 min\"", field, Font::Body, &look);
+        self.field.draw(&self.canvas, &self.typed, "Search apps, files and settings", field, Font::Body, &look);
         if !mac {
             self.canvas.fill(rect(0., o + FIELD - 1., whole.r, o + FIELD), look.line, 0.);
         }
@@ -1618,7 +1618,7 @@ impl Find {
                     }
                     _ => {
                         self.canvas.icon(0xE8D6, rect(inner.l - 4., upper.t, inner.l + 28., upper.b), 22., look.faint);
-                        self.canvas.text("Nothing plays", lower, Font::Small, look.dim);
+                        self.canvas.text("Nothing playing", lower, Font::Small, look.dim);
                     }
                 },
                 "pc" => {
@@ -1658,7 +1658,7 @@ impl Find {
                             let words = if name.is_empty() || title.contains(name.as_str()) { words } else { format!("{name}  {words}") };
                             self.canvas.text(&words, rect(x, value.t, inner.r, value.b), Font::Title, alpha(look.text, come));
                         }
-                        None => self.canvas.text("Nothing to show yet", value, Font::Small, alpha(look.faint, come)),
+                        None => self.canvas.text("No data yet", value, Font::Small, alpha(look.faint, come)),
                     }
                 }
             }
@@ -1682,9 +1682,9 @@ impl Find {
         arrive(&self.canvas, 1);
         let strip = whole.b - STRIP - 10.;
         let head = rect(l, y, r, y + 26.);
-        self.canvas.text(if self.every { "All programs" } else { "Pinned" }, head, Font::Small, alpha(look.text, rules::LABEL + 0.1));
+        self.canvas.text(if self.every { "All apps" } else { "Pinned" }, head, Font::Small, alpha(look.text, rules::LABEL + 0.1));
         // The way to the other list: quiet words like the label, with a ground only under the mouse.
-        let words = if self.every { "Pinned" } else { "All programs" };
+        let words = if self.every { "Pinned" } else { "All apps" };
         let chip_w = self.canvas.measure(&crate::words::said(words), Font::Small) + 30.;
         let chip = rect(r - chip_w, y + 1., r, y + 25.);
         self.plate(chip, Hit::Every, rules::ROW, 0.);

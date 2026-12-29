@@ -27,10 +27,10 @@ const KEY: &str = "Control Panel\\Cursors";
 /// What Windows calls each of the cursors in the registry.
 fn name_of(kind: Kind) -> &'static str {
     match kind {
-        Kind::Arrow => "Arrow",
+        Kind::Arrow => "Normal select",
         Kind::Hand => "Hand",
         Kind::Text => "IBeam",
-        Kind::Wait => "Wait",
+        Kind::Wait => "Busy",
         Kind::Busy => "AppStarting",
         Kind::Cross => "Crosshair",
         Kind::Up => "UpArrow",
@@ -40,7 +40,7 @@ fn name_of(kind: Kind) -> &'static str {
         Kind::Size(_) => "SizeNS",
         Kind::Move => "SizeAll",
         Kind::No => "No",
-        Kind::Help => "Help",
+        Kind::Help => "Help select",
     }
 }
 

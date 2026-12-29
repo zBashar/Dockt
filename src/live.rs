@@ -404,7 +404,7 @@ pub fn start() {
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, ..Default::default() };
         RegisterClassW(&class);
-        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Moving wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
+        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, &h("Live wallpaper"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::plainly(hwnd, &theme) else { return };
         let live = Live { hwnd, canvas, scene: String::new(), player: None, refused: false, began: ticks(), drawn: 0, cost: 0, count: 0, resting: false, behind: false, under: None };

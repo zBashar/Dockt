@@ -802,7 +802,7 @@ impl Dock {
             lines.push(line(6, 0xE718, if tasks::kept(&task.key) { "Unpin from the dock" } else { "Pin to the dock" }));
             // A program with a drawn logo can show its own icon instead, and go back.
             if crate::logos::of(&task.path).is_some() {
-                lines.push(line(9, 0xE8B9, if tasks::plain(&task.path) { "Use the drawn logo" } else { "Use the program's own icon" }));
+                lines.push(line(9, 0xE8B9, if tasks::plain(&task.path) { "Use Dockt icon" } else { "Use original icon" }));
             }
             lines.push(rule());
         }

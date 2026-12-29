@@ -263,7 +263,7 @@ impl Stack {
             let empty = rect(all.l - 8. - 96., 9., all.l - 8., HEAD - 9.);
             let sure = ticks() < self.sure;
             self.canvas.fill(empty, if sure { look.danger } else if self.hot == Some(usize::MAX - 1) { look.selected } else { look.hover }, if self.square { 0. } else { crate::rules::CARD });
-            self.canvas.text_in(if sure { "Sure?" } else { "Empty" }, empty, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
+            self.canvas.text_in(if sure { "Confirm" } else { "Empty" }, empty, Font::Small, if sure { rgb(0xFFFFFF, 1.) } else { look.text }, Align::Center, false);
         }
         if self.things.is_empty() {
             self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "This folder is empty" }, rect(0., HEAD, w, h - PAD), Font::Small, look.dim, Align::Center, false);

@@ -1482,7 +1482,7 @@ impl Notch {
             self.canvas.text_in(words, r, Font::Body, if strong { self.ink() } else { look.text }, Align::Center, false);
             end -= w + 8.;
         }
-        self.canvas.text("Pull a part anywhere, or press one to add it", rect(b.l + 24., top + 14., end - 8., top + 48.), Font::Body, look.dim);
+        self.canvas.text("Drag to rearrange, click to add", rect(b.l + 24., top + 14., end - 8., top + 48.), Font::Body, look.dim);
         for (part, r) in self.shelf_rows(b.w()).0 {
             if self.pulled.as_ref().is_some_and(|p| p.part == part) || r.b > top + SHELF {
                 continue;
@@ -1584,13 +1584,13 @@ impl Notch {
         let on = |on: bool| crate::words::said(if on { "On" } else { "Off" }).to_string();
         let quiet = crate::toast::is_quiet();
         let wired = self.air.0.is_none();
-        let net = if wired { crate::words::said(if self.given.now.online { "Cable" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
+        let net = if wired { crate::words::said(if self.given.now.online { "Ethernet" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
         let layout = if self.settings.tiling { crate::words::said(crate::tile::LAYOUTS[self.settings.layout]).to_string() } else { on(false) };
         let tiles: [(u16, &str, String, bool); 6] = [
             (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
-            (if quiet { 0xE7ED } else { 0xEA8F }, "Quiet", on(quiet), quiet),
-            (0xE708, "Awake", on(self.given.awake), self.given.awake),
+            (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
+            (0xE708, "Keep awake", on(self.given.awake), self.given.awake),
             (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &[&self.settings.minutes.to_string()]), |_| self.beside()), self.given.timer.is_some()),
             (0xF0E2, "Tiling", layout, self.settings.tiling),
         ];
@@ -1764,7 +1764,7 @@ impl Notch {
                 (0xEA8F, title, n.body.lines().next().unwrap_or_default().to_string(), if notes.len() > 1 { format!("+{}", notes.len() - 1) } else { crate::notes::ago(n.when) })
             }
             None if !todo.is_empty() => (0xE73A, crate::words::said("To do").to_string(), todo[0].clone(), if todo.len() > 1 { format!("+{}", todo.len() - 1) } else { String::new() }),
-            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("You are all caught up").to_string(), String::new()),
+            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("No new notifications").to_string(), String::new()),
         };
         let spot = rect(card.l + 14., card.t + 14., card.l + 54., card.b - 14.);
         self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });

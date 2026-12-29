@@ -33,11 +33,13 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const LEFT: f32 = SECTIONS + 16.;
 const RIGHT: f32 = WIDE - 20.;
 const HEAD: f32 = 64.;
+/// The small pictures of what goes with a style.
+const OFFER: (f32, f32) = (92., 54.);
 const ROW: f32 = 36.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 9] = [("Looks", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0)];
+const PAGES: [(&str, u16); 9] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0)];
 /// The order they stand in on the left.
 const ORDER: [usize; 9] = [0, 8, 1, 2, 3, 4, 5, 6, 7];
 
@@ -60,23 +62,23 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
 const FIND: [(&str, usize); 52] = [
-    ("One notch at the top", 1), ("On the notch", 1),
+    ("Show the notch", 1), ("Notch content", 1),
     ("Cursors", 8),
-    ("Your own cursor", 8),
-    ("Your files", 8),
-    ("Own volume, notifications and popups", 5),
+    ("Custom cursor", 8),
+    ("Custom files", 8),
+    ("Dockt volume and notification popups", 5),
     ("Window tiling", 5),
     ("Make it universal", 0),
-    ("Looks", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
+    ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Bar on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2),
-    ("Show the song pill", 3), ("Shrink the pill", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Timers and alerts in the pill", 3), ("Hide the pill when the song is paused", 3),
+    ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
     ("Language", 6), ("Check for updates", 7),
 ];
 /// The kinds of looks, and the first look of each.
-const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Timers and alerts in the pill", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Own volume, notifications and popups", "Mouse cursors of the style", "One notch at the top"];
+const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -209,6 +211,8 @@ struct Edit {
     other_line: [crate::field::Field; 2],
     /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
     paper: usize,
+    /// The small pictures of the style's wallpaper and cursor, and for what they were made.
+    offers: Option<((usize, bool, u32, usize), Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>)>,
     /// The pictures of the page of cursors.
     shown: cursors_page::Shown,
 }
@@ -285,9 +289,7 @@ impl Edit {
 
     fn open(&mut self) {
         self.read();
-        if let Some(c) = *self.hue() {
-            self.light = crate::colour::place(c).2;
-        }
+        self.light = self.hue().map_or(1., |c| crate::colour::place(c).2);
         unsafe {
             // On the screen it was asked for on.
             let area = come_here(self.hwnd).free;
@@ -838,9 +840,9 @@ impl Edit {
                 self.canvas.icon(0xE718, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
                 self.canvas.text("Import pins from Windows", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
                 let said = match self.brought {
-                    None => "Adds your taskbar and Start menu pins to the dock and the menu".to_string(),
-                    Some(usize::MAX) => "Asking Windows...".to_string(),
-                    Some(0) => "Everything is already here".to_string(),
+                    None => "Copies your pinned taskbar and Start apps".to_string(),
+                    Some(usize::MAX) => "Loading...".to_string(),
+                    Some(0) => "All pins already imported".to_string(),
                     Some(n) => crate::words::with("{} imported", &[&n.to_string()]),
                 };
                 self.canvas.text(&said, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
@@ -873,7 +875,7 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xEB51, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
                 self.canvas.text("Buy me a cup of tea", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
-                self.canvas.text("Dockt is free, and a cup of tea keeps it going", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.canvas.text("Dockt is free. Support its development.", rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.canvas.icon(0xE8A7, rect(r.r - 40., r.t, r.r - 8., r.b), 12., look.dim);
                 self.zones.push((r, Hit::Donate));
                 // What Windows says about its players and what is known about the dock's signs: not shown, but one
@@ -974,10 +976,6 @@ impl Edit {
         for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
             x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
         }
-        // What goes with the style is offered here, and never put on without a press.
-        x = self.chip(x + 16., TALL - 44., ["Its wallpaper", "Drawing it...", "It is on the desktop"][self.paper.min(2)], Hit::Paper, self.paper == 2, false);
-        let on = self.settings.cursors && self.settings.cursor.is_empty();
-        self.chip(x, TALL - 44., "Its cursors", Hit::Pointers, on, false);
         // One press gives the whole kit this style: Kept, Typt and Snipt take it within a moment.
         let done = self.shared > 0 && ticks().saturating_sub(self.shared) < 2500;
         let words = if done { "Applied to all apps" } else { "Make it universal" };
@@ -997,13 +995,13 @@ impl Edit {
         let at = rect(card.l + 16., card.t + 16., card.l + 16. + size, card.t + 16. + size);
         self.wheel_at = at;
         let pixels = (size * self.canvas.scale()).round() as u32;
-        let step = (self.light * 60.).round() as u32;
         if self.canvas.lost.replace(false) {
             self.wheel = None;
+            self.offers = None;
             self.shown.lost();
         }
-        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (step, pixels)) {
-            self.wheel = self.canvas.bitmap(&wheel(pixels, step as f32 / 60.)).map(|b| (step, pixels, b));
+        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (60, pixels)) {
+            self.wheel = self.canvas.bitmap(&wheel(pixels, 1.)).map(|b| (60, pixels, b));
         }
         if let Some((_, _, picture)) = &self.wheel {
             self.canvas.picture(picture, at, 0., 1.);
@@ -1022,9 +1020,12 @@ impl Edit {
 
         let (l, r) = (at.r + 28., card.r - 20.);
         self.canvas.text("Colour", rect(l, card.t + 12., r, card.t + 36.), Font::Strong, look.text);
-        self.canvas.text("The words on it and its edges are always chosen so that they read", rect(l, card.t + 34., r, card.t + 54.), Font::Small, look.dim);
+        if self.settings.colour.is_some() {
+            let w = self.canvas.measure("Reset colour", Font::Small) + 24.;
+            self.chip(r - w, card.t + 10., "Reset colour", Hit::Plain, false, false);
+        }
         // ---- how light
-        let line = rect(l, card.t + 70., r, card.t + 86.);
+        let line = rect(l, card.t + 56., r, card.t + 72.);
         self.light_at = line;
         let (h, c) = (turn, out);
         for n in 0..24 {
@@ -1036,16 +1037,58 @@ impl Edit {
         self.canvas.circle(dot(x, (line.t + line.b) / 2.), 11., rgb(0, 0.35));
         self.canvas.circle(dot(x, (line.t + line.b) / 2.), 10., rgb(0xFFFFFF, 1.));
         self.zones.push((rect(line.l - 8., line.t - 8., line.r + 8., line.b + 8.), Hit::Light));
-        // ---- what becomes of it
-        let y = card.t + 106.;
-        let button = rect(l, y, l + 120., y + 32.);
+        // ---- what goes with the style: offered, and never put on without a press.
+        let (style, dark) = (self.settings.look, look.dark);
+        let accent = crate::cursor::colour(&self.settings, &look);
+        let pixels = |v: f32| (v * self.canvas.scale()).round().max(1.) as usize;
+        if self.offers.as_ref().is_none_or(|o| o.0 != (style, dark, accent, pixels(1.))) {
+            let name = STYLES[style].name;
+            let (w, h) = (pixels(OFFER.0), pixels(OFFER.1));
+            let scene = crate::scenes::SCENES.iter().position(|s| s.0 == name).unwrap_or(0);
+            let paper = self.canvas.bitmap(&Picture { width: w as i32, height: h as i32, pixels: crate::scenes::draw(scene, dark, w, h), ..Default::default() });
+            let side = pixels(30.) as u32;
+            let set = crate::arrows::set(name, dark, accent);
+            let arrow = crate::cursor::paint(&set, crate::arrows::Kind::Arrow, 0., 0., set.hot(crate::arrows::Kind::Arrow, (0., 0.)), side).and_then(|mut data| {
+                for p in data.chunks_exact_mut(4) {
+                    for n in 0..3 {
+                        p[n] = (p[n] as u32 * p[3] as u32 / 255) as u8;
+                    }
+                }
+                self.canvas.bitmap(&Picture { width: side as i32, height: side as i32, pixels: data, ..Default::default() })
+            });
+            self.offers = Some(((style, dark, accent, pixels(1.)), paper, arrow));
+            if self.paper != 1 {
+                self.paper = if crate::walls::wears(name, dark) { 2 } else { 0 };
+            }
+        }
         let round = if self.square { 0. } else { rules::ROW };
-        self.canvas.fill(button, look.accent, round);
-        self.canvas.stroke(button, look.accent_edge, round, 1.);
-        self.canvas.text_in("Button", button, Font::Body, look.on_accent, Align::Center, false);
-        self.canvas.icon(0xE713, rect(button.r + 12., y, button.r + 44., y + 32.), 16., look.accent_text);
-        self.canvas.text("Coloured words", rect(button.r + 48., y, r, y + 32.), Font::Body, look.accent_text);
-        self.chip(l, card.b - 44., "The style's own colour", Hit::Plain, self.settings.colour.is_none(), false);
+        let on = self.settings.cursors && self.settings.cursor.is_empty();
+        for (n, (title, words, hit, used)) in [
+            ("Wallpaper", ["Use wallpaper", "Applying...", "Wallpaper in use"][self.paper.min(2)], Hit::Paper, self.paper == 2),
+            ("Cursors", if on { "Cursors in use" } else { "Use cursors" }, Hit::Pointers, on),
+        ].into_iter().enumerate() {
+            let top = card.b - 16. - 2. * OFFER.1 - 12. + n as f32 * (OFFER.1 + 12.);
+            let small = rect(l, top, l + OFFER.0, top + OFFER.1);
+            self.canvas.fill(small, look.hover, round);
+            if let Some((_, paper, arrow)) = &self.offers {
+                let middle = dot((small.l + small.r) / 2., (small.t + small.b) / 2.);
+                match (n, paper, arrow) {
+                    (0, Some(p), _) => self.canvas.picture(p, small, round, 1.),
+                    (1, _, Some(a)) => self.canvas.picture(a, rect(middle.x - 15., middle.y - 15., middle.x + 15., middle.y + 15.), 0., 1.),
+                    _ => {}
+                }
+            }
+            self.canvas.stroke(small, look.line, round, 1.);
+            self.canvas.text(title, rect(small.r + 14., top, r - 170., top + OFFER.1), Font::Body, look.text);
+            // What is in use is said, with a tick; only what can be pressed looks like a button.
+            let (w, y) = (self.canvas.measure(words, Font::Small), top + OFFER.1 / 2.);
+            if used {
+                self.canvas.icon(0xE73E, rect(r - w - 24., y - 10., r - w - 4., y + 10.), 12., look.accent_text);
+                self.canvas.text(words, rect(r - w, y - 14., r + 4., y + 14.), Font::Small, look.text);
+            } else {
+                self.chip(r - w - 24., y - 14., words, hit, false, hit == Hit::Paper && self.paper == 1);
+            }
+        }
     }
 
     /// The line that looks for a new version: what it does, and what came of it under that.
@@ -1101,6 +1144,10 @@ impl Edit {
             if crate::words::arabic() {
                 x = -x;
             }
+            // A colour is wanted as the wheel shows it: out of near black it comes back to full light.
+            if self.light < 0.2 {
+                self.light = 1.;
+            }
             crate::colour::wheel(y.atan2(x) / std::f32::consts::TAU, x.hypot(y).min(1.), self.light)
         });
         *self.hue() = picked;
@@ -1133,7 +1180,7 @@ impl Edit {
             self.canvas.fill(rect(x, (t + b) / 2. - tall, x + 3., (t + b) / 2. + tall), look.text, own(1.5));
         }
 
-        self.label("On the notch", card.b + 14.);
+        self.label("Notch content", card.b + 14.);
         let board = crate::board::Board::read(&self.settings.board);
         let (mut x, mut y) = (LEFT, card.b + 38.);
         for (n, part) in crate::board::PARTS.iter().enumerate().filter(|(n, _)| crate::notch::knows(*n)) {
@@ -1143,7 +1190,7 @@ impl Edit {
             x = self.chip(x, y, part.words, Hit::Board(n), board.has(n), false);
         }
         y += 44.;
-        self.chip(LEFT, y, "Arrange it by hand", Hit::Arrange, false, false);
+        self.chip(LEFT, y, "Customize", Hit::Arrange, false, false);
         y += 44.;
         self.label("Position", y);
         self.switches(&[(26, 0xE96D), (1, 0xE916), (22, 0xE7F4)], y + 24.);
@@ -1245,7 +1292,7 @@ impl Edit {
                 x += size + gap;
             }
         } else {
-            self.canvas.text_in("The dock is off. Apps show on the bar", card, Font::Small, look.dim, Align::Center, false);
+            self.canvas.text_in("The dock is off. Apps appear on the bar.", card, Font::Small, look.dim, Align::Center, false);
         }
 
         self.label("Start button", card.b + 12.);
@@ -1263,7 +1310,7 @@ impl Edit {
                 self.first_sign(rect(mx - 14., my - 14., mx + 14., my + 14.), name);
             }
         }
-        self.canvas.text("Your image: a square PNG or JPG, 256 x 256 px or larger looks best", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
+        self.canvas.text("Your image: PNG or JPG, at least 256 x 256 px", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
         let top = top + 66. + 32.;
         let each = (RIGHT - LEFT - 24.) / 4.;
         self.label("Size", top);
@@ -1375,21 +1422,21 @@ impl Edit {
         }
         self.canvas.icon(0xE72A, rect(card.l + 300., card.t, card.r - 200., card.b), 14., look.dim);
 
-        self.label("Shrink the pill", card.b + 12.);
+        self.label("Compact music player", card.b + 12.);
         let mut x = LEFT;
         for (i, (seconds, words)) in SMALL.iter().enumerate() {
             x = self.chip(x, card.b + 36., words, Hit::Small(i), s.pill_small == *seconds, false);
         }
         self.label("Content", card.b + 80.);
         let rows = [
-            (0xE8D6u16, "Show the song pill", !s.hides("song"), Hit::Fixed(0)),
+            (0xE8D6u16, "Show music player", !s.hides("song"), Hit::Fixed(0)),
             (0xE790, SWITCHES[14], self.switched(14), Hit::Switch(14)),
             (0xE8D6, SWITCHES[20], self.switched(20), Hit::Switch(20)),
             (0xE8C1, SWITCHES[6], self.switched(6), Hit::Switch(6)),
             (0xE916, SWITCHES[12], self.switched(12), Hit::Switch(12)),
         ];
         let y = self.group(&rows, card.b + 104.) + 4.;
-        self.label("Hide the pill when the song is paused", y);
+        self.label("Hide music player when paused", y);
         let mut x = LEFT;
         for (i, (seconds, words)) in REST.iter().enumerate() {
             x = self.chip(x, y + 24., words, Hit::Rest(i), s.pill_rest == *seconds, false);
@@ -1837,7 +1884,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 0.5, born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

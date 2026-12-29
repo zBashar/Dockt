@@ -752,7 +752,7 @@ if (-not $env:DOCKT_COVERED) {
     $size = if ($file) { $i = [Drawing.Image]::FromFile($file.FullName); "$($i.Width)x$($i.Height)"; $i.Dispose() } else { "none" }
     Check ($saved -and $size -eq "1920x1080") "it is saved as Full HD, filled to that shape: $size"
     WallPress "Do(Set)" 500
-    $set = Wait { @(WallState | Where-Object { $_ -match "^note It is on the desktop" }).Count -gt 0 } 90
+    $set = Wait { @(WallState | Where-Object { $_ -match "^note Wallpaper applied" }).Count -gt 0 } 90
     $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper
     Check ($set -and $now -like "*Dockt wallpapers*") "it is put on the desktop"
     Shot "walls-set"

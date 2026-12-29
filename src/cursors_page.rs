@@ -6,9 +6,9 @@ use crate::cursor::{OWN, own, own_drop, own_picture, own_point, own_spot, own_ta
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 pub const PAGE: usize = 8;
-const SIZES: [(u32, &str); 4] = [(100, "As in Windows"), (125, "Larger"), (150, "Large"), (200, "Largest")];
+const SIZES: [(u32, &str); 4] = [(100, "Windows default"), (125, "Larger"), (150, "Large"), (200, "Largest")];
 /// The words for the cursors, in the order of `KINDS`.
-const NAMES: [&str; 14] = ["Arrow", "Link", "Text", "Wait", "Working", "Cross", "Up arrow", "Corner, falling", "Corner, rising", "Sideways", "Up and down", "Move", "Not allowed", "Help"];
+const NAMES: [&str; 14] = ["Normal select", "Link select", "Text select", "Busy", "Working in background", "Precision select", "Alternate select", "Diagonal resize 1", "Diagonal resize 2", "Horizontal resize", "Vertical resize", "Move", "Unavailable", "Help select"];
 /// The moods a set plays under the mouse: which cursor, and for how long.
 const MOODS: [(usize, u64); 6] = [(0, 420), (0, 560), (1, 900), (2, 760), (3, 1500), (4, 1300)];
 /// How far a press is in, over its time: in, held for a moment, out with a small spring.
@@ -109,7 +109,7 @@ impl Edit {
         self.canvas.fill(r, rgb(0xF1F2F5, 1.), round);
         let middle = (r.l + r.r) / 2.;
         self.canvas.push(rect(middle, r.t, r.r, r.b));
-        self.canvas.fill(r, rgb(0x24262B, 1.), round);
+        self.canvas.fill(r, rgb(0x5F6673, 1.), round);
         self.canvas.pop();
     }
 
@@ -150,25 +150,27 @@ impl Edit {
             }
         }
         let (l, r) = (ground.r + 20., card.r - 200.);
-        let title = if !s.cursors { "Your own cursor" } else { known.map_or("Your files", |k| k.1) };
+        let title = if !s.cursors { "Custom cursor" } else { known.map_or("Custom files", |k| k.1) };
         self.canvas.text(title, rect(l, card.t + 14., r, card.t + 40.), Font::Strong, look.text);
         let says = if !s.cursors {
-            "Dockt never changes your cursor by itself. Press a set to put it on."
+            "Select a set to apply it"
         } else if s.cursor.is_empty() {
-            "It follows the style. Your own comes back with one press."
+            "Changes with the style"
         } else {
-            "Your own comes back with one press."
+            "You can restore the Windows cursor anytime"
         };
         for (n, line) in self.lines(says, r - l).into_iter().take(3).enumerate() {
             self.canvas.text(&line, rect(l, card.t + 42. + n as f32 * 18., r, card.t + 60. + n as f32 * 18.), Font::Small, look.dim);
         }
         if s.cursors {
-            self.chip(l, card.b - 42., "Give me my own back", Hit::Switch(25), false, false);
+            self.chip(l, card.b - 42., "Restore Windows cursor", Hit::Switch(25), false, false);
         }
         // ---- the colour, for the sets that take one
         let at = rect(card.r - 180., card.t + 12., card.r - 180. + 100., card.t + 112.);
         self.small_wheel(at, rect(card.r - 60., card.t + 12., card.r - 40., card.t + 112.));
-        self.chip(at.l, card.b - 40., "The style's own colour", Hit::Plain, s.cursor_colour.is_none(), false);
+        if s.cursor_colour.is_some() {
+            self.chip(at.l, card.b - 40., "Reset colour", Hit::Plain, false, false);
+        }
 
         // ---- how large
         let mut y = card.b + 12.;
@@ -194,8 +196,8 @@ impl Edit {
         }
 
         // ---- files of one's own
-        self.label("Your files", y);
-        self.canvas.text("A cursor (.cur, .ani) or a picture (.png). For a picture you press the point that points.", rect(LEFT + 2., y + 20., RIGHT, y + 40.), Font::Small, look.dim);
+        self.label("Custom files", y);
+        self.canvas.text("Use .cur, .ani or .png. For .png, click the image to set the pointer tip.", rect(LEFT + 2., y + 20., RIGHT, y + 40.), Font::Small, look.dim);
         y += 48.;
         let each = (RIGHT - LEFT - 6. * 8.) / 7.;
         for (i, words) in NAMES.iter().enumerate() {
@@ -220,8 +222,8 @@ impl Edit {
         y += 2. * 98. + 4.;
         if KINDS.iter().any(|k| own(k.1).is_some()) {
             let on = s.cursors && now == OWN;
-            let r = self.chip(LEFT, y, if on { "Your files are on" } else { "Put your files on" }, Hit::OwnOn, on, false);
-            self.canvas.text("The others stay as Windows has them", rect(r + 4., y, RIGHT, y + 28.), Font::Small, look.dim);
+            let r = self.chip(LEFT, y, if on { "Custom cursor in use" } else { "Use custom cursor" }, Hit::OwnOn, on, false);
+            self.canvas.text("Other pointers use the Windows default", rect(r + 4., y, RIGHT, y + 28.), Font::Small, look.dim);
         }
         if self.shown.plays() {
             crate::beat::on(self.hwnd, 5);
@@ -269,9 +271,8 @@ impl Edit {
         let look = self.look;
         (self.wheel_at, self.light_at) = (at, line);
         let pixels = (at.w() * self.canvas.scale()).round() as u32;
-        let step = (self.light * 60.).round() as u32;
-        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (step, pixels)) {
-            self.wheel = self.canvas.bitmap(&wheel(pixels, step as f32 / 60.)).map(|b| (step, pixels, b));
+        if self.wheel.as_ref().is_none_or(|w| (w.0, w.1) != (60, pixels)) {
+            self.wheel = self.canvas.bitmap(&wheel(pixels, 1.)).map(|b| (60, pixels, b));
         }
         if let Some((_, _, picture)) = &self.wheel {
             self.canvas.picture(picture, at, 0., 1.);
@@ -316,7 +317,7 @@ impl Edit {
         let round = if self.square { 0. } else { rules::PANEL };
         self.canvas.fill(card, crate::look::ground(&look), round);
         self.canvas.stroke(card, look.line, round, 1.);
-        self.canvas.text_in("Press the point that points", rect(card.l, card.t + 16., card.r, card.t + 44.), Font::Strong, look.text, Align::Center, false);
+        self.canvas.text_in("Click the pointer tip", rect(card.l, card.t + 16., card.r, card.t + 44.), Font::Strong, look.text, Align::Center, false);
         let at = rect(mx - 160., card.t + 60., mx + 160., card.t + 380.);
         self.halves(at, if self.square { 0. } else { rules::ROW });
         self.shown.pointing_at = at;
@@ -334,8 +335,8 @@ impl Edit {
             self.canvas.pop();
         }
         self.zones.push((at, Hit::Point));
-        let w = self.canvas.measure("Put it on", Font::Small) + 24.;
-        self.chip(mx - w / 2., card.b - 48., "Put it on", Hit::OwnOn, true, false);
+        let w = self.canvas.measure("Use", Font::Small) + 24.;
+        self.chip(mx - w / 2., card.b - 48., "Use", Hit::OwnOn, true, false);
     }
 
     /// The point that points, where the mouse is.

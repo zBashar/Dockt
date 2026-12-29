@@ -1199,7 +1199,7 @@ impl Sheet {
         let card = rect(l, y, r, y + 2. * pad + shown as f32 * APP);
         self.canvas.fill(card, look.plate(), round(crate::rules::CARD));
         if apps.is_empty() {
-            self.canvas.text_in("Tracking starts now, app by app", card, Font::Small, second, Align::Center, false);
+            self.canvas.text_in("Tracking starts today", card, Font::Small, second, Align::Center, false);
         }
         let wanted: Vec<String> = apps.iter().take(SCREEN_ROWS).map(|a| a.0.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
         if !wanted.is_empty() {
@@ -1368,7 +1368,7 @@ impl Sheet {
             if hot {
                 // Under the mouse: the chip that ends it. It asks once more before it does.
                 let sure = self.ending == app.path;
-                let words = if sure { "Sure?" } else { "End" };
+                let words = if sure { "Confirm" } else { "End" };
                 let w = self.canvas.measure(&crate::words::said(words), Font::Small) + 20.;
                 let chip = rect(right - w, row.t + 8., right, row.b - 8.);
                 self.canvas.fill(chip, if sure { look.danger } else { alpha(look.text, if self.hot == Some(Hit::End(n)) { 0.2 } else { 0.1 }) }, round(crate::rules::ROW));
@@ -1646,7 +1646,7 @@ impl Sheet {
                 let name = self.facts.nets.iter().find(|n| n.connected).map(|n| n.name.clone());
                 tiles.push(("Wi-Fi", 0xE701, Some(on), name.unwrap_or_else(|| said(if on { "On" } else { "Off" })), Hit::Wifi, 4));
             }
-            None => tiles.push(("Network", 0xE839, None, said(if online { "Cable" } else { "Not connected" }), Hit::Page(4), 4)),
+            None => tiles.push(("Network", 0xE839, None, said(if online { "Ethernet" } else { "Not connected" }), Hit::Page(4), 4)),
         }
         if let Some(on) = self.facts.bluetooth {
             tiles.push(("Bluetooth", 0xE702, Some(on), said(if on { "On" } else { "Off" }), Hit::Bluetooth, 3));
@@ -1895,8 +1895,8 @@ impl Sheet {
             2 => ("Display", "Display settings"),
             3 => ("Bluetooth", "Bluetooth settings"),
             4 => ("Network", "Network settings"),
-            6 => ("Window layouts", "Tiling settings"),
-            7 => ("Quiet", "Notification settings"),
+            6 => ("Layouts", "Tiling settings"),
+            7 => ("Focus", "Notification settings"),
             8 => ("Keep awake", "Power settings"),
             9 => ("Timer", "Clock"),
             10 => ("", "Date and time settings"),
@@ -1996,7 +1996,7 @@ impl Sheet {
                 y += 26.;
                 match self.bright {
                     Some(now) => self.glow(l, r, y - 4., now, None),
-                    None => self.canvas.text("This screen does not let its brightness be set from the PC", rect(l + 2., y, r, y + 28.), Font::Body, second),
+                    None => self.canvas.text("Brightness can't be changed for this display", rect(l + 2., y, r, y + 28.), Font::Body, second),
                 }
                 y += 44.;
                 // The wide colours (HDR), where a screen can show them: on and off right here.
@@ -2054,7 +2054,7 @@ impl Sheet {
                         y += 38.;
                     }
                     if self.trial.is_some() {
-                        self.canvas.text("Keep this? It goes back in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
+                        self.canvas.text("Keep these settings? Reverting in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
                         let keep = rect(r - 142., y + 4., r - 74., y + 32.);
                         self.canvas.fill(keep, look.accent, crate::rules::ROW);
                         self.canvas.text_in("Keep", keep, Font::Strong, look.on_accent, Align::Center, false);
@@ -2079,7 +2079,7 @@ impl Sheet {
                 y += 40.;
                 match (&self.blues.clone(), on) {
                     (_, false) => {}
-                    (None, _) => self.canvas.text("Looking for your devices...", rect(l + 12., y, r, y + 34.), Font::Body, second),
+                    (None, _) => self.canvas.text("Searching for devices...", rect(l + 12., y, r, y + 34.), Font::Body, second),
                     (Some(list), _) if list.is_empty() => self.canvas.text("No paired devices", rect(l + 12., y, r, y + 34.), Font::Body, second),
                     (Some(list), _) => {
                         for (i, device) in list.iter().enumerate() {
@@ -2090,7 +2090,7 @@ impl Sheet {
                             let asked = self.sure == Some(i);
                             if self.hot == Some(Hit::Forget(i)) || asked {
                                 self.plate(remove, Some(Hit::Forget(i)), crate::rules::ROW, false);
-                                self.canvas.text_in(if asked { "Sure?" } else { "Remove" }, remove, Font::Small, if asked { look.danger } else { look.text }, Align::Center, false);
+                                self.canvas.text_in(if asked { "Confirm" } else { "Remove" }, remove, Font::Small, if asked { look.danger } else { look.text }, Align::Center, false);
                             } else {
                                 self.canvas.text_in(if device.connected { "Connected" } else { "Paired" }, rect(row.r - 150., row.t, row.r - 6., row.b), Font::Small, look.dim, Align::Right, false);
                             }
@@ -2121,7 +2121,7 @@ impl Sheet {
                     self.plate(row, Some(Hit::For(n)), crate::rules::ROW, false);
                     let says = if off { crate::words::said("Off").to_string() } else {
                         match LENGTHS[n] {
-                            0 => crate::words::said("Until I turn it off").to_string(),
+                            0 => crate::words::said("Until turned off").to_string(),
                             m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]),
                             60 => crate::words::said("1 hour").to_string(),
                             m => crate::words::with("{} hours", &[&(m / 60).to_string()]),
@@ -2185,7 +2185,7 @@ impl Sheet {
             11 => {
                 let notes = crate::notes::grouped();
                 if notes.is_empty() {
-                    self.canvas.text("You are all caught up", rect(l + 2., y, r, y + 30.), Font::Body, second);
+                    self.canvas.text("No new notifications", rect(l + 2., y, r, y + 30.), Font::Body, second);
                 } else {
                     let clear = rect(r - 82., back.t, r, back.b);
                     self.plate(clear, Some(Hit::Clear), 16., false);
@@ -2259,7 +2259,7 @@ impl Sheet {
             }
             4 => {
                 if self.facts.nets.is_empty() {
-                    let says = if self.facts.wifi.is_none() && glance.now.online { "Connected by cable" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
+                    let says = if self.facts.wifi.is_none() && glance.now.online { "Connected via Ethernet" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
                     self.canvas.icon(if glance.now.online { 0xE839 } else { 0xF384 }, rect(l, y, l + 32., y + 34.), 15., second);
                     self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
                     y += 38.;
@@ -2981,7 +2981,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             // Windows did not take the password at all.
                             s.joining = None;
                         } else if w.0 == 2 && s.joining == Some("Connecting...") && s.facts.nets.iter().any(|n| n.name == asked && !n.connected) {
-                            s.joining = Some("Still trying...");
+                            s.joining = Some("Still connecting...");
                         }
                         if s.visible() && s.sub == 4 {
                             s.fit();

@@ -824,7 +824,7 @@ impl Panel {
                 let chosen = crate::settings::Settings::load().town;
                 if (chosen.is_empty() || self.choosing) && !towns.is_empty() {
                     // The town is chosen right here, by a press: the big ones of where the PC's clock is set.
-                    self.canvas.text("Choose your city", rect(l, y, r, y + 24.), Font::Strong, look.text);
+                    self.canvas.text("Choose a city", rect(l, y, r, y + 24.), Font::Strong, look.text);
                     y += 32.;
                     let each = (r - l - 2. * 8.) / 3.;
                     for (i, town) in towns.iter().take(12).enumerate() {
@@ -833,7 +833,7 @@ impl Panel {
                         self.button(rect(x, top, x + each, top + 32.), TOWN + i, 0, town, look);
                     }
                 } else if weather.town.is_empty() && chosen.is_empty() {
-                    self.canvas.text("No city yet. It is chosen under Widgets.", rect(l, y, r, y + 30.), Font::Body, second);
+                    self.canvas.text("No city selected", rect(l, y, r, y + 30.), Font::Body, second);
                     self.button(rect(l, y + 40., l + 150., y + 72.), CITY, 0, "Dockt Settings", look);
                 } else if weather.town.is_empty() {
                     self.canvas.text("Reading the weather...", rect(l, y, r, y + 30.), Font::Body, second);

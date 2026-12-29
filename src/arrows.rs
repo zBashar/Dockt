@@ -42,8 +42,8 @@ pub enum Skin {
 
 /// The cursors one can choose, in their groups: the name in the settings and the words for it. The calm ones come first.
 pub const LIBRARY: [(&str, &[(&str, &str)]); 3] = [
-    ("Calm", &[("mac-black", "Slender, black"), ("mac-white", "Slender, white"), ("mac-graphite", "Slender, graphite"), ("mac-colour", "Slender, your colour"), ("win-white", "Soft, white"), ("win-black", "Soft, black"), ("win-graphite", "Soft, graphite"), ("win-colour", "Soft, your colour")]),
-    ("Of the styles", &[("Windows", "Windows"), ("Mac", "Mac"), ("Liquid Glass", "Liquid Glass"), ("Aero", "Aero"), ("Clear", "Clear"), ("Linux", "Linux"), ("Kashkool", "Kashkool"), ("Frosted", "Frosted")]),
+    ("Calm", &[("mac-black", "Slim black"), ("mac-white", "Slim white"), ("mac-graphite", "Slim graphite"), ("mac-colour", "Slim accent colour"), ("win-white", "Soft white"), ("win-black", "Soft black"), ("win-graphite", "Soft graphite"), ("win-colour", "Soft accent colour")]),
+    ("Dockt styles", &[("Windows", "Windows"), ("Mac", "Mac"), ("Liquid Glass", "Liquid Glass"), ("Aero", "Aero"), ("Clear", "Clear"), ("Linux", "Linux"), ("Kashkool", "Kashkool"), ("Frosted", "Frosted")]),
     ("Playful", &[("droplet", "Droplet"), ("pen", "Ink pen"), ("neon", "Neon"), ("pixel", "Pixel"), ("chrome", "Chrome"), ("paper", "Paper"), ("dot", "Glowing dot"), ("comet", "Comet"), ("ice", "Ice"), ("clay", "Clay"), ("sketch", "Hand-drawn"), ("contrast", "High contrast"), ("outline", "Outline"), ("large", "Large")]),
 ];
 
@@ -102,15 +102,15 @@ pub fn set(name: &str, dark: bool, accent: u32) -> Set {
     // The calm sets: a kind and a colour. The edge is always the other of light and dark.
     if let Some((kind, colour)) = name.split_once('-') {
         let body = match colour {
-            "black" => 0x0B0B0D,
+            "black" => 0x000000,
             "graphite" => 0x4A4C52,
             "colour" => accent,
             _ => SNOW,
         };
-        let edge = if light(body) { 0x1B1C20 } else { SNOW };
+        let edge = if light(body) { 0x000000 } else { SNOW };
         match kind {
-            "mac" => return Set { shade: 1., ..one(Form::Slender, body, edge, 0.5, if light(body) { 0.95 } else { 1.25 }, 1.) },
-            "win" => return Set { shade: 0.8, ..one(Form::Full, body, edge, 1.5, if light(body) { 0.8 } else { 1.05 }, 1.) },
+            "mac" => return Set { shade: 1., ..one(Form::Slender, body, edge, 0.5, if light(body) { 1.05 } else { 1.6 }, 1.) },
+            "win" => return Set { shade: 0.8, ..one(Form::Full, body, edge, 1.5, if light(body) { 0.95 } else { 1.4 }, 1.) },
             _ => {}
         }
     }
@@ -122,7 +122,7 @@ pub fn set(name: &str, dark: bool, accent: u32) -> Set {
         "Liquid Glass" => Set { skin: Skin::Fade(SNOW, 0xBFD0EA), ..calm(one(Form::Full, 0xF4F8FF, 0x1C2436, 2.6, 0.75, 0.72)) },
         "Aero" => Set { skin: Skin::Fade(0xFFFFFF, 0x7FC4F2), ..calm(one(Form::Slender, 0xDDF1FF, 0x0B3A66, 0.6, 1.0, 1.)) },
         "Clear" => one(Form::Full, SNOW, SNOW, 1.6, 1.15, 0.22),
-        "Linux" => one(Form::Kite, 0x1A1B26, accent, 0.2, 1.4, 1.),
+        "Linux" => one(Form::Kite, 0x000000, accent, 0.2, 1.7, 1.),
         "Kashkool" => one(Form::Blocks, if dark { 0xE9E9E2 } else { 0x141414 }, if dark { 0x141414 } else { 0xF4F4F0 }, 0., 1., 1.),
         "Frosted" => calm(one(Form::Full, 0xEDEFF4, 0x4A5160, 3.0, 0.9, 0.92)),
         "droplet" => Set { skin: Skin::Droplet, ..calm(one(Form::Full, accent, SNOW, 1., 1.0, 1.)) },
@@ -138,7 +138,7 @@ pub fn set(name: &str, dark: bool, accent: u32) -> Set {
         "sketch" => Set { skin: Skin::Sketch, ..one(Form::Slender, SNOW, 0x1C1D22, 1.0, 0.5, 1.) },
         "contrast" => one(Form::Slender, 0xFFE600, 0x000000, 0.4, 2.1, 1.),
         "outline" => Set { skin: Skin::Hollow, ..one(Form::Full, SNOW, INK, 1.2, 0.9, 1.) },
-        "large" => Set { skin: Skin::Large, ..calm(one(Form::Slender, 0x0B0B0D, SNOW, 0.6, 1.1, 1.)) },
+        "large" => Set { skin: Skin::Large, ..calm(one(Form::Slender, 0x000000, SNOW, 0.6, 1.1, 1.)) },
         _ => return set("mac-black", dark, accent),
     }
 }
