@@ -159,7 +159,7 @@ pub fn other_arranger() -> Option<(&'static str, String)> {
 
 /// The gaps of a screen: its own, or those of all.
 pub fn pads_of(all: &[(u32, [u32; 5])], key: u32) -> [u32; 5] {
-    all.iter().find(|p| p.0 == key).or(all.iter().find(|p| p.0 == 0)).map_or([10; 5], |p| p.1)
+    all.iter().find(|p| p.0 == key).or(all.iter().find(|p| p.0 == 0)).map_or([crate::settings::PAD_USUAL; 5], |p| p.1)
 }
 
 /// Takes gaps over at once, while a slider is pulled: they are saved when it is let go.
@@ -584,7 +584,11 @@ impl Tiles {
         let s = scale_of(screen);
         let [between, top, right, bottom, left] = pads_of(&self.plan.pads, key_of(screen)).map(|p| p as f32 * s);
         let half = (between / 2.).round();
-        let r = monitor(screen).1;
+        // The strips of the notch and of the dock end a little beyond what is seen of them. That air is part of the gap, or
+        // it would be wider there than at the sides.
+        let (all, r) = monitor(screen);
+        let top = if r[1] > all[1] { (top - crate::kit::NOTCH_GAP * s).max(0.) } else { top };
+        let bottom = if r[3] < all[3] { (bottom - crate::dock::OVER * s).max(0.) } else { bottom };
         // Every window keeps half the gap at each of its sides, also at the edge: so there it is taken off again.
         ([r[0] + left.round() - half, r[1] + top.round() - half, r[2] - right.round() + half, r[3] - bottom.round() + half], half)
     }
@@ -882,13 +886,28 @@ impl Tiles {
             t.at = if part >= 1. { aim } else { [0, 1, 2, 3].map(|i| bent(t.from[i], aim[i], t.speed[i], part, t.time)) };
             if smooth && let Some(h) = self.stage.host(t.window) {
                 h.at = t.at;
+                h.zoom = t.new && !t.born;
                 h.there = if t.new && !t.born { (part * 1.8).clamp(0., 1.) } else { 1. };
             }
             if now < t.since {
                 continue;
             }
             // A new window gets its last size at once and only its picture grows: so it is drawn before it is seen.
-            let to = if t.new { aim } else { t.at };
+            // One that gets larger is asked for its last size at once too: its contents are laid out anew one time, early,
+            // and the frame grows over them. One that gets smaller follows its frame.
+            let to = if t.new {
+                aim
+            } else if smooth {
+                let mut to = t.at;
+                for i in [0, 1] {
+                    if aim[i + 2] - aim[i] > to[i + 2] - to[i] {
+                        (to[i], to[i + 2]) = (aim[i], aim[i + 2]);
+                    }
+                }
+                to
+            } else {
+                t.at
+            };
             if part >= 1. {
                 if live && smooth && !t.rested(now) {
                     continue;

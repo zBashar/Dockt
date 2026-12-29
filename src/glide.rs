@@ -101,47 +101,113 @@ fn dress(thumb: isize, r: RECT, opacity: u8) {
     unsafe { _ = DwmUpdateThumbnailProperties(thumb, &about) };
 }
 
+/// A piece of a picture: what of the window it shows, and where on ours. None: it is not needed now.
+type Piece = Option<(RECT, RECT)>;
+
+fn piece(thumb: isize, piece: Piece, opacity: u8) {
+    let about = match piece {
+        Some((from, to)) => DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: to,
+            rcSource: from,
+            opacity,
+            fVisible: true.into(),
+            fSourceClientAreaOnly: false.into(),
+        },
+        None => DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE, fVisible: false.into(), ..Default::default() },
+    };
+    unsafe { _ = DwmUpdateThumbnailProperties(thumb, &about) };
+}
+
+/// How a picture of `size` is shown in a frame of `frame`, never pulled out of shape: how much larger than it is, and how
+/// much of it is seen, from its top left. `zoom`: it fills the frame, else it keeps its own size and what it does not
+/// reach is left over.
+fn fit(size: [f32; 2], frame: [f32; 2], zoom: bool) -> (f32, [f32; 2]) {
+    let by = if zoom { (frame[0] / size[0]).max(frame[1] / size[1]) } else { 1. };
+    (by, [(frame[0] / by).min(size[0]), (frame[1] / by).min(size[1])])
+}
+
 /// The live picture of one window.
 pub struct Host {
     own: isize,
-    thumb: isize,
+    /// The window's picture, and what goes on from its edges where the frame is larger than the window still is: its last
+    /// points at the right, at the foot and in the corner, drawn out. So a frame never shows bare ground.
+    thumbs: [isize; 4],
     /// The window it shows.
     pub window: isize,
     /// Where the eye sees it, and how much of it is there.
     pub at: Four,
     pub there: f32,
+    /// It grows and shrinks as a whole, as on the way to the dock. Else its contents keep their size and place, as in a
+    /// window that is pulled at its edge.
+    pub zoom: bool,
     /// It never reaches over the edge of this, so that nothing slides onto the next screen.
     pub within: Option<Four>,
-    drawn: Option<(RECT, RECT, u8)>,
+    /// Its unseen edges, and how many points of its picture one of the screen is: a program that knows nothing of the
+    /// scale of the screen draws itself smaller.
+    edge: Four,
+    dots: f32,
+    drawn: Option<(RECT, [Piece; 4], u8)>,
 }
 
 impl Host {
     /// Puts it where it is to be seen now.
     fn show(&mut self) {
-        let (now, edge) = seen(self.window);
         let whole = RECT { left: self.at[0].round() as i32, top: self.at[1].round() as i32, right: self.at[2].round() as i32, bottom: self.at[3].round() as i32 };
         let mut r = whole;
         if let Some(w) = self.within {
             r = RECT { left: r.left.max(w[0] as i32), top: r.top.max(w[1] as i32), right: r.right.min(w[2] as i32), bottom: r.bottom.min(w[3] as i32) };
         }
         (r.right, r.bottom) = (r.right.max(r.left + 1), r.bottom.max(r.top + 1));
-        // The picture is of the whole window with its unseen edges: these lie outside of ours.
-        let part = |i: usize| ((whole.right - whole.left) as f32 / (now[2] - now[0]).max(1.), (whole.bottom - whole.top) as f32 / (now[3] - now[1]).max(1.)).pick(i);
-        let e = [0, 1, 2, 3].map(|i| (edge[i] * part(i % 2)).round() as i32);
-        let d = RECT { left: whole.left - r.left + e[0], top: whole.top - r.top + e[1], right: whole.right - r.left + e[2], bottom: whole.bottom - r.top + e[3] };
+        let (now, edge) = seen(self.window);
+        if !unsafe { IsIconic(hwnd(self.window)) }.as_bool() {
+            self.edge = edge;
+        }
+        // The size of the picture itself: the window can have taken another one that is not drawn yet.
+        let e = self.edge;
+        let size = unsafe { DwmQueryThumbnailSourceSize(self.thumbs[0]) }.unwrap_or_default();
+        let size = if size.cx > 0 && size.cy > 0 { [size.cx as f32 / self.dots - (e[2] - e[0]), size.cy as f32 / self.dots - (e[3] - e[1])] } else { [now[2] - now[0], now[3] - now[1]] };
+        let size = size.map(|s| s.max(8.));
+        let frame = [(whole.right - whole.left).max(1) as f32, (whole.bottom - whole.top).max(1) as f32];
+        let (by, part) = fit(size, frame, self.zoom);
+        let (x, y) = ((whole.left - r.left) as f32, (whole.top - r.top) as f32);
+        // The picture is of the whole window: its unseen edges are left out.
+        let from = |l: f32, t: f32, r: f32, b: f32| {
+            let on = |v: f32, by: f32| ((v - by) * self.dots).round() as i32;
+            RECT { left: on(l, e[0]), top: on(t, e[1]), right: on(r, e[0]).max(on(l, e[0]) + 1), bottom: on(b, e[1]).max(on(t, e[1]) + 1) }
+        };
+        let to = |l: f32, t: f32, r: f32, b: f32| RECT { left: (x + l).round() as i32, top: (y + t).round() as i32, right: (x + r).round() as i32, bottom: (y + b).round() as i32 };
+        let has = [part[0] * by, part[1] * by];
+        let (wide, tall) = (frame[0] - has[0] >= 1., frame[1] - has[1] >= 1.);
+        // A little in from its rim, which has a line of its own.
+        let last = [size[0] - 4., size[1] - 4.];
+        let pieces: [Piece; 4] = [
+            Some((from(0., 0., part[0], part[1]), to(0., 0., has[0], has[1]))),
+            wide.then(|| (from(last[0], 0., last[0] + 1., part[1]), to(has[0], 0., frame[0], has[1]))),
+            tall.then(|| (from(0., last[1], part[0], last[1] + 1.), to(0., has[1], has[0], frame[1]))),
+            (wide && tall).then(|| (from(last[0], last[1], last[0] + 1., last[1] + 1.), to(has[0], has[1], frame[0], frame[1]))),
+        ];
         let opacity = (self.there.clamp(0., 1.) * 255.) as u8;
-        let next = Some((r, d, opacity));
+        let next = Some((r, pieces, opacity));
         if self.drawn == next {
             return;
         }
+        let was = self.drawn.map(|d| d.1);
         let larger = self.drawn.is_none_or(|o| r.right - r.left > o.0.right - o.0.left || r.bottom - r.top > o.0.bottom - o.0.top);
         let place = || unsafe { _ = SetWindowPos(hwnd(self.own), None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOCOPYBITS | SWP_NOREDRAW) };
+        if !larger {
+            place();
+        }
+        for (i, p) in pieces.iter().enumerate() {
+            if self.thumbs[i] == 0 && p.is_some() {
+                self.thumbs[i] = unsafe { DwmRegisterThumbnail(hwnd(self.own), hwnd(self.window)) }.unwrap_or(0);
+            }
+            if self.thumbs[i] != 0 && (p.is_some() || was.is_none_or(|w| w[i].is_some())) {
+                piece(self.thumbs[i], *p, opacity);
+            }
+        }
         if larger {
-            dress(self.thumb, d, opacity);
             place();
-        } else {
-            place();
-            dress(self.thumb, d, opacity);
         }
         self.drawn = next;
     }
@@ -149,20 +215,10 @@ impl Host {
     fn free(&mut self) {
         unsafe {
             _ = ShowWindow(hwnd(self.own), SW_HIDE);
-            if self.thumb != 0 {
-                _ = DwmUnregisterThumbnail(self.thumb);
+            for t in std::mem::take(&mut self.thumbs).into_iter().filter(|t| *t != 0) {
+                _ = DwmUnregisterThumbnail(t);
             }
         }
-        self.thumb = 0;
-    }
-}
-
-trait Pick {
-    fn pick(self, i: usize) -> f32;
-}
-impl Pick for (f32, f32) {
-    fn pick(self, i: usize) -> f32 {
-        if i == 0 { self.0 } else { self.1 }
     }
 }
 
@@ -304,7 +360,16 @@ impl Stage {
             return None;
         }
         unsafe { SetWindowLongPtrW(hwnd(own), GWLP_USERDATA, window) };
-        self.hosts.push(Host { own, thumb, window, at: seen(window).0, there: 1., within: None, drawn: None });
+        let (at, edge) = seen(window);
+        let mut whole = RECT::default();
+        let size = unsafe {
+            _ = GetWindowRect(hwnd(window), &mut whole);
+            DwmQueryThumbnailSourceSize(thumb)
+        }
+        .unwrap_or_default();
+        let dots = if size.cx > 0 && whole.right - whole.left > 200 { size.cx as f32 / (whole.right - whole.left) as f32 } else { 1. };
+        let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None });
         self.hosts.last_mut()
     }
 
@@ -454,4 +519,19 @@ impl Stage {
 pub fn plain(window: isize, on: bool) {
     let on: BOOL = on.into();
     unsafe { _ = DwmSetWindowAttribute(hwnd(window), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn a_picture_is_never_pulled_out_of_shape() {
+        // Its frame is smaller: it is cut off. Larger: the rest is left over.
+        assert_eq!(fit([800., 600.], [500., 400.], false), (1., [500., 400.]));
+        assert_eq!(fit([800., 600.], [1000., 400.], false), (1., [800., 400.]));
+        // On its way to the dock it is smaller as a whole, and fills its frame.
+        assert_eq!(fit([800., 600.], [80., 80.], true), (80. / 600., [600., 600.]));
+        assert_eq!(fit([800., 600.], [800., 600.], true), (1., [800., 600.]));
+    }
 }

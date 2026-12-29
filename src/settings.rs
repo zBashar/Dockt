@@ -19,6 +19,9 @@ pub fn folder() -> String {
 
 /// The largest gap of the tiling, in units that grow with the screen.
 pub const PAD_MOST: u32 = 120;
+/// The gap between tiled windows and at every edge, as long as nobody chose another: a hundredth of the height of a
+/// large screen, as in the video the tiling follows.
+pub const PAD_USUAL: u32 = 16;
 
 /// How the bar and the dock are built: as islands, as one strip from edge to edge, or as flat tiles that fill the edge.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -217,7 +220,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: 0, tile_screens: Vec::new(), tile_pads: vec![(0, [10; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, rate: String::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: 0, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, rate: String::new() }
     }
 }
 
@@ -341,7 +344,8 @@ impl Settings {
                     s.tile_screens = value.trim().split(';').filter_map(|p| p.split_once(':')).filter_map(|(k, l)| Some((k.parse().ok()?, l.parse().ok()))).collect();
                 }
                 // One gap for everything, as it was up to test.285.
-                "tile_gap" => s.tile_pads = vec![(0, [value.trim().parse().unwrap_or(10).min(PAD_MOST); 5])],
+                // Ten was what it was at first: nobody chose it.
+                "tile_gap" => s.tile_pads = vec![(0, [value.trim().parse().ok().filter(|g| *g != 10).unwrap_or(PAD_USUAL).min(PAD_MOST); 5])],
                 "tile_pads" => {
                     let read = |p: &str| {
                         let (key, all) = p.split_once(':')?;

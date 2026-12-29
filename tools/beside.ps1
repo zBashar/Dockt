@@ -15,6 +15,7 @@ public static class L {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool b);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
   public static int[] Seen(IntPtr h) { R r; DwmGetWindowAttribute(h, 9, out r, 16); return new int[] { r.l, r.t, r.r, r.b }; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, uint f);
@@ -57,7 +58,10 @@ function Tiling($on, $layout) {
   [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
 Start-Process $Exe; Start-Sleep 12
-Page "DUNE Messages" 1100 130 700 560; Page "DUNE Music" 900 420 760 540; Page "DUNE Weather" 120 380 800 560; Page "DUNE Library" 420 120 900 640; Start-Sleep 5; At 1700 1000
+Page "DUNE Messages" 1100 130 700 560; Page "DUNE Music" 900 420 760 540; Page "DUNE Weather" 120 380 800 560; Page "DUNE Library" 420 120 900 640; Start-Sleep 5
+# Edge puts them where it likes: they are spread out, so that each one is seen going back to its own place at the end.
+foreach ($w in @("DUNE Messages", 1200, 90, 640, 520), @("DUNE Music", 1080, 470, 760, 480), @("DUNE Weather", 90, 430, 820, 520), @("DUNE Library", 380, 110, 900, 640)) { [L]::MoveWindow((Find $w[0]), $w[1], $w[2], $w[3], $w[4], $true) | Out-Null }
+Start-Sleep 2; At 1700 1000
 $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
 $p = New-Object Diagnostics.ProcessStartInfo $ffmpeg, "-loglevel error -y -f gdigrab -framerate 30 -draw_mouse 1 -video_size 1920x1080 -i desktop -c:v libx264 -preset ultrafast -crf 14 -pix_fmt yuv420p `"$PWD\beside.mkv`""
 $p.UseShellExecute = $false; $p.RedirectStandardInput = $true; $film = [Diagnostics.Process]::Start($p); $clock = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 4

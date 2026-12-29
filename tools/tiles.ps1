@@ -181,11 +181,12 @@ Check ((Close-To $r3["One"] $a) -and (Close-To $r3["Two"] $b)) "Escape puts ever
 [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
 foreach ($n in 1..15) { [L]::SetCursorPos([int]($x + ($screen.Width / 2 - $x) * $n / 15), [int]($y + (90 - $y) * $n / 15)) | Out-Null; Start-Sleep -Milliseconds 30 }
 Start-Sleep -Milliseconds 700; Picture "tiles-top"; Tap 0x1B; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1200; $r2 = Rects
-# ---- the gaps by number: 24 between, 40 at the top, 12 right, 30 at the foot, 8 left; and a place that stays empty
+# ---- the gaps by number: 24 between, 40 at the top, 12 right, 30 at the foot, 8 left, measured from the notch and the dock
+# as they are seen, which end 7 and 4 before their strips; and a place that stays empty
 function Set-Lines($lines) { $names = $lines | ForEach-Object { ($_ -split "=")[0] }; $f = "$env:DOCKT_FOLDER\settings.txt"; $s = @(Get-Content $f | Where-Object { ($_ -split "=")[0] -notin $names }) + $lines; [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
 $w = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea; Set-Lines "tile_pads=0:24,40,12,30,8"; Start-Sleep 2; $g = Rects
 $l = ($g.Values | ForEach-Object { $_[0] } | Measure-Object -Minimum).Minimum - $w.Left; $t = ($g.Values | ForEach-Object { $_[1] } | Measure-Object -Minimum).Minimum - $w.Top; $e = $w.Right - ($g.Values | ForEach-Object { $_[2] } | Measure-Object -Maximum).Maximum; $o = $w.Bottom - ($g.Values | ForEach-Object { $_[3] } | Measure-Object -Maximum).Maximum
-Check (([Math]::Abs($l - 8) -le 2) -and ([Math]::Abs($t - 40) -le 2) -and ([Math]::Abs($e - 12) -le 2) -and ([Math]::Abs($o - 30) -le 2) -and (Clear-Apart $g)) "each edge has its own gap: left $l top $t right $e foot $o"; Picture "tiles-pads"
+Check (([Math]::Abs($l - 8) -le 2) -and ([Math]::Abs($t - 33) -le 2) -and ([Math]::Abs($e - 12) -le 2) -and ([Math]::Abs($o - 26) -le 2) -and (Clear-Apart $g)) "each edge has its own gap: left $l top $t right $e foot $o"; Picture "tiles-pads"
 [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]10, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Picture "tiles-page"; [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1
 Set-Lines "tile_pads=0:10,10,10,10,10", "tile_fill=0"; Start-Sleep 2; $g = Rects; [L]::ShowWindow((Find "Three"), 6) | Out-Null; Start-Sleep 2; $k = Rects
 Check (@("One", "Two", "Four", "Five" | Where-Object { -not (Close-To $k[$_] $g[$_]) }).Count -eq 0) "a place can stay empty: $(Text $k)"

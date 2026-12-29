@@ -30,6 +30,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Room under the shelf, around the signs in it, between them, and above everything for a name.
 const UNDER: f32 = 8.;
 const AROUND: f32 = 9.;
+/// The air over the shelf that belongs to the room it keeps.
+pub const OVER: f32 = 4.;
 
 const NAME: f32 = 40.;
 
@@ -365,7 +367,7 @@ impl Dock {
                     SHAppBarMessage(ABM_NEW, &mut data);
                     self.registered = true;
                 }
-                let room = ((UNDER + self.shelf() + 4.) * scale).round() as i32;
+                let room = ((UNDER + self.shelf() + OVER) * scale).round() as i32;
                 data.uEdge = ABE_BOTTOM;
                 data.rc = RECT { left: 0, top: tall - room, right: wide, bottom: tall };
                 SHAppBarMessage(ABM_QUERYPOS, &mut data);
