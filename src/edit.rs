@@ -307,6 +307,10 @@ impl Edit {
     fn open(&mut self) {
         self.read();
         self.light = self.hue().map_or(1., |c| crate::colour::place(c).2);
+        // Open already: it only turns to the page, and does not come a second time.
+        let mut was = RECT::default();
+        let there = self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() && GetWindowRect(self.hwnd, &mut was).is_ok() };
+        let mut stays = false;
         unsafe {
             // On the screen it was asked for on.
             let area = come_here(self.hwnd).free;
@@ -321,11 +325,16 @@ impl Edit {
             self.canvas.fit(fit);
             let (w, h) = ((WIDE * scale * fit) as i32, (TALL * scale * fit) as i32);
             let (x, y) = (area.left + (area.right - area.left - w) / 2, (area.top + (area.bottom - area.top - h) / 2).max(area.top + gap));
+            stays |= there && was == RECT { left: x, top: y, right: x + w, bottom: y + h };
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             self.canvas.resize();
             _ = SetForegroundWindow(self.hwnd);
         }
-        (self.born, self.gone) = (ticks(), 0);
+        if stays {
+            self.turned = ticks();
+        } else {
+            (self.born, self.gone) = (ticks(), 0);
+        }
         crate::beat::on(self.hwnd, 5);
         self.redraw();
     }
