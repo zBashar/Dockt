@@ -3,7 +3,7 @@
 name: live
 on:
   push:
-    branches: [claude/project-thread-kgzg3s]
+    branches: [claude/project-thread-jlw2t9]
     paths: [tools/live.txt]
 jobs:
   old:
