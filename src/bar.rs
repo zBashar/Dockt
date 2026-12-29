@@ -292,6 +292,8 @@ pub fn look_full() {
 
 /// The menu of Dockt, for the notch.
 pub fn notch_menu() {
+    // Never both: the board closes for the menu.
+    crate::notch::close();
     with(|b| {
         b.menu_for = None;
         crate::menu::show(b.hwnd, WM_MENU, b.general(true), false);
@@ -2029,6 +2031,7 @@ impl Bar {
             }
         }
         self.menu_for = act;
+        crate::notch::close();
         crate::menu::show(self.hwnd, WM_MENU, lines, !self.settings.top);
     }
 
@@ -2941,6 +2944,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // Windows signs out or shuts down: its taskbar is set back first, so that it is right the next time.
                 if w.0 != 0 {
                     crate::cursor::restore();
+            crate::walls::in_desktop_menu(false);
                     taskbar::restore();
                 }
             }
@@ -3000,6 +3004,11 @@ pub fn run() {
         Some("--contrast") => {
             _ = std::fs::write(join(&folder(), "contrast.txt"), crate::look::contrast_report());
             return;
+        }
+        // From the menu of the desktop: a Dockt that runs shows them, else it starts and shows them then.
+        Some("--wallpapers") if unsafe { FindWindowW(crate::walls::CLASS, None) }.is_ok() => {
+            unsafe { _ = AllowSetForegroundWindow(ASFW_ANY) };
+            return crate::walls::open_at(10);
         }
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
@@ -3171,6 +3180,10 @@ pub fn run() {
         crate::dock::start();
         crate::sheet::start();
         crate::walls::start();
+        crate::walls::in_desktop_menu(true);
+        if arguments.first().is_some_and(|a| a == "--wallpapers") {
+            crate::walls::open_at(10);
+        }
         crate::stack::start();
         crate::menu::start();
         crate::live::start();

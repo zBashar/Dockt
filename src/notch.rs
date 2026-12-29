@@ -554,7 +554,7 @@ impl Notch {
             self.over = false;
         } else {
             // What lies over the strip, like the settings, has the mouse for itself.
-            let free = self.barred.is_none() && uncovered();
+            let free = self.barred.is_none() && !crate::menu::up() && uncovered();
             let on_small = free && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
             let on_song = free && !on_small && drop.is_some_and(|d| within(if self.tunes { self.tuned(d) } else { d }, if self.tunes { GRACE } else { 2. }));
             self.over = on_small;
@@ -616,6 +616,8 @@ impl Notch {
         if self.wants || self.hides || self.lent {
             return;
         }
+        // A menu that is still up belonged to what was there before.
+        crate::menu::hide();
         (self.wants, self.tunes, self.away, self.rests) = (true, false, 0, 0);
         if self.open.at < 0.02 && self.look.sees() {
             let mut at = RECT::default();
@@ -2338,6 +2340,11 @@ fn uncovered() -> bool {
         let count = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut class).max(0) as usize;
         matches!(String::from_utf16_lossy(&class[..count]).as_str(), "Dockt" | "DocktNotch" | "DocktSecond" | "DocktToast" | "DocktPop")
     }
+}
+
+/// Closes the board, when it is open.
+pub fn close() {
+    with(|n| if n.wants { n.shut() });
 }
 
 /// A window was opened from the board or one of its pages: the board goes and stays away.
