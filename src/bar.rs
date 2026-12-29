@@ -54,6 +54,9 @@ pub const WM_READ: u32 = WM_APP + 11;
 const WM_RESTED: u32 = WM_APP + 97;
 /// Something came to the front: look whether it fills the screen.
 const WM_FULL: u32 = WM_APP + 98;
+/// The open programs are known anew. And whether they are being asked for: 0 no, 1 yes, 2 once more.
+const WM_TASKS: u32 = WM_APP + 151;
+static ASKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 const WM_WEATHER: u32 = WM_APP + 12;
 const WM_RATE: u32 = WM_APP + 13;
 const WM_NOTE: u32 = WM_APP + 14;
@@ -683,6 +686,19 @@ fn heard(m: &MSG) {
     }
 }
 
+thread_local!(static TOOK: std::cell::RefCell<HashMap<(String, u32, usize), (u32, u64)>> = Default::default());
+/// For the tests: what kept this thread longer than a movement can wait.
+fn took(m: &MSG, long: u64) {
+    if long > 5_000 && std::env::var_os("DOCKT_FOLDER").is_some() {
+        let class = if unsafe { IsWindow(Some(m.hwnd)) }.as_bool() { tasks::class_of(m.hwnd) } else { String::new() };
+        TOOK.with(|h| {
+            let mut h = h.borrow_mut();
+            let t = h.entry((class, m.message, m.wParam.0 & 0xFFFF)).or_default();
+            *t = (t.0 + 1, t.1.max(long));
+        });
+    }
+}
+
 /// The settings have been written elsewhere: they are read again in a moment.
 pub fn reread() {
     unsafe {
@@ -830,8 +846,28 @@ impl Bar {
         }
     }
 
+    /// What is open now. Asking Windows about every window takes a moment, which would be missing in a movement that is
+    /// being drawn on this thread: it is done beside it, and one that is asked for meanwhile follows.
     fn refresh(&mut self) {
-        self.tasks = tasks::list(&self.tasks);
+        if ASKS.swap(2, Ordering::Relaxed) != 0 {
+            return;
+        }
+        let (window, before) = (Win::of(self.hwnd), self.tasks.clone());
+        std::thread::spawn(move || {
+            let _com = Com::start();
+            let mut tasks = before;
+            while ASKS.swap(1, Ordering::Relaxed) == 2 {
+                tasks = tasks::list(&tasks);
+                if ASKS.compare_exchange(1, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                    break;
+                }
+            }
+            window.send(WM_TASKS, 0, tasks);
+        });
+    }
+
+    fn refreshed(&mut self, tasks: Vec<tasks::Task>) {
+        self.tasks = tasks;
         self.front = tasks::front();
         let size = (32. * self.canvas.scale()).round() as i32;
         let wanted: Vec<String> = self.tasks.iter().map(|t| t.path.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
@@ -2342,6 +2378,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
                 _ = ValidateRect(Some(hwnd), None);
             }
+            WM_TASKS => {
+                let tasks = take::<Vec<tasks::Task>>(l);
+                with(|b| b.refreshed(*tasks));
+            }
             WM_TIMER if w.0 == LOOK_AGAIN => {
                 _ = KillTimer(Some(hwnd), LOOK_AGAIN);
                 AGAIN_AT.store(0, Ordering::Relaxed);
@@ -2787,7 +2827,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if std::env::var("DOCKT_FOLDER").is_ok() {
                     _ = std::fs::write(join(&crate::settings::folder(), "memory.txt"), crate::weigh::told());
                 }
-                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told() + &crate::look::drawn() + &HEARD.with(|h| h.borrow().iter().filter(|h| *h.1 > 200).map(|h| format!("heard {:x} {:x} {:x}: {}\r\n", h.0.0, h.0.1, h.0.2, h.1)).collect::<String>()));
+                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told() + &crate::look::drawn() + &TOOK.with(|h| h.borrow_mut().drain().map(|h| format!("kept {} {:x} {:x}: {} times, longest {:.1} ms\r\n", h.0.0, h.0.1, h.0.2, h.1.0, h.1.1 as f64 / 1000.)).collect::<String>()) + &HEARD.with(|h| h.borrow().iter().filter(|h| *h.1 > 200).map(|h| format!("heard {:x} {:x} {:x}: {}\r\n", h.0.0, h.0.1, h.0.2, h.1)).collect::<String>()));
                 crate::live::state();
             }
             WM_PANEL => {
@@ -3172,7 +3212,8 @@ pub fn run() {
         taskbar::guard();
         bar.taskbar();
         bar.place();
-        bar.refresh();
+        let first = tasks::list(&bar.tasks);
+        bar.refreshed(first);
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
         // The bar's own ground decides about its words (a clear Mac strip, GNOME's black one), from the first picture on.
@@ -3256,7 +3297,9 @@ pub fn run() {
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             heard(&message);
             _ = TranslateMessage(&message);
+            let began = std::time::Instant::now();
             DispatchMessageW(&message);
+            took(&message, began.elapsed().as_micros() as u64);
         }
         // Everything was given back as the window went. Now the run ends at once: something of Windows that is still
         // being waited for on another thread could hold it, and while it lasts the taskbar would not be brought back.
