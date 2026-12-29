@@ -53,9 +53,12 @@ const SONG: f32 = 27.;
 const BARS: f32 = 19.5;
 const END: f32 = 12.;
 /// The song's own board, and how much more it is with the sound at its foot.
-const TUNE: (f32, f32) = (330., 116.);
-const LOUD: f32 = 42.;
-const TUNE_ROUND: f32 = 24.;
+const TUNE: (f32, f32) = (336., 124.);
+const LOUD: f32 = 32.;
+const TUNE_ROUND: f32 = 28.;
+/// The one distance of all that stands on it from every side, and the corner of the cover that goes with it.
+const EDGE: f32 = crate::rules::PAD;
+const INNER: f32 = TUNE_ROUND - EDGE;
 /// Room beside and under the board, for its shadow of light and for swinging a little over.
 pub const ROOM: f32 = 24.;
 /// How round the board is.
@@ -701,7 +704,7 @@ impl Notch {
     }
 
     fn set_cover(&self, on: &mut Vec<(On, Rect)>, spot: Rect) {
-        for (small, round) in [(false, 14.), (true, spot.w() / 2.)] {
+        for (small, round) in [(false, INNER), (true, spot.w() / 2.)] {
             let round = if self.square { 0. } else { round };
             on.extend(self.canvas.stage_layer(Lies::Over, spot.inset(-2., -2.), || self.cover_on(spot, round, 1.)).map(|r| (On::Cover(small), r)));
         }
@@ -776,7 +779,7 @@ impl Notch {
 
     /// Where the cover is on the song's own board.
     fn card_cover(&self, r: Rect) -> Rect {
-        rect(r.l + 14., TOP + 14., r.l + 78., TOP + 78.)
+        rect(r.l + EDGE, TOP + EDGE, r.l + EDGE + 64., TOP + EDGE + 64.)
     }
 
     /// Works the way out from where all stands now, and hands it over.
@@ -1539,7 +1542,7 @@ impl Notch {
         let Some(playing) = self.last.clone().filter(|_| self.song.at > 0.01 || self.open.at > 0.01) else { return };
         let (spot, much) = self.cover_way();
         let (tune, open) = (self.tune.at.clamp(0., 1.), self.open.at.clamp(0., 1.));
-        self.cover_on(spot, if self.square { 0. } else { mix(mix(COVER / 2., 14., tune), 14., open) }, much);
+        self.cover_on(spot, if self.square { 0. } else { mix(mix(COVER / 2., INNER, tune), INNER, open) }, much);
         // The bars that move with the song.
         let there = self.bars_much() * self.ends();
         if there > 0.01 {
@@ -1559,11 +1562,12 @@ impl Notch {
     /// The words and the keys of the song's board, beside the cover.
     fn words(&mut self, r: Rect, song: &crate::media::Song, there: f32) {
         let look = self.look;
-        let (l, right) = (self.card_cover(r).r + 16., r.r - 18.);
-        self.canvas.text(&song.title, rect(l, TOP + 14., right, TOP + 34.), Font::Strong, look.text);
-        self.canvas.text(&song.artist, rect(l, TOP + 33., right, TOP + 51.), Font::Small, look.dim);
-        self.keys(rect(l - 6., TOP + 52., l + 114., TOP + 84.), song.playing);
-        self.run(rect(r.l + 16., TOP + 92., r.r - 18., TOP + 106.));
+        let (l, right) = (self.card_cover(r).r + 12., r.r - EDGE);
+        self.canvas.text(&song.title, rect(l, TOP + EDGE, right, TOP + EDGE + 20.), Font::Strong, look.text);
+        self.canvas.text(&song.artist, rect(l, TOP + EDGE + 19., right, TOP + EDGE + 37.), Font::Small, look.dim);
+        // The first sign begins where the words begin; its plate reaches further.
+        self.keys(rect(l - 12.5, TOP + 50., l + 107.5, TOP + 82.), song.playing);
+        self.run(rect(r.l + EDGE, TOP + 94., r.r - EDGE, TOP + 108.));
         self.sound(r, there);
     }
 
@@ -1586,16 +1590,18 @@ impl Notch {
         let look = self.look;
         self.canvas.part(there * much, 6.);
         let (level, off) = (self.level / 100., self.volume.1);
-        let row = rect(r.l + 14., TOP + TUNE.1 - 4., r.r - 18., TOP + TUNE.1 + LOUD - 12.);
+        let row = rect(r.l + EDGE, TOP + TUNE.1 - 5., r.r - EDGE, TOP + TUNE.1 + LOUD - EDGE + 5.);
         let y = (row.t + row.b) / 2.;
         let sign = if off { 0xE74F } else { match self.volume.0 { 0..33 => 0xE993, 33..66 => 0xE994, _ => 0xE995 } };
-        let spot = rect(row.l - 4., y - 13., row.l + 22., y + 13.);
+        let spot = rect(row.l - 5.5, y - 13., row.l + 20.5, y + 13.);
         let light = self.lit(Hit::Mute);
         if light > 0. {
             self.canvas.fill(spot, alpha(look.hover, look.hover.a * light), if self.square { 0. } else { 8. });
         }
         self.canvas.icon(sign, spot, 15., look.text);
-        let track = rect(row.l + 34., y - 3., row.r - 38., y + 3.);
+        // Speaker, line and number stand 12 apart, whatever the number is.
+        let figures = self.canvas.measure(if self.volume.0 > 99 { "100" } else if self.volume.0 > 9 { "00" } else { "0" }, Font::Strong);
+        let track = rect(row.l + 27., y - 3., row.r - figures - 12., y + 3.);
         self.tracks[0] = (track.l, track.r);
         let (hot, held) = (self.hot == Some(Hit::Sound), self.held == Some(Hit::Sound));
         if self.canvas.drops.get() && look.glass {
@@ -1608,7 +1614,7 @@ impl Notch {
                 self.canvas.circle(dot(track.l + track.w() * level, y), if held { 9. } else { 7. }, colour);
             }
         }
-        self.canvas.text_in(&self.volume.0.to_string(), rect(track.r + 4., row.t, row.r, row.b), Font::Strong, look.text, Align::Right, false);
+        self.canvas.text_in(&self.volume.0.to_string(), rect(track.r + 2., row.t, row.r, row.b), Font::Strong, look.text, Align::Right, false);
         self.zones.push((spot, Hit::Mute));
         self.zones.push((rect(track.l - 8., row.t - 4., track.r + 8., row.b + 4.), Hit::Sound));
     }
@@ -1664,7 +1670,7 @@ impl Notch {
         let look = self.look;
         let y = (r.t + r.b) / 2.;
         let says = format!("{}:{:02}", at / 60_000, at / 1000 % 60);
-        let w = self.canvas.measure(&says, Font::Small) + 10.;
+        let w = self.canvas.measure(&says, Font::Small) + 12.;
         let line = rect(r.l, y - 2., r.r - w, y + 2.);
         let round = if self.square { 0. } else { 2. };
         self.canvas.fill(line, alpha(look.text, 0.14), round);

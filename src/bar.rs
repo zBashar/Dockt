@@ -2969,6 +2969,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 with(|b| b.place());
                 crate::cursor::again();
+                crate::live::read();
             }
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
                 // The person chose other cursors or another size for them, or high contrast came or went.
@@ -3221,6 +3222,8 @@ pub fn run() {
         let tests = bar.settings.tests;
         // The bar's own ground decides about its words (a clear Mac strip, GNOME's black one), from the first picture on.
         bar.read_look();
+        // This thread moves what the person looks at: a program that keeps every core busy may not hold it up.
+        _ = windows::Win32::System::Threading::SetThreadPriority(windows::Win32::System::Threading::GetCurrentThread(), windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST);
         // The notch is what the person sees first; the windows that only open when asked for come after it.
         crate::notch::start();
         crate::find::start();

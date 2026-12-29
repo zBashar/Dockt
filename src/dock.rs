@@ -164,6 +164,8 @@ struct Dock {
     /// The program whose windows are shown as small pictures above it, and since when the mouse rests on a program.
     peeked: Option<usize>,
     rested: u64,
+    /// When the last step was: the way is the same on every screen, however many pictures it shows.
+    stepped: u64,
     care: ((f32, f32), f32),
     canvas: Canvas,
     look: Look,
@@ -496,16 +498,21 @@ impl Dock {
 
     fn step(&mut self) -> bool {
         let mut moving = false;
+        let now = ticks();
+        // After a rest the first step is as long as one picture; a late one makes up for it, within reason.
+        let passed = match now - self.stepped { 0 => 1., p if p > 200 => 16., p => (p as f32).min(50.) } / 16.67;
+        self.stepped = now;
+        let part = |of: f32| 1. - (1. - of).powf(passed);
         // Signs on their way to a new place: quick first, soft at the end.
         self.shift.retain(|_, by| {
-            *by *= 0.74;
+            *by *= 1. - part(0.26);
             by.abs() > 0.3
         });
         moving |= !self.shift.is_empty();
         let wanted = self.wanted();
         for (i, want) in self.items.iter_mut().zip(wanted) {
             if (i.size - want).abs() > 0.15 {
-                i.size += (want - i.size) * 0.26;
+                i.size += (want - i.size) * part(0.26);
                 moving = true;
             } else {
                 i.size = want;
@@ -522,7 +529,7 @@ impl Dock {
         }
         let goal = if self.out { 1. } else { 0. };
         if (self.shown - goal).abs() > 0.004 {
-            self.shown += (goal - self.shown) * 0.2;
+            self.shown += (goal - self.shown) * part(0.2);
             moving = true;
         } else {
             self.shown = goal;
@@ -1093,7 +1100,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped, into: |_| {} });

@@ -20,6 +20,7 @@ public static class L {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
@@ -139,6 +140,20 @@ foreach ($count in 0, 1, 2, 3) {
   Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go; [L]::ShowWindow((Find "A"), 3) | Out-Null; Start-Sleep 2; Carry "A" ($two.Left + 1500) ($two.Top + 600); Start-Sleep -Milliseconds 500; Let-Go; Lie @("B", "C") (@("A") + $stay) "$count there, one that had filled its screen"
   Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go; Again @($two4 | Select-Object -Skip $count); Lie $first $two4 "all as before"
 }
+# Two places there and both taken, a third comes by the mouse: all three stay, for good. Opened on the first screen, it
+# belongs to the other one now, whatever happens to it.
+Away @("F", "G"); Carry "A" ($two.Left + 2600) ($two.Top + 600); Start-Sleep -Milliseconds 400; Let-Go; $on = @("A", "D", "E"); Lie @("B", "C") $on "a third beside two"
+[L]::ShowWindow((Find "A"), 6) | Out-Null; Start-Sleep 2; [L]::ShowWindow((Find "A"), 9) | Out-Null; Start-Sleep 3; Lie @("B", "C") $on "put down and brought back"
+foreach ($n in "B", "D", "A", "C", "E", "A") { [L]::SetForegroundWindow((Find $n)) | Out-Null; Start-Sleep -Milliseconds 700 }; Lie @("B", "C") $on "one after the other in front"
+Again @("G"); Lie @("B", "C") ($on + "G") "another one opens there"; Away @("G"); Lie @("B", "C") $on "and goes again"
+Away @("B"); Lie @("C") $on "one goes on the first screen"; Again @("B"); Lie @("B", "C") $on "and comes back"
+[L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 4; Start-Process $Exe; Start-Sleep 10; Lie @("B", "C") $on "Dockt started again"; Picture "started-again"
+Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go; Again @("F", "G"); Lie $first $second "all as before"
+# ---- a moving wallpaper lies on every screen, each as large as it is
+Set-It "live=nebula"; Start-Sleep 3; State | Out-Null; Start-Sleep 1
+$live = @(Get-Content "$env:DOCKT_FOLDER\live.txt" -ErrorAction SilentlyContinue); "live: " + ($live -join "; ")
+Check (@($live | Where-Object { $_ -eq "behind 1" }).Count -eq 2 -and ($live -contains "on $($one.Left) $($one.Top) $($one.Right) $($one.Bottom)") -and ($live -contains "on $($two.Left) $($two.Top) $($two.Right) $($two.Bottom)")) "the moving wallpaper is on both screens"
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3; Picture "live"; (New-Object -ComObject Shell.Application).UndoMinimizeAll(); Start-Sleep 3; Set-It "live="
 # A screen without tiling: it stays there where it is put.
 Set-It "tile_screens=$($k2[1]):off"; Carry "A" ($two.Left + 1000) ($two.Top + 500); Let-Go; Check ((In "A" $two) -and (Fits (Rects @("B", "C")) $one)) "no tiling there: it stays where it was let go: $(Text (Rects $first))"
 [L]::SetWindowPos((Find "B"), [IntPtr]::Zero, ($two.Left + 1700), ($two.Top + 300), 900, 700, 0x14) | Out-Null; Start-Sleep 3; Check (In "B" $two) "no tiling there, brought by its program: $(Text (Rects $first))"

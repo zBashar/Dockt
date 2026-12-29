@@ -1,6 +1,6 @@
 # What a person sees when something of Dockt moves: every picture the screen really showed (Dockt.exe --eye), for the
 # version people have and for this one, idle and with a busy PC. And what Dockt itself was busy with (frames.txt).
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "")
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [switch]$Stills)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -57,14 +57,16 @@ function Watch-It($what) {
     "seen  {0,-22} {1,-15} first after {2,5:0} ms  pictures {3,4:0}  usual {4,5:0.0} ms  worst of twenty {5,5:0.0}  longest {6,6:0.0}  over 25 ms: {7}" -f $what, $m[0], (($all[$m[0]] | ForEach-Object { $_[0] } | Measure-Object -Average).Average), ($gaps.Count / 3), $gaps[[int][Math]::Floor($gaps.Count / 2)], $gaps[[int][Math]::Floor($gaps.Count * 0.95)], $gaps[-1], @($gaps | Where-Object { $_ -gt 25 }).Count
   }
 }
-function With($file, $what, $style) {
+function With($file, $what, $style, $more = "", $busily = $true) {
   $env:DOCKT_FOLDER = "$PWD\motion-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Start-Process $file; Start-Sleep 9; Tell 0
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n$more"); Start-Process $file; Start-Sleep 9; Tell 0
   function Told { Remove-Item "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue; Post "Dockt" 0x8006 0; Start-Sleep 1; Get-Content "$env:DOCKT_FOLDER\frames.txt" -ErrorAction SilentlyContinue | ForEach-Object { "      $_" } }
   Told | Out-Null; Watch-It "$what, $style"; Told
+  if ($busily) {
   $busy = foreach ($n in 1..([Environment]::ProcessorCount)) { Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-Command", 'while ($true) { $x = 1; foreach ($i in 1..100000) { $x += $i } }' -PassThru }
   Start-Sleep 3; Watch-It "$what, $style, busy"; Told
   $busy | Stop-Process -Force
+  }
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
 # The same ways ten times as slow, to look at them picture by picture.
@@ -75,7 +77,7 @@ function Still($name, $count) {
   }
 }
 [L]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
-foreach ($style in "Liquid Glass", "Windows", "Frosted") {
+if ($Stills) { foreach ($style in "Liquid Glass", "Windows", "Frosted") {
   $env:DOCKT_SLOW = "10"; $env:DOCKT_FOLDER = "$PWD\still-$($style -replace ' ')"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 12; Tell 0; Start-Sleep 9
   $s = $style -replace ' '
@@ -84,9 +86,12 @@ foreach ($style in "Liquid Glass", "Windows", "Frosted") {
   # The sound while a song plays: out of the pill of the song, and back into it.
   Tell 1; Start-Sleep 12; Still "$s-song" 1; Tell 13 60; Start-Sleep -Milliseconds 300; Still "$s-loud" 9; Start-Sleep 15; Still "$s-quiet" 12; Start-Sleep 5; Still "$s-again" 1; Win; Start-Sleep -Milliseconds 300; Still "$s-songstart" 5; Win; Start-Sleep 8; Still "$s-songback" 4; Start-Sleep 4; Mouse $middle 14; Start-Sleep -Milliseconds 1500; Still "$s-songopens" 5; Mouse 200 600; Start-Sleep 9; Tell 14 10; Start-Sleep -Milliseconds 300; Still "$s-timer" 6; Start-Sleep 3; Tell 0; Start-Sleep 12; Still "$s-songgoes" 6; Tell 14 0; Start-Sleep 5; Start-Sleep 9
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-}
-Remove-Item env:DOCKT_SLOW; Mouse 200 500
+} }
+$env:DOCKT_SLOW = $null; Mouse 200 500
 foreach ($style in "Liquid Glass", "Windows") {
   if ($Old -and (Test-Path $Old)) { With $Old "before" $style }
   With $Exe "now" $style
 }
+# With a moving wallpaper behind it all, as many people have one.
+if ($Old -and (Test-Path $Old)) { With $Old "before, moving wallpaper" "Liquid Glass" "live=drift`r`n" $false }
+With $Exe "now, moving wallpaper" "Liquid Glass" "live=drift`r`n" $false

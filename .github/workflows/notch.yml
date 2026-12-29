@@ -87,7 +87,7 @@ jobs:
         run: |
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
-          ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe
+          ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe -Stills:$${{ contains(github.event.head_commit.message, 'with stills') }}
   # A line pulled between a slow program and a browser, when a commit asks for it.
   heavy:
     needs: build
