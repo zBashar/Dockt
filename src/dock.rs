@@ -278,6 +278,16 @@ impl Dock {
         self.base() + 2. * AROUND
     }
 
+    /// The room at the two ends of the shelf: the same as above and under the signs. A capsule needs a little more, or
+    /// its round ends would come nearer to the corner signs than its straight sides do.
+    fn ends(&self) -> f32 {
+        match self.theme.shape() {
+            _ if self.theme.square() => AROUND,
+            Shape::Windows | Shape::Aero | Shape::Mac => AROUND,
+            _ => AROUND + 4.,
+        }
+    }
+
     /// How tall the window is: the shelf, the room the signs grow into, and a name above them.
     fn tall(&self) -> f32 {
         UNDER + self.shelf() + self.base() * (self.grows() - 1.) + NAME
@@ -557,7 +567,7 @@ impl Dock {
             } else if self.shown < 0.5 {
                 CreateRectRgn(wide / 4, high - (3. * scale) as i32, wide * 3 / 4, high)
             } else {
-                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * AROUND + 8.;
+                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * self.ends();
                 let (l, r) = ((wide as f32 - total * scale) / 2., (wide as f32 + total * scale) / 2.);
                 CreateRectRgn(l as i32, high - ((UNDER + self.shelf()) * scale) as i32, r as i32, high)
             };
@@ -591,7 +601,7 @@ impl Dock {
         let sunk = (1. - self.shown) * (UNDER + self.shelf() + 6.);
         let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let floor = high - UNDER + sunk;
-        let shelf = rect((wide - total) / 2. - AROUND - 4., floor - self.shelf(), (wide + total) / 2. + AROUND + 4., floor);
+        let shelf = rect((wide - total) / 2. - self.ends(), floor - self.shelf(), (wide + total) / 2. + self.ends(), floor);
 
         // ---- the shelf, in the way of the look
         let way = self.settings.way();
@@ -606,7 +616,7 @@ impl Dock {
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
         // Its glass is made for the shelf at rest and drawn out as the icons grow: not made anew for every step.
         let still: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
-        let rest = rect((wide - still) / 2. - AROUND - 4., high - UNDER - self.shelf(), (wide + still) / 2. + AROUND + 4., high - UNDER);
+        let rest = rect((wide - still) / 2. - self.ends(), high - UNDER - self.shelf(), (wide + still) / 2. + self.ends(), high - UNDER);
         self.canvas.drawn_out(shelf, round, rest, &look);
         // ---- what stands on it
         let mut zones = Vec::new();

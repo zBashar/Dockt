@@ -50,7 +50,9 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
   [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x8044, [IntPtr]1, $none) | Out-Null; Start-Sleep 2
   [L]::SetCursorPos(960, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep 9; Look | Out-Null; Say "$($turn[1])-board"
   foreach ($hit in "Part(0)", "Part(1)", "Screen", "Sky", "Clock", "Day(12)", "Notes", "Arrow(0)", "Arrow(1)", "Arrow(4)", "Arrow(6)", "Arrow(7)") {
-    $p = Point $hit; if (-not $p) { "FAILED  $($turn[1]), ${hit}: it is not on the board"; $fails++; continue }
+    # A page that took the board with it on its way out: the board is opened again, so that every page has its turn.
+    $p = Point $hit; if (-not $p) { "        $($turn[1]): the board was gone before $hit"; [L]::SetCursorPos(300, 900) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep 5; [L]::SetCursorPos(960, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep 9; $p = Point $hit }
+    if (-not $p) { "FAILED  $($turn[1]), ${hit}: it is not on the board"; $fails++; continue }
     foreach ($way in "in and out", "turned round", "quickly") {
       [L]::SetCursorPos($p[0], $p[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 900
       $looks = New-Object Collections.Generic.List[object]; $script:low = [int]::MaxValue; $script:from = 0; $script:to = [int]($W / 20); $rest = Look
@@ -58,7 +60,7 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
       # Where the page will lie is known as soon as its window is there.
       Click; foreach ($n in 1..60) { if ([L]::IsWindowVisible((Sheet))) { break }; Start-Sleep -Milliseconds 10 }
       $r = [L]::Where((Sheet)); $script:from = [Math]::Max(0, [int][Math]::Ceiling(($r[0] - $X) / 20)); $script:to = [Math]::Min([int]($W / 20), [int][Math]::Floor(($r[2] - $X) / 20)); $was = Sum $rest
-      if ($way -eq "in and out") { Watch (450 * $Slow) $looks; $page = Sum $looks[$looks.Count - 1]; if ($hit -eq "Part(0)") { Say "$($turn[1])-page" }; Escape; Watch (450 * $Slow) $looks }
+      if ($way -eq "in and out") { Watch (450 * $Slow) $looks; $page = Sum $looks[$looks.Count - 1]; Say "$($turn[1])-page-$($hit -replace '\W')"; Escape; Watch (450 * $Slow) $looks }
       elseif ($way -eq "turned round") { Watch (90 * $Slow) $looks; Escape; Watch (500 * $Slow) $looks }
       else { Watch (30 * $Slow) $looks; Escape; Watch (60 * $Slow) $looks; if (-not [L]::IsWindowVisible((Sheet))) { Click }; Watch (120 * $Slow) $looks; Escape; Watch (500 * $Slow) $looks }
       foreach ($n in 1..40) { if (-not [L]::IsWindowVisible((Sheet))) { break }; Escape; Start-Sleep -Milliseconds 250 }

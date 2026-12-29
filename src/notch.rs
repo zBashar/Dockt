@@ -1232,6 +1232,27 @@ impl Notch {
         } else {
             rect(middle - half, if under || large { TOP + 104. } else { b.t + 14. }, middle + half, TOP + TALL - 14.)
         };
+        // A part goes as a whole, so one that is only touched at its side would leave a hole beside the page: the page
+        // stops before it. One that is mostly under it is covered to its end.
+        let clear = if beside { if middle >= m { (m + clock, b.r) } else { (b.l, m - clock) } } else { (b.l, b.r) };
+        let mut over = over;
+        for s in self.stood.iter().filter(|s| s.there.at > 0.01) {
+            let r = self.spot_of(s);
+            let under = r.r.min(over.r) - r.l.max(over.l);
+            if under <= 0. || r.b <= over.t || r.t >= over.b {
+                continue;
+            }
+            if under < 0.5 * r.w() {
+                if r.l < over.l && over.r - r.r - 12. >= 300. {
+                    over.l = r.r + 12.;
+                } else if r.r > over.r && r.l - 12. - over.l >= 300. {
+                    over.r = r.l - 12.;
+                }
+            } else {
+                over.l = over.l.min((r.l - 10.).max(clear.0 + 14.));
+                over.r = over.r.max((r.r + 10.).min(clear.1 - 14.));
+            }
+        }
         self.page_over = over;
         let at = self.canvas_flip(over);
         let (from, at) = (self.on_screen(from), self.on_screen(at));
@@ -2884,7 +2905,7 @@ pub fn start() {
 
 /// How much of a page is there, and as much of what it lies over is gone, when it has come this far.
 pub fn turned(much: f32) -> f32 {
-    pour::soft(much, 0.06, 0.5)
+    pour::soft(much, 0.04, 0.6)
 }
 
 /// A page within the notch has come this far.

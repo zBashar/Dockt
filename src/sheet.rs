@@ -1060,8 +1060,9 @@ impl Sheet {
         self.canvas.end();
     }
 
-    /// The page within the notch: the control it came out of grows to the whole of it, and what is on the page comes
-    /// once there is room. It has no glass of its own, since it lies on the glass of the notch.
+    /// The page within the notch: all of it comes at once, over its whole place, in the very measure in which the parts of
+    /// the board under it go, and it draws near from the control that was pressed. A box that grew left bare ground around
+    /// it, because the parts under it were gone before it reached them. It lies on the glass of the notch.
     fn paint_inside(&mut self, h: Host) {
         self.canvas.grow_from(1., true);
         self.canvas.nudge(0., 0.);
@@ -1076,20 +1077,20 @@ impl Sheet {
         }
         let s = self.canvas.scale();
         let (w, tall) = ((h.at.right - h.at.left) as f32 / s, (h.at.bottom - h.at.top) as f32 / s);
-        let mix = |a: f32, b: f32| a + (b - a) * h.way.at;
-        let shape = rect(mix(h.from.l, 0.), mix(h.from.t, 0.), mix(h.from.r, w), mix(h.from.b, tall));
-        let round = if self.square { 0. } else { mix(18., 22.).min(shape.h() / 2.) };
+        let shape = rect(0., 0., w, tall);
+        let round = if self.square { 0. } else { 22. };
         let look = self.look;
         self.canvas.mirror(false, w);
+        self.canvas.veil(crate::notch::turned(h.way.at));
+        self.canvas.squeeze(0.94 + 0.06 * h.way.at.clamp(0., 1.), dot((h.from.l + h.from.r) / 2., (h.from.t + h.from.b) / 2.));
         self.canvas.fill(shape, look.plate(), round);
         if self.square {
             self.canvas.stroke(shape, look.line, 0., 1.);
         }
         let begun = self.canvas.within(shape, round);
-        self.canvas.veil(crate::notch::turned(h.way.at));
         self.canvas.mirror(crate::words::arabic(), w);
         // A panel gets the way back over it; the small pages bring their own.
-        let head = if self.kind == 0 { 0. } else { 32. };
+        let head = if self.kind == 0 { 0. } else { 44. };
         let need = (self.needed() + head).max(tall);
         let push = h.push.clamp(0., need - tall);
         self.canvas.nudge(0., -push);
@@ -1099,7 +1100,7 @@ impl Sheet {
             self.small_page(rect(0., 0., w, need));
         } else {
             self.group(0);
-            let back = rect(PAD, PAD - 4., PAD + 32., PAD + 28.);
+            let back = rect(PAD, PAD, PAD + 32., PAD + 32.);
             self.plate(back, Some(Hit::Back), crate::rules::ROW, false);
             self.canvas.icon(0xE72B, back, 12., look.text);
             self.zones.push((back, Hit::Back));
@@ -1117,9 +1118,9 @@ impl Sheet {
         if let Some(h) = &mut self.host {
             h.push = push;
         }
-        // The veil lies within the shape, so it goes first.
-        self.canvas.unveil();
         self.canvas.whole_again(begun);
+        self.canvas.squeeze(1., dot(0., 0.));
+        self.canvas.unveil();
         // What it lies over goes only once this much of the page has really been drawn: the board is never half empty.
         if self.canvas.end() {
             crate::notch::paged(h.way.at);
