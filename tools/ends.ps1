@@ -14,8 +14,8 @@ public static class L {
   static int Far(byte[] b, int i, int j) { return Math.Abs(b[i] - b[j]) + Math.Abs(b[i + 1] - b[j + 1]) + Math.Abs(b[i + 2] - b[j + 2]); }
   // Where the dock begins and ends, and how far its two ends differ, point by point, at their worst twenty points.
   public static int[] Ends(byte[] b, int stride, int w, int h) {
-    int l = -1, r = -1; for (int x = 0; x < w && l < 0; x++) for (int y = 0; y < h; y++) if (Far(b, y * stride + x * 4, y * stride) > 24) { l = x; break; }
-    for (int x = w - 1; x >= 0 && r < 0; x--) for (int y = 0; y < h; y++) if (Far(b, y * stride + x * 4, y * stride) > 24) { r = x; break; }
+    int l = -1, r = -1; for (int x = w / 5; x < w && l < 0; x++) for (int y = 0; y < h; y++) if (Far(b, y * stride + x * 4, y * stride) > 24) { l = x; break; }
+    for (int x = w * 4 / 5; x >= 0 && r < 0; x--) for (int y = 0; y < h; y++) if (Far(b, y * stride + x * 4, y * stride) > 24) { r = x; break; }
     if (l < 0 || r - l < 60) return new int[] { l, r, 9999 };
     int best = 9999; for (int s = -1; s <= 1; s++) { var all = new System.Collections.Generic.List<int>(); for (int y = 0; y < h; y++) for (int k = 0; k < 7; k++) { int u = l + k, v = r + s - k; if (v < 0 || v >= w) continue; all.Add(Far(b, y * stride + u * 4, y * stride + v * 4)); } all.Sort(); int n = 0; for (int i = all.Count - 20; i < all.Count; i++) n += all[i]; best = Math.Min(best, n / 20); } return new int[] { l, r, best };
   }

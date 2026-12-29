@@ -253,6 +253,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ./tools/board.ps1 build\Dockt.exe
+  # Programs that live by Windows' clock open from the list of the background apps, when a commit asks for it.
+  signs:
+    needs: build
+    if: contains(github.event.head_commit.message, 'signs pressed')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/signs.ps1 build\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build

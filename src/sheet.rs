@@ -1101,6 +1101,8 @@ impl Sheet {
         let head = if self.kind == 0 { 0. } else { 44. };
         let need = (self.needed() + head).max(tall);
         let push = h.push.clamp(0., need - tall);
+        // What goes on beyond the edge fades out there instead of being cut.
+        let fades = need > tall + 1. && self.canvas.fading(shape, push > 1., push < need - tall - 1.);
         self.canvas.nudge(0., -push);
         self.canvas.part(1., 0.);
         self.zones.clear();
@@ -1118,6 +1120,7 @@ impl Sheet {
         }
         self.canvas.nudge(0., 0.);
         self.canvas.part(1., 0.);
+        self.canvas.whole_again(fades);
         // Longer than there is room for: a thin mark says how far one is.
         if need > tall + 1. {
             let (long, from) = ((tall - 24.) * tall / need, (tall - 24.) * push / need);
@@ -1166,7 +1169,8 @@ impl Sheet {
     /// The programs the open list shows: the ones in the background, or the ones that take most.
     fn listed(&self) -> Vec<crate::procs::App> {
         let mut all = if self.kind == 2 { crate::procs::background(&self.apps) } else { self.apps.clone() };
-        all.truncate(APPS);
+        // Within the notch the list can be scrolled, so there it is whole.
+        all.truncate(if self.host.is_some() && self.kind == 2 { 60 } else { APPS });
         all
     }
 
@@ -1515,7 +1519,7 @@ impl Sheet {
         for (n, app) in rows.iter().enumerate() {
             let row = rect(card.l + 4., card.t + pad + n as f32 * APP, card.r - 4., card.t + pad + (n + 1) as f32 * APP);
             let hot = matches!(self.hot, Some(Hit::App(i) | Hit::End(i)) if i == n);
-            if hot {
+            if hot && app.opens {
                 self.canvas.fill(row, look.hover, round(crate::rules::ROW));
             }
             let spot = rect(row.l + 8., row.t + 8., row.l + 32., row.b - 8.);
@@ -2995,10 +2999,10 @@ impl Sheet {
                             crate::notch::done();
                             crate::tasks::show(window.0);
                         }
-                        None if self.kind == 2 => {
+                        None if app.opens => {
                             self.hide();
                             crate::notch::done();
-                            open(&app.path, "");
+                            crate::tray::press(app.ids, app.path, false);
                         }
                         None => {}
                     }
@@ -3032,6 +3036,10 @@ impl Sheet {
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
         }
+        if self.kind == 2 || self.kind == 3 {
+            self.listed().iter().enumerate().for_each(|(n, a)| out += &format!("app {n} {} {}\r\n", a.opens as u8, a.name));
+        }
+        out += &format!("push {:.0}\r\n", self.host.as_ref().map_or(0., |h| h.push));
         _ = std::fs::write(join(&crate::settings::folder(), "sheet.txt"), out);
     }
 }
@@ -3315,6 +3323,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                         s.hot = hit;
                         s.redraw();
+                    }
+                });
+            }
+            WM_RBUTTONUP if with(|s| matches!(s.at(l).1, Some(Hit::App(_)))) == Some(true) => {
+                // The program's own menu, as its sign by Windows' clock has it.
+                with(|s| {
+                    if let Some(Hit::App(n)) = s.at(l).1
+                        && let Some(app) = s.listed().get(n).cloned().filter(|a| a.opens)
+                    {
+                        s.hide();
+                        crate::notch::done();
+                        crate::tray::press(app.ids, app.path, true);
                     }
                 });
             }

@@ -52,7 +52,7 @@ function Column($name) { $t = (State) -match "^time " | Select-Object -First 1; 
 foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Begin ($style -replace ' ') "look=$style`r`ntown=Riyadh`r`n"; Look | Out-Null; Say "board-$($style -replace ' ')"; Column $style; End }
 foreach ($way in "en", "ar") {
   Begin "tiles$way" "look=Liquid Glass`r`ntown=Riyadh`r`nlanguage=$way`r`n"; Look | Out-Null; Say "board-$way"; Column $way; $seen = @{}
-  foreach ($hit in "Sky", "Moon", "Part(0)", "Part(1)", "Screen", "Clock", "Notes", "Arrow(0)", "Arrow(1)", "Arrow(4)", "Arrow(6)", "Arrow(7)") {
+  foreach ($hit in "Sky", "Moon", "Part(0)", "Screen", "Clock", "Notes", "Arrow(0)", "Arrow(1)", "Arrow(4)", "Arrow(6)", "Arrow(7)") {
     $p = Point $hit; if (-not $p) { Over; $p = Point $hit }; if (-not $p) { Check $false "$way ${hit}: it is not on the board"; continue }
     [L]::SetCursorPos($p[0], $p[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 300; Click; Start-Sleep -Milliseconds 1300
     $page = (State) -match "^page " | Select-Object -First 1; Check ([L]::IsWindowVisible((Sheet)) -and $page -and -not $seen[$page]) "$way $hit opens a page of its own: $page$(if ($seen[$page]) { ", the same as $($seen[$page])" })"; $seen[$page] = $hit

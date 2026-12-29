@@ -66,6 +66,9 @@ pub fn note() {
 
 /// The name a program is shown under: its file's name without the ending, with a capital.
 pub fn name(path: &str) -> String {
+    if path.contains('\\') {
+        return crate::tasks::known_as(path);
+    }
     let stem = path.rsplit(['\\', '/']).next().unwrap_or(path);
     let stem = stem.rsplit_once('.').map_or(stem, |s| s.0);
     let mut letters = stem.chars();

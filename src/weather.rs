@@ -293,5 +293,5 @@ pub fn towns() -> Vec<&'static str> {
         ("SA Pacific Standard Time", &["Bogota", "Lima", "Quito", "Medellin"]),
         ("Pacific SA Standard Time", &["Santiago"]),
     ];
-    ZONES.iter().find(|z| z.0 == key).map(|z| z.1.to_vec()).unwrap_or_default()
+    ZONES.iter().find(|z| z.0 == key).map_or_else(|| vec!["London", "New York", "Riyadh", "Dubai", "Paris", "Berlin", "Istanbul", "Cairo", "Mumbai", "Singapore", "Tokyo", "Sydney"], |z| z.1.to_vec())
 }

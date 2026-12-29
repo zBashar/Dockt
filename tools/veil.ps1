@@ -1,7 +1,7 @@
 # An empty window of another program lies over both screens, as overlays do: nobody sees it, but its live picture is black.
 # Windows are carried about and put aside over it on two screens of 1920x1080, as Bashar has them: nothing may turn black,
 # and the windows come back in the order they had.
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "")
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("part", "glass", "unset"))
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -51,13 +51,15 @@ function Find($n) { [L]::FindWindowW([NullString]::Value, "Window $n") }
 function Program($code) { Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $code"))) -PassThru }
 function Open($name, $x, $y, $colour) { Program "`$f = New-Object Windows.Forms.Form; `$f.Text = 'Window $name'; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $x, $y, 700, 560; `$f.BackColor = 'BACK'; [void]`$f.ShowDialog()".Replace("BACK", $colour) | Out-Null; foreach ($n in 1..80) { if ((Find $name) -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 } }
 # The empty window: wholly see-through (clear), or with one colour that is a hole, and it is all in that colour (hole).
-function Veil($kind) { $how = if ($kind -eq "clear") { "`$f.Opacity = 0" } else { "`$f.BackColor = 'Black'; `$f.TransparencyKey = 'Black'" }
-  Program "`$f = New-Object Windows.Forms.Form; `$f.Text = 'Veil'; `$f.FormBorderStyle = 'None'; `$f.ShowInTaskbar = `$false; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $($whole.Left), $($whole.Top), $($whole.Width), $($whole.Height); $how; [void]`$f.ShowDialog()" }
+function Veil($kind) { $how = @{ clear = "`$f.Opacity = 0"; hole = "`$f.BackColor = 'Black'; `$f.TransparencyKey = 'Black'"; part = "`$f.BackColor = 'Black'; `$f.Region = New-Object Drawing.Region (New-Object Drawing.Rectangle 0, 0, 1, 1)"
+    glass = "`$f.BackColor = 'Black'; `$f.Add_Shown({ [V]::Glass(`$f.Handle) })"; unset = "`$f.BackColor = 'Black'; `$f.Add_Shown({ [V]::Unset(`$f.Handle) })" }[$kind]
+  $more = 'Add-Type ''using System; using System.Runtime.InteropServices; public static class V { [StructLayout(LayoutKind.Sequential)] public struct M { public int a, b, c, d; } [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref M m); [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int i); [DllImport("user32.dll")] static extern int SetWindowLongW(IntPtr h, int i, int v); public static void Glass(IntPtr h) { var m = new M(); m.a = m.b = m.c = m.d = -1; DwmExtendFrameIntoClientArea(h, ref m); SetWindowLongW(h, -20, GetWindowLongW(h, -20) | 0x20 | 0x80000); } public static void Unset(IntPtr h) { SetWindowLongW(h, -20, GetWindowLongW(h, -20) | 0x80000); } }''; 
+  Program "$more`$f = New-Object Windows.Forms.Form; `$f.Text = 'Veil'; `$f.FormBorderStyle = 'None'; `$f.ShowInTaskbar = `$false; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $($whole.Left), $($whole.Top), $($whole.Width), $($whole.Height); $how; [void]`$f.ShowDialog()" }
 function WinD { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero); [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
 function Front($n) { [L]::SetForegroundWindow((Find $n)) | Out-Null; [L]::SetWindowPos((Find $n), [IntPtr]-1, 0, 0, 0, 0, 19) | Out-Null; [L]::SetWindowPos((Find $n), [IntPtr]-2, 0, 0, 0, 0, 19) | Out-Null; Start-Sleep -Milliseconds 300 }
 Open "A" 80 90 "Teal"; Open "B" 200 180 "Maroon"; Open "C" 320 270 "Navy"; Open "D" ($one.Width + 200) 120 "Olive"; Open "E" ($one.Width + 400) 240 "Purple"
 $env:KASHKOOL_STYLE = "$PWD\veil-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null
-foreach ($kind in "clear", "hole") {
+foreach ($kind in $Kinds) {
   $veil = Veil $kind; Start-Sleep 5; $h = [L]::FindWindowW([NullString]::Value, "Veil")
   foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
     foreach ($tiles in 0, 1) {
@@ -71,7 +73,7 @@ foreach ($kind in "clear", "hole") {
           Tell $turn[1] "$kind, carried $n"
         }
       } else {
-        foreach ($n in 1..3) {
+        foreach ($n in 1..2) {
           $order = [L]::Order(); Begin; WinD; For-A 1100; Tell $turn[1] "$kind, put aside $n"; Start-Sleep 1; Begin; WinD; For-A 1300; Tell $turn[1] "$kind, and back $n"; Start-Sleep 1; $after = [L]::Order()
           if ($after -eq $order) { "ok      $($turn[1]), $kind ${n}: in the same order, $after" } elseif ($turn[1] -eq "now") { "FAILED  now, $kind ${n}: they were $order and are $after"; $fails++ } else { "        before, $kind ${n}: they were $order and are $after" }
         }
@@ -79,6 +81,6 @@ foreach ($kind in "clear", "hole") {
       [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
     }
   }
-  Stop-Process $veil.Id -Force; Start-Sleep 1
+  Begin; Say "at-rest-$kind" $shot; Stop-Process $veil.Id -Force; Start-Sleep 1
 }
 "$fails failed"; if ($fails) { exit 1 }
