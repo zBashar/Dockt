@@ -3150,5 +3150,8 @@ pub fn run() {
             _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        // Everything was given back as the window went. Now the run ends at once: something of Windows that is still
+        // being waited for on another thread could hold it, and while it lasts the taskbar would not be brought back.
+        _ = TerminateProcess(GetCurrentProcess(), 0);
     }
 }
