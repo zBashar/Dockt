@@ -1,7 +1,7 @@
 # A wallpaper that moves lies behind windows on their way: Dockt covers the desktop while they glide, and what it shows
 # there has to be the same wallpaper, never black. Four kinds: a still picture, Dockt's own scene, a web page put behind
 # the icons as wallpaper programs do it, and a video of Dockt's.
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [switch]$Look)
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string]$Only = "", [switch]$Look)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Console, System.Runtime.InteropServices, Microsoft.Win32.Primitives, System.Threading.Thread, System.Threading -TypeDefinition @"
@@ -52,7 +52,7 @@ public static class L {
   static string Line(IntPtr h, string pad) { var w = Where(h); return pad + Class(h) + " " + h.ToString("x") + " " + string.Join(",", w) + " visible " + IsWindowVisible(h) + " style " + GetWindowLongPtrW(h, -16).ToString("x") + " more " + GetWindowLongPtrW(h, -20).ToString("x"); }
   static void Under(IntPtr h, string pad, List<string> o) { for (var c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) { o.Add(Line(c, pad)); if (pad.Length < 9) Under(c, pad + "  ", o); } }
   public static IntPtr[] Ground() { var o = new List<IntPtr>(); EnumWindows((h, l) => { var c = Class(h); if (IsWindowVisible(h) && (c == "Progman" || c == "WorkerW")) o.Add(h); return true; }, IntPtr.Zero); return o.ToArray(); }
-  public static string[] Tree() { var o = new List<string>(); EnumWindows((h, l) => { var c = Class(h); if (c == "Progman" || c == "WorkerW") { o.Add(Line(h, "")); Under(h, "  ", o); } return true; }, IntPtr.Zero); return o.ToArray(); }
+  public static string[] Tree() { var o = new List<string>(); EnumWindows((h, l) => { var c = Class(h); if ((c == "Progman" || c == "WorkerW") && IsWindowVisible(h)) { o.Add(Line(h, "")); Under(h, "  ", o); } return true; }, IntPtr.Zero); return o.ToArray(); }
   // The middle colour of a part: of the screen (print -1), or of what a window prints of itself with these flags.
   public static int[] Colour(IntPtr h, int print, int x, int y, int w, int t) {
     var s = GetDC(print == -2 ? h : IntPtr.Zero); var d = CreateCompatibleDC(s); int W = w, H = t, ox = 0, oy = 0;
@@ -96,6 +96,22 @@ function Page {
   "      page $h into $([L]::Class($back)): $([L]::SetParent($h, $back))"
   [L]::SetWindowPos($h, $icons, 0, 0, $one.Width, $one.Height, 0x0270) | Out-Null; Start-Sleep 3; $script:page = $h
 }
+# A video player behind the icons, drawing with the graphics card straight into a window of its own.
+function Player($api) {
+  $film = "$PWD\city.mp4"
+  if (-not (Test-Path $film)) { $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"; & $ff -loglevel error -y -f lavfi -i "color=0xf2a090:s=1024x768:r=30:d=8,drawbox=x=300:y=0:w=90:h=768:color=0xc24d74:t=fill" -pix_fmt yuv420p -c:v libx264 $film }
+  if (-not (Test-Path "$PWD\mpv\mpv.exe")) {
+    $r = Invoke-RestMethod "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }; $a = $r.assets | Where-Object { $_.name -match "^mpv-x86_64-2.*\.7z$" } | Select-Object -First 1
+    Invoke-WebRequest $a.browser_download_url -OutFile mpv.7z; 7z x mpv.7z -ompv -y | Out-Null; "      $($a.name)" }
+  Start-Process "$PWD\mpv\mpv.exe" "--no-config", "--loop", "--no-audio", "--no-osc", "--no-border", "--gpu-api=d3d11", "--d3d11-warp=yes", "--d3d11-flip=$api", "--title=Playing-city", "--geometry=800x500", "--log-file=mpv.txt", "city.mp4"
+  foreach ($n in 1..60) { $h = [L]::FindWindowW($nul, "Playing-city"); if ($h -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 500 }; Start-Sleep 2; Put $h
+  Get-Content mpv.txt | Select-String "flip|swapchain|VO:" | Select-Object -First 6 | ForEach-Object { "      $_" }
+}
+function Put($h) {
+  $back = Behind; $icons = [L]::FindWindowExW($back, [IntPtr]::Zero, "SHELLDLL_DefView", $nul); [L]::SetWindowLongPtrW($h, -16, [IntPtr]0x50000000) | Out-Null
+  if ($icons -ne [IntPtr]::Zero) { [L]::SetWindowLongPtrW($h, -20, [IntPtr]0x08080000) | Out-Null; [L]::SetLayeredWindowAttributes($h, 0, 255, 2) | Out-Null }
+  "      $h into $([L]::Class($back)): $([L]::SetParent($h, $back))"; [L]::SetWindowPos($h, $icons, 0, 0, $one.Width, $one.Height, 0x0270) | Out-Null; Start-Sleep 3
+}
 function Look-At($what) {
   "      ---- $what"; [L]::Tree() | ForEach-Object { "      $_" }
   $x = $one.Width - 420; $y = 120; $w = 300; $t = 260
@@ -128,13 +144,13 @@ function Drag($label) {
 }
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; $shell.MinimizeAll(); Start-Sleep 2
 $exes = @(); if ($Old) { $exes += , @("before", $Old) }; $exes += , @("now", $Exe)
-if ($Look) { Look-At "still" }
+$ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"; & $ff -loglevel error -y -f lavfi -i "color=0xf2a090:s=1024x768:r=30:d=8,drawbox=x=300:y=0:w=90:h=768:color=0xc24d74:t=fill" -pix_fmt yuv420p -c:v libx264 "$PWD\city.mp4"; "film $((Get-Item "$PWD\city.mp4").Length)"
 Window "A" 80 100 "Teal"; Window "B" 300 160 "Maroon"; Window "C" 500 120 "Navy"; Start-Sleep 1
-foreach ($kind in "still", "scene", "page") {
-  if ($kind -eq "page") { Page; if ($Look) { foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 7) | Out-Null }; Start-Sleep 1; Look-At "a page"; Picture "wall page bare"; foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 4) | Out-Null }; Start-Sleep 1 } }
+foreach ($kind in $(if ($Only) { $Only -split "," } else { "still", "scene", "page", "film", "flip", "copy" })) {
+  if ($kind -eq "page") { Page } elseif ($kind -eq "flip") { Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; Player "yes" } elseif ($kind -eq "copy") { Get-Process mpv -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Player "no" }
   foreach ($e in $exes) {
-    Start-It $e[1] $(if ($kind -eq "scene") { "datums light" } else { "" })
-    if ($Look -and $kind -eq "scene" -and $e[0] -eq "now") { foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 7) | Out-Null }; Start-Sleep 2; Look-At "Dockt's scene"; foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 4) | Out-Null }; Start-Sleep 2 }
+    Start-It $e[1] $(if ($kind -eq "scene") { "datums light" } elseif ($kind -eq "film") { "video:$PWD\city.mp4" } else { "" })
+    if ($Look -and $e[0] -eq "now") { foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 7) | Out-Null }; Start-Sleep 2; Look-At $kind; Picture "wall $kind bare"; foreach ($n in "A", "B", "C") { [L]::ShowWindow((Find $n), 4) | Out-Null }; Start-Sleep 2 }
     Drag "$kind $($e[0])"
     if ($e[0] -eq "now") { Check ($dark -eq 0 -and $all.Count -gt 50) "$kind wallpaper: what lies behind moving windows stays as it is ($dark looks differ)" }
     Quit
