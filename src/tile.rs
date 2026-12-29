@@ -1558,6 +1558,14 @@ impl Tiles {
         }
         if std::mem::take(&mut g.shown) && desktop_is_up() {
             std::thread::spawn(toggle_desktop);
+            return;
+        }
+        // Under the covers the windows are open again from the beginning, so that the pictures coming back are alive.
+        for (window, ..) in g.all.iter().rev() {
+            if unsafe { IsIconic(hwnd(*window)) }.as_bool() && !g.iconic.contains(window) {
+                plain(*window, true);
+                unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWNOACTIVATE) };
+            }
         }
     }
 
@@ -1574,9 +1582,10 @@ impl Tiles {
                 h.at = if part >= 1. { *to } else { [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * swing(part) + speed[i] * ASIDE * part * (1. - part).powi(4)) };
             }
         }
-        if g.out && !g.down {
-            // The pictures are over them: the windows go away beneath, the hindmost first. Windows' own way of showing
-            // the desktop is not used, since it forgets some of them when others come back in between.
+        if g.out && !g.down && part >= 1. {
+            // The pictures are aside and the covers still over them: only now the windows go away beneath, the hindmost
+            // first, since a browser stops drawing at once when it is put away and its picture went black on the way.
+            // Windows' own way of showing the desktop is not used: it forgets some of them when others come back in between.
             g.down = true;
             if let Ok(mut gone) = GONE.lock() {
                 *gone = g.all.iter().rev().map(|a| a.0).filter(|w| !g.iconic.contains(w)).collect();
@@ -1588,13 +1597,13 @@ impl Tiles {
                 }
             }
         }
-        if g.out && !g.shown && now - g.since > 700 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
+        if g.out && !g.shown && now - g.since > 700 + ASIDE as u64 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
             // One belongs to a program with more rights than ours: Windows puts that away.
             g.shown = true;
             std::thread::spawn(toggle_desktop);
         }
         // Windows puts the desktop over everything a moment after it was asked to.
-        if g.out && now - g.since < 900 && desktop_is_up() && self.stage.over {
+        if g.out && now - g.since < 900 + ASIDE as u64 && desktop_is_up() && self.stage.over {
             self.stage.lift();
         }
         self.stage.draw();
@@ -1603,7 +1612,7 @@ impl Tiles {
         }
         if g.out {
             // The desktop itself is there now, to be used; only the strips stay. It must really be there first.
-            if desktop_is_up() || now - g.since > 1500 {
+            if desktop_is_up() || now - g.since > 1500 + ASIDE as u64 {
                 g.moving = false;
                 self.stage.uncover();
                 self.stage.lift();

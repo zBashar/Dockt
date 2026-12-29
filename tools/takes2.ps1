@@ -71,7 +71,12 @@ Set-ItemProperty "HKCU:\Control Panel\Desktop" JPEGImportQuality 100 -Type DWord
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" AppsUseLightTheme 0 -Type DWord
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" HideIcons 1 -Type DWord; Stop-Process -Name explorer -Force; Start-Sleep 8
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
-function Wall($name) { [L]::SystemParametersInfoW(20, 0, (Resolve-Path "$Pictures\$name.jpg").Path, 3) | Out-Null; Start-Sleep 3 }
+# Windows writes on the desktop that this is a test machine: a piece of the wallpaper itself lies over it, on the desktop.
+$patch = 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type -Name D -Namespace D -MemberDefinition ''[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n); [DllImport("user32.dll")] public static extern IntPtr SetParent(IntPtr a, IntPtr b); [DllImport("user32.dll")] public static extern int SetWindowLongW(IntPtr h, int i, int v); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);''; [D.D]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null; $i = New-Object Drawing.Bitmap "FILE"; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.ShowInTaskbar = $false; $f.Add_Paint({ $_.Graphics.DrawImage($i, (New-Object Drawing.Rectangle 0, 0, 460, 140), (New-Object Drawing.Rectangle 2420, 1350, 460, 140), "Pixel") }); $f.Add_Shown({ [D.D]::SetWindowLongW($f.Handle, -16, 0x50000000) | Out-Null; [D.D]::SetParent($f.Handle, [D.D]::FindWindowW("Progman", [NullString]::Value)) | Out-Null; [D.D]::SetWindowPos($f.Handle, [IntPtr]::Zero, 2420, 1350, 460, 140, 0x50) | Out-Null; $f.Invalidate() }); [void]$f.ShowDialog()'
+function Wall($name) {
+  if ($script:piece) { Stop-Process -Id $script:piece.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 1 } [L]::SystemParametersInfoW(20, 0, (Resolve-Path "$Pictures\$name.jpg").Path, 3) | Out-Null; Start-Sleep 3
+  $script:piece = Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(($patch -creplace "FILE", (Resolve-Path "$Pictures\$name.jpg").Path)))) -PassThru; Start-Sleep 5
+}
 # A window of the machine's own that comes at its start: about its paging file.
 function Tidy { Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance, SystemPropertiesComputerName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowTitle -eq "System Properties" } | Stop-Process -Force -ErrorAction SilentlyContinue }
 function Bar { [L]::FindWindowW("Dockt", [NullString]::Value) }
@@ -90,10 +95,12 @@ function See($name) { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$out\$nam
 $ffmpeg = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
 function Ff($words) { $p = New-Object Diagnostics.ProcessStartInfo $ffmpeg, "-loglevel error -y $words"; $p.UseShellExecute = $false; $p.RedirectStandardInput = $true; [Diagnostics.Process]::Start($p) }
 # The made-up files, and Kept itself as anybody gets it.
-$papers = "$env:USERPROFILE\Documents\DUNE"; New-Item -ItemType Directory -Force $papers, "$PWD\pages", "$env:ProgramFiles\Kept" | Out-Null
+$papers = "C:\DUNE"; New-Item -ItemType Directory -Force $papers, "$PWD\pages", "$env:ProgramFiles\Kept" | Out-Null
 $give = [ordered]@{ "poster" = "DUNE poster"; "framed" = "Poster framed"; "products" = "Products"; "cups" = "Cups"; "bag" = "Bag No 07"; "box" = "Box" }
-foreach ($k in $give.Keys) { Copy-Item "$Pictures\$k.jpg" "$papers\$($give[$k]).jpg"; Copy-Item "$Pictures\$k.jpg" "$PWD\pages\$k.jpg" }
+foreach ($k in $give.Keys) { Copy-Item "$Pictures\$k.jpg" "$papers\$($give[$k]).jpg"; Copy-Item "$Pictures\$k.jpg" "$PWD\pages\p-$($k[0])$($k.Length).jpg" }
 foreach ($n in "bag", "cups", "products") { Copy-Item "$Pictures\$n.jpg" "$env:USERPROFILE\Downloads\$($give[$n]).jpg" }
+# What else this machine has under those names is not for the film.
+Remove-Item "$Pictures\poster.jpg", "$Pictures\framed.jpg"; Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" | Where-Object Name -match "Postgre|Visual|Strawberry|Anaconda|R$" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 curl.exe -sSL -o "$env:ProgramFiles\Kept\Kept.exe" https://github.com/zBashar/Kept/releases/latest/download/Kept.exe; "Kept $((Get-Item "$env:ProgramFiles\Kept\Kept.exe").Length)"
 $shell = New-Object -ComObject WScript.Shell
 foreach ($n in "Snipt", "Typt") {
@@ -147,8 +154,8 @@ foreach ($l in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kash
 $env:DOCKT_SLOW = "$Slow"; $settings = "$env:DOCKT_FOLDER\settings.txt"
 $head = '<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0;font:16px Segoe UI;color:#1e2a33;background:#f6efe4;height:100vh;overflow:hidden}h1{font:600 34px Georgia;margin:0 0 18px}li{margin:14px 0}.p{padding:36px 40px}img{display:block}</style>'
 $pages = [ordered]@{
-  "DUNE Coffee Roasters" = "$head<title>DUNE Coffee Roasters</title><img src=products.jpg style='width:100%;height:58vh;object-fit:cover'><div class=p><h1>Slow roasted, small batches</h1><p>Fresh every Thursday. Riyadh, Jeddah and AlUla.</p></div>"
-  "DUNE poster" = "$head<title>DUNE poster</title><body style='background:#182631'><img src=poster.jpg style='width:100%;height:100vh;object-fit:contain'>"
+  "DUNE Coffee Roasters" = "$head<title>DUNE Coffee Roasters</title><img src=p-p8.jpg style='width:100%;height:58vh;object-fit:cover'><div class=p><h1>Slow roasted, small batches</h1><p>Fresh every Thursday. Riyadh, Jeddah and AlUla.</p></div>"
+  "DUNE poster" = "$head<title>DUNE poster</title><body style='background:#182631'><img src=p-p6.jpg style='width:100%;height:100vh;object-fit:contain'>"
   "Launch notes" = "$head<title>Launch notes</title><body style='background:#fffdf7'><div class=p><h1>Launch notes</h1><ul><li>Bags arrive on Tuesday<li>Print the poster, 50 x 70<li>Pictures of No. 07 in the morning light<li>Doors open Thursday at eight</ul></div>"
 }
 function Find($name) { if ($name -eq "Kept") { (Get-Process Kept -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle } else { [L]::FindWindowW([NullString]::Value, $name) } }
@@ -160,7 +167,7 @@ function Page($name) {
 function Go($x, $y) { [L]::SetCursorPos([int]$x, [int]$y) | Out-Null }
 function Down { [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) }
 function Up { [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
-function Hand($x, $y, $tx, $ty, $ms) { "POINT $([Math]::Round($clock.Elapsed.TotalSeconds / $Slow, 2)) s ($([int]$x), $([int]$y)) to ($([int]$tx), $([int]$ty)) in $ms ms"; $w = [Diagnostics.Stopwatch]::StartNew(); $all = $ms * $Slow; while ($w.ElapsedMilliseconds -lt $all) { $p = $w.ElapsedMilliseconds / $all; $p = $p * $p * (3 - 2 * $p); Go ($x + ($tx - $x) * $p) ($y + ($ty - $y) * $p); Start-Sleep -Milliseconds 8 }; Go $tx $ty }
+function Hand([double]$x, [double]$y, [double]$tx, [double]$ty, $ms) { "POINT $([Math]::Round($clock.Elapsed.TotalSeconds / $Slow, 2)) s ($([int]$x), $([int]$y)) to ($([int]$tx), $([int]$ty)) in $ms ms"; $w = [Diagnostics.Stopwatch]::StartNew(); $all = $ms * $Slow; while ($w.ElapsedMilliseconds -lt $all) { $p = $w.ElapsedMilliseconds / $all; $p = $p * $p * (3 - 2 * $p); Go ($x + ($tx - $x) * $p) ($y + ($ty - $y) * $p); Start-Sleep -Milliseconds 8 }; Go $tx $ty }
 function Rest($ms) { Start-Sleep -Milliseconds ($ms * $Slow) }
 function Mark($name) { "MARK $([Math]::Round($clock.Elapsed.TotalSeconds / $Slow, 2)) s $name" }
 function Tiling($on, $layout) {
@@ -176,7 +183,7 @@ function Film($name, $wall, $do) {
   $film.StandardInput.Write("q"); $film.WaitForExit(60000) | Out-Null
   & $ffmpeg -loglevel error -y -i "$PWD\take.mkv" -vf "setpts=N/60/TB" -r 60 -c:v libx264 -preset fast -crf 8 -pix_fmt yuv420p "$out\$name.mp4"; "$name $((Get-Item "$out\$name.mp4").Length)"; See "last $name"; Stop-Dockt
 }
-Start-Process "$env:ProgramFiles\Kept\Kept.exe" "`"$papers`""; Start-Sleep 6; foreach ($n in $pages.Keys) { Page $n }; Start-Sleep 5; Tidy; Spread; See "windows"
+Start-Process "$env:ProgramFiles\Kept\Kept.exe" "`"$papers`""; Start-Sleep 6; foreach ($n in $pages.Keys) { Page $n }; Start-Sleep 5; Tidy; Spread; [L]::SetForegroundWindow((Find "Kept")) | Out-Null; Start-Sleep 1; Key 0x1B; Start-Sleep 1 See "windows"
 Film "4 tiling" teal {
   Mark "tiling on, Main left"; Tiling 1 0; Rest 2000
   $a = [L]::Seen((Find "Kept")); $t = [L]::Seen((Find "Launch notes")); $x = ($a[0] + $a[2]) / 2; $y = $a[1] + 16; Go $x $y; Start-Sleep -Milliseconds 500
