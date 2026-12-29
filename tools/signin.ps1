@@ -62,8 +62,10 @@ foreach ($n in 1..$Times) {
   "== sign-in $n"; Get-Content "$at\look.txt" -ErrorAction SilentlyContinue
   if ($n -eq $Times -and $Early) {
     # An update writes the task anew while the program it started runs: the program must not be ended by that.
-    $before = Ours; foreach ($p in $apps) { Start-Process "$at\$p-Setup.exe" "/machine","/quiet","/keep" -Wait }; Start-Sleep 3
-    Check ($before -ne "" -and (Ours) -eq $before) "an update leaves the running programs alone: $before / $(Ours)"
+    $before = Ours; foreach ($p in $apps) { Start-Process "$at\$p-Setup.exe" "/machine","/quiet","/keep" -Wait }; Start-Sleep 25
+    # Dockt starts anew by itself when its file was replaced; the other three stay as they are until they are asked.
+    $others = { param($all) ($all -split ", " | Where-Object { $_ -notmatch "dockt" }) -join ", " }
+    Check ((& $others $before) -ne "" -and (& $others (Ours)) -eq (& $others $before) -and (Ours) -match "dockt") "an update ends none of the running programs: $before / $(Ours)"
   }
   SignOut
 }
