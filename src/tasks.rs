@@ -92,7 +92,7 @@ pub fn title_of(window: HWND) -> String {
 }
 
 /// A window that Windows' own taskbar would show.
-fn on_taskbar(window: HWND) -> bool {
+pub fn on_taskbar(window: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(window).as_bool() {
             return false;

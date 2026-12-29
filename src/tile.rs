@@ -350,8 +350,12 @@ struct Gone {
     out: bool,
     since: u64,
     moving: bool,
-    /// Windows has shown the desktop under it.
+    /// One window would not be put away by us: Windows itself was asked to show the desktop then.
     shown: bool,
+    /// The windows themselves have been put away, under their pictures.
+    down: bool,
+    /// The window that was in front, to be there again.
+    front: isize,
     /// The windows that were already put away before.
     iconic: Vec<isize>,
     /// To the front once all are back.
@@ -799,6 +803,8 @@ impl Tiles {
             }
             let what = if std::mem::take(&mut self.pulled) { "line pulled" } else { "tiling" };
             self.count(what);
+        } else if bare() && !self.pictures.is_empty() {
+            self.count("tiling, the old way");
         }
         if !self.plan.on {
             self.all.clear();
@@ -1135,8 +1141,7 @@ impl Tiles {
                 self.home();
             } else {
                 AWAY.store(true, Ordering::Relaxed);
-                g.shown = true;
-                std::thread::spawn(toggle_desktop);
+                g.down = false;
             }
             return;
         }
@@ -1167,9 +1172,8 @@ impl Tiles {
         self.stage.over = true;
         self.stage.lift();
         self.pictures.clear();
-        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: true, iconic, then: None });
+        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
         AWAY.store(true, Ordering::Relaxed);
-        std::thread::spawn(toggle_desktop);
     }
 
     /// The way back begins: the covers lie over the desktop again, and Windows brings the real windows back under them.
@@ -1201,6 +1205,22 @@ impl Tiles {
                 h.at = if part >= 1. { *to } else { [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * swing(part) + speed[i] * ASIDE * part * (1. - part).powi(4)) };
             }
         }
+        if g.out && !g.down {
+            // The pictures are over them: the windows go away beneath, the hindmost first. Windows' own way of showing
+            // the desktop is not used, since it forgets some of them when others come back in between.
+            g.down = true;
+            for (window, ..) in g.all.iter().rev() {
+                plain(*window, true);
+                if crate::tasks::on_taskbar(hwnd(*window)) {
+                    unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWMINNOACTIVE) };
+                }
+            }
+        }
+        if g.out && !g.shown && now - g.since > 700 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
+            // One belongs to a program with more rights than ours: Windows puts that away.
+            g.shown = true;
+            std::thread::spawn(toggle_desktop);
+        }
         // Windows puts the desktop over everything a moment after it was asked to.
         if g.out && now - g.since < 900 && desktop_is_up() && self.stage.over {
             self.stage.lift();
@@ -1220,7 +1240,7 @@ impl Tiles {
             return;
         }
         // Home: every window that was open is open again, then the pictures go.
-        for (window, ..) in &g.all {
+        for (window, ..) in g.all.iter().rev() {
             if unsafe { IsIconic(hwnd(*window)) }.as_bool() && !g.iconic.contains(window) {
                 plain(*window, true);
                 unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWNOACTIVATE) };
@@ -1234,8 +1254,9 @@ impl Tiles {
             self.count("home");
             if let Some(g) = g {
                 g.all.iter().for_each(|a| plain(a.0, self.all.iter().any(|t| t.window == a.0 && t.tiled && !t.float)));
-                if let Some(w) = g.then {
-                    crate::tasks::show(w);
+                let front = g.then.unwrap_or(g.front);
+                if g.then.is_some() || g.all.iter().any(|a| a.0 == front) {
+                    crate::tasks::show(front);
                 }
             }
             for h in &mut self.stage.hosts {
@@ -1450,7 +1471,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                     WM_EVENT => {
                         let (window, event) = (m.lParam.0, m.wParam.0 as u32);
                         // A window was opened or brought to the front while the others are aside: all come back.
-                        if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
+                        if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
                             tiles.desktop(Some(window));
                             continue;
                         }

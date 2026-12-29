@@ -381,7 +381,7 @@ pub fn beside(all: &[(usize, Four)], from: Four, way: usize) -> Option<usize> {
             let apart = (r[1 - i].max(from[1 - i]) - r[3 - i].min(from[3 - i])).max(0.);
             // One that only stands a little to that side while it lies above or below is not the one that is meant.
             let past = if way < 2 { r[2 + i] <= from[i] + 8. } else { r[i] >= from[2 + i] - 8. };
-            (far > 4.).then_some((*n, far + apart * 3. + (o[1 - i] - m[1 - i]).abs() * 0.3 + if past { 0. } else { 1e6 }))
+            (far > 4. && past).then_some((*n, far + apart * 3. + (o[1 - i] - m[1 - i]).abs() * 0.3))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|b| b.0)

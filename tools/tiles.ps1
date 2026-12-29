@@ -184,8 +184,9 @@ function Front { $f = [L]::GetForegroundWindow(); @($names | Where-Object { (Fin
 $names = "One", "Two", "Three", "Four", "Five"; Set-Tiling 1 0; Start-Sleep 2; $r = Rects
 $big = @($names | Sort-Object { ($r[$_][2] - $r[$_][0]) * ($r[$_][3] - $r[$_][1]) } -Descending)[0]
 $t = $r[$big]; [L]::SetCursorPos([int](($t[0] + $t[2]) / 2), $t[1] + 14) | Out-Null; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 600
-$one = Front; Chord 0x11, 0x12, 0x27; $two = Front; Check ($one -eq $big -and $two -and $two -ne $one) "Ctrl+Alt+right goes from $one to $two"
-Chord 0x11, 0x12, 0x10, 0x25; $k = Rects; Check ((Clear-Apart $k) -and (Close-To $k[$two] $r[$one])) "Ctrl+Alt+Shift+left puts $two in the place of ${one}: $(Text $k)"
+$go, $come = if ($t[0] -lt 60) { 0x27, 0x25 } else { 0x25, 0x27 }
+$one = Front; Chord 0x11, 0x12, $go; $two = Front; Check ($one -eq $big -and $two -and $two -ne $one) "Ctrl+Alt+arrow goes from $one to $two"
+Chord 0x11, 0x12, 0x10, $come; $k = Rects; Check ((Clear-Apart $k) -and (Close-To $k[$two] $r[$one])) "Ctrl+Alt+Shift+arrow puts $two in the place of ${one}: $(Text $k)"
 Chord 0x11, 0x12, 0x46; Start-Sleep 1; $k = Rects; Picture "tiles-float"; $rest = [ordered]@{}; $names | Where-Object { $_ -ne $two } | ForEach-Object { $rest[$_] = $k[$_] }
 Check ((Clear-Apart $rest) -and -not (Clear-Apart $k)) "Ctrl+Alt+F lets $two float over the others: $(Text $k)"
 Chord 0x11, 0x12, 0x46; Start-Sleep 1; $k = Rects; Check (Clear-Apart $k) "and takes it back: $(Text $k)"
@@ -239,7 +240,7 @@ if ($n2) {
   [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; "a line pulled beside a slow program:"; Glides
 } else { "no line beside the slow one: $(Text $k)" }
 # ---- the pages of the settings
-foreach ($page in 9, 10) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$page, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1800; $b = Grab; Say "settings-$page" $b; $b.Dispose() }
+foreach ($page in 10, 11) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$page, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1800; $b = Grab; Say "settings-$page" $b; $b.Dispose() }
 Tap 0x1B; Start-Sleep -Milliseconds 600; Tap 0x1B
 Stop-Dockt
 # ---- the same moves the way it was before: the windows themselves moved step by step
