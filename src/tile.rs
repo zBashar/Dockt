@@ -1153,8 +1153,10 @@ impl Tiles {
         for (i, t) in self.all.iter_mut().enumerate().filter(|(_, t)| t.here && t.tiled && !t.large && !t.moving && t.again < 3) {
             if let Some(aim) = t.aim {
                 let now = seen(t.window).0;
-                // A window can have a smallest size of its own: then only its corner counts.
-                if (now[0] - aim[0]).abs() > 3. || (now[1] - aim[1]).abs() > 3. {
+                // A window can have a smallest size of its own: that is known by now. Windows moves windows by itself
+                // when the room of a screen changes, and leaves them the size they had.
+                let big = |i: usize| now[i + 2] - now[i] > (aim[i + 2] - aim[i]).max(t.least[i]) + 3.;
+                if (now[0] - aim[0]).abs() > 3. || (now[1] - aim[1]).abs() > 3. || big(0) || big(1) {
                     away.push((i, aim, t.again + 1));
                     t.at = now;
                 }

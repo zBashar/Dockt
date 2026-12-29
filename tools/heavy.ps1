@@ -3,7 +3,7 @@
 param([string]$Exe = ".\Dockt.exe", [string]$Old = "")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Runtime, System.Windows.Forms @"
+Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Collections, System.Runtime, System.Threading, System.Threading.Thread, System.Windows.Forms @"
 using System; using System.Drawing; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
 public static class L {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
