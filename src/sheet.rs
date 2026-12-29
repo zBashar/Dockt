@@ -64,6 +64,8 @@ fn rest_words(seconds: u32) -> String {
 const PAD: f32 = 16.;
 /// The cards of the day: today, the month with its six weeks, and what waits.
 const TODAY: f32 = 2. * crate::rules::CARD_PAD + 78.;
+/// The line with the other calendar, which stands in its place within the notch.
+const OTHER: f32 = 26.;
 const WEEK: f32 = 32.;
 const MONTH: f32 = 2. * crate::rules::CARD_PAD + 34. + 24. + 6. * WEEK;
 
@@ -697,7 +699,7 @@ impl Sheet {
             let rows = self.tiles().len().div_ceil(2) as f32;
             2. * PAD + rows * 64. + (rows - 1.) * gap + 14. + 36. + if self.bright.is_some() { 36. + 22. } else { 0. } + if song { 22. + 58. } else { 0. }
         } else {
-            2. * PAD + TODAY + gap + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
+            2. * PAD + if self.host.is_some() { OTHER } else { TODAY + gap } + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
     }
 
@@ -2399,26 +2401,32 @@ impl Sheet {
 
         // ---- today, in both calendars
         self.group(0);
-        let card = rect(l, y, r, y + TODAY);
-        self.plate(card, None, crate::rules::CARD, false);
-        let (time, _) = crate::bar::clock_now(false);
-        // With a clock of twelve hours, the part after the figures is smaller and quieter, on the same line.
-        let (figures, half) = match time.rsplit_once(' ') {
-            Some((figures, half)) if !half.chars().any(|c| c.is_ascii_digit()) && figures.chars().any(|c| c.is_ascii_digit()) => (figures, half),
-            _ => (time.as_str(), ""),
-        };
-        let wide = self.canvas.measure(figures, Font::Title);
-        self.canvas.text(figures, rect(card.l + p, card.t + p - 4., card.l + p + wide + 2., card.t + p + 34.), Font::Title, look.text);
-        if !half.is_empty() {
-            // Lower by what the smaller letters are shorter, so both stand on one line.
-            self.canvas.text(half, rect(card.l + p + wide + 6., card.t + p + 2., card.r - p, card.t + p + 34.), Font::Small, second);
-        }
-        self.canvas.text(&written(year, month, today, names, w!("dddd d MMMM yyyy")), rect(card.l + p, card.t + p + 36., card.r - p, card.t + p + 58.), Font::Body, look.text);
         // The other calendar: day, month, year. The mark before the year keeps the two numbers from standing
         // together on one side of the month's name, whichever way the line is read.
         let hijri = crate::bar::hijri_of(Some(&SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: today as u16, ..Default::default() }));
-        self.canvas.text(&hijri, rect(card.l + p, card.t + p + 58., card.r - p, card.b - p + 2.), Font::Small, second);
-        y += TODAY + gap;
+        if self.host.is_some() {
+            // Within the notch the time and the day stand large right above: only the other calendar is new here.
+            self.canvas.text(&hijri, rect(l + 2., y - 4., r, y + OTHER - 4.), Font::Small, second);
+            y += OTHER;
+        } else {
+            let card = rect(l, y, r, y + TODAY);
+            self.plate(card, None, crate::rules::CARD, false);
+            let (time, _) = crate::bar::clock_now(false);
+            // With a clock of twelve hours, the part after the figures is smaller and quieter, on the same line.
+            let (figures, half) = match time.rsplit_once(' ') {
+                Some((figures, half)) if !half.chars().any(|c| c.is_ascii_digit()) && figures.chars().any(|c| c.is_ascii_digit()) => (figures, half),
+                _ => (time.as_str(), ""),
+            };
+            let wide = self.canvas.measure(figures, Font::Title);
+            self.canvas.text(figures, rect(card.l + p, card.t + p - 4., card.l + p + wide + 2., card.t + p + 34.), Font::Title, look.text);
+            if !half.is_empty() {
+                // Lower by what the smaller letters are shorter, so both stand on one line.
+                self.canvas.text(half, rect(card.l + p + wide + 6., card.t + p + 2., card.r - p, card.t + p + 34.), Font::Small, second);
+            }
+            self.canvas.text(&written(year, month, today, names, w!("dddd d MMMM yyyy")), rect(card.l + p, card.t + p + 36., card.r - p, card.t + p + 58.), Font::Body, look.text);
+            self.canvas.text(&hijri, rect(card.l + p, card.t + p + 58., card.r - p, card.b - p + 2.), Font::Small, second);
+            y += TODAY + gap;
+        }
 
         // ---- the month
         self.group(1);

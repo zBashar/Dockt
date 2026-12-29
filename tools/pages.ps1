@@ -63,7 +63,8 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
       if ($way -eq "in and out") { Watch (450 * $Slow) $looks; $page = Sum $looks[$looks.Count - 1]; Say "$($turn[1])-page-$($hit -replace '\W')"; Escape; Watch (450 * $Slow) $looks }
       elseif ($way -eq "turned round") { Watch (90 * $Slow) $looks; Escape; Watch (500 * $Slow) $looks }
       else { Watch (30 * $Slow) $looks; Escape; Watch (60 * $Slow) $looks; if (-not [L]::IsWindowVisible((Sheet))) { Click }; Watch (120 * $Slow) $looks; Escape; Watch (500 * $Slow) $looks }
-      foreach ($n in 1..40) { if (-not [L]::IsWindowVisible((Sheet))) { break }; Escape; Start-Sleep -Milliseconds 250 }
+      # One that is on its way out has its time: a second Escape would rightly take the board too.
+      foreach ($n in 1..40) { if (-not [L]::IsWindowVisible((Sheet))) { break }; if ($n -gt 14) { Escape }; Start-Sleep -Milliseconds 250 }
       $least = [Math]::Min($was, $page); $empty = @($looks | Where-Object { (Sum $_) -lt 0.45 * $least }).Count; Start-Sleep -Milliseconds 300; $after = Sum (Look)
       $line = "$($turn[1]), ${hit}, ${way}: half empty in $empty of $($looks.Count) looks; before $was, page $page, least $($script:low), after $after"
       if ($empty -eq 0 -and $after -gt 0.8 * $was) { "ok      $line" } else { "FAILED  $line"; if ($turn[1] -eq "now") { $fails++ }; if ($script:kept) { $m = New-Object IO.MemoryStream; $script:kept.Save($m, $jpeg, $null); "LOOK $($turn[1])-$($hit -replace '\W')-$($way -replace ' ') " + [Convert]::ToBase64String($m.ToArray()) } }

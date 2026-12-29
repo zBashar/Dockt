@@ -1243,13 +1243,13 @@ impl Notch {
                 over.r = over.r.max((r.r + 10.).min(clear.1 - 14.));
             }
         }
-        // What stays beside it has the room between two parts.
+        // What stays beside it has the room between two parts; a part's ground goes 4 beyond its place.
         for r in &parts {
             if r.r.min(over.r) - r.l.max(over.l) < 0.5 * r.w() {
-                if r.l < over.l && r.r + 12. > over.l && over.r - r.r - 12. >= 300. {
-                    over.l = r.r + 12.;
-                } else if r.r > over.r && r.l - 12. < over.r && r.l - 12. - over.l >= 300. {
-                    over.r = r.l - 12.;
+                if r.l < over.l && r.r + 16. > over.l && over.r - r.r - 16. >= 300. {
+                    over.l = r.r + 16.;
+                } else if r.r > over.r && r.l - 16. < over.r && r.l - 16. - over.l >= 300. {
+                    over.r = r.l - 16.;
                 }
             }
         }
