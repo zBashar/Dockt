@@ -157,7 +157,10 @@ fn pins() -> Vec<Task> {
                         }
                     }
                     let key = if path != f[2] && f[0].eq_ignore_ascii_case(f[2]) { path.to_lowercase() } else { f[0].to_string() };
-                    Task { key, name: f[1].into(), pin: path.clone(), path, windows: Vec::new() }
+                    // Kept by an older version under the bare name of its file.
+                    let bare = leaf(&path).to_lowercase();
+                    let name = if bare.strip_suffix(".exe").is_some_and(|b| b == f[1].to_lowercase()) { known_as(&path) } else { f[1].to_string() };
+                    Task { key, name, pin: path.clone(), path, windows: Vec::new() }
                 })
             })
             .collect();
@@ -295,7 +298,7 @@ pub fn list(before: &[Task]) -> Vec<Task> {
             }
             None => {
                 let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
-                let name = if frame { title_of(window) } else { leaf(&program).trim_end_matches(".exe").trim_end_matches(".EXE").to_string() };
+                let name = if frame { title_of(window) } else { known_as(&program) };
                 tasks.push(Task { key, name, path, pin: String::new(), windows: vec![raw] });
             }
         }
@@ -405,7 +408,7 @@ pub fn open_windows() -> Vec<(isize, String, String, String)> {
             let program = program_of(window);
             let id = if class_of(window) == "ApplicationFrameWindow" { app_id(window) } else { String::new() };
             let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
-            let name = leaf(&program).trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
+            let name = known_as(&path);
             (window.0 as isize, title_of(window), name, path)
         })
         .collect()
@@ -570,9 +573,37 @@ fn store_name(path: &str) -> Option<String> {
     let mut parts = package.split('_');
     let (name, maker) = (parts.next()?, parts.next_back()?);
     let list = std::fs::read_to_string(format!("{}\\AppxManifest.xml", &path[..end])).ok()?;
-    let app = &list[list.find("<Application ")?..];
+    // One package may hold several programs: the one that this file belongs to, else the first.
+    let file = format!("{}\"", leaf(path).to_lowercase());
+    let app = list.split("<Application ").skip(1).find(|a| a.split('>').next().is_some_and(|a| a.to_lowercase().contains(&file))).or_else(|| list.split("<Application ").nth(1))?;
     let id = &app[app.find("Id=\"")? + 4..];
     Some(format!("shell:AppsFolder\\{name}_{maker}!{}", &id[..id.find('"')?]))
+}
+
+/// The name people know a program by, as Start shows it: for one from the Store the name it has with Windows, for any
+/// other the one it gives itself in its file. Never the bare name of a file where there is a better one.
+pub fn known_as(path: &str) -> String {
+    static KNOWN: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+    let low = path.to_lowercase();
+    if !low.starts_with("shell:appsfolder\\") && !low.contains("\\windowsapps\\") {
+        return crate::procs::named(path);
+    }
+    if let Some(found) = KNOWN.lock().ok().and_then(|k| k.iter().find(|k| k.0 == low).map(|k| k.1.clone())) {
+        return found;
+    }
+    let listed = if low.starts_with("shell:") { Some(path.to_string()) } else { store_name(path) };
+    let said = listed.and_then(|l| unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&h(&l), None).ok()?;
+        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let found = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        found.filter(|n| !n.is_empty() && !n.contains('!'))
+    });
+    let name = said.unwrap_or_else(|| crate::procs::named(path));
+    if let Ok(mut known) = KNOWN.lock() {
+        known.push((low, name.clone()));
+    }
+    name
 }
 
 /// Makes a picture smaller by taking the mean of every pixel that falls into a new one: no jagged edges, as
@@ -606,10 +637,10 @@ fn shrink(p: &mut Picture, size: i32) {
 
 /// A program that only has a small picture gets it back as a speck in a big empty frame. That speck is set on a
 /// quiet tile, at a whole multiple of its own size so that it stays sharp, and fills the place like other signs.
-fn tidy(p: &mut Picture) {
+fn tidy(p: &mut Picture) -> bool {
     let side = p.width as usize;
     if p.pixels.is_empty() || p.width != p.height || side < 64 {
-        return;
+        return false;
     }
     // Windows sets a small picture in the middle of a frame of one colour with a thin line around it. That frame
     // does not count as the picture: what has the frame's colour, and the line at its rim, is taken as empty.
@@ -641,11 +672,11 @@ fn tidy(p: &mut Picture) {
         }
     }
     if r <= l || b <= t {
-        return;
+        return false;
     }
     let (w, h) = (r - l, b - t);
     if w.max(h) * 2 > side {
-        return;
+        return false;
     }
     let by = (side * 56 / 100 / w.max(h)).max(1);
     let mut out = vec![0u8; side * side * 4];
@@ -676,25 +707,42 @@ fn tidy(p: &mut Picture) {
         }
     }
     p.pixels = out;
+    true
+}
+
+/// Whether a picture was blown up from a small one: every step in it is soft. Asked of large pictures only.
+fn coarse(p: &Picture) -> bool {
+    let (w, h) = (p.width.max(0) as usize, p.height.max(0) as usize);
+    if w < 128 || p.pixels.len() != w * h * 4 {
+        return false;
+    }
+    // In a picture made this large an outline goes from nothing to all within a point or two.
+    let mut most = 0u8;
+    for y in (0..h).step_by(3) {
+        for x in 1..w {
+            most = most.max((0..4).map(|c| p.pixels[(y * w + x) * 4 + c].abs_diff(p.pixels[(y * w + x - 1) * 4 + c])).max().unwrap_or(0));
+        }
+    }
+    most > 0 && most < 70
 }
 
 fn icon(path: &str, size: i32) -> Picture {
-    // A well known program wears its logo as a drawing, made at exactly the size that is asked for.
-    if !plain(path)
-        && let Some(found) = crate::logos::of(path).and_then(|name| crate::logos::draw(name, path, size))
-    {
+    let drawn = |path: &str| crate::logos::of(path).and_then(|name| crate::logos::draw(name, path, size));
+    if draws(path) && let Some(found) = drawn(path) {
         return found;
     }
-    // Every other one: the biggest picture Windows has of it, made smaller with care. Never a small one stretched.
+    let first = path;
+    // The icon Windows itself shows for it: the biggest picture there is, made smaller with care. Never a small one stretched.
     let mut p = Picture { key: path.into(), ..Default::default() };
     let source = store_name(path).unwrap_or_else(|| path.to_string());
     let (path, wanted, size) = (source.as_str(), size, size.max(256));
     // A program file without any icon in it gets the plain sign of Windows from the shell: its window knows better.
     if path.to_lowercase().ends_with(".exe")
         && unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } == 0
-        && let Some(found) = icon_of_window(path)
     {
-        return found;
+        if let Some(found) = drawn(first).or_else(|| icon_of_window(path)) {
+            return found;
+        }
     }
     unsafe {
         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&h(path), None)
@@ -705,26 +753,43 @@ fn icon(path: &str, size: i32) -> Picture {
             _ = DeleteObject(bitmap.into());
         }
     }
-    tidy(&mut p);
+    // One that only has a small picture would be a speck or a blur: there a drawing of its logo is better.
+    if tidy(&mut p) | coarse(&p) && !plain(first) && let Some(found) = drawn(first) {
+        return found;
+    }
     shrink(&mut p, wanted);
     p
 }
 
-/// The programs that keep their own icon although a drawn logo exists: one path a line in `plain.txt`.
-pub fn plain(path: &str) -> bool {
-    let low = path.to_lowercase();
-    std::fs::read_to_string(join(&crate::settings::folder(), "plain.txt")).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
+/// Whether this program wears Dockt's drawing: folders and the bin always did, a program only when that was chosen.
+pub fn draws(path: &str) -> bool {
+    crate::logos::of(path).is_some_and(|name| if name.starts_with("dockt-") { !plain(path) } else { listed("drawn.txt", path) })
 }
 
-/// Sets whether a program keeps its own icon although a drawn logo exists.
-pub fn set_plain(path: &str, plain: bool) {
-    let file = join(&crate::settings::folder(), "plain.txt");
+/// The things that keep their own icon in any case: one path a line in `plain.txt`.
+fn plain(path: &str) -> bool {
+    listed("plain.txt", path)
+}
+
+fn listed(file: &str, path: &str) -> bool {
     let low = path.to_lowercase();
-    let mut all: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && *l != low).collect();
-    if plain {
-        all.push(low);
+    std::fs::read_to_string(join(&crate::settings::folder(), file)).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
+}
+
+/// Sets whether something wears Dockt's drawing or its own icon.
+pub fn set_draws(path: &str, on: bool) {
+    let low = path.to_lowercase();
+    for (file, there) in [("plain.txt", !on), ("drawn.txt", on)] {
+        let file = join(&crate::settings::folder(), file);
+        let was = std::fs::read_to_string(&file).unwrap_or_default();
+        let mut all: Vec<String> = was.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && *l != low).collect();
+        if there {
+            all.push(low.clone());
+        }
+        if there || !was.is_empty() {
+            _ = std::fs::write(&file, all.join("\r\n"));
+        }
     }
-    _ = std::fs::write(&file, all.join("\r\n"));
 }
 
 /// Makes every part of a sign that would be lost on a dark or a light ground light or dark: see `seen.rs`.

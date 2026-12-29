@@ -834,7 +834,7 @@ impl Dock {
             lines.push(line(6, 0xE718, if tasks::kept(&task.key) { "Unpin from the dock" } else { "Pin to the dock" }));
             // A program with a drawn logo can show its own icon instead, and go back.
             if crate::logos::of(&task.path).is_some() {
-                lines.push(line(9, 0xE8B9, if tasks::plain(&task.path) { "Use Dockt icon" } else { "Use original icon" }));
+                lines.push(line(9, 0xE8B9, if tasks::draws(&task.path) { "Use original icon" } else { "Use Dockt icon" }));
             }
             lines.push(rule());
         }
@@ -900,7 +900,7 @@ impl Dock {
                 }
                 9 => {
                     if let Some(task) = &task {
-                        tasks::set_plain(&task.path, !tasks::plain(&task.path));
+                        tasks::set_draws(&task.path, !tasks::draws(&task.path));
                         // Fetched anew, here and wherever else it shows.
                         self.pictures.remove(&task.path);
                         self.read();

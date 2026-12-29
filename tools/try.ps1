@@ -86,7 +86,7 @@ Check ($r.b -eq $screen.Height -and $r.l -eq 0 -and $r.r -eq $screen.Width -and 
 $area = [W]::WorkArea(); Check ($area.b -le $r.t) "windows keep clear of it: the work area ends at $($area.b)"
 Wait { (State | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1 } 15 | Out-Null
 $state = State; $state
-$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1
+$task = $state | Where-Object { $_ -match "^task \d+ \d+ 1 (charmap|Character Map)" } | Select-Object -First 1
 Check ($null -ne $task) "an open program is on the bar"
 Check (($state | Where-Object { $_ -match "^now cpu=\d+ ram=[1-9]" }).Count -eq 1) "the meters read the PC"
 Shot "bar"
@@ -142,7 +142,7 @@ if (-not $env:DOCKT_COVERED) {
   $cmd.Refresh(); [W]::ShowWindow($h, 6) | Out-Null; [W]::ShowWindow($cmd.MainWindowHandle, 6) | Out-Null; Start-Sleep 2
   Key 0x12; Tap 0x09; Start-Sleep 1; Shot "alt-tab-put-down"; Tap 0x1B; Key 0x12 $true; Start-Sleep 1
   # ---- resting on a program shows its windows, also while they are put down
-  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 charmap" } | Select-Object -First 1) -split " "
+  $t = (State | Where-Object { $_ -match "^task \d+ \d+ 1 (charmap|Character Map)" } | Select-Object -First 1) -split " "
   [W]::SetCursorPos($t[1], $t[2]) | Out-Null; Start-Sleep 2
   Check ((State | Where-Object { $_ -eq "peek 1" }).Count -eq 1) "resting on a program shows its window"
   Shot "peek-put-down"
