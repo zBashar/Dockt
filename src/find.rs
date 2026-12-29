@@ -555,7 +555,38 @@ struct Grown {
     origin: Dot,
 }
 
+/// What the compositor moves while Start comes out of the notch and goes back into it.
+#[derive(Clone, Copy)]
+enum On {
+    Glass,
+    Pill,
+    /// Everything Start shows.
+    All,
+    /// A corner of the line around it, or a side: right or upright, and low or far.
+    Corner(bool, bool),
+    Side(bool, bool),
+    Clock,
+}
+
+struct OnWay {
+    shape: Rect,
+    round: f32,
+    clock: Dot,
+    size: f32,
+    clear: f32,
+}
+
+struct Staged {
+    opens: bool,
+    on: Vec<(On, Rect)>,
+    /// So many pictures ago the window drew itself: it can take over.
+    drawn: Option<u32>,
+}
+
 struct Find {
+    staged: Option<Staged>,
+    /// Something on it changed since it was drawn.
+    stale: std::cell::Cell<bool>,
     /// What the four tiles show, by the names in `settings::TILES`, and which one changed last and when.
     tiles: Vec<String>,
     turned: (usize, u64),
@@ -664,6 +695,7 @@ pub fn copy(text: &str) {
 
 impl Find {
     fn redraw(&self) {
+        self.stale.set(true);
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
     }
 
@@ -682,6 +714,7 @@ impl Find {
         let coming = !self.typed.is_empty() && (now.saturating_sub(self.listed) < 700 || now.saturating_sub(self.card_at) < 200);
         // At the start the groups go on arriving a little after the window has come up.
         let arriving = self.typed.is_empty() && now.saturating_sub(self.born) < 450;
+        self.carry_on(now);
         if let Some(g) = &mut self.notch {
             let aim = if self.gone > 0 { 0. } else { 1. };
             if rules::still() {
@@ -693,11 +726,18 @@ impl Find {
                 GLASS.set(None);
                 crate::notch::back();
                 unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+                if self.staged.take().is_some() {
+                    self.canvas.stage_leave();
+                }
                 return false;
             }
             let since = g.since;
-            self.redraw();
-            return moves || now - self.turned.1 < 240 || self.slid != self.chosen as f32 || self.tall != self.aim || coming || arriving || now.saturating_sub(since) < 400;
+            let own = now - self.turned.1 < 240 || self.slid != self.chosen as f32 || self.tall != self.aim || coming || arriving;
+            // On its way out nothing on it changes any more.
+            if self.staged.as_ref().is_none_or(|s| s.drawn.is_some()) || own && self.gone == 0 {
+                self.redraw();
+            }
+            return moves || own || self.staged.is_some() || now.saturating_sub(since) < 400;
         }
         let risen = self.risen();
         if self.gone > 0 && risen <= 0. {
@@ -1062,6 +1102,7 @@ impl Find {
     }
 
     fn show(&mut self) {
+        self.take_back();
         let settings = Settings::load();
         let theme = settings.theme();
         self.look = Look::read(&theme);
@@ -1116,6 +1157,7 @@ impl Find {
         });
         self.canvas.ready(self.look.sees());
         unsafe {
+            (self.aim, self.tall) = (self.needed(), self.needed());
             self.rise();
             _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             if self.notch.is_some() {
@@ -1280,6 +1322,18 @@ impl Find {
     }
 
     fn paint(&mut self) {
+        let mut staged = self.staged.as_ref().filter(|s| s.drawn.is_none()).map(|s| s.on.iter().position(|o| matches!(o.0, On::All)));
+        if staged.is_some() {
+            if !self.stale.replace(false) {
+                return;
+            }
+            if self.needed() != self.tall {
+                // It becomes taller or shorter on its way: from here on the window draws all of it.
+                self.staged = None;
+                staged = None;
+                self.canvas.stage_leave();
+            }
+        }
         if self.notch.is_some() {
             self.canvas.grow_from(1., true);
             self.canvas.nudge(0., 0.);
@@ -1316,7 +1370,14 @@ impl Find {
         let o = whole.t;
         let round = if self.square { 0. } else { rules::PANEL };
         let mut begun = None;
-        if let Some(g) = self.notch {
+        let again = staged.flatten().and_then(|n| Some((n, self.canvas.stage_again(n)?)));
+        if staged.is_some() && again.is_none() {
+            self.canvas.unseen();
+            return;
+        }
+        if let (Some(_), Some(g)) = (&again, self.notch) {
+            self.onto(g);
+        } else if let Some(g) = self.notch {
             begun = self.grown(g, whole, round);
         } else {
             self.canvas.veil(crate::rules::shown(self.risen()));
@@ -1330,6 +1391,25 @@ impl Find {
         } else if self.notch.is_none() {
             self.canvas.surface(whole, round, &look);
         }
+        self.inner(whole, below, mac);
+        if let Some((n, aside)) = again {
+            self.canvas.stage_anew(n, aside);
+            return;
+        }
+        match begun {
+            Some(true) => self.canvas.whole_again(true),
+            Some(false) => self.canvas.pop(),
+            None => {}
+        }
+        self.canvas.end();
+        if self.notch.is_some() {
+            crate::notch::along();
+        }
+    }
+
+    /// What Start shows: the field, and under it the start or what was found.
+    fn inner(&mut self, whole: Rect, below: Rect, mac: bool) {
+        let (o, look) = (whole.t, self.look);
         self.canvas.push(whole);
         self.canvas.icon(glyph::SEARCH, rect(PAD - 6., o, PAD + 28., o + FIELD), 16., look.dim);
         // A chip that says which key closes it. A press on it does the same.
@@ -1352,51 +1432,217 @@ impl Find {
             self.asking(whole, i);
         }
         self.canvas.pop();
-        match begun {
-            Some(true) => self.canvas.whole_again(true),
-            Some(false) => self.canvas.pop(),
-            None => {}
+    }
+
+    /// From here on what is drawn stands where Start is within the window of the notch.
+    fn onto(&self, g: Grown) {
+        self.canvas.mirror(crate::words::arabic(), WIDTH);
+        self.canvas.nudge(g.origin.x, g.origin.y);
+        self.canvas.part(1., 0.);
+    }
+
+    // ------------------------------------------------------------ moved by the compositor
+
+    fn plain_way(&self) -> bool {
+        self.canvas.stages()
+            && self.look.shape != crate::kit::Shape::Kashkool
+            && self.power.is_none()
+            && self.tall > 0.
+            && self.tall == self.aim
+            // Out of the open board something still leaves it, drawn picture by picture.
+            && self.notch.is_some_and(|g| g.since == 0 || ticks().saturating_sub(g.since) > 420)
+    }
+
+    /// Hands the way to the compositor when one begins or turns round, and takes the shape back when it is there.
+    fn carry_on(&mut self, now: u64) {
+        let Some(g) = self.notch else { return };
+        if self.staged.is_some() && !self.canvas.staged() {
+            self.staged = None;
         }
-        self.canvas.end();
-        if self.notch.is_some() {
-            crate::notch::along();
+        let opens = self.gone == 0;
+        match &mut self.staged {
+            Some(s) if s.opens != opens && s.drawn.is_none() => {
+                s.opens = opens;
+                self.play(now);
+            }
+            Some(s) => {
+                if let Some(ago) = &mut s.drawn {
+                    *ago += 1;
+                    if *ago > 3 {
+                        self.staged = None;
+                        self.canvas.stage_leave();
+                    }
+                } else if opens && g.way.rests(1.) {
+                    s.drawn = Some(0);
+                }
+            }
+            None => {
+                if if opens { g.way.at < 0.02 } else { g.way.at > 0.05 } && !self.canvas.lost.get() && self.plain_way() {
+                    self.set_out(now);
+                }
+            }
         }
+    }
+
+    fn take_back(&mut self) {
+        if self.staged.take().is_some() {
+            if unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+                self.paint();
+            }
+            self.canvas.stage_leave();
+        }
+    }
+
+    /// Draws the ground, the line around it, the clock and all that Start shows, each once, and sends them on their way.
+    fn set_out(&mut self, now: u64) {
+        let Some(g) = self.notch else { return };
+        self.canvas.grow_from(1., true);
+        self.canvas.nudge(0., 0.);
+        if !self.canvas.begin(rgb(0, 0.)) {
+            return;
+        }
+        if !self.canvas.stage_new() {
+            self.canvas.unseen();
+            return;
+        }
+        self.canvas.touched(None);
+        self.canvas.mirror(false, WIDTH);
+        let whole = rect(0., 0., WIDTH, self.tall.min(self.cap));
+        self.panel = rect(0., -HEAD, WIDTH, whole.b);
+        let (look, square) = (self.look, self.square);
+        let (end, round) = (self.end(g), if square { 0. } else { rules::PANEL.max(crate::notch::ROUND) });
+        let mut on = Vec::new();
+        on.extend(self.canvas.stage_layer(Lies::Within, end, || self.canvas.bare(end, round, &look)).map(|r| (On::Glass, r)));
+        if self.canvas.drops.get() && look.glass && !square {
+            let pill = g.small;
+            on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill, r)));
+        }
+        if let Some(aside) = self.canvas.stage_open(rect(end.l, g.origin.y, end.r, end.b)) {
+            self.onto(g);
+            self.inner(whole, whole, false);
+            self.canvas.part(1., 0.);
+            self.canvas.nudge(0., 0.);
+            self.canvas.mirror(false, WIDTH);
+            on.extend(self.canvas.stage_shut(Lies::Within, aside).map(|r| (On::All, r)));
+        }
+        if let Some(sheet) = self.canvas.stage_sheet(end, || self.canvas.rim(end, round, &look)) {
+            let c = if square { 4. } else { round };
+            for (right, low) in [(false, false), (false, true), (true, false), (true, true)] {
+                let (l, t) = (if right { end.r - c } else { end.l }, if low { end.b - c } else { end.t });
+                let r = rect(l, t, l + c, t + c);
+                self.canvas.stage_cut(Lies::Over, sheet, r);
+                on.push((On::Corner(right, low), r));
+                let r = match (right, low) {
+                    (false, false) => rect(end.l + c, end.t, end.r - c, end.t + 3.),
+                    (false, true) => rect(end.l + c, end.b - 3., end.r - c, end.b),
+                    (true, false) => rect(end.l, end.t + c, end.l + 3., end.b - c),
+                    (true, true) => rect(end.r - 3., end.t + c, end.r, end.b - c),
+                };
+                self.canvas.stage_cut(Lies::Over, sheet, r);
+                on.push((On::Side(right, low), r));
+            }
+        }
+        let (time, _) = crate::bar::clock_now(Settings::load().seconds);
+        let (middle, half) = (dot((end.l + end.r) / 2., crate::notch::TOP + 26.), self.canvas.figures_wide(&time) * 10. + 8.);
+        on.extend(self.canvas.stage_layer(Lies::Over, rect(middle.x - half, middle.y - 16., middle.x + half, middle.y + 16.), || self.canvas.figures(&time, middle, 20., look.text)).map(|r| (On::Clock, r)));
+        if !self.canvas.unseen() || !self.canvas.stage_ready() {
+            return;
+        }
+        self.stale.set(false);
+        // The droplets of the notch stay out of the place Start takes.
+        let s = self.canvas.scale();
+        let px = |v: f32| (v * s).round() as i32;
+        GLASS.set(Some((RECT { left: self.rest.0 + px(end.l), top: self.rest.1 + px(end.t), right: self.rest.0 + px(end.r), bottom: self.rest.1 + px(end.b) }, round)));
+        self.staged = Some(Staged { opens: self.gone == 0, on, drawn: None });
+        self.play(now);
+    }
+
+    fn play(&mut self, now: u64) {
+        const EVERY: u64 = 8;
+        let Some(mut g) = self.notch else { return };
+        let (aim, swing) = if self.gone > 0 { (0., pour::SHUT) } else { (1., QUICK) };
+        let mut film = vec![self.moment(g, now)];
+        for n in 1..160 {
+            let moves = g.way.step(now + n * EVERY, aim, swing);
+            film.push(self.moment(g, now + n * EVERY));
+            if !moves {
+                break;
+            }
+        }
+        if !self.canvas.stage_play(&film, EVERY as f32) {
+            self.staged = None;
+            self.redraw();
+        }
+    }
+
+    fn moment(&self, g: Grown, now: u64) -> Moment {
+        let way = self.on_way(g, now);
+        let (shape, end, c) = (way.shape, self.end(g), if self.square { 4. } else { way.round });
+        let k = way.size / 20.;
+        let at = self.staged.as_ref().map_or(Vec::new(), |s| {
+            s.on.iter()
+                .map(|(on, r)| match *on {
+                    On::Glass => Stand::onto(end, rect(end.l.min(shape.l), end.t, end.r.max(shape.r), end.b.max(shape.b)), 1.),
+                    On::Pill => Stand::low(0., 1. - pour::soft(g.way.at, 0.005, 0.09)),
+                    On::All => Stand::low((1. - way.clear) * 8., way.clear),
+                    On::Corner(right, low) => {
+                        let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });
+                        Stand::onto(*r, rect(l, t, l + c, t + c), 1.)
+                    }
+                    On::Side(false, far) => Stand::onto(*r, rect(shape.l + c, if far { shape.b - 3. } else { shape.t }, (shape.r - c).max(shape.l + c), if far { shape.b } else { shape.t + 3. }), 1.),
+                    On::Side(true, far) => Stand::onto(*r, rect(if far { shape.r - 3. } else { shape.l }, shape.t + c, if far { shape.r } else { shape.l + 3. }, (shape.b - c).max(shape.t + c)), 1.),
+                    On::Clock => {
+                        let was = dot((end.l + end.r) / 2., crate::notch::TOP + 26.);
+                        Stand { x: way.clock.x - (was.x - r.l) * k - r.l, y: way.clock.y - (was.y - r.t) * k - r.t, wide: k, high: k, clear: 1. }
+                    }
+                })
+                .collect()
+        });
+        Moment { shape, round: self.canvas.corner_now(shape, way.round, &self.look), at }
+    }
+
+    /// Where Start stands in the window when it is all there.
+    fn end(&self, g: Grown) -> Rect {
+        rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + self.tall.min(self.cap))
+    }
+
+    /// The shape at this moment, how round, the clock on it, and how much there is of the rest.
+    fn on_way(&self, g: Grown, now: u64) -> OnWay {
+        let p = g.way.at;
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let between = |a: Rect, b: Rect, t: f32| rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t));
+        // Out of the board it changes straight into Start, while where it would go back to becomes the small notch.
+        let over = if g.since == 0 { 1. } else { pour::soft(now.saturating_sub(g.since) as f32, 0., 320.) };
+        let shape = between(between(g.from, g.small, over), self.end(g), p);
+        let shape = rect(shape.l, crate::notch::TOP, shape.r, shape.b.max(g.small.b));
+        let round = if self.square { 0. } else { mix(mix(g.round, g.small.h() / 2., over), rules::PANEL.max(crate::notch::ROUND), p.clamp(0., 1.)).min(shape.h() / 2.) };
+        // From the size it had to a quiet one at the top, and back into the notch.
+        let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
+        // Out of the open board it waits until what was on it has gone.
+        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
+        let clear = if self.gone > 0 { (1. - pour::soft(now.saturating_sub(self.gone) as f32, 0., 130.)).min(pour::soft(p, from, to)) } else { pour::soft(p, from, to) };
+        OnWay { shape, round, clock: dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), size: mix(size, 20., p), clear }
     }
 
     /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
     /// within the shape and as clear as there is room for it. Answers whether the shape cuts what follows.
     fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> Option<bool> {
-        let p = g.way.at;
-        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let between = |a: Rect, b: Rect, t: f32| rect(mix(a.l, b.l, t), mix(a.t, b.t, t), mix(a.r, b.r, t), mix(a.b, b.b, t));
-        // Out of the board it changes straight into Start, while where it would go back to becomes the small notch.
-        let over = if g.since == 0 { 1. } else { pour::soft(ticks().saturating_sub(g.since) as f32, 0., 320.) };
-        let from = between(g.from, g.small, over);
+        let OnWay { shape, round: own, clock, size, clear } = self.on_way(g, ticks());
         let end = rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + whole.b);
-        let shape = between(from, end, p);
-        let shape = rect(shape.l, crate::notch::TOP, shape.r, shape.b.max(g.small.b));
-        let own = if self.square { 0. } else { mix(mix(g.round, g.small.h() / 2., over), round.max(crate::notch::ROUND), p.clamp(0., 1.)).min(shape.h() / 2.) };
         self.canvas.through(shape, own, end, round.max(crate::notch::ROUND), &self.look);
         let s = self.canvas.scale();
         let on = |v: f32| (v * s).round() as i32;
         GLASS.set(Some((RECT { left: self.rest.0 + on(shape.l), top: self.rest.1 + on(shape.t), right: self.rest.0 + on(shape.r), bottom: self.rest.1 + on(shape.b) }, own)));
-        // ---- the clock: from the size it had to a quiet one at the top, and back into the notch.
         let (time, _) = crate::bar::clock_now(Settings::load().seconds);
-        let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
-        self.canvas.figures(&time, dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), mix(size, 20., p), self.look.text);
+        self.canvas.figures(&time, clock, size, self.look.text);
         // ---- the rest
-        // Out of the open board it waits until what was on it has gone.
-        let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.12, 0.55) };
-        let clear = if self.gone > 0 { 1. - pour::soft(ticks().saturating_sub(self.gone) as f32, 0., 130.) } else { pour::soft(p, from, to) };
         self.canvas.veil(clear);
         // On the way a straight cut is enough. One that follows the corners needs a second picture as large as this.
         let begun = if g.way.rests(1.) { self.canvas.within(shape, own).then_some(true) } else {
             self.canvas.push(rect(shape.l + 3., shape.t, shape.r - 3., shape.b - 3.));
             Some(false)
         };
-        self.canvas.mirror(crate::words::arabic(), WIDTH);
-        self.canvas.nudge(g.origin.x, g.origin.y);
-        self.canvas.part(1., 0.);
+        self.onto(g);
         begun
     }
 
@@ -2097,7 +2343,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

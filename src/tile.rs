@@ -320,6 +320,9 @@ struct Tile {
     float: bool,
     /// The smallest it can be, as the eye sees it.
     least: [f32; 2],
+    /// The room of the screen where it showed that it cannot be smaller: elsewhere, or once that room is another one, it
+    /// counts no more.
+    learnt: Option<Four>,
     /// It was not where it was sent, and has been asked once more.
     doubt: bool,
     /// Where it should lie, and how it gets there: from where, how fast it was, since when and for how long.
@@ -669,7 +672,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -783,7 +786,11 @@ impl Tiles {
         let mut home: Vec<usize> = Vec::new();
         self.rooms.clear();
         for &screen in &screens {
-            self.rooms.push((screen, self.room(screen).0));
+            let room = self.room(screen).0;
+            for t in self.all.iter_mut().filter(|t| t.here && t.screen == screen && t.learnt.is_some_and(|r| r != room)) {
+                (t.least, t.learnt) = (least(t.window), None);
+            }
+            self.rooms.push((screen, room));
             let Some(layout) = self.rule(screen) else {
                 home.extend((0..self.all.len()).filter(|&i| self.all[i].here && self.all[i].tiled && self.all[i].screen == screen));
                 continue;
@@ -904,6 +911,7 @@ impl Tiles {
             return;
         }
         let now = ticks();
+        let rooms = self.rooms.clone();
         let mut waits = false;
         let mut grown = false;
         for t in self.all.iter_mut().filter(|t| t.here && t.late > 0) {
@@ -928,9 +936,21 @@ impl Tiles {
             (t.late, t.doubt) = (0, false);
             // It cannot be as small as its place: that is remembered, and the others make room for it.
             let (w, h) = (is[2] - is[0], is[3] - is[1]);
+            // Larger than all the room there is says nothing about how small it can be: Windows gave it another size on
+            // its way from a screen with another scale. It is sent to its place again.
+            let Some(room) = rooms.iter().find(|r| r.0 == t.screen).map(|r| r.1) else { continue };
+            if w > room[2] - room[0] || h > room[3] - room[1] {
+                if t.again < 3 {
+                    (t.asked, t.late) = (None, now);
+                    t.again += 1;
+                    _ = put(t, aim);
+                    waits = true;
+                }
+                continue;
+            }
             if t.tiled && (w > aim[2] - aim[0] + 3. && w > t.least[0] + 1. || h > aim[3] - aim[1] + 3. && h > t.least[1] + 1.) && t.again < 3 {
                 t.least = [t.least[0].max(if w > aim[2] - aim[0] + 3. { w } else { 0. }), t.least[1].max(if h > aim[3] - aim[1] + 3. { h } else { 0. })];
-                (t.aim, t.at) = (None, is);
+                (t.aim, t.at, t.learnt) = (None, is, Some(room));
                 t.again += 1;
                 grown = true;
             }

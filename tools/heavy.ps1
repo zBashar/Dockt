@@ -49,7 +49,9 @@ function With($file, $what, $check) {
   $seen = [L]::Pull($line, ([int](($a[1] + $a[3]) / 2)), $row, $screen.Width, 170, 5600); $rest = $seen[0]
   $between = @($seen | ForEach-Object { $_[1] } | Sort-Object); $right = @($seen | ForEach-Object { $_[3] } | Sort-Object); $left = @($seen | ForEach-Object { $_[2] } | Sort-Object)
   $places = @(); foreach ($s in $seen) { if (-not $places.Count -or $places[-1][1] -ne $s[4]) { $places += , @($s[0], $s[4]) } }
+  "wide  " + (@($seen | Where-Object { $_[1] -gt $rest[1] + 3 } | Select-Object -First 60 | ForEach-Object { "$($_[0]):$($_[1])@$($_[4])" }) -join " ")
   $gaps = @(for ($i = 1; $i -lt $places.Count; $i++) { $places[$i][0] - $places[$i - 1][0] }) | Where-Object { $_ -lt 700 } | Sort-Object
+  if (-not $gaps.Count) { $gaps = @(0) }
   "line  {0,-8} at rest: between {1}, left {2}, right {3}.  Pulled: between at most {4} (usual {5}), left {6}, right {7}.  New places of the line {8}, usual {9} ms apart, longest {10}" -f $what, $rest[1], $rest[2], $rest[3], $between[-1], $between[[int]($between.Count / 2)], $left[-1], $right[-1], $places.Count, $gaps[[int]($gaps.Count / 2)], $gaps[-1]
   if ($check) {
     foreach ($t in @(($between[-1] -le $rest[1] + 3), "the gap never grows while the line is pulled"), @(($right[-1] -le $rest[3] + 3 -and $left[-1] -le $rest[2] + 3), "nothing shows at the edges of the screen")) { if ($t[0]) { "ok   $($t[1])" } else { "FAIL $($t[1])"; $script:fails++ } }

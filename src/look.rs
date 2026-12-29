@@ -23,6 +23,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+#[path = "look/stage.rs"]
+mod stage;
+pub use stage::{Lies, Moment, Stand};
+
 pub type Color = D2D1_COLOR_F;
 pub type Dot = Vector2;
 
@@ -647,6 +651,9 @@ struct Composed {
     /// How large and how clear the finished picture is shown: Windows itself moves these, see `carry`.
     sized: IDCompositionScaleTransform,
     clear: IDCompositionEffectGroup,
+    /// What holds the picture of the window and, while there is one, the stage over it.
+    root: IDCompositionVisual,
+    stage: RefCell<Option<stage::Stage>>,
 }
 
 /// A finished picture on its way in or out, moved by Windows' own compositor and not drawn anew for it.
@@ -1154,12 +1161,14 @@ impl Canvas {
             visual.SetTransform(&sized)?;
             visual.SetEffect(&clear)?;
             visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)?;
-            on.SetRoot(&visual)?;
+            let root = device.CreateVisual()?;
+            root.AddVisual(&visual, false, None::<&IDCompositionVisual>)?;
+            on.SetRoot(&root)?;
             device.Commit()?;
             self.moons.borrow_mut().clear();
             *self.grain.borrow_mut() = None;
             *self.target.borrow_mut() = Some(context.cast()?);
-            let c = Composed { swap, context, _keep: (device, on, visual), sized, clear };
+            let c = Composed { swap, context, _keep: (device, on, visual), sized, clear, root, stage: RefCell::new(None) };
             self.back_buffer(&c)?;
             *self.surface.borrow_mut() = Surface::Composed(c);
         }
@@ -2406,6 +2415,20 @@ impl Canvas {
     /// A shape on its way to `whole`. Liquid glass is made once, for the whole, and seen through the shape: making it
     /// anew for every size on the way would cost far more time than a picture of the screen has.
     pub fn through(&self, r: Rect, radius: f32, whole: Rect, round: f32, look: &Look) {
+        self.through_to(r, radius, whole, round, look, true);
+    }
+
+    /// The ground of a shape alone, without the line around it: `rim` draws that.
+    pub fn bare(&self, r: Rect, radius: f32, look: &Look) {
+        if self.drops.get() && !look.square && look.glass {
+            return self.through_to(r, radius, r, radius, look, false);
+        }
+        // Its own line lies just outside of what is seen of it.
+        let out = if look.shape == Shape::Linux { look.edge() + 0.5 } else { 2. };
+        self.surface(r.inset(-out, -out), radius + out, look);
+    }
+
+    fn through_to(&self, r: Rect, radius: f32, whole: Rect, round: f32, look: &Look, rim: bool) {
         if !self.drops.get() || look.square || !look.glass {
             return self.surface(r, radius, look);
         }
@@ -2427,10 +2450,17 @@ impl Canvas {
                 t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: shape.d2d(), radiusX: corner, radiusY: corner }, &brush);
             }
         }
+        if rim {
+            self.lit_rim(r, radius, look);
+        }
+    }
+
+    /// The light along the edge of liquid glass.
+    fn lit_rim(&self, r: Rect, radius: f32, look: &Look) {
         let r = self.flip(r).inset(0.5, 0.5);
         let ink = |a: f32| rgb(0xFFFFFF, if look.dark { a } else { a * 2.2 });
         if let Some(b) = self.run(dot(r.l, r.t), dot(r.l, r.b), &[(0., ink(0.34)), (0.4, ink(0.08)), (1., ink(0.2))]) {
-            unsafe { t.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius - 0.5, radiusY: radius - 0.5 }, &b, 1., None) }
+            unsafe { self.t().DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius - 0.5, radiusY: radius - 0.5 }, &b, 1., None) }
         }
     }
 

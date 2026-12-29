@@ -64,7 +64,23 @@ function With($file, $what, $style) {
   $busy | Stop-Process -Force
   Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
-Mouse 200 500
+# The same ways ten times as slow, to look at them picture by picture.
+function Still($name, $count) {
+  foreach ($n in 1..$count) {
+    $b = New-Object Drawing.Bitmap $screen.Width, 700; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose()
+    $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $b.Dispose(); "LOOK $name-$n " + [Convert]::ToBase64String($m.ToArray()); Start-Sleep -Milliseconds 520
+  }
+}
+[L]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+foreach ($style in "Liquid Glass", "Windows", "Frosted") {
+  $env:DOCKT_SLOW = "10"; $env:DOCKT_FOLDER = "$PWD\still-$($style -replace ' ')"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=1`r`ndark=1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 12
+  $s = $style -replace ' '
+  Mouse $middle 14; Start-Sleep -Milliseconds 1500; Still "$s-opens" 9; Start-Sleep 5; Still "$s-open" 1; Mouse 200 600; Start-Sleep 3; Still "$s-shuts" 7; Start-Sleep 5
+  Win; Start-Sleep -Milliseconds 300; Still "$s-start" 9; Start-Sleep 5; Still "$s-started" 1; Win; Start-Sleep -Milliseconds 300; Still "$s-back" 7; Start-Sleep 4; Still "$s-small" 1
+  Post "Dockt" 0x10 0; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+}
+Remove-Item env:DOCKT_SLOW; Mouse 200 500
 foreach ($style in "Liquid Glass", "Windows") {
   if ($Old -and (Test-Path $Old)) { With $Old "before" $style }
   With $Exe "now" $style
