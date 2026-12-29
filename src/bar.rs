@@ -2785,7 +2785,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if std::env::var("DOCKT_FOLDER").is_ok() {
                     _ = std::fs::write(join(&crate::settings::folder(), "memory.txt"), crate::weigh::told());
                 }
-                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told() + &HEARD.with(|h| h.borrow().iter().filter(|h| *h.1 > 200).map(|h| format!("heard {:x} {:x} {:x}: {}\r\n", h.0.0, h.0.1, h.0.2, h.1)).collect::<String>()));
+                _ = std::fs::write(join(&crate::settings::folder(), "frames.txt"), crate::beat::told() + &crate::look::drawn() + &HEARD.with(|h| h.borrow().iter().filter(|h| *h.1 > 200).map(|h| format!("heard {:x} {:x} {:x}: {}\r\n", h.0.0, h.0.1, h.0.2, h.1)).collect::<String>()));
                 crate::live::state();
             }
             WM_PANEL => {
@@ -3000,6 +3000,7 @@ pub fn run() {
             return;
         }
         Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
+        Some("--eye") => return crate::eye::watch(arguments.get(1).map_or("eye.txt", String::as_str), arguments.get(2).and_then(|a| a.parse().ok()).unwrap_or(5.)),
         Some("--notes") => return crate::notes::try_out(),
         Some("--contrast") => {
             _ = std::fs::write(join(&folder(), "contrast.txt"), crate::look::contrast_report());

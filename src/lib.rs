@@ -19,6 +19,7 @@ pub mod bring;
 pub mod menu;
 pub mod whole;
 pub mod edit;
+mod eye;
 pub mod field;
 pub mod find;
 pub mod glass;

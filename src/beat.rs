@@ -72,12 +72,13 @@ pub fn off(window: HWND, id: usize) {
 /// How the steps of every window went so far, a line each: "DocktDock steps 120 mean 0.84 longest 3.10 late 0",
 /// in milliseconds. "late" counts the steps that took longer than a picture of a screen that shows 120 a second.
 pub fn told() -> String {
-    let told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
     let mut lines = String::new();
     for t in told.iter().filter(|t| t.1 > 0) {
         let mut name = [0u16; 64];
         let n = unsafe { GetClassNameW(HWND(t.0 as _), &mut name) }.max(0) as usize;
         lines += &format!("{} steps {} mean {:.2} longest {:.2} late {}\r\n", String::from_utf16_lossy(&name[..n]), t.1, t.2 as f64 / t.1 as f64 / 1000., t.3 as f64 / 1000., t.4);
     }
+    told.clear();
     lines
 }

@@ -5,6 +5,7 @@ use crate::kit::Shape;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -529,7 +530,41 @@ thread_local! {
     static ASIDE: RefCell<Option<(RECT, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
+/// How the pictures of a window went: how many, how long drawing and handing over took together and at most, in
+/// thousandths of a millisecond.
+type Went = (isize, u64, u64, u64, u64, u64);
+static WENT: Mutex<Vec<Went>> = Mutex::new(Vec::new());
+/// The same for taking what is behind a window before it opens: how many, together, at most.
+static SNAPS: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
+
+fn note(window: HWND, drawing: u64, handing: u64) {
+    let mut all = WENT.lock().unwrap_or_else(|e| e.into_inner());
+    let at = all.iter().position(|w| w.0 == window.0 as isize).unwrap_or_else(|| {
+        all.push((window.0 as isize, 0, 0, 0, 0, 0));
+        all.len() - 1
+    });
+    let w = &mut all[at];
+    *w = (w.0, w.1 + 1, w.2 + drawing, w.3.max(drawing), w.4 + handing, w.5.max(handing));
+}
+
+/// A line for each window, for the tests, and it begins anew.
+pub fn drawn() -> String {
+    let mut lines = String::new();
+    for w in WENT.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        let mut name = [0u16; 64];
+        let n = unsafe { GetClassNameW(HWND(w.0 as _), &mut name) }.max(0) as usize;
+        let ms = |v: u64| v as f64 / 1000.;
+        lines += &format!("{} pictures {} drawing {:.2} longest {:.2} handing over {:.2} longest {:.2}\r\n", String::from_utf16_lossy(&name[..n]), w.1, ms(w.2) / w.1 as f64, ms(w.3), ms(w.4) / w.1 as f64, ms(w.5));
+    }
+    let s = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
+    if s.0 > 0 {
+        lines += &format!("behind {} taking {:.2} longest {:.2}\r\n", s.0, s.1 as f64 / s.0 as f64 / 1000., s.2 as f64 / 1000.);
+    }
+    lines
+}
+
 pub struct Canvas {
+    begun: Cell<Option<std::time::Instant>>,
     window: HWND,
     dpi: Cell<f32>,
     composed: Cell<bool>,
@@ -713,6 +748,7 @@ impl Canvas {
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let icon_font = installed(&write, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]);
             let canvas = Canvas {
+                begun: Cell::new(None),
                 window,
                 dpi: Cell::new(GetDpiForWindow(window) as f32),
                 composed: Cell::new(true),
@@ -974,6 +1010,7 @@ impl Canvas {
                 return false;
             }
         }
+        self.begun.set(Some(std::time::Instant::now()));
         let t = self.t();
         unsafe {
             t.BeginDraw();
@@ -1131,8 +1168,12 @@ impl Canvas {
             unsafe { self.t().PopLayer() }
         }
         let mut ok = unsafe { self.t().EndDraw(None, None) }.is_ok();
+        let drew = std::time::Instant::now();
         if let Surface::Composed(c) = &*self.surface.borrow() {
             ok = ok && unsafe { c.swap.Present(1, DXGI_PRESENT(0)) }.is_ok();
+        }
+        if let Some(begun) = self.begun.take() {
+            note(self.window, drew.duration_since(begun).as_micros() as u64, drew.elapsed().as_micros() as u64);
         }
         if !ok {
             self.drop_all();
@@ -1543,6 +1584,16 @@ impl Canvas {
     /// The same for a part of the screen the window will move about in.
     pub fn snap_of(&self, at: RECT) {
         use windows::Win32::Graphics::Gdi::*;
+        let began = std::time::Instant::now();
+        struct Noted(std::time::Instant);
+        impl Drop for Noted {
+            fn drop(&mut self) {
+                let took = self.0.elapsed().as_micros() as u64;
+                let mut s = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+                *s = (s.0 + 1, s.1 + took, s.2.max(took));
+            }
+        }
+        let _noted = Noted(began);
         *self.behind.borrow_mut() = None;
         self.behind_light.set(0.);
         self.behind_at.set(Some((at.left, at.top)));

@@ -79,6 +79,21 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/smooth.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # What the screen really shows while Dockt's own things move, when a commit asks for it.
+  motion:
+    needs: build
+    if: contains(github.event.head_commit.message, 'motion measured')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build
