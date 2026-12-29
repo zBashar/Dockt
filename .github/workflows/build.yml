@@ -270,7 +270,10 @@ jobs:
         with:
           name: dockt
       - if: github.ref == 'refs/heads/main'
-        run: gh release create "v$V" build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Dockt $V" --generate-notes --latest
+        run: |
+          # What is new is written in docs/releases/; without such a file GitHub lists the changes.
+          if gh api "repos/$GH_REPO/contents/docs/releases/v$V.md?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > notes.md; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "v$V" build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Dockt $V" "${notes[@]}" --latest
       - if: github.ref == 'refs/heads/test'
         run: |
           gh release delete test --yes --cleanup-tag || true
