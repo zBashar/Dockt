@@ -17,6 +17,8 @@ use windows::core::*;
 
 #[path = "cursors_page.rs"]
 mod cursors_page;
+#[path = "tiles_page.rs"]
+pub mod tiles_page;
 
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
@@ -39,13 +41,13 @@ const ROW: f32 = 36.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 9] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0)];
+const PAGES: [(&str, u16); 11] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744)];
 /// The order they stand in on the left.
-const ORDER: [usize; 9] = [0, 8, 1, 2, 3, 4, 5, 6, 7];
+const ORDER: [usize; 11] = [0, 8, 1, 2, 9, 10, 3, 4, 5, 6, 7];
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
-    matches!(page, 1 | 2 | 3 | 5 | 8)
+    matches!(page, 1 | 2 | 3 | 5 | 8 | 9)
 }
 
 /// After how many seconds the song goes small.
@@ -61,13 +63,15 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 52] = [
+const FIND: [(&str, usize); 64] = [
+    ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Gap", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
+    ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
     ("Show the notch", 1), ("Notch content", 1),
     ("Cursors", 8),
     ("Custom cursor", 8),
     ("Custom files", 8),
     ("Dockt volume and notification popups", 5),
-    ("Window tiling", 5),
+    ("Window tiling", 9),
     ("Make it universal", 0),
     ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0), ("Wallpapers", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Bar on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
@@ -78,10 +82,12 @@ const FIND: [(&str, usize); 52] = [
     ("Language", 6), ("Check for updates", 7),
 ];
 /// The kinds of looks, and the first look of each.
-const SWITCHES: [&str; 27] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch"];
+const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Bar on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
+    /// The pages of the tiling and of the corners.
+    Tile(tiles_page::Tap),
     Close,
     /// The style, colour and shade from before.
     Undo,
@@ -207,8 +213,9 @@ struct Edit {
     shared: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
     focus: usize,
-    other: [String; 2],
-    other_line: [crate::field::Field; 2],
+    other: [String; 3],
+    other_line: [crate::field::Field; 3],
+    tiles: tiles_page::Tiling,
     /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
     paper: usize,
     /// The small pictures of the style's wallpaper and cursor, and for what they were made.
@@ -342,6 +349,10 @@ impl Edit {
             24 => s.pops,
             25 => s.cursors,
             26 => s.notched(),
+            27 => s.tile_join,
+            28 => s.tile_alone,
+            29 => s.tile_keys_on,
+            30 => s.aside,
             _ => starts_with_windows(),
         }
     }
@@ -431,6 +442,7 @@ impl Edit {
                 crate::walls::put_of_style(self.settings.style().name, self.look.dark, move |ok| window.tell(WM_PAPERED, if ok { 2 } else { 0 }));
                 return self.redraw();
             }
+            Hit::Tile(t) => return self.tile_press(t),
             Hit::Pointers => (s.cursor, s.cursors) = (String::new(), true),
             Hit::Universal => {
                 s.universal();
@@ -438,6 +450,7 @@ impl Edit {
                 unsafe { SetTimer(Some(self.hwnd), 6, 2600, None) };
             }
             Hit::Section(i) => {
+                (self.tiles.corner, self.tiles.drawing) = (None, None);
                 (self.page, self.turned) = (i, ticks());
                 crate::beat::on(self.hwnd, 5);
                 self.redraw();
@@ -572,6 +585,10 @@ impl Edit {
                 23 => s.tiling = !s.tiling,
                 24 => s.pops = !s.pops,
                 25 => s.cursors = !s.cursors,
+                27 => s.tile_join = !s.tile_join,
+                28 => s.tile_alone = !s.tile_alone,
+                29 => s.tile_keys_on = !s.tile_keys_on,
+                30 => s.aside = !s.aside,
                 // The notch hangs from the top edge, so it brings the bar there.
                 26 => {
                     s.notch = !s.notched();
@@ -828,9 +845,11 @@ impl Edit {
             3 => self.song_page(),
             4 => self.widgets_page(),
             cursors_page::PAGE => self.cursors_page(),
+            tiles_page::PAGE => self.tiles_page(),
+            tiles_page::CORNERS => self.corners_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
-                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (23, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
+                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
                 let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
                 self.label("From Windows", y + 8.);
@@ -885,7 +904,7 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xE8C8, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
                 self.canvas.text("Copy diagnostics", rect(r.l + 48., r.t + 8., r.r - 40., r.t + 30.), Font::Body, look.text);
-                self.canvas.text(if self.told { "Copied" } else { "For a report when something is not working" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
+                self.canvas.text(if self.told { "Copied" } else { "For bug reports" }, rect(r.l + 48., r.t + 28., r.r - 40., r.b - 6.), Font::Small, look.dim);
                 self.zones.push((r, Hit::Tell));
             }
         }
@@ -1506,7 +1525,7 @@ impl Edit {
         }
 
         // ---- the widgets of the desktop itself: a press puts one there or takes it away
-        self.canvas.text("On the desktop  ·  drag them where you like, right-click for size", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
+        self.canvas.text("Desktop widgets", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
         let on_desk = crate::desk::shown();
         let wide = (RIGHT - LEFT - 5. * 8.) / 6.;
         for (i, kind) in crate::desk::KINDS.iter().enumerate() {
@@ -1684,6 +1703,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.turning.is_some() {
                         return e.turn_wheel(l);
                     }
+                    if e.tiles.line.is_some() {
+                        let p = e.spot(l);
+                        return e.draw_line(dot(p.x, p.y + e.slid));
+                    }
                     if e.pulled.is_some() {
                         let y = e.spot(l).y;
                         return e.pull(y);
@@ -1714,6 +1737,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN if with(|e| e.tile_key(w.0 as u32)) == Some(true) => {}
             WM_KEYDOWN => {
                 use windows::Win32::UI::Input::KeyboardAndMouse::*;
                 let key = VIRTUAL_KEY(w.0 as u16);
@@ -1754,12 +1778,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.shown.pointing = None;
                         e.redraw();
                     }
+                    VK_ESCAPE if e.tiles.corner.is_some() || e.tiles.drawing.is_some() => {
+                        (e.tiles.corner, e.tiles.drawing, e.focus) = (None, None, 0);
+                        e.redraw();
+                    }
                     VK_ESCAPE if !e.typed.is_empty() => {
                         e.typed.clear();
                         e.line.end();
                         e.redraw();
                     }
                     VK_ESCAPE => _ = ShowWindow(hwnd, SW_HIDE),
+                    VK_RETURN if e.focus == 3 => e.press(Hit::Tile(tiles_page::Tap::Keep)),
                     VK_RETURN if e.focus > 0 => {
                         // Another city, or another pair of currencies ("eur usd"), taken as typed.
                         let typed = e.other[e.focus - 1].trim().to_string();
@@ -1808,6 +1837,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         SetCapture(hwnd);
                         return e.turn_wheel(l);
                     }
+                    if let Some(Hit::Tile(tiles_page::Tap::Line(id))) = e.at(l) {
+                        e.tiles.line = Some(id);
+                        SetCapture(hwnd);
+                        return e.redraw();
+                    }
                     if let Some(Hit::Row(i)) = e.at(l) {
                         e.pulled = Some(i);
                         SetCapture(hwnd);
@@ -1820,6 +1854,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.turning.take().is_some() {
                         _ = ReleaseCapture();
                         return e.apply();
+                    }
+                    if e.tiles.line.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.redraw();
                     }
                     if e.pulled.take().is_some() {
                         _ = ReleaseCapture();
@@ -1884,7 +1922,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

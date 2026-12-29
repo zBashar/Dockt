@@ -1585,7 +1585,7 @@ impl Notch {
         let quiet = crate::toast::is_quiet();
         let wired = self.air.0.is_none();
         let net = if wired { crate::words::said(if self.given.now.online { "Ethernet" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
-        let layout = if self.settings.tiling { crate::words::said(crate::tile::LAYOUTS[self.settings.layout]).to_string() } else { on(false) };
+        let layout = if self.settings.tiling { crate::words::said(&crate::tile::name_of(self.settings.layout, &crate::tile::own_layouts())).to_string() } else { on(false) };
         let tiles: [(u16, &str, String, bool); 6] = [
             (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),

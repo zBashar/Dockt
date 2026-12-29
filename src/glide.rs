@@ -1,0 +1,457 @@
+//! What the eye sees while windows of other programs move. The windows themselves can only be asked to move, and each
+//! answers when it has drawn itself anew: a slow program jerks, and several never step together. So for as long as
+//! something is on its way, live pictures of the windows, which Windows itself draws, lie over them and move with every
+//! picture of the screen, while the real windows take their new size underneath. When all have arrived the pictures go,
+//! and nothing on the screen changes by it.
+use crate::base::ticks;
+use crate::layout::Four;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, PCWSTR, w};
+
+pub const CLASS: PCWSTR = w!("DocktGlide");
+/// A press on one of the pictures: which window it is of.
+pub const WM_PRESSED: u32 = WM_APP + 3;
+
+pub fn hwnd(window: isize) -> HWND {
+    HWND(window as *mut _)
+}
+
+pub fn four(r: RECT) -> Four {
+    [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32]
+}
+
+/// Where the window is as the eye sees it, and how much its own rectangle is larger at each side.
+pub fn seen(window: isize) -> (Four, Four) {
+    let (mut own, mut eye) = (RECT::default(), RECT::default());
+    unsafe {
+        _ = GetWindowRect(hwnd(window), &mut own);
+        if DwmGetWindowAttribute(hwnd(window), DWMWA_EXTENDED_FRAME_BOUNDS, &mut eye as *mut _ as *mut _, size_of::<RECT>() as u32).is_err() {
+            eye = own;
+        }
+    }
+    let (own, eye) = (four(own), four(eye));
+    // While a window comes or goes the two do not fit together: then it has the thin edge every window has.
+    let edge = [0, 1, 2, 3].map(|i| own[i] - eye[i]);
+    (eye, if edge.iter().all(|e| e.abs() <= 40.) { edge } else { [0.; 4] })
+}
+
+pub fn monitor(screen: isize) -> (Four, Four) {
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { _ = GetMonitorInfoW(HMONITOR(screen as *mut _), &mut about) };
+    (four(about.rcMonitor), four(about.rcWork))
+}
+
+fn touch(a: &Four, b: &Four) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_PRESSED, WPARAM(GetWindowLongPtrW(window, GWLP_USERDATA) as usize), LPARAM(0));
+                LRESULT(0)
+            }
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                _ = ValidateRect(Some(window), None);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(window, message, w, l),
+        }
+    }
+}
+
+/// A window of ours that holds nothing itself.
+fn sheet(round: bool) -> isize {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        static MADE: std::sync::Once = std::sync::Once::new();
+        MADE.call_once(|| {
+            let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
+            RegisterClassW(&class);
+        });
+        let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        let Ok(h) = CreateWindowExW(style, CLASS, w!("Dockt"), WS_POPUP, 0, 0, 10, 10, None, None, Some(instance.into()), None) else { return 0 };
+        // It is there or not there at once: Windows does not fade it.
+        let yes: BOOL = true.into();
+        _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &yes as *const _ as *const _, 4);
+        if round {
+            let corner = DWMWCP_ROUND;
+            _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);
+        }
+        h.0 as isize
+    }
+}
+
+fn dress(thumb: isize, r: RECT, opacity: u8) {
+    let about = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+        rcDestination: r,
+        opacity,
+        fVisible: true.into(),
+        fSourceClientAreaOnly: false.into(),
+        ..Default::default()
+    };
+    unsafe { _ = DwmUpdateThumbnailProperties(thumb, &about) };
+}
+
+/// The live picture of one window.
+pub struct Host {
+    own: isize,
+    thumb: isize,
+    /// The window it shows.
+    pub window: isize,
+    /// Where the eye sees it, and how much of it is there.
+    pub at: Four,
+    pub there: f32,
+    /// It never reaches over the edge of this, so that nothing slides onto the next screen.
+    pub within: Option<Four>,
+    drawn: Option<(RECT, RECT, u8)>,
+}
+
+impl Host {
+    /// Puts it where it is to be seen now.
+    fn show(&mut self) {
+        let (now, edge) = seen(self.window);
+        let whole = RECT { left: self.at[0].round() as i32, top: self.at[1].round() as i32, right: self.at[2].round() as i32, bottom: self.at[3].round() as i32 };
+        let mut r = whole;
+        if let Some(w) = self.within {
+            r = RECT { left: r.left.max(w[0] as i32), top: r.top.max(w[1] as i32), right: r.right.min(w[2] as i32), bottom: r.bottom.min(w[3] as i32) };
+        }
+        (r.right, r.bottom) = (r.right.max(r.left + 1), r.bottom.max(r.top + 1));
+        // The picture is of the whole window with its unseen edges: these lie outside of ours.
+        let part = |i: usize| ((whole.right - whole.left) as f32 / (now[2] - now[0]).max(1.), (whole.bottom - whole.top) as f32 / (now[3] - now[1]).max(1.)).pick(i);
+        let e = [0, 1, 2, 3].map(|i| (edge[i] * part(i % 2)).round() as i32);
+        let d = RECT { left: whole.left - r.left + e[0], top: whole.top - r.top + e[1], right: whole.right - r.left + e[2], bottom: whole.bottom - r.top + e[3] };
+        let opacity = (self.there.clamp(0., 1.) * 255.) as u8;
+        let next = Some((r, d, opacity));
+        if self.drawn == next {
+            return;
+        }
+        let larger = self.drawn.is_none_or(|o| r.right - r.left > o.0.right - o.0.left || r.bottom - r.top > o.0.bottom - o.0.top);
+        let place = || unsafe { _ = SetWindowPos(hwnd(self.own), None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOCOPYBITS | SWP_NOREDRAW) };
+        if larger {
+            dress(self.thumb, d, opacity);
+            place();
+        } else {
+            place();
+            dress(self.thumb, d, opacity);
+        }
+        self.drawn = next;
+    }
+
+    fn free(&mut self) {
+        unsafe {
+            _ = ShowWindow(hwnd(self.own), SW_HIDE);
+            if self.thumb != 0 {
+                _ = DwmUnregisterThumbnail(self.thumb);
+            }
+        }
+        self.thumb = 0;
+    }
+}
+
+trait Pick {
+    fn pick(self, i: usize) -> f32;
+}
+impl Pick for (f32, f32) {
+    fn pick(self, i: usize) -> f32 {
+        if i == 0 { self.0 } else { self.1 }
+    }
+}
+
+struct Back {
+    own: isize,
+    screen: isize,
+    thumbs: Vec<isize>,
+}
+
+/// All that lies over the screens while something moves.
+#[derive(Default)]
+pub struct Stage {
+    pub hosts: Vec<Host>,
+    backs: Vec<Back>,
+    /// Windows of ours that are not in use right now.
+    spare: Vec<isize>,
+    flat: Vec<isize>,
+    /// Since when it is up; 0: it is not.
+    pub since: u64,
+    /// Over the desktop too, while Windows shows that above every window.
+    pub over: bool,
+}
+
+/// Every ordinary window that is seen on these screens, the front one first.
+pub fn ordinary(screens: &[Four]) -> Vec<isize> {
+    unsafe extern "system" fn each(window: HWND, l: LPARAM) -> BOOL {
+        let (screens, out) = unsafe { &mut *(l.0 as *mut (&[Four], Vec<isize>)) };
+        if usual(window) && screens.iter().any(|s| touch(s, &seen(window.0 as isize).0)) {
+            out.push(window.0 as isize);
+        }
+        true.into()
+    }
+    let mut about = (screens, Vec::new());
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut about as *mut _ as isize)) };
+    about.1
+}
+
+/// A window that is seen among the ordinary ones: neither the desktop nor something that always lies on top.
+fn usual(window: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+            return false;
+        }
+        let more = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
+        if more.contains(WS_EX_TOPMOST) {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        let mut r = RECT::default();
+        _ = GetWindowRect(window, &mut r);
+        if cloaked != 0 || r.right - r.left < 2 || r.bottom - r.top < 2 {
+            return false;
+        }
+        !matches!(crate::tasks::class_of(window).as_str(), "Progman" | "WorkerW" | "DocktGlide" | "DocktDesk" | "DocktLive")
+    }
+}
+
+/// What lies under every window: the desktop with its picture and its icons, and our own things on it.
+fn ground() -> Vec<(isize, Four)> {
+    unsafe extern "system" fn each(window: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let out = &mut *(l.0 as *mut Vec<(isize, Four)>);
+            if IsWindowVisible(window).as_bool() && matches!(crate::tasks::class_of(window).as_str(), "Progman" | "WorkerW" | "DocktDesk" | "DocktLive") {
+                let mut r = RECT::default();
+                _ = GetWindowRect(window, &mut r);
+                out.push((window.0 as isize, four(r)));
+            }
+        }
+        true.into()
+    }
+    let mut out: Vec<(isize, Four)> = Vec::new();
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut out as *mut _ as isize)) };
+    out.reverse();
+    out
+}
+
+/// Puts a window of ours over all ordinary ones, but under everything that always lies on top. `over`: also over the
+/// desktop when Windows shows that above everything; then it lies right under our own dock.
+fn raise(own: isize, over: bool) {
+    unsafe {
+        let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        if over {
+            // Under the lowest of our own things that lie on top: the dock, the notch, a panel.
+            let mut under = None;
+            let mut at = GetTopWindow(None).ok();
+            while let Some(w) = at.filter(|w| !w.is_invalid() && WINDOW_EX_STYLE(GetWindowLongPtrW(*w, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST)) {
+                let class = crate::tasks::class_of(w);
+                if class.starts_with("Dockt") && class != "DocktGlide" && IsWindowVisible(w).as_bool() {
+                    under = Some(w);
+                }
+                at = GetWindow(w, GW_HWNDNEXT).ok();
+            }
+            _ = SetWindowPos(hwnd(own), Some(HWND_TOPMOST), 0, 0, 0, 0, keep);
+            if let Some(under) = under {
+                _ = SetWindowPos(hwnd(own), Some(under), 0, 0, 0, 0, keep);
+            }
+            return;
+        }
+        _ = SetWindowPos(hwnd(own), Some(HWND_TOPMOST), 0, 0, 0, 0, keep);
+        _ = SetWindowPos(hwnd(own), Some(HWND_NOTOPMOST), 0, 0, 0, 0, keep);
+    }
+}
+
+impl Stage {
+    pub fn up(&self) -> bool {
+        self.since > 0
+    }
+
+    /// Makes a few windows ahead, so that the first movement does not wait for them.
+    pub fn prepare(&mut self) {
+        while self.spare.len() + self.hosts.len() < 8 {
+            let own = sheet(true);
+            if own == 0 {
+                return;
+            }
+            self.spare.push(own);
+        }
+        if self.flat.is_empty() && self.backs.is_empty() {
+            self.flat.push(sheet(false));
+        }
+    }
+
+    pub fn host(&mut self, window: isize) -> Option<&mut Host> {
+        self.hosts.iter_mut().find(|h| h.window == window)
+    }
+
+    /// A live picture of this window, where the window is. None: Windows gives none.
+    pub fn add(&mut self, window: isize) -> Option<&mut Host> {
+        if let Some(i) = self.hosts.iter().position(|h| h.window == window) {
+            return Some(&mut self.hosts[i]);
+        }
+        let own = self.spare.pop().unwrap_or_else(|| sheet(true));
+        let thumb = unsafe { DwmRegisterThumbnail(hwnd(own), hwnd(window)) }.unwrap_or(0);
+        if own == 0 || thumb == 0 {
+            if own != 0 {
+                self.spare.push(own);
+            }
+            return None;
+        }
+        unsafe { SetWindowLongPtrW(hwnd(own), GWLP_USERDATA, window) };
+        self.hosts.push(Host { own, thumb, window, at: seen(window).0, there: 1., within: None, drawn: None });
+        self.hosts.last_mut()
+    }
+
+    /// Covers these screens with the desktop and every window on them, just as they are. Called again it takes in what
+    /// is new and puts all in the right order. False: a window has no picture, so nothing is covered.
+    pub fn cover(&mut self, screens: &[isize]) -> bool {
+        let rects: Vec<Four> = screens.iter().map(|s| monitor(*s).0).collect();
+        let order = ordinary(&rects);
+        for w in &order {
+            if self.add(*w).is_none() && !unsafe { IsWindow(Some(hwnd(*w))) }.as_bool() {
+                continue;
+            }
+            if self.host(*w).is_none() {
+                self.down();
+                return false;
+            }
+        }
+        let new: Vec<usize> = (0..screens.len()).filter(|&i| !self.backs.iter().any(|b| b.screen == screens[i])).collect();
+        if !new.is_empty() {
+            let ground = ground();
+            for i in new {
+                let own = self.flat.pop().unwrap_or_else(|| sheet(false));
+                let at = rects[i];
+                let mut thumbs = Vec::new();
+                for (window, r) in ground.iter().filter(|g| touch(&g.1, &at)) {
+                    if let Ok(t) = unsafe { DwmRegisterThumbnail(hwnd(own), hwnd(*window)) } {
+                        dress(t, RECT { left: (r[0] - at[0]) as i32, top: (r[1] - at[1]) as i32, right: (r[2] - at[0]) as i32, bottom: (r[3] - at[1]) as i32 }, 255);
+                        thumbs.push(t);
+                    }
+                }
+                unsafe { _ = SetWindowPos(hwnd(own), None, at[0] as i32, at[1] as i32, (at[2] - at[0]) as i32, (at[3] - at[1]) as i32, SWP_NOZORDER | SWP_NOACTIVATE) };
+                self.backs.push(Back { own, screen: screens[i], thumbs });
+            }
+        }
+        // The front window last, so that it ends up over the others.
+        let place = |w: isize| order.iter().position(|o| *o == w).unwrap_or(usize::MAX);
+        self.hosts.sort_by_key(|h| std::cmp::Reverse(place(h.window)));
+        self.lift();
+        if self.since == 0 {
+            self.since = ticks().max(1);
+        }
+        true
+    }
+
+    /// Everything of ours over the ordinary windows, in order, and seen.
+    pub fn lift(&mut self) {
+        for h in &mut self.hosts {
+            h.show();
+        }
+        unsafe {
+            // Under the dock the last one put there lies highest, as on top of all.
+            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().map(|h| h.own)) {
+                raise(own, self.over);
+                _ = ShowWindow(hwnd(own), SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+
+    /// Whether an ordinary window has come over ours since.
+    pub fn buried(&self) -> bool {
+        let Some(top) = self.hosts.last().map(|h| h.own) else { return false };
+        unsafe {
+            let mut at = GetWindow(hwnd(top), GW_HWNDPREV);
+            while let Ok(w) = at {
+                if w.is_invalid() {
+                    break;
+                }
+                if usual(w) {
+                    return true;
+                }
+                at = GetWindow(w, GW_HWNDPREV);
+            }
+        }
+        false
+    }
+
+    /// Brings one picture over all the others.
+    pub fn front(&mut self, window: isize) {
+        if let Some(i) = self.hosts.iter().position(|h| h.window == window) {
+            let h = self.hosts.remove(i);
+            raise(h.own, self.over);
+            self.hosts.push(h);
+        }
+    }
+
+    /// One picture of the screen: every host where it is now.
+    pub fn draw(&mut self) {
+        for h in &mut self.hosts {
+            h.show();
+        }
+    }
+
+    /// Takes away the pictures of windows that are gone.
+    pub fn clean(&mut self) {
+        let mut i = 0;
+        while i < self.hosts.len() {
+            if unsafe { IsWindow(Some(hwnd(self.hosts[i].window))) }.as_bool() { i += 1 } else { self.remove(i) }
+        }
+    }
+
+    fn remove(&mut self, i: usize) {
+        let mut h = self.hosts.remove(i);
+        h.free();
+        self.spare.push(h.own);
+    }
+
+    pub fn drop_host(&mut self, window: isize) {
+        if let Some(i) = self.hosts.iter().position(|h| h.window == window) {
+            self.remove(i);
+        }
+    }
+
+    /// The covers go, the pictures stay: for windows that were moved aside.
+    pub fn uncover(&mut self) {
+        for mut b in self.backs.drain(..) {
+            unsafe {
+                _ = ShowWindow(hwnd(b.own), SW_HIDE);
+                b.thumbs.drain(..).for_each(|t| _ = DwmUnregisterThumbnail(t));
+            }
+            self.flat.push(b.own);
+        }
+    }
+
+    /// All of it goes at once, in one step, and the real windows are there.
+    pub fn down(&mut self) {
+        let all: Vec<isize> = self.hosts.iter().rev().map(|h| h.own).chain(self.backs.iter().map(|b| b.own)).collect();
+        unsafe {
+            if let Ok(mut together) = BeginDeferWindowPos(all.len() as i32) {
+                for own in &all {
+                    match DeferWindowPos(together, hwnd(*own), None, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) {
+                        Ok(t) => together = t,
+                        Err(_) => break,
+                    }
+                }
+                _ = EndDeferWindowPos(together);
+            }
+        }
+        while !self.hosts.is_empty() {
+            self.remove(self.hosts.len() - 1);
+        }
+        self.uncover();
+        self.since = 0;
+    }
+}
+
+/// Windows' own coming and going of a window, off or as it was, so that ours is the only one that is seen.
+pub fn plain(window: isize, on: bool) {
+    let on: BOOL = on.into();
+    unsafe { _ = DwmSetWindowAttribute(hwnd(window), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4) };
+}

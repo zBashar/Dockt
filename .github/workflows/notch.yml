@@ -24,6 +24,7 @@ jobs:
           restore-keys: rust-
       - run: rustc --edition 2024 -A dead_code --test src/pour.rs -o /tmp/pour && /tmp/pour
       - run: rustc --edition 2024 -A dead_code --test src/board.rs -o /tmp/board && /tmp/board
+      - run: rustc --edition 2024 -A dead_code --test src/layout.rs -o /tmp/layout && /tmp/layout
       - run: ./build.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -32,6 +33,7 @@ jobs:
             build/Dockt.exe
             tools/notch.ps1
             tools/memory.ps1
+            tools/tiles.ps1
             tools/takes.ps1
             tools/takes
   notch:
@@ -47,6 +49,18 @@ jobs:
         env:
           SAID: ${{ github.event.head_commit.message }}
         run: ./tools/notch.ps1 build\Dockt.exe -Said "$env:SAID"
+  # Window tiling, Windows+D and the corners, when a commit asks for it.
+  tiles:
+    needs: build
+    if: contains(github.event.head_commit.message, 'tiles tried')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/tiles.ps1 build\Dockt.exe
   # What it keeps in memory, when a commit asks for it.
   memory:
     needs: build

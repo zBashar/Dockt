@@ -142,6 +142,8 @@ enum Hit {
     /// Window tiling on or off, and one of its layouts.
     Tiling,
     Layout(usize),
+    /// The screen that the layout is chosen for; pressed again: all of them.
+    Screen(usize),
     /// On the pages of quiet, awake and the timer: one of the lengths, how it rings, a minute more or less.
     For(usize),
     Ring(u32),
@@ -186,6 +188,8 @@ const TIMERS: [u32; 8] = [1, 3, 5, 10, 15, 25, 45, 60];
 const RINGS: [&str; 4] = ["Bell", "Soft", "Chime", "No sound"];
 
 struct Sheet {
+    /// The screen the layouts of the tiling are chosen for; none: all.
+    screen: Option<usize>,
     host: Option<Host>,
     hwnd: HWND,
     canvas: Canvas,
@@ -674,7 +678,7 @@ impl Sheet {
                 2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
-                6 => 100.,
+                6 => (crate::layout::LAYOUTS.len() + crate::tile::own_layouts().len()).div_ceil(4) as f32 * (76. + gap) + if crate::tile::screens().len() > 1 { 84. } else { 0. },
                 7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
                 10 => 30. + crate::lists::on_day(&day_name(self.date)).len() as f32 * 38. + 46.,
                 11 => crate::notes::grouped().len().max(1) as f32 * 50.,
@@ -1661,7 +1665,7 @@ impl Sheet {
             tiles.push(("Power", 0xE7E8, None, said(["Best power efficiency", "Balanced", "Best performance"][mode.min(2)]), Hit::Page(5), 5));
         }
         let settings = crate::settings::Settings::load();
-        let says = said(if settings.tiling { crate::tile::LAYOUTS[settings.layout] } else { "Off" });
+        let says = if settings.tiling { said(&crate::tile::name_of(settings.layout, &crate::tile::own_layouts())) } else { said("Off") };
         tiles.push(("Tiling", 0xF0E2, Some(settings.tiling), says, Hit::Tiling, 6));
         tiles
     }
@@ -1917,20 +1921,47 @@ impl Sheet {
                 let ink = if settings.tiling { look.on_accent } else { look.text };
                 if self.square { self.canvas.fill(rect(knob.x - 7., knob.y - 7., knob.x + 7., knob.y + 7.), ink, 0.) } else { self.canvas.circle(knob, 7., ink) }
                 self.zones.push((rect(spot.l - 8., back.t, spot.r + 2., back.b), Hit::Tiling));
+                // The screens, when there are several: the layout is chosen for the one that is lit, or for all.
+                use crate::edit::tiles_page::{mini, stand};
+                let (screens, own) = (crate::tile::screens(), crate::tile::own_layouts());
+                let plan = |key: u32| if settings.tiling { settings.tile_screens.iter().find(|s| s.0 == key).map_or(Some(settings.layout), |s| s.1) } else { None };
+                if screens.len() > 1 {
+                    let room = rect(l, y, r, y + 76.);
+                    for (i, place) in stand(&screens, room.inset(4., 4.)).into_iter().enumerate() {
+                        let place = self.canvas.flip(place);
+                        let small = if self.square { 0. } else { 5. };
+                        self.canvas.fill(place, alpha(look.text, if self.hot == Some(Hit::Screen(i)) { 0.18 } else { 0.10 }), small);
+                        match plan(screens[i].1) {
+                            Some(n) => mini(&self.canvas, self.canvas.flip(place).inset(4., 4.), &crate::layout::build(n, 5, &own), look.accent, alpha(look.accent, 0.55), self.square),
+                            None => self.canvas.text_in("Off", place, Font::Small, second, Align::Center, false),
+                        }
+                        if self.screen.is_none_or(|s| s == i) {
+                            self.canvas.stroke(place.inset(-1.5, -1.5), look.accent_edge, small + 1.5, 2.);
+                        }
+                        self.zones.push((place, Hit::Screen(i)));
+                    }
+                    y += 84.;
+                }
+                let chosen = self.screen.and_then(|s| screens.get(s)).map(|s| s.1);
+                let now = match chosen { Some(key) => plan(key), None => settings.tiling.then_some(settings.layout) };
+                let shape = screens.iter().find(|s| Some(s.1) == chosen).or(screens.first()).map_or(1.78, |s| (s.2[2] - s.2[0]) / (s.2[3] - s.2[1]).max(1.));
                 // Each layout as a small picture of itself, drawn from the same places the windows get.
                 let gap = crate::rules::GAP;
-                let wide = (r - l - gap * (crate::tile::LAYOUTS.len() - 1) as f32) / crate::tile::LAYOUTS.len() as f32;
-                for (n, name) in crate::tile::LAYOUTS.into_iter().enumerate() {
-                    let card = rect(l + n as f32 * (wide + gap), y, l + n as f32 * (wide + gap) + wide, y + 92.);
-                    let on = settings.tiling && settings.layout == n;
-                    self.plate(card, Some(Hit::Layout(n)), crate::rules::CARD, false);
-                    let mut small = Vec::new();
-                    crate::tile::places(&crate::tile::build(n, 5), [card.l + 9., card.t + 9., card.r - 9., card.b - 27.], 1.25, n, &Default::default(), &mut small);
-                    for (_, p) in small {
-                        self.canvas.fill(rect(p[0], p[1], p[2], p[3]), if on { look.accent } else { alpha(look.text, 0.28) }, if self.square { 0. } else { 2.5 });
-                    }
-                    self.canvas.text_in(name, rect(card.l + 2., card.b - 24., card.r - 2., card.b - 4.), Font::Small, if on { look.text } else { second }, Align::Center, false);
-                    self.zones.push((card, Hit::Layout(n)));
+                let wide = (r - l - 3. * gap) / 4.;
+                let mut cards: Vec<(usize, String)> = crate::layout::LAYOUTS.iter().enumerate().map(|(i, n)| (i, n.to_string())).collect();
+                cards.extend(own.iter().map(|o| (crate::layout::OWN + o.id, o.name.clone())));
+                for (n, (id, name)) in cards.into_iter().enumerate() {
+                    let (cl, ct) = (l + (n % 4) as f32 * (wide + gap), y + (n / 4) as f32 * (76. + gap));
+                    let card = rect(cl, ct, cl + wide, ct + 76.);
+                    let on = now == Some(id);
+                    self.plate(card, Some(Hit::Layout(id)), crate::rules::CARD, false);
+                    let (w, h) = { let w = (wide - 16.).min(38. * shape); (w, w / shape) };
+                    let (mx, my) = ((card.l + card.r) / 2., card.t + 28.);
+                    let tree = crate::layout::build(id, match id { 3 => 3, 4 => 4, id if id >= crate::layout::OWN => own.iter().find(|o| crate::layout::OWN + o.id == id).map_or(4, |o| crate::layout::leaves(&o.tree)), _ => 5 }, &own);
+                    let ink = if on { look.accent } else { alpha(look.text, 0.42) };
+                    mini(&self.canvas, rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.), &tree, ink, alpha(ink, ink.a * 0.6), self.square);
+                    self.canvas.text_in(&name, rect(card.l + 2., card.b - 24., card.r - 2., card.b - 4.), Font::Small, if on { look.text } else { second }, Align::Center, false);
+                    self.zones.push((card, Hit::Layout(id)));
                 }
             }
             1 => {
@@ -2639,7 +2670,7 @@ impl Sheet {
             Hit::Go if self.sub == 6 => {
                 self.hide();
                 crate::notch::done();
-                crate::edit::open_at("Windows");
+                crate::edit::open_at("Tiling");
             }
             Hit::Go => {
                 let page = match self.sub { 1 => "ms-settings:sound", 2 => "ms-settings:display", 3 => "ms-settings:bluetooth", 7 | 11 => "ms-settings:notifications", 10 => "ms-settings:dateandtime", 9 => "ms-clock:", 4 => "ms-settings:network", _ => "ms-settings:powersleep" };
@@ -2727,7 +2758,15 @@ impl Sheet {
                     self.hide();
                 }
             }
-            Hit::Layout(n) => tiling(|s| (s.tiling, s.layout) = (true, n)),
+            Hit::Layout(n) => {
+                let screen = self.screen.and_then(|i| crate::tile::screens().get(i).map(|s| s.1));
+                tiling(|s| {
+                    // Pressed again on one screen: that screen is left alone.
+                    let same = screen.is_some_and(|key| s.tiling && s.tile_screens.iter().any(|t| *t == (key, Some(n))));
+                    s.lay_on(screen, if same { None } else { Some(n) });
+                });
+            }
+            Hit::Screen(i) => self.screen = if self.screen == Some(i) { None } else { Some(i) },
             Hit::Media(n) => crate::bar::media_key(match n { 0 => Key::Previous, 1 => Key::PlayPause, _ => Key::Next }),
             Hit::Month(by) if self.kind == 0 => {
                 self.date += by as i64;
@@ -3180,7 +3219,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;

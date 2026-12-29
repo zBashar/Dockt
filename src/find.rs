@@ -983,10 +983,11 @@ impl Find {
             // ---- the whole PC: what the near folders did not hold. Fewer points, so that near things come first.
             if typed.chars().count() >= 3 {
                 let whole = crate::whole::all();
-                let mut far: Vec<&(String, String)> = whole.iter().filter(|f| words.iter().all(|w| f.0.contains(w)) && !scored.iter().any(|s| s.1.icon.eq_ignore_ascii_case(&f.1))).take(400).collect();
+                let mut far = whole.find(&words, 400);
+                far.retain(|f| !scored.iter().any(|s| s.1.icon.eq_ignore_ascii_case(&f.1)));
                 far.sort_by_key(|f| (std::cmp::Reverse(habit(&f.1)), !f.0.starts_with(&typed), f.0.len()));
                 for (name, path) in far.into_iter().take(5) {
-                    scored.push((if name.starts_with(&typed) { 170 } else { 140 } + habit(path), Found { name: leaf(path).into(), kind: parent(path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
+                    scored.push((if name.starts_with(&typed) { 170 } else { 140 } + habit(&path), Found { name: leaf(&path).into(), kind: parent(&path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
                 }
             }
             // ---- "w = whatsapp": the person's own word for a program. "w =" takes it back.

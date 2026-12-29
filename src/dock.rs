@@ -703,6 +703,7 @@ impl Dock {
             self.canvas.text_in(&name, plate, Font::Small, look.text, Align::Center, false);
         }
         self.zones = zones;
+        self.tell_icons();
         self.canvas.end();
     }
 
@@ -710,6 +711,34 @@ impl Dock {
         let scale = self.canvas.scale();
         let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
         (p.x, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1))
+    }
+
+    /// Where a sign stands on the screen when the mouse is not on the dock, in pixels.
+    fn icon_at(&self, n: usize) -> Option<[f32; 4]> {
+        let zone = self.canvas.flip(self.zones.iter().find(|z| z.1 == n)?.0);
+        let (s, size) = (self.canvas.scale(), self.base());
+        let (middle, foot) = ((zone.l + zone.r) / 2., self.at.bottom as f32 - (UNDER + 8.) * s);
+        let x = self.at.left as f32 + middle * s;
+        Some([x - size * s / 2., foot - size * s, x + size * s / 2., foot])
+    }
+
+    /// Tells the others where each window's program stands.
+    fn tell_icons(&self) {
+        let mut all = Vec::new();
+        for (_, n) in &self.zones {
+            if let What::Task(t) = self.items[*n].what
+                && let (Some(task), Some(at)) = (self.tasks.get(t), self.icon_at(*n))
+            {
+                all.extend(task.windows.iter().map(|w| (*w, at)));
+                if let Ok(mut i) = PROGRAMS.lock() {
+                    i.retain(|p| p.0 != task.path);
+                    i.push((task.path.clone(), at));
+                }
+            }
+        }
+        if let Ok(mut i) = ICONS.lock() {
+            *i = all;
+        }
     }
 
     fn press(&mut self, n: usize, new: bool) {
@@ -721,7 +750,7 @@ impl Dock {
                 if task.windows.is_empty() || new {
                     self.items[n].hop = ticks();
                     crate::tasks::start(&task.path);
-                } else if tasks::press(&task) {
+                } else if tasks::press(&task, self.icon_at(n)) {
                     self.pictures_of(n, t);
                 }
             }
@@ -1065,6 +1094,19 @@ pub fn start() {
 }
 
 /// The programs as the bar knows them now, and the window in front.
+static ICONS: std::sync::Mutex<Vec<(isize, [f32; 4])>> = std::sync::Mutex::new(Vec::new());
+static PROGRAMS: std::sync::Mutex<Vec<(String, [f32; 4])>> = std::sync::Mutex::new(Vec::new());
+
+/// Where the sign of a window's program stands on the dock, in pixels of the screen. One that has just opened is known
+/// by its program.
+pub fn icon_of(window: isize) -> Option<[f32; 4]> {
+    if let Some(at) = ICONS.lock().ok()?.iter().find(|i| i.0 == window) {
+        return Some(at.1);
+    }
+    let program = tasks::program_of(HWND(window as *mut _));
+    PROGRAMS.lock().ok()?.iter().find(|p| p.0.eq_ignore_ascii_case(&program)).map(|p| p.1)
+}
+
 pub fn set(tasks: &[Task], front: isize) {
     with(|d| {
         if !d.settings.dock {

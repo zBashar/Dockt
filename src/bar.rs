@@ -1898,7 +1898,7 @@ impl Bar {
                 self.front = tasks::front(); // the bar never comes to the front itself, so this is the window in use
                 if t.windows.is_empty() {
                     crate::tasks::start(&t.path);
-                } else if tasks::press(&t) {
+                } else if tasks::press(&t, None) {
                     // Several, and one of them is in front: their pictures, at the next look.
                     self.peek_rested = 1;
                 }
@@ -2309,6 +2309,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER => {
                 with(|b| {
                     b.beat += 1;
+                    if b.beat % 16 == 0 {
+                        crate::look::rest();
+                    }
                     b.full();
                     // Windows can forget the strip the bar keeps (its shell started anew, the PC slept, the bar was there
                     // first): then windows would lie under the bar, so the strip is asked for again.
@@ -2753,7 +2756,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::words::choose(&b.settings.language);
                     crate::switch::set_win(b.settings.win_key);
                     crate::switch::set_on(b.settings.alt_tab);
-                    crate::tile::set(b.settings.tiling, b.settings.layout);
+                    crate::switch::set_aside(b.settings.aside);
+                    crate::tile::set(&b.settings);
+                    crate::corners::set(&b.settings);
                     crate::pop::set(b.settings.pops);
                     b.read_look();
                     b.taskbar();
@@ -3077,8 +3082,10 @@ pub fn run() {
         crate::second::start();
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
+        crate::switch::set_aside(bar.settings.aside);
         crate::switch::start(bar.settings.alt_tab);
-        crate::tile::set(bar.settings.tiling, bar.settings.layout);
+        crate::tile::set(&bar.settings);
+        crate::corners::set(&bar.settings);
         crate::pop::start();
         crate::toast::start();
         crate::away::start();

@@ -4,6 +4,7 @@ use crate::base::*;
 use crate::kit::Shape;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -539,14 +540,14 @@ pub struct Canvas {
     icons: RefCell<HashMap<i32, IDWriteTextFormat>>,
     widths: RefCell<HashMap<(Font, String), f32>>,
     /// The moons already made for this window, by their size and how far the moon is on its round.
-    moons: RefCell<HashMap<(u32, u32), ID2D1Bitmap>>,
+    moons: Rc<RefCell<HashMap<(u32, u32), ID2D1Bitmap>>>,
     /// The letters the fonts were last made for: making them again asks Windows for its whole list of fonts.
     fonts_for: RefCell<Option<(String, u32)>>,
-    surface: RefCell<Surface>,
-    target: RefCell<Option<ID2D1RenderTarget>>,
-    brush: RefCell<Option<ID2D1SolidColorBrush>>,
+    surface: Rc<RefCell<Surface>>,
+    target: Rc<RefCell<Option<ID2D1RenderTarget>>>,
+    brush: Rc<RefCell<Option<ID2D1SolidColorBrush>>>,
     /// The screen driver restarted: every bitmap is worth nothing.
-    pub lost: Cell<bool>,
+    pub lost: Rc<Cell<bool>>,
     /// Arabic: everything is drawn mirrored, in a window this wide.
     rtl: Cell<bool>,
     wide: Cell<f32>,
@@ -563,9 +564,9 @@ pub struct Canvas {
     /// How much smaller than the screen's scale all is drawn, for a window that has less room than it wants.
     fit: Cell<f32>,
     /// The blurred picture of the desktop as a bitmap of this window, and which one it is.
-    wall: RefCell<Option<(u64, ID2D1Bitmap)>>,
+    wall: Rc<RefCell<Option<(u64, ID2D1Bitmap)>>>,
     /// What really was on the screen where the window is, taken just before it showed: for glass over open windows.
-    behind: RefCell<Option<ID2D1Bitmap>>,
+    behind: Rc<RefCell<Option<ID2D1Bitmap>>>,
     /// How bright that picture is, 0 to 1: bright things behind call for more tint, so that words stay readable.
     behind_light: std::cell::Cell<f32>,
     behind_by: std::cell::Cell<f32>,
@@ -590,11 +591,11 @@ pub struct Canvas {
     pub own_light: Cell<bool>,
     /// The style this canvas draws in: it says how round things are.
     shape_now: Cell<Shape>,
-    grain: RefCell<Option<ID2D1Bitmap>>,
-    seen: RefCell<Option<Seen>>,
-    panes: RefCell<Vec<(Made, ID2D1Bitmap)>>,
-    shapes: RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>,
-    knobs: RefCell<HashMap<(i32, i32, i32), Knob>>,
+    grain: Rc<RefCell<Option<ID2D1Bitmap>>>,
+    seen: Rc<RefCell<Option<Seen>>>,
+    panes: Rc<RefCell<Vec<(Made, ID2D1Bitmap)>>>,
+    shapes: Rc<RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>>,
+    knobs: Rc<RefCell<HashMap<(i32, i32, i32), Knob>>>,
     /// Something of the canvas itself still moves (the knob of a slider): the window goes on drawing.
     pub moving: Cell<bool>,
     /// What is pressed on liquid glass: its place, how round, where the finger is, since when, and when it was let go.
@@ -618,6 +619,84 @@ fn installed(write: &IDWriteFactory, names: &[&str]) -> String {
     "Segoe UI".into()
 }
 
+/// The one Direct2D of a thread, and its one device: each holds its own store of drawn letters and pictures, so one for
+/// every window would keep the same things many times over.
+fn shared_factory() -> Result<ID2D1Factory1> {
+    thread_local! {
+        static ONE: RefCell<Option<ID2D1Factory1>> = const { RefCell::new(None) };
+    }
+    if let Some(f) = ONE.with(|o| o.borrow().clone()) {
+        return Ok(f);
+    }
+    let made: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+    ONE.with(|o| *o.borrow_mut() = Some(made.clone()));
+    Ok(made)
+}
+
+/// What empties a hidden window: its handle, since when it is hidden, and the way to do it.
+type Known = (isize, u64, Box<dyn Fn() -> bool>);
+
+thread_local! {
+    static DEVICE: RefCell<Option<(ID3D11Device, ID2D1Device)>> = const { RefCell::new(None) };
+    static KNOWN: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One device for all the windows of a thread. One that the graphics card took away is made anew.
+fn shared_device(factory: &ID2D1Factory1) -> Result<(ID3D11Device, ID2D1Device)> {
+    unsafe {
+        if let Some(d) = DEVICE.with(|d| d.borrow().clone()).filter(|d| d.0.GetDeviceRemovedReason().is_ok()) {
+            return Ok(d);
+        }
+        let mut d3d: Option<ID3D11Device> = None;
+        for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+            if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
+                break;
+            }
+        }
+        let d3d = d3d.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+        let dxgi: IDXGIDevice1 = d3d.cast()?;
+        let made = (d3d, factory.CreateDevice(&dxgi)?);
+        DEVICE.with(|d| *d.borrow_mut() = Some(made.clone()));
+        Ok(made)
+    }
+}
+
+/// Now and then: a window that has been hidden for a while gives back everything it keeps for drawing. It is made anew
+/// when the window is next shown, within its first picture.
+pub fn rest() {
+    const HIDDEN: u64 = 12_000;
+    let now = ticks();
+    let mut emptied = false;
+    KNOWN.with(|k| {
+        let Ok(mut k) = k.try_borrow_mut() else { return };
+        k.retain(|k| unsafe { IsWindow(Some(HWND(k.0 as _))) }.as_bool());
+        for (window, since, empty) in k.iter_mut() {
+            if unsafe { IsWindowVisible(HWND(*window as _)) }.as_bool() {
+                *since = 0;
+            } else if *since == 0 {
+                *since = now;
+            } else if now - *since > HIDDEN {
+                emptied |= empty();
+            }
+        }
+    });
+    if !emptied {
+        return;
+    }
+    if let Some((d3d, d2d)) = DEVICE.with(|d| d.borrow().clone()) {
+        unsafe {
+            d2d.ClearResources(0);
+            if let Ok(context) = d3d.GetImmediateContext() {
+                // What was let go is only really given back once the card has been told.
+                context.Flush();
+            }
+            if let Ok(dxgi) = d3d.cast::<IDXGIDevice3>() {
+                dxgi.Trim();
+            }
+        }
+    }
+}
+
 impl Canvas {
     pub fn new(window: HWND, theme: &Theme) -> Result<Canvas> {
         Canvas::made(window, theme, false)
@@ -630,7 +709,7 @@ impl Canvas {
 
     fn made(window: HWND, theme: &Theme, plain: bool) -> Result<Canvas> {
         unsafe {
-            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let factory = shared_factory()?;
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let icon_font = installed(&write, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]);
             let canvas = Canvas {
@@ -643,12 +722,12 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
-                moons: RefCell::default(),
+                moons: Default::default(),
                 fonts_for: RefCell::default(),
-                surface: RefCell::new(Surface::None),
-                target: RefCell::default(),
-                brush: RefCell::default(),
-                lost: Cell::new(false),
+                surface: Rc::new(RefCell::new(Surface::None)),
+                target: Default::default(),
+                brush: Default::default(),
+                lost: Rc::new(Cell::new(false)),
                 rtl: Cell::new(false),
                 veiled: Cell::new(false),
                 nudge: Cell::new((0., 0.)),
@@ -657,8 +736,8 @@ impl Canvas {
                 from_x: Cell::new(None),
                 arriving: Cell::new((1., 0.)),
                 fit: Cell::new(1.),
-                wall: RefCell::new(None),
-                behind: RefCell::new(None),
+                wall: Default::default(),
+                behind: Default::default(),
                 behind_light: std::cell::Cell::new(0.),
                 behind_by: std::cell::Cell::new(1.),
                 behind_at: std::cell::Cell::new(None), own_rows: Cell::new(0), aside: Cell::new(0), floats: Cell::new(false),
@@ -670,15 +749,16 @@ impl Canvas {
                 grounds: RefCell::default(),
                 own_light: Cell::new(false),
                 shape_now: Cell::new(Shape::Windows),
-                grain: RefCell::default(),
-                seen: RefCell::default(),
-                panes: RefCell::default(),
-                shapes: RefCell::default(),
-                knobs: RefCell::default(),
+                grain: Default::default(),
+                seen: Default::default(),
+                panes: Default::default(),
+                shapes: Default::default(),
+                knobs: Default::default(),
                 moving: Cell::new(false),
                 pressed: Cell::new(None),
             };
             canvas.set_fonts(theme)?;
+            canvas.known();
             if plain || canvas.compose().is_err() {
                 canvas.composed.set(false);
                 canvas.drop_all();
@@ -769,25 +849,11 @@ impl Canvas {
     /// A picture that can be see-through, so that Mica shows behind it.
     fn compose(&self) -> Result<()> {
         unsafe {
-            // One device for all the windows of the program: making one takes a moment and a good deal of memory,
-            // and there are many windows. A device that the graphics card took away is made anew.
-            thread_local! {
-                static SHARED: RefCell<Option<ID3D11Device>> = const { RefCell::new(None) };
-            }
-            let mut d3d: Option<ID3D11Device> = SHARED.with(|s| s.borrow().clone()).filter(|d| d.GetDeviceRemovedReason().is_ok());
-            if d3d.is_none() {
-                for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                    if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
-                        break;
-                    }
-                }
-                SHARED.with(|s| *s.borrow_mut() = d3d.clone());
-            }
-            let d3d = d3d.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+            let (d3d, on_device) = shared_device(&self.factory)?;
             let dxgi: IDXGIDevice1 = d3d.cast()?;
             _ = dxgi.SetMaximumFrameLatency(1);
             let makes: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let context = self.factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let context = on_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let (width, height) = self.size();
             let about = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
@@ -808,7 +874,7 @@ impl Canvas {
             on.SetRoot(&visual)?;
             device.Commit()?;
             self.moons.borrow_mut().clear();
-        *self.grain.borrow_mut() = None;
+            *self.grain.borrow_mut() = None;
             *self.target.borrow_mut() = Some(context.cast()?);
             let c = Composed { swap, context, _keep: (device, on, visual) };
             self.back_buffer(&c)?;
@@ -834,6 +900,33 @@ impl Canvas {
             c.context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); // coloured edges need a solid background
         }
         Ok(())
+    }
+
+    /// Lets `rest` find what this window keeps for drawing.
+    fn known(&self) {
+        let (surface, target, brush, wall, behind, seen) = (self.surface.clone(), self.target.clone(), self.brush.clone(), self.wall.clone(), self.behind.clone(), self.seen.clone());
+        let (panes, moons, grain, shapes, knobs, lost) = (self.panes.clone(), self.moons.clone(), self.grain.clone(), self.shapes.clone(), self.knobs.clone(), self.lost.clone());
+        let empty = move || {
+            // It is being drawn right now: another time.
+            let (Ok(mut s), Ok(mut t)) = (surface.try_borrow_mut(), target.try_borrow_mut()) else { return false };
+            if t.is_none() {
+                return false;
+            }
+            *brush.borrow_mut() = None;
+            *wall.borrow_mut() = None;
+            *behind.borrow_mut() = None;
+            *seen.borrow_mut() = None;
+            *grain.borrow_mut() = None;
+            panes.borrow_mut().clear();
+            moons.borrow_mut().clear();
+            shapes.borrow_mut().clear();
+            knobs.borrow_mut().clear();
+            *t = None;
+            *s = Surface::None;
+            lost.set(true);
+            true
+        };
+        KNOWN.with(|k| k.borrow_mut().push((self.window.0 as isize, 0, Box::new(empty))));
     }
 
     fn drop_all(&self) {
@@ -2440,6 +2533,10 @@ impl Canvas {
     }
 
     pub fn bitmap(&self, p: &Picture) -> Option<ID2D1Bitmap> {
+        // The window rested and gave everything back: a picture for it needs what it is drawn with.
+        if self.target.borrow().is_none() && self.composed.get() {
+            _ = self.compose();
+        }
         let target = self.target.borrow();
         let t = target.as_ref()?;
         if p.pixels.is_empty() {

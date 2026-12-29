@@ -452,16 +452,23 @@ fn in_use() -> isize {
 
 /// A press on a program that has windows, as on Windows' taskbar: the one in front goes down, else the one used last
 /// comes to the front. True: it has several and one of them is in front, so their pictures are to be shown.
-pub fn press(task: &Task) -> bool {
+/// `icon`: where its sign stands, so that the window goes into it and comes out of it.
+pub fn press(task: &Task, icon: Option<[f32; 4]>) -> bool {
     let (now, front) = (in_use(), front());
     let down = |w: isize| unsafe { IsIconic(HWND(w as _)).as_bool() };
     match task.windows.iter().find(|&&w| (w == now || w == front) && !down(w)) {
-        Some(&w) if task.windows.len() == 1 => minimize(w),
+        Some(&w) if task.windows.len() == 1 => match icon {
+            Some(at) => crate::tile::down(w, at),
+            None => minimize(w),
+        },
         Some(_) => return true,
         None => {
             let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
             if let Some(&last) = task.windows.iter().min_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)) {
-                show(last);
+                match icon.filter(|_| down(last)) {
+                    Some(at) => crate::tile::up(last, at),
+                    None => show(last),
+                }
             }
         }
     }

@@ -15,6 +15,9 @@ public static class L {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string k, uint f);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int s);
   public static int[] Seen(IntPtr h) { R r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r, r.b }; }
@@ -41,6 +44,7 @@ public static class L {
 "@
 function Key($k, $up = $false) { [L]::keybd_event($k, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }
 function Tap($k) { Key $k; Key $k $true }
+function Win($k) { Key 0x5B; Tap $k; Key 0x5B $true }
 function Bar { [L]::FindWindowW("Dockt", [NullString]::Value) }
 # The largest screen size this machine lets itself be set to, up to 2560x1440.
 $sizes = @([L]::Sizes() | Sort-Object { $_[0] * $_[1] } -Descending)
@@ -114,6 +118,8 @@ Start-Dockt
 $names = "One", "Two", "Three", "Four"
 Window "Four" 900 420 "DarkOliveGreen"; Wait-Window "Four"; Window "Three" 700 90 "SaddleBrown"; Wait-Window "Three"; Window "Two" 150 380 "SteelBlue"; Wait-Window "Two"; Window "One" 420 200 "DarkSlateGray"; Wait-Window "One"; Start-Sleep 2
 $before = Rects; Check (@($names | Where-Object { (Find $_) -eq [IntPtr]::Zero }).Count -eq 0) "the four windows are there"; "before: $(Text $before)"; Picture "tiles-before"
+function Glides { @(State | Where-Object { $_ -match "^glide " }) | ForEach-Object { "  $_" } }
+function Close-To($a, $b, $by = 3) { @(0..3 | Where-Object { [Math]::Abs($a[$_] - $b[$_]) -gt $by }).Count -eq 0 }
 # ---- on, by the tile in the quick panel
 Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep 2; Picture "tiles-panel"
 $sheet = [L]::FindWindowW("DocktSheet", [NullString]::Value)
@@ -170,6 +176,61 @@ Tap 0x1B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 500
 Set-Tiling 0 2; "One goes: $([L]::Follow((Find "One"), 1300))"; $names = "One", "Two", "Three", "Four"; $after = Rects; Picture "tiles-off"
 $off = @($names | Where-Object { $n = $_; @(0..3 | Where-Object { [Math]::Abs($before[$n][$_] - $after[$n][$_]) -gt 2 }).Count -gt 0 })
 Check ($off.Count -eq 0) "off: every window is back where it was: $(Text $after)"
+
+"glides, the pictures shown on the way:"; Glides
+# ---- keys: the keyboard goes to the window beside it, a window changes its place, floats, comes back
+function Chord($keys) { foreach ($k in $keys) { [L]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 60; foreach ($k in $keys[($keys.Count - 1)..0]) { [L]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 900 }
+function Front { $f = [L]::GetForegroundWindow(); @($names | Where-Object { (Find $_) -eq $f })[0] }
+$names = "One", "Two", "Three", "Four", "Five"; Set-Tiling 1 0; Start-Sleep 2; $r = Rects
+$big = @($names | Sort-Object { ($r[$_][2] - $r[$_][0]) * ($r[$_][3] - $r[$_][1]) } -Descending)[0]
+$t = $r[$big]; [L]::SetCursorPos([int](($t[0] + $t[2]) / 2), $t[1] + 14) | Out-Null; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 600
+$one = Front; Chord 0x11, 0x12, 0x27; $two = Front; Check ($one -eq $big -and $two -and $two -ne $one) "Ctrl+Alt+right goes from $one to $two"
+Chord 0x11, 0x12, 0x10, 0x25; $k = Rects; Check ((Clear-Apart $k) -and (Close-To $k[$two] $r[$one])) "Ctrl+Alt+Shift+left puts $two in the place of ${one}: $(Text $k)"
+Chord 0x11, 0x12, 0x46; Start-Sleep 1; $k = Rects; Picture "tiles-float"; $rest = [ordered]@{}; $names | Where-Object { $_ -ne $two } | ForEach-Object { $rest[$_] = $k[$_] }
+Check ((Clear-Apart $rest) -and -not (Clear-Apart $k)) "Ctrl+Alt+F lets $two float over the others: $(Text $k)"
+Chord 0x11, 0x12, 0x46; Start-Sleep 1; $k = Rects; Check (Clear-Apart $k) "and takes it back: $(Text $k)"
+# ---- every layout, and one of one's own
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\layouts.txt", "1`t|30(1 -70(0 |50(2 3)))`tDUNE`r`n")
+foreach ($l in 3, 4, 5, 6, 7, 1001) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 1500; $k = Rects; Check (Clear-Apart $k) "layout ${l}: $(Text $k)"; Picture "tiles-layout-$l" }
+Set-Tiling 1 0; Start-Sleep 2
+# ---- Windows+D: aside, back, turned round halfway, a strip clicked, a program opened meanwhile
+$home1 = Rects
+Win 0x44; Start-Sleep -Milliseconds 130; Picture "aside-half"; Start-Sleep -Milliseconds 1300; Picture "aside"; State | Where-Object { $_ -match "^away" }
+Check (@($names | Where-Object { [L]::IsIconic((Find $_)) }).Count -gt 0 -or (State | Where-Object { $_ -match "^away 1" })) "Windows+D moves the windows aside"
+Win 0x44; Start-Sleep 2; $k = Rects; Picture "aside-back"; Check (@($names | Where-Object { -not (Close-To $k[$_] $home1[$_]) }).Count -eq 0) "Windows+D again: every one is exactly where it was: $(Text $k)"
+Win 0x44; Start-Sleep -Milliseconds 180; Win 0x44; Start-Sleep 2; $k = Rects; Check (@($names | Where-Object { -not (Close-To $k[$_] $home1[$_]) }).Count -eq 0) "turned round halfway they are where they were: $(Text $k)"
+Win 0x44; Start-Sleep -Milliseconds 1500; [L]::SetCursorPos(3, [int]($screen.Height / 2)) | Out-Null; Start-Sleep -Milliseconds 200; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 2; $k = Rects
+Check ((State | Where-Object { $_ -match "^away 0" }) -and @($names | Where-Object { -not (Close-To $k[$_] $home1[$_]) }).Count -eq 0) "a click on a strip brings them back"; Picture "aside-strip"
+Win 0x44; Start-Sleep -Milliseconds 1500; Window "Six" 500 260 "Teal"; Wait-Window "Six"; Start-Sleep 3; Picture "aside-new"; $names += "Six"; $k = Rects; State | Where-Object { $_ -match "^(away|tile )" }; "a program opened meanwhile: $(Text $k)"
+if (State | Where-Object { $_ -match "^away 1" }) { Win 0x44; Start-Sleep 2 }; $k = Rects; Check (@($names | Where-Object { [L]::IsIconic((Find $_)) }).Count -eq 0 -and (Clear-Apart $k)) "then all of them are open and side by side: $(Text $k)"
+# ---- Dockt is ended while the windows are aside: Windows' own Win+D has them
+Win 0x44; Start-Sleep -Milliseconds 1500; Get-Process Dockt | Stop-Process -Force; Start-Sleep 2; (New-Object -ComObject Shell.Application).UndoMinimizeALL(); Start-Sleep 2; $k = Rects
+Check (@($names | Where-Object { $r0 = $k[$_]; [L]::IsIconic((Find $_)) -or $r0[2] -lt 60 -or $r0[0] -gt $screen.Width - 60 }).Count -eq 0) "Dockt killed while they are aside: none is lost: $(Text $k)"
+Start-Dockt; Set-Tiling 1 0; Start-Sleep 3
+# ---- a corner of the screen
+$f = "$env:DOCKT_FOLDER\settings.txt"; $s = @(Get-Content $f | Where-Object { $_ -notmatch "^corners=" }) + "corners=1,0,0,0"; [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1
+function Corner { foreach ($n in 6..0) { [L]::SetCursorPos($n * 40, $n * 30) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 1500 }
+Corner; Check ([bool](State | Where-Object { $_ -match "^away 1" })) "the corner at the top left shows the desktop"; Start-Sleep 1; Check ([bool](State | Where-Object { $_ -match "^away 1" })) "and acts once while the mouse stays there"
+[L]::SetCursorPos(500, 400) | Out-Null; Start-Sleep -Milliseconds 500; Corner; Check ([bool](State | Where-Object { $_ -match "^away 0" })) "reached again it brings them back"; [L]::SetCursorPos(500, 400) | Out-Null; Start-Sleep 1
+# ---- the dock: the program in front goes down into its sign, and comes back
+$item = @(DockState | Where-Object { $_ -match "^item .*(PowerShell|Window)" })[0]; "$item"; DockState | Where-Object { $_ -match "^item" }
+# ---- windows that do not do as they are told: smallest size, fixed size, filling the screen, slow to draw
+foreach ($n in $names) { Get-Process | Where-Object { $_.MainWindowTitle -eq "Window $n" } | Stop-Process -Force }; Start-Sleep 1
+$plain = $form
+$form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.MinimumSize = New-Object Drawing.Size 900, 500;'; Window "Wide" 100 100 "Maroon"; Wait-Window "Wide"
+$form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.FormBorderStyle = "FixedSingle"; $f.MaximizeBox = $false;'; Window "Fixed" 300 200 "Olive"; Wait-Window "Fixed"
+$form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.WindowState = "Maximized";'; Window "Full" 200 150 "Navy"; Wait-Window "Full"
+$form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.Add_Resize({ [Threading.Thread]::Sleep(70) }); $f.Add_Paint({ [Threading.Thread]::Sleep(70) });'; Window "Slow" 400 250 "Purple"; Wait-Window "Slow"; $form = $plain
+Start-Sleep 3; $names = "Wide", "Fixed", "Full", "Slow"; $k = Rects; Picture "tiles-stubborn"; Tiles
+$some = [ordered]@{}; "Wide", "Full", "Slow" | ForEach-Object { $some[$_] = $k[$_] }
+Check (Clear-Apart $some) "a window that stays wide, one that filled the screen and a slow one lie side by side: $(Text $k)"
+Check ($k["Wide"][2] - $k["Wide"][0] -ge 880) "the wide one keeps its smallest size and the others make room"
+foreach ($l in 6, 3, 1, 0) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 200; if ($l -eq 6) { Picture "tiles-stubborn-half" }; Start-Sleep -Milliseconds 1600 }; "with a slow program:"; Glides
+# ---- the pages of the settings
+foreach ($page in 9, 10) { [L]::PostMessageW([L]::FindWindowW("DocktEdit", [NullString]::Value), 0x803C, [IntPtr]$page, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 1800; $b = Grab; Say "settings-$page" $b; $b.Dispose() }
+Tap 0x1B; Start-Sleep -Milliseconds 600; Tap 0x1B
 Stop-Dockt
+# ---- the same moves the way it was before: the windows themselves moved step by step
+$env:DOCKT_BARE = "1"; Start-Dockt; foreach ($l in 6, 3, 1, 0) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 1800 }; "with a slow program, the old way:"; Glides; Stop-Dockt; $env:DOCKT_BARE = $null
 "$fails failed"
 exit $(if ($fails) { 1 } else { 0 })

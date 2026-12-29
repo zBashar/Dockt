@@ -101,7 +101,7 @@ Start-Dockt "Liquid Glass" "dark=1`r`n"; [L]::SetCursorPos($middle, 14) | Out-Nu
 foreach ($way in "resting", "slowly away") {
   [L]::SetCursorPos($middle, 14) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500; Press "Foot(1)" ; $z = Zone "Every"; [L]::SetCursorPos($z[0], $z[1]) | Out-Null; Start-Sleep -Milliseconds 150
   [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); $seen = @(); if ($way -eq "resting") { [L]::SetCursorPos($middle, 14) | Out-Null }
-  foreach ($n in 1..34) { if ($way -ne "resting") { [L]::SetCursorPos($z[0], $z[1] + 4 * $n) | Out-Null }; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); $seen += ((State)[0] -split " ")[1]; Start-Sleep -Milliseconds 20 }
+  foreach ($n in 1..34) { if ($way -ne "resting") { [L]::SetCursorPos($z[0], $z[1] + 4 * $n) | Out-Null }; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); $seen += ((@(State) -match "^wants ")[0] -split " ")[1]; Start-Sleep -Milliseconds 20 }
   Check (($seen -join "") -match "^1?0+$") "with the mouse $way it closes once and stays closed: $($seen -join '')"; Say "settings-$way"
   Check ([L]::IsWindowVisible([L]::FindWindowW("DocktEdit", [NullString]::Value))) "and the settings are open"; [L]::SetCursorPos(300, 900) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Key 0x1B; Start-Sleep -Milliseconds 600
 }

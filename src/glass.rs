@@ -170,11 +170,12 @@ fn another(a: &Picture, b: &Picture) -> bool {
     (a.width, a.height) != (b.width, b.height) || means(a).iter().zip(means(b)).any(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 14))
 }
 
-/// Looks at the desktop anew when the last look is older than half a minute, or `now`. Never from a window's own thread:
+/// Looks at the desktop anew when the last look is older than three minutes, or `now`. It is not done more often, since
+/// Windows can only draw all of it at full size, which takes much memory for a moment on large screens. Never from a window's own thread:
 /// Dockt's moving wallpaper is part of what is looked at.
 fn look_again(now: bool) -> u64 {
     let Ok(mut shown) = SHOWN.lock() else { return 0 };
-    if !now && let Some(s) = shown.as_mut() && ticks() - s.0 < 30_000 {
+    if !now && let Some(s) = shown.as_mut() && ticks() - s.0 < 180_000 {
         return s.1;
     }
     let had = shown.as_ref().map_or(0, |s| s.1);
