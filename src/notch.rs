@@ -1094,6 +1094,7 @@ impl Notch {
     fn ask(&mut self) {
         let (window, size) = (Win::of(self.hwnd), (32. * self.canvas.scale()).round() as i32);
         std::thread::spawn(move || {
+            crate::system::warm();
             window.send(WM_AIR, 0, crate::sheet::air());
             window.tell(WM_LIGHT, crate::system::brightness(None).map_or(1000, |b| b as usize));
         });
@@ -1256,6 +1257,14 @@ impl Notch {
             }
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
             Hit::Tile(3) => crate::bar::awake(!self.given.awake),
+            Hit::Tile(4) if self.nightly() => match crate::system::warm() {
+                Some(on) => {
+                    crate::system::set_warm(!on);
+                    crate::system::warm();
+                    self.redraw();
+                }
+                None => self.page(1, hit),
+            },
             Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(self.settings.minutes as u64) }),
             // The board makes way for what the windows do.
             Hit::Tile(_) => {
@@ -1263,6 +1272,7 @@ impl Notch {
                 crate::sheet::tiling(|s| s.tiling = !s.tiling);
             }
             // Network, Bluetooth, quiet, awake, timer, tiling, sound, display: as the sheet counts its pages.
+            Hit::Arrow(4) if self.nightly() => self.page(1, Hit::Tile(4)),
             Hit::Arrow(i) => self.page([4, 3, 7, 8, 9, 6, 0, 1][i.min(7)], if i < 6 { Hit::Tile(i) } else if i == 6 { Hit::Sound } else { Hit::Light }),
             Hit::Foot(3) => self.page(crate::sheet::LARGE + 2, hit),
             Hit::Mute => {
@@ -1502,7 +1512,7 @@ impl Notch {
         let much = (out.max(tune) * self.tells.at.clamp(0., 1.)).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
         // It goes when a page comes over its column, and when the song has no place on the board.
         let covered = self.place_of(MUSIC).is_some_and(|m| m.l < self.page_over.r && m.r > self.page_over.l && m.b > self.page_over.t);
-        let much = if covered { much * (1. - pour::soft(self.paged, 0., 0.45)) } else { much };
+        let much = if covered { much * (1. - turned(self.paged)) } else { much };
         let much = if self.place_of(MUSIC).is_none() { much * (1. - pour::soft(open, 0., 0.3)) } else { much };
         (spot, much)
     }
@@ -1921,8 +1931,12 @@ impl Notch {
         }
         let date = rect(m, TOP + 30., m + MIDDLE, TOP + 136.);
         self.hold(1000, date, self.comes(None, date), |n, _| n.date(date));
-        // A page lies over the column of the switches: what stands there goes while the page comes.
-        let clear = 1. - pour::soft(self.paged, 0., 0.45);
+        // A page lies over some of the parts: what stands there goes exactly as the page comes, never before it. A page
+        // that is not on the screen, for whatever reason, takes nothing away.
+        if self.paged > 0. && !crate::sheet::within() {
+            self.paged = 0.;
+        }
+        let clear = 1. - turned(self.paged);
         let paged = Some(self.page_over).filter(|_| self.paged > 0.);
         let held = self.pulled.as_ref().map(|p| p.part);
         let all: Vec<(usize, Rect, f32)> = self.stood.iter().map(|s| (s.part, self.spot_of(s), s.there.at)).collect();
@@ -2130,6 +2144,11 @@ impl Notch {
         self.zones.push((rect(t.r - from - 15., t.t, t.r, t.b), hit));
     }
 
+    /// The night light stands among the switches in place of the timer.
+    fn nightly(&self) -> bool {
+        self.place_of(TIMER).is_some()
+    }
+
     fn switches(&mut self, r: Rect) {
         let look = self.look;
         let on = |on: bool| crate::words::said(if on { "On" } else { "Off" }).to_string();
@@ -2137,12 +2156,15 @@ impl Notch {
         let wired = self.air.0.is_none();
         let net = if wired { crate::words::said(if self.given.now.online { "Ethernet" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
         let layout = if self.settings.tiling { crate::words::said(&crate::tile::name_of(self.settings.layout, &crate::tile::own_layouts())).to_string() } else { on(false) };
+        // With the timer on the board as a part of its own it does not stand here once more.
+        let night = self.nightly();
+        let warm = crate::system::warm_known();
         let tiles: [(u16, &str, String, bool); 6] = [
             (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
             (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
             (0xE708, "Keep awake", on(self.given.awake), self.given.awake),
-            (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &[&self.settings.minutes.to_string()]), |_| self.beside()), self.given.timer.is_some()),
+            if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available with HDR").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &[&self.settings.minutes.to_string()]), |_| self.beside()), self.given.timer.is_some()) },
             (0xF0E2, "Tiling", layout, self.settings.tiling),
         ];
         let (gap, tall) = (10., 56.);
@@ -2858,6 +2880,11 @@ pub fn start() {
         notch.place();
         THE.with(|n| *n.borrow_mut() = Some(notch));
     }
+}
+
+/// How much of a page is there, and as much of what it lies over is gone, when it has come this far.
+pub fn turned(much: f32) -> f32 {
+    pour::soft(much, 0.06, 0.5)
 }
 
 /// A page within the notch has come this far.

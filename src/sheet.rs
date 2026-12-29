@@ -579,9 +579,8 @@ impl Sheet {
                 h.way.at = aim;
             }
             let moves = h.way.step(ticks(), aim, if self.gone > 0 { (0.34, 1.) } else { (0.42, 0.9) });
-            crate::notch::paged(h.way.at);
             if self.gone > 0 && !moves {
-                (self.gone, self.host) = (0, None);
+                self.leave_notch();
                 // A board that is used with the keys goes on with them.
                 if !crate::notch::listen() {
                     crate::away::hand(self.hwnd);
@@ -856,11 +855,19 @@ impl Sheet {
         crate::away::take(self.hwnd);
     }
 
+    /// It lies within the notch no more, however that came: the board has all its parts back.
+    fn leave_notch(&mut self) {
+        (self.gone, self.host) = (0, None);
+        WITHIN.store(false, std::sync::atomic::Ordering::Relaxed);
+        crate::notch::paged(0.);
+    }
+
     fn from_notch(&mut self, _page: usize, from: RECT, at: RECT) {
         let s = self.canvas.scale();
         let own = |v: i32, by: i32| (v - by) as f32 / s;
         let from = rect(own(from.left, at.left), own(from.top, at.top), own(from.right, at.left), own(from.bottom, at.top));
         self.host = Some(Host { way: Default::default(), from, at, push: 0. });
+        WITHIN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The panel is open and another pill is pressed: it stays, goes to that pill, takes the size the new things need on
@@ -944,7 +951,8 @@ impl Sheet {
     /// What is drawn from now on is the part at this place from the top: the parts arrive one after another once
     /// the surface has grown. Going away, everything fades together with the surface.
     fn group(&self, place: usize) {
-        if self.gone > 0 {
+        if self.gone > 0 || self.host.is_some() {
+            // Within the notch the whole page comes as one, in step with what goes.
             self.canvas.part(1., 0.);
         } else {
             self.canvas.part(crate::rules::content(ticks().saturating_sub(self.fresh), place), 6.);
@@ -1058,6 +1066,7 @@ impl Sheet {
         self.canvas.grow_from(1., true);
         self.canvas.nudge(0., 0.);
         if !self.canvas.begin(rgb(0, 0.)) {
+            crate::look::later(self.hwnd);
             return;
         }
         self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| z.0)));
@@ -1077,7 +1086,7 @@ impl Sheet {
             self.canvas.stroke(shape, look.line, 0., 1.);
         }
         let begun = self.canvas.within(shape, round);
-        self.canvas.veil(crate::pour::soft(h.way.at, 0.08, 0.55));
+        self.canvas.veil(crate::notch::turned(h.way.at));
         self.canvas.mirror(crate::words::arabic(), w);
         // A panel gets the way back over it; the small pages bring their own.
         let head = if self.kind == 0 { 0. } else { 32. };
@@ -1111,7 +1120,12 @@ impl Sheet {
         // The veil lies within the shape, so it goes first.
         self.canvas.unveil();
         self.canvas.whole_again(begun);
-        self.canvas.end();
+        // What it lies over goes only once this much of the page has really been drawn: the board is never half empty.
+        if self.canvas.end() {
+            crate::notch::paged(h.way.at);
+        } else {
+            crate::look::later(self.hwnd);
+        }
     }
 
     /// What is on the panel, whichever it is.
@@ -2882,8 +2896,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_OPEN => {
                 // It may still lie within the notch.
                 with(|s| {
-                    if s.host.take().is_some() {
-                        s.gone = 0;
+                    if s.host.is_some() {
+                        s.leave_notch();
                         _ = ShowWindow(hwnd, SW_HIDE);
                     }
                 });
@@ -2902,6 +2916,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_HAND => {
                 with(|s| {
+                    if s.host.is_some() {
+                        s.leave_notch();
+                    }
                     if s.ghost == 0 && IsWindowVisible(hwnd).as_bool() {
                         (s.ghost, s.gone, s.sliding, s.old, s.held) = (ticks(), 0, false, None, false);
                         _ = KillTimer(Some(hwnd), 2);
@@ -3249,6 +3266,12 @@ pub fn ask(kind: usize) {
     if !crate::notch::called(kind) {
         toggle(kind);
     }
+}
+
+/// Whether a page lies within the notch now.
+static WITHIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn within() -> bool {
+    WITHIN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Opens a small page within the notch: `at` is the part of the screen it may have, `from` the control it comes out of.

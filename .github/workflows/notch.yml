@@ -169,6 +169,21 @@ jobs:
       - run: pip install --quiet imageio-ffmpeg
       - shell: pwsh
         run: ./tools/beside.ps1 build\Dockt.exe
+  # The pages of the notch come exactly as what they lie over goes, when a commit asks for it.
+  pages:
+    needs: build
+    if: contains(github.event.head_commit.message, 'pages turned')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/pages.ps1 build\Dockt.exe -Old before\Dockt.exe
   # A program opened while tiling is on is never gone from sight again, when a commit asks for it.
   opens:
     needs: build
