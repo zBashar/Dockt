@@ -103,6 +103,18 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/heavy.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Files carried out of a folder's panel, into it and about in it, with real windows, when a commit asks for it.
+  drag:
+    needs: build
+    if: contains(github.event.head_commit.message, 'files carried')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/drag.ps1 build\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build

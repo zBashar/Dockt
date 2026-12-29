@@ -3025,6 +3025,7 @@ pub fn run() {
     match arguments.first().map(String::as_str) {
         Some("--restore") => {
             crate::cursor::restore();
+            crate::tile::sides(true);
             return taskbar::restore();
         }
         // The installer's box "Use Dockt in place of the Windows taskbar": saved for this person, and a running bar

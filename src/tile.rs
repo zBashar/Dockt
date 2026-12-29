@@ -122,6 +122,7 @@ fn wake() {
 /// Takes over what the settings say.
 pub fn set(settings: &Settings) {
     let plan = Plan::of(settings);
+    sides(!plan.on);
     let wanted = {
         let mut now = PLAN.lock().unwrap_or_else(|e| e.into_inner());
         let new = now.as_ref() != Some(&plan);
@@ -132,6 +133,39 @@ pub fn set(settings: &Settings) {
     };
     if wanted {
         wake();
+    }
+}
+
+/// Another program that puts windows into places of its own is running: its name, and the file that opens its settings.
+pub fn other_arranger() -> Option<(&'static str, String)> {
+    const FILES: [&str; 7] = ["powertoys.fancyzones.exe", "komorebi.exe", "glazewm.exe", "aquasnap.daemon.exe", "displayfusion.exe", "maxto.exe", "divvy.exe"];
+    const NAMES: [&str; 7] = ["FancyZones", "komorebi", "GlazeWM", "AquaSnap", "DisplayFusion", "MaxTo", "Divvy"];
+    let (n, file) = crate::procs::running(&FILES)?;
+    // FancyZones is a part of PowerToys, which has the settings.
+    let file = if n == 0 { crate::procs::running(&["powertoys.exe"]).map_or(file, |f| f.1) } else { file };
+    Some((NAMES[n], file))
+}
+
+fn sides_file() -> String {
+    crate::base::join(&crate::settings::folder(), "sides-off")
+}
+
+/// While Dockt lays out the windows, Windows' own way of doing it by hand is off: the strip that comes out of the top
+/// edge as soon as a window is pulled, and the halves at the edges. Only for this sign-in, and put back when the
+/// tiling is turned off or Dockt ends. The keys of Windows stay.
+pub fn sides(theirs: bool) {
+    let file = sides_file();
+    let put = |on: bool| unsafe { _ = SystemParametersInfoW(SPI_SETDOCKMOVING, on as u32, Some(on as usize as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    if theirs {
+        if std::fs::remove_file(&file).is_ok() {
+            put(true);
+        }
+        return;
+    }
+    let mut on = windows::core::BOOL(0);
+    unsafe { _ = SystemParametersInfoW(SPI_GETDOCKMOVING, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    if on.as_bool() && std::fs::write(&file, "").is_ok() {
+        put(false);
     }
 }
 
@@ -162,6 +196,7 @@ pub fn up(window: isize, icon: Four) {
 
 /// Dockt ends: Windows' own movements are on again for every window.
 pub fn leave() {
+    sides(true);
     // Those that are aside come back first, the hindmost before the others.
     for w in GONE.lock().map(|g| g.clone()).unwrap_or_default() {
         if unsafe { IsIconic(hwnd(w)) }.as_bool() {
@@ -367,7 +402,15 @@ struct Held {
     /// The mouse as the line follows it: a hair softer than the hand, so that no single step of the mouse is seen.
     soft: [f32; 2],
     seen: Option<std::time::Instant>,
+    /// Every window and its screen in the order they had before, to go back to.
+    base: Vec<(isize, isize)>,
+    /// The place it would take now: which screen, and which place there (none: a screen without tiling, or an empty
+    /// one). The others have made room for it already. And the place the hand is over, since when.
+    place: Option<Place>,
+    want: Option<(Place, u64)>,
 }
+
+type Place = (isize, Option<usize>);
 
 /// The windows gone aside: where each was and where it is now, and for how long it has been going which way.
 struct Gone {
@@ -663,6 +706,7 @@ impl Tiles {
             }
         }
         let held = self.held.as_ref().map(|h| h.window);
+        home.retain(|&i| held != Some(self.all[i].window));
         go.retain(|(i, to)| {
             let t = &mut self.all[*i];
             t.tiled = true;
@@ -921,7 +965,10 @@ impl Tiles {
         }
         let (edges, window, began) = (held.edges.unwrap_or_default(), held.window, held.mouse);
         if edges == [false; 4] {
-            return;
+            if let Some(h) = self.stage.host(window) {
+                h.at = now;
+            }
+            return self.make_room(false);
         }
         let Some(at) = self.all.iter().position(|t| t.window == window && t.here && t.tiled) else { return };
         let screen = self.all[at].screen;
@@ -953,6 +1000,68 @@ impl Tiles {
         }
     }
 
+    /// The windows as they were before one was taken in the hand.
+    fn as_before(&mut self) {
+        let Some(base) = self.held.as_ref().map(|h| h.base.clone()) else { return };
+        let place = |w: isize| base.iter().position(|b| b.0 == w);
+        for t in &mut self.all {
+            if let Some(n) = place(t.window) {
+                t.screen = base[n].1;
+            }
+        }
+        self.all.sort_by_key(|t| place(t.window).unwrap_or(usize::MAX));
+    }
+
+    /// The window in the hand is carried over the others: the one whose place it is over glides to the place that has
+    /// become free, at once, not only when it is let go; and back again when the hand goes on. `now`: it is let go,
+    /// what is under it counts without waiting.
+    fn make_room(&mut self, now: bool) {
+        let Some(held) = &self.held else { return };
+        let (window, chosen) = (held.window, held.place);
+        let Some(at) = self.all.iter().position(|t| t.window == window && t.here) else { return };
+        if self.all[at].float || self.all[at].large {
+            return;
+        }
+        let p = mouse();
+        let screen = unsafe { MonitorFromPoint(POINT { x: p[0] as i32, y: p[1] as i32 }, MONITOR_DEFAULTTONEAREST).0 as isize };
+        let place = match self.rule(screen) {
+            None => Some((screen, None)),
+            Some(layout) => {
+                let mine = self.on_screen(screen);
+                if mine.iter().all(|&i| i == at) {
+                    Some((screen, None))
+                } else {
+                    // Between two places a strip belongs to neither: there the last choice stays, so nothing flickers.
+                    let edge = if now { 0. } else { 22. * scale_of(screen, &self.all) };
+                    self.plan_of(screen, layout, &mine).into_iter().find_map(|(n, r)| {
+                        let place = (screen, Some(n));
+                        let e = if chosen == Some(place) { 0. } else { edge };
+                        (p[0] >= r[0] + e && p[0] < r[2] - e && p[1] >= r[1] + e && p[1] < r[3] - e).then_some(place)
+                    })
+                }
+            }
+        };
+        let Some(held) = &mut self.held else { return };
+        let Some(place) = place.filter(|p| chosen != Some(*p)) else {
+            held.want = None;
+            return;
+        };
+        let since = held.want.filter(|w| w.0 == place).map_or(ticks(), |w| w.1);
+        held.want = Some((place, since));
+        if !now && ticks() - since < 60 {
+            return;
+        }
+        (held.place, held.want) = (Some(place), None);
+        self.as_before();
+        let Some(at) = self.all.iter().position(|t| t.window == window) else { return };
+        match place.1.and_then(|n| self.on_screen(place.0).get(n).copied()) {
+            Some(over) if over != at => self.swap(at, over),
+            Some(_) => {}
+            None => self.all[at].screen = place.0,
+        }
+        self.lay(false);
+    }
+
     /// Let go: over another window the two change places, on another screen it goes there, else it goes back.
     fn drop(&mut self) {
         // A line that was let go still has a hair to go to where the hand left it: all beside it settle there softly.
@@ -965,6 +1074,14 @@ impl Tiles {
                 if !near(t.at, at, 0.5) {
                     (t.at, t.aim, t.moving) = (at, None, false);
                 }
+            }
+        }
+        if self.held.as_ref().is_some_and(|h| h.edges == Some([false; 4])) {
+            // Escape: Windows ends the pull while the button is still held, and all goes back.
+            if unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0 || GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 } {
+                self.as_before();
+            } else {
+                self.make_room(true);
             }
         }
         let Some(held) = self.held.take() else { return };
@@ -990,12 +1107,6 @@ impl Tiles {
                 let t = &mut self.all[at];
                 (t.screen, t.before, t.tiled, t.aim, t.full) = (screen, now, false, None, false);
                 return self.lay(false);
-            }
-            let over = (0..self.all.len()).find(|&i| i != at && self.all[i].here && self.all[i].tiled && self.all[i].aim.is_some_and(|a| p[0] >= a[0] && p[0] < a[2] && p[1] >= a[1] && p[1] < a[3]));
-            if let Some(over) = over {
-                self.swap(at, over);
-            } else {
-                self.all[at].screen = screen;
             }
         }
         // Wherever it was let go, it has a way to go from there.
@@ -1524,7 +1635,10 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                                 tiles.finish();
                                 if let Some(t) = tiles.all.iter_mut().find(|t| t.window == window && t.here) {
                                     t.moving = false;
-                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None, soft: mouse(), seen: None });
+                                    let place = t.tiled.then_some((t.screen, window));
+                                    let base = tiles.all.iter().map(|t| (t.window, t.screen)).collect();
+                                    let place = place.map(|(screen, w)| (screen, tiles.on_screen(screen).iter().position(|&i| tiles.all[i].window == w).filter(|_| tiles.on_screen(screen).len() > 1)));
+                                    tiles.held = Some(Held { window, from: seen(window).0, mouse: mouse(), edges: None, soft: mouse(), seen: None, base, place, want: None });
                                 }
                             }
                             EVENT_SYSTEM_MOVESIZEEND => tiles.drop(),

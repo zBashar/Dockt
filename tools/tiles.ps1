@@ -143,9 +143,29 @@ $a = $r["One"]; $b = $r["Two"]
 $x = [int](($a[0] + $a[2]) / 2); $y = $a[1] + 14; $tx = [int](($b[0] + $b[2]) / 2); $ty = [int](($b[1] + $b[3]) / 2)
 [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
 foreach ($n in 1..25) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / 25), [int]($y + ($ty - $y) * $n / 25)) | Out-Null; Start-Sleep -Milliseconds 20 }
-Picture "tiles-pulled"; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); "Two goes: $([L]::Follow((Find "Two"), 1300))"
+# Still in the hand: the other has already gone to the free place.
+Start-Sleep -Milliseconds 1100; Picture "tiles-pulled"; $r1 = Rects
+Check (Close-To $r1["Two"] $a) "while it is still in the hand, the other is in the free place: Two $($r1['Two'] -join ',')"
+# To and fro without letting go: it comes back, and turns round halfway.
+foreach ($n in 1..12) { [L]::SetCursorPos([int]($tx + ($x - $tx) * $n / 12), [int]($ty + ($y + 60 - $ty) * $n / 12)) | Out-Null; Start-Sleep -Milliseconds 16 }
+Start-Sleep -Milliseconds 1100; $r1 = Rects; Check (Close-To $r1["Two"] $b) "carried back over its own place, the other goes home: Two $($r1['Two'] -join ',')"
+foreach ($t in 1..3) {
+  foreach ($n in 1..6) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / 6), [int]($y + 60 + ($ty - $y - 60) * $n / 6)) | Out-Null; Start-Sleep -Milliseconds 16 }; Start-Sleep -Milliseconds 130; Picture "tiles-turn-$t"
+  if ($t -lt 3) { foreach ($n in 1..6) { [L]::SetCursorPos([int]($tx + ($x - $tx) * $n / 6), [int]($ty + ($y + 60 - $ty) * $n / 6)) | Out-Null; Start-Sleep -Milliseconds 16 }; Start-Sleep -Milliseconds 110 }
+}
+[L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1500
 $r2 = Rects
-Check (([Math]::Abs($r2["One"][0] - $b[0]) -le 3) -and ([Math]::Abs($r2["Two"][0] - $a[0]) -le 3) -and ([Math]::Abs($r2["Two"][1] - $a[1]) -le 3) -and (Clear-Apart $r2)) "pulled over another the two change places: $(Text $r2)"
+Check (([Math]::Abs($r2["One"][0] - $b[0]) -le 3) -and ([Math]::Abs($r2["Two"][0] - $a[0]) -le 3) -and ([Math]::Abs($r2["Two"][1] - $a[1]) -le 3) -and (Clear-Apart $r2)) "pulled over another the two change places: $(Text $r2)"; Glides
+# Escape in the middle of it: all as before.
+$a = $r2["One"]; $b = $r2["Two"]; $x = [int](($a[0] + $a[2]) / 2); $y = $a[1] + 14; $tx = [int](($b[0] + $b[2]) / 2); $ty = [int](($b[1] + $b[3]) / 2)
+[L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+foreach ($n in 1..15) { [L]::SetCursorPos([int]($x + ($tx - $x) * $n / 15), [int]($y + ($ty - $y) * $n / 15)) | Out-Null; Start-Sleep -Milliseconds 20 }
+Start-Sleep -Milliseconds 700; Tap 0x1B; Start-Sleep -Milliseconds 300; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1200; $r3 = Rects
+Check ((Close-To $r3["One"] $a) -and (Close-To $r3["Two"] $b)) "Escape puts everything back: $(Text $r3)"
+# Windows' own strip at the top edge stays away while a window is pulled there.
+[L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+foreach ($n in 1..15) { [L]::SetCursorPos([int]($x + ($screen.Width / 2 - $x) * $n / 15), [int]($y + (90 - $y) * $n / 15)) | Out-Null; Start-Sleep -Milliseconds 30 }
+Start-Sleep -Milliseconds 700; Picture "tiles-top"; Tap 0x1B; [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 1200; $r2 = Rects
 # ---- the gap pulled: both sides go with it
 $left = $r2["Two"]; $x = $left[2] + 3; $y = [int](($left[1] + $left[3]) / 2)
 [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150

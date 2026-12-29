@@ -77,6 +77,37 @@ pub fn named(path: &str) -> String {
     }
 }
 
+/// The file of the first of these programs that runs. The names in small letters, with ".exe".
+pub fn running(names: &[&str]) -> Option<(usize, String)> {
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut entry).is_ok();
+        let mut found = None;
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            let file = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+            if let Some(n) = names.iter().position(|n| *n == file) {
+                let mut path = [0u16; 520];
+                let mut len = path.len() as u32;
+                if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
+                    if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len).is_err() {
+                        len = 0;
+                    }
+                    _ = CloseHandle(process);
+                } else {
+                    len = 0;
+                }
+                found = Some((n, String::from_utf16_lossy(&path[..len as usize])));
+                break;
+            }
+            more = Process32NextW(snap, &mut entry).is_ok();
+        }
+        _ = CloseHandle(snap);
+        found
+    }
+}
+
 /// Every program this person runs, the ones that take most memory first. `before`: the look before this one and how
 /// many thousandths of a second ago it was, for the share of the processor.
 pub fn look(before: &[App], passed: u64) -> Vec<App> {

@@ -38,6 +38,9 @@ pub enum Tap {
     Corner(usize),
     Does(usize),
     Hold(usize),
+    /// Another program arranges windows too: its own settings, or our tiling off.
+    Theirs,
+    Yield,
 }
 
 #[derive(Default)]
@@ -55,6 +58,9 @@ pub struct Tiling {
     /// The programs that are open, looked at now and then: the file and the name.
     apps: Vec<(String, String)>,
     apps_at: u64,
+    /// Another program that arranges windows: its name and the file to open for its settings.
+    other: Option<(&'static str, String)>,
+    other_at: u64,
 }
 
 /// A key and what is held with it, as people write it.
@@ -137,6 +143,20 @@ impl Edit {
             self.tiles.screen = None;
         }
         let mut y = self.switches(&[(23, 0)], HEAD);
+
+        // ---- another program that does the same
+        if self.tiles.other_at == 0 || ticks() - self.tiles.other_at > 4000 {
+            (self.tiles.other, self.tiles.other_at) = (tile::other_arranger(), ticks());
+        }
+        if let Some((name, _)) = self.tiles.other.clone().filter(|_| self.settings.tiling) {
+            let card = rect(LEFT, y + 2., RIGHT, y + 92.);
+            self.canvas.fill(card, alpha(look.text, 0.06), round);
+            let words = crate::words::with("{} arranges windows too. Use only one of them, or both move the same windows.", &[name]);
+            self.canvas.text_in(&words, rect(card.l + 14., card.t + 6., card.r - 14., card.t + 48.), Font::Small, look.text, Align::Left, true);
+            let x = self.chip(card.l + 14., card.t + 52., &crate::words::with("Open {}", &[name]), Hit::Tile(Tap::Theirs), true, false);
+            self.chip(x, card.t + 52., "Turn off Dockt tiling", Hit::Tile(Tap::Yield), false, false);
+            y += 104.;
+        }
 
         // ---- the screens
         if screens.len() > 1 {
@@ -491,6 +511,14 @@ impl Edit {
                 }
             }
             Tap::Hold(n) => self.settings.corner_key = n as u32,
+            Tap::Theirs => {
+                if let Some((name, file)) = &self.tiles.other {
+                    _ = crate::base::open(file, if *name == "FancyZones" { "--open-settings=FancyZones" } else { "" });
+                    self.tiles.other_at = 0;
+                }
+                return;
+            }
+            Tap::Yield => self.settings.tiling = false,
         }
         tile::hush(false);
         self.apply();
