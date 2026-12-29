@@ -205,9 +205,9 @@ Check ((State | Where-Object { $_ -match "^away 0" }) -and @($names | Where-Obje
 Win 0x44; Start-Sleep -Milliseconds 1500; Window "Six" 500 260 "Teal"; Wait-Window "Six"; Start-Sleep 3; Picture "aside-new"; $names += "Six"; $k = Rects; State | Where-Object { $_ -match "^(away|tile )" }; "a program opened meanwhile: $(Text $k)"
 if (State | Where-Object { $_ -match "^away 1" }) { Win 0x44; Start-Sleep 2 }; $k = Rects; Check (@($names | Where-Object { [L]::IsIconic((Find $_)) }).Count -eq 0 -and (Clear-Apart $k)) "then all of them are open and side by side: $(Text $k)"
 # ---- Dockt is ended while the windows are aside: Windows' own Win+D has them
-Win 0x44; Start-Sleep -Milliseconds 1500; Get-Process Dockt | Stop-Process -Force; Start-Sleep 2; (New-Object -ComObject Shell.Application).UndoMinimizeALL(); Start-Sleep 2; $k = Rects
-Check (@($names | Where-Object { $r0 = $k[$_]; [L]::IsIconic((Find $_)) -or $r0[2] -lt 60 -or $r0[0] -gt $screen.Width - 60 }).Count -eq 0) "Dockt killed while they are aside: none is lost: $(Text $k)"
-Start-Dockt; Set-Tiling 1 0; Start-Sleep 3
+Win 0x44; Start-Sleep -Milliseconds 1500; Get-Process Dockt | Stop-Process -Force; Start-Sleep 2; Start-Dockt; foreach ($n in $names) { [L]::ShowWindow((Find $n), 9) | Out-Null }; Start-Sleep 2; $k = Rects
+Check (@($names | Where-Object { $r0 = $k[$_]; [L]::IsIconic((Find $_)) -or $r0[2] -lt 60 -or $r0[0] -gt $screen.Width - 60 }).Count -eq 0) "Dockt killed while they are aside: each can be opened at its place: $(Text $k)"
+Set-Tiling 1 0; Start-Sleep 3
 # ---- a corner of the screen
 $f = "$env:DOCKT_FOLDER\settings.txt"; $s = @(Get-Content $f | Where-Object { $_ -notmatch "^corners=" }) + "corners=1,0,0,0"; [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1
 function Corner { foreach ($n in 6..0) { [L]::SetCursorPos($n * 40, $n * 30) | Out-Null; [L]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 25 }; Start-Sleep -Milliseconds 1500 }

@@ -102,6 +102,8 @@ static ASKS: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// The desktop is in sight because the windows went aside.
 static AWAY: AtomicBool = AtomicBool::new(false);
+/// The windows that Dockt has put aside, the hindmost first.
+static GONE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static QUIET: AtomicBool = AtomicBool::new(false);
 /// What the thread last said about itself, for the tests.
 static TOLD: Mutex<String> = Mutex::new(String::new());
@@ -160,6 +162,12 @@ pub fn up(window: isize, icon: Four) {
 
 /// Dockt ends: Windows' own movements are on again for every window.
 pub fn leave() {
+    // Those that are aside come back first, the hindmost before the others.
+    for w in GONE.lock().map(|g| g.clone()).unwrap_or_default() {
+        if unsafe { IsIconic(hwnd(w)) }.as_bool() {
+            unsafe { _ = ShowWindowAsync(hwnd(w), SW_SHOWNOACTIVATE) };
+        }
+    }
     crate::tasks::windows().into_iter().for_each(|w| plain(w, false));
 }
 
@@ -1209,6 +1217,9 @@ impl Tiles {
             // The pictures are over them: the windows go away beneath, the hindmost first. Windows' own way of showing
             // the desktop is not used, since it forgets some of them when others come back in between.
             g.down = true;
+            if let Ok(mut gone) = GONE.lock() {
+                *gone = g.all.iter().rev().map(|a| a.0).filter(|w| !g.iconic.contains(w)).collect();
+            }
             for (window, ..) in g.all.iter().rev() {
                 plain(*window, true);
                 if crate::tasks::on_taskbar(hwnd(*window)) {
@@ -1249,6 +1260,9 @@ impl Tiles {
         let there = !desktop_is_up() && g.all.iter().all(|a| unsafe { !IsWindow(Some(hwnd(a.0))).as_bool() || !IsIconic(hwnd(a.0)).as_bool() });
         if there && now - g.since > ASIDE as u64 + SETTLE || now - g.since > 2000 {
             let g = self.gone.take();
+            if let Ok(mut gone) = GONE.lock() {
+                gone.clear();
+            }
             self.stage.over = false;
             self.stage.down();
             self.count("home");
