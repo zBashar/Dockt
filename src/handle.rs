@@ -265,10 +265,16 @@ impl Handle {
         let thin = if gap.upright { gap.at[2] - gap.at[0] } else { gap.at[3] - gap.at[1] } / scale;
         let (off, short) = ((1. - much) * (THICK - thin.min(THICK)) / 2. + 1., (1. - much) * LONG * 0.3 + 1.);
         let whole = if gap.upright { rect(off, short, THICK - off, LONG - short) } else { rect(short, off, LONG - short, THICK - off) };
-        let round = if self.square { 0. } else { whole.w().min(whole.h()) / 2. };
+        // As round as it can be, in every style that has round corners.
+        let round = if self.square { 0. } else { 400. };
         self.canvas.surface(whole, round, &self.look);
         let look = self.look;
+        // Beside a hard shadow the sheet is smaller: what stands on it keeps to its middle.
+        let body = self.canvas.body(whole, &look);
+        let by = ((body.l + body.r - whole.l - whole.r) / 2., (body.t + body.b - whole.t - whole.b) / 2.);
         let (bar, button) = self.parts();
+        let moved = |r: Rect| rect(r.l + by.0, r.t + by.1, r.r + by.0, r.b + by.1);
+        let (bar, button) = (moved(bar), moved(button));
         let ink = |hot: bool| if hot { look.text } else { look.dim };
         // The bar: a short line along the gap that gets longer under the mouse.
         let hot = self.hot == Some(Part::Bar) || self.held.is_some();
@@ -354,7 +360,13 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
                     // The rest happens as the mouse is given back.
                     _ = ReleaseCapture();
                 } else if let Some(gap) = with(|h| h.gap.filter(|_| h.at_point(l) == Some(Part::Swap))).flatten() {
-                    with(|h| h.go());
+                    // Gone at once: the windows are about to pass where it stands.
+                    with(|h| {
+                        (h.there, h.lit) = (0., 0.);
+                        h.light();
+                        h.go();
+                        h.step();
+                    });
                     crate::tile::swap(gap.first, gap.second);
                 }
             }

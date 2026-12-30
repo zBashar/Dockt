@@ -2363,7 +2363,7 @@ impl Canvas {
     }
 
     /// What of a ground is the sheet itself: Kashkool's leaves room for its hard shadow at the foot and to the right.
-    fn body(&self, r: Rect, look: &Look) -> Rect {
+    pub fn body(&self, r: Rect, look: &Look) -> Rect {
         let off = if look.shape == Shape::Kashkool && !look.contrast { hard(r) } else { 0. };
         if self.rtl.get() { rect(r.l + off, r.t, r.r, r.b - off) } else { rect(r.l, r.t, r.r - off, r.b - off) }
     }
