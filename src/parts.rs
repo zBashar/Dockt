@@ -61,13 +61,16 @@ pub fn look() {
     }
     std::thread::spawn(|| {
         let mut watch = Watch::new();
+        // The first look only gives the clocks to count from: told as it is, it would say that the processor rests.
+        watch.read();
+        if NOW.lock().unwrap_or_else(|e| e.into_inner()).0.is_none() {
+            let names = names();
+            NOW.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(names);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
         while WATCHED.load(Ordering::Relaxed) > ticks() {
             let load = watch.read();
             NOW.lock().unwrap_or_else(|e| e.into_inner()).1 = load;
-            if NOW.lock().unwrap_or_else(|e| e.into_inner()).0.is_none() {
-                let names = names();
-                NOW.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(names);
-            }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     });

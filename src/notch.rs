@@ -166,7 +166,8 @@ enum Hit {
 /// What moves over the stage while the board comes and goes, each a layer of its own.
 #[derive(Clone, Copy)]
 enum On {
-    Glass,
+    /// The ground, its edge and the line around it.
+    Shape(Piece),
     /// The words and keys of the song's board, and the bars at the end of the small notch.
     Words,
     /// And where the end of the notch was when they were drawn.
@@ -178,9 +179,6 @@ enum On {
     Pill(Rect),
     /// A part of the board, or the day; and how much of it there would be at rest.
     Part(Option<usize>, Rect, f32),
-    /// The line around: which corner, or which side, in halves from the left and from the top.
-    Corner(bool, bool),
-    Side(bool, bool),
     /// The clock drawn small, and drawn large.
     Clock(bool),
     /// The cover with the corners it has on a board, and round as in the small notch.
@@ -197,6 +195,16 @@ struct Staged {
     drawn: Option<u32>,
     /// How loud it was when the song's board was drawn.
     level: f32,
+}
+
+const KNOWS: usize = 47;
+
+/// Letters or a sign at one end of the small notch, and a word or two at the other.
+#[derive(Clone, PartialEq)]
+struct Note {
+    letters: String,
+    sign: u16,
+    words: String,
 }
 
 struct Notch {
@@ -237,6 +245,12 @@ struct Notch {
     tells: Way,
     volume: (u32, bool),
     level: f32,
+    /// What it says for a moment beside the clock (another language, tiling on or off), until when, and how far it is there.
+    note: Option<Note>,
+    note_till: u64,
+    /// What each card said last: the bar can be busy for a moment, and then that still stands.
+    said: HashMap<usize, (String, String)>,
+    noted: Way,
     over: bool,
     /// It was opened by a press or a key: it stays until something else is pressed.
     pinned: bool,
@@ -427,7 +441,30 @@ impl Notch {
     fn wide(&self) -> f32 {
         // As much at both ends, whatever stands there: the clock never moves.
         let song = SONG * self.song.at.max(0.);
-        self.small().1 + 2. * (song + (self.side_room() - song) * self.side.at.max(0.))
+        let ends = song + (self.side_room() - song) * self.side.at.max(0.);
+        // What it says for a moment takes the place of both.
+        self.small().1 + 2. * mix(ends, self.note_room(), self.noted.at.max(0.))
+    }
+
+    fn note_room(&self) -> f32 {
+        self.note.as_ref().map_or(0., |n| (self.canvas.measure(&n.words, Font::Strong).ceil() + 8.).max(SONG))
+    }
+
+    /// It says something right now, or will not let go of it yet.
+    fn says(&self) -> bool {
+        self.note.is_some() && ticks() < self.note_till && !self.wants && !self.tunes && !self.lent
+    }
+
+    fn noting(&self, r: Rect) {
+        let (look, there) = (self.look, pour::soft(self.noted.at, 0.45, 0.95) * (1. - self.open.at * 4.).max(0.));
+        let Some(note) = self.note.as_ref().filter(|_| there > 0.01) else { return };
+        let (spot, ink) = (small_cover(r), alpha(look.text, look.text.a * there));
+        if note.letters.is_empty() {
+            self.canvas.icon(note.sign, spot, 14., alpha(look.accent_text, there));
+        } else {
+            self.canvas.text_in(&note.letters, spot.inset(-4., 0.), Font::Strong, alpha(look.accent_text, there), Align::Center, false);
+        }
+        self.canvas.text_in(&note.words, rect(r.r - END - self.note_room(), TOP, r.r - END, TOP + SMALL), Font::Strong, ink, Align::Right, false);
     }
 
     fn pill(&self) -> Rect {
@@ -513,6 +550,9 @@ impl Notch {
         if !self.tunes && self.tune.at < 0.02 {
             self.louds = 0;
         }
+        if self.note.is_some() && self.noted.at < 0.005 && !self.says() {
+            self.note = None;
+        }
         if self.loud.at > 0.01 {
             let far = self.volume.0 as f32 - self.level;
             self.level += far * if self.held == Some(Hit::Sound) { 1. } else { 1. - (-passed / 70.).exp() };
@@ -550,6 +590,8 @@ impl Notch {
         let side = self.visits.is_none() && !self.beside().is_empty();
         moves |= self.side.step(now, to(side), if side { pour::PULL } else { (0.34, 0.95) });
         moves |= self.tune.step(now, to(self.tunes && song), if self.tunes { (0.46, 0.88) } else { (0.38, 1.) });
+        let says = self.note.is_some() && now < self.note_till && !self.wants && !self.tunes && !self.lent;
+        moves |= self.noted.step(now, to(says), if says { pour::PULL } else { (0.34, 0.95) });
         let loud = self.louds > 0;
         if self.tune.at < 0.02 {
             // The board comes with it, or without: it does not grow a second time on the way.
@@ -571,6 +613,7 @@ impl Notch {
             && !self.arranges
             && self.shelf.at < 0.001
             && self.paged == 0.
+            && self.noted.at < 0.001
             && self.pulled.is_none()
             && (self.tune.at < 0.01 || self.staged.as_ref().is_some_and(|s| s.card))
             && self.spread.rests(self.board_aim() / 100.)
@@ -627,6 +670,7 @@ impl Notch {
             && self.given.shown
             && self.song.rests(1.)
             && self.tells.rests(1.)
+            && self.noted.at < 0.001
             && self.side.rests(!self.beside().is_empty() as u8 as f32)
             && (self.tune.at < 0.02 || self.loud.rests((self.louds > 0) as u8 as f32))
     }
@@ -662,7 +706,7 @@ impl Notch {
         crate::parts::look();
         self.live(1500.);
         let round = if self.square { 0. } else { ROUND };
-        on.extend(self.canvas.stage_layer(Lies::Within, board, || self.canvas.bare(board, round, &look)).map(|r| (On::Glass, r)));
+        on.extend(self.canvas.stage_ground(board, round, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         if self.canvas.drops.get() && look.glass && !self.square {
             on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
         }
@@ -682,7 +726,7 @@ impl Notch {
         }
         self.canvas.part(1., 0.);
         self.canvas.mirror(false, self.most + 2. * ROOM);
-        self.set_rim(&mut on, board, round);
+        on.extend(self.canvas.stage_rim(board, round, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         // ---- the clock in two sizes, so that it is sharp small and large, and the cover
         let time = self.small().0;
         for large in [false, true] {
@@ -724,35 +768,10 @@ impl Notch {
         }
     }
 
-    /// The line around it, in eight pieces.
-    fn set_rim(&self, on: &mut Vec<(On, Rect)>, board: Rect, round: f32) {
-        if let Some(sheet) = self.canvas.stage_sheet(board, || self.canvas.rim(board, round, &self.look)) {
-            let c = if self.square { 4. } else { round };
-            for right in [false, true] {
-                for low in [false, true] {
-                    let (l, t) = (if right { board.r - c } else { board.l }, if low { board.b - c } else { board.t });
-                    let r = rect(l, t, l + c, t + c);
-                    self.canvas.stage_cut(Lies::Over, sheet, r);
-                    on.push((On::Corner(right, low), r));
-                }
-            }
-            for (upright, far) in [(false, false), (false, true), (true, false), (true, true)] {
-                let r = match (upright, far) {
-                    (false, false) => rect(board.l + c, board.t, board.r - c, board.t + 3.),
-                    (false, true) => rect(board.l + c, board.b - 3., board.r - c, board.b),
-                    (true, false) => rect(board.l, board.t + c, board.l + 3., board.b - c),
-                    (true, true) => rect(board.r - 3., board.t + c, board.r, board.b - c),
-                };
-                self.canvas.stage_cut(Lies::Over, sheet, r);
-                on.push((On::Side(upright, far), r));
-            }
-        }
-    }
-
     /// The layers of the song's own board.
     fn set_card(&mut self, on: &mut Vec<(On, Rect)>) -> bool {
         let (look, whole, own, pill) = (self.look, self.tune_full(), if self.square { 0. } else { TUNE_ROUND }, self.pill());
-        on.extend(self.canvas.stage_layer(Lies::Within, whole, || self.canvas.bare(whole, own, &look)).map(|r| (On::Glass, r)));
+        on.extend(self.canvas.stage_ground(whole, own, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         if self.canvas.drops.get() && look.glass && !self.square {
             on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
         }
@@ -766,7 +785,7 @@ impl Notch {
             self.canvas.part(1., 0.);
             on.extend(self.canvas.stage_shut(Lies::Within, aside).map(|r| (On::Words, r)));
         }
-        self.set_rim(on, whole, own);
+        on.extend(self.canvas.stage_rim(whole, own, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         let time = self.small().0;
         let (middle, half) = (dot(self.middle(), TOP + 58.), self.canvas.figures_wide(&time) * 7.5 + 8.);
         let r = rect(middle.x - half, middle.y - 12., middle.x + half, middle.y + 12.);
@@ -807,12 +826,12 @@ impl Notch {
         let card = self.staged.as_ref().is_some_and(|s| s.card);
         let (board, p) = if card { (self.tune_full(), self.tune.at) } else { (self.board(), self.open.at) };
         let k = self.canvas.corner_now(shape, round, &self.look);
-        let c = if self.square { 4. } else { k };
+        let whole = self.canvas.corner_now(board, if card { TUNE_ROUND } else { ROUND }, &self.look);
+        let c = if self.square { 1. } else { k / whole.max(1.) };
         let (spot, much) = self.last.as_ref().map_or((self.cover_place(), 0.), |_| self.cover_way());
         let (middle, size) = self.clock_way(shape);
         let stand = |on: &On, r: Rect| match *on {
-            // Swinging past its end the glass is drawn out a little with the shape.
-            On::Glass => Stand::onto(board, rect(board.l.min(shape.l), board.t, board.r.max(shape.r), board.b.max(shape.b)), 1.),
+            On::Shape(piece) => self.canvas.piece(piece, r, board, shape, c, p),
             // The small piece is drawn out with the shape while it goes over into the large one.
             On::Pill(was) => Stand::drawn(r, was, shape, 1. - pour::soft(p, 0.005, 0.09)),
             On::Words => {
@@ -826,12 +845,6 @@ impl Notch {
                 let there = (there * self.comes(part, at)).clamp(0., 1.);
                 Stand::low((1. - there) * 10., there)
             }
-            On::Corner(right, low) => {
-                let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });
-                Stand::onto(r, rect(l, t, l + c, t + c), 1.)
-            }
-            On::Side(false, far) => Stand::onto(r, rect(shape.l + c, if far { shape.b - 3. } else { shape.t }, (shape.r - c).max(shape.l + c), if far { shape.b } else { shape.t + 3. }), 1.),
-            On::Side(true, far) => Stand::onto(r, rect(if far { shape.r - 3. } else { shape.l }, shape.t + c, if far { shape.r } else { shape.l + 3. }, (shape.b - c).max(shape.t + c)), 1.),
             On::Clock(large) => {
                 let k = size / if large { self.tall() } else { 15. };
                 let (w, h) = (r.w() * k / 2., r.h() * k / 2.);
@@ -846,7 +859,7 @@ impl Notch {
             }
         };
         let at = self.staged.as_ref().map_or(Vec::new(), |s| s.on.iter().map(|(on, r)| stand(on, *r)).collect());
-        Moment { shape, round: k, at }
+        Moment { shape: self.canvas.cut_of(shape, &self.look), round: k, at }
     }
 
     /// The parts of the PC follow what is read of them, the fan turns as fast as the card works.
@@ -987,7 +1000,11 @@ impl Notch {
             // Small again: it goes back to the first screen, and the clock of the other one stands there again.
             self.go_to(None);
         }
-        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 && self.barred.is_none() && self.visits.is_none() {
+        if self.note.is_some() && !self.says() {
+            // It has been said: the notch goes back to what it was.
+            self.wake();
+        }
+        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 && self.barred.is_none() && self.visits.is_none() && self.note.is_none() {
             unsafe { _ = KillTimer(Some(self.hwnd), 5) };
         }
     }
@@ -1037,6 +1054,7 @@ impl Notch {
 
     /// Glass takes its picture of what is behind while the mouse rests on the small notch, beside everything that moves.
     fn prepare(&mut self) {
+        crate::parts::look();
         if self.open.at >= 0.02 || !self.look.sees() {
             return;
         }
@@ -1494,6 +1512,7 @@ impl Notch {
         self.clock(shape);
         self.cover_and_song(shape);
         self.timer(shape);
+        self.noting(shape);
         self.canvas.end();
     }
 
@@ -1549,7 +1568,7 @@ impl Notch {
         let edge = mix(4., 20., open);
         let to = if open > 0.02 { spot.l.min(shape.r - edge - spot.w()).max((shape.l + edge).min(from.l)) } else { spot.l };
         let spot = rect(to, spot.t, to + spot.w(), spot.b);
-        let much = (out.max(tune) * self.tells.at.clamp(0., 1.)).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
+        let much = (out.max(tune) * self.tells.at.clamp(0., 1.) * self.unsaid()).max(if self.wants || self.open.at > 0.3 { pour::soft(self.open.at, 0.1, 0.5) } else { 0. });
         // It goes when a page comes over its column, and when the song has no place on the board.
         let covered = self.place_of(MUSIC).is_some_and(|m| m.l < self.page_over.r && m.r > self.page_over.l && m.b > self.page_over.t);
         let much = if covered { much * (1. - turned(self.paged)) } else { much };
@@ -1572,7 +1591,12 @@ impl Notch {
 
     /// What stands beside the clock belongs to the small notch alone.
     fn ends(&self) -> f32 {
-        (1. - self.tune.at * 2.).max(0.) * (1. - self.open.at * 4.).max(0.) * self.tells.at.clamp(0., 1.)
+        (1. - self.tune.at * 2.).max(0.) * (1. - self.open.at * 4.).max(0.) * self.tells.at.clamp(0., 1.) * self.unsaid()
+    }
+
+    /// How much of the ends is free of what it says for a moment.
+    fn unsaid(&self) -> f32 {
+        1. - pour::soft(self.noted.at, 0., 0.45)
     }
 
     /// The bars: the time that is left takes their place.
@@ -2111,9 +2135,10 @@ impl Notch {
                 // The short name is the better one when it says which: a town, a prayer, a currency.
                 Some((_, own, says, "prayer" | "sun" | "world" | "rate")) => (crate::words::said(&own).to_string(), says),
                 Some((_, _, says, _)) => (crate::words::said(PARTS[part].words).to_string(), says),
-                None => (crate::words::said(PARTS[part].words).to_string(), "…".into()),
+                None => self.said.get(&part).cloned().unwrap_or_else(|| (crate::words::said(PARTS[part].words).to_string(), "…".into())),
             }
         };
+        self.said.insert(part, (name.clone(), says.clone()));
         let spot = rect(r.l, r.t + 8., r.l + 40., r.t + 48.);
         self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });
         self.canvas.icon(PARTS[part].sign, spot, 17., look.text);
@@ -2203,7 +2228,7 @@ impl Notch {
             (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
             (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
-            (0xE708, "Keep awake", on(self.given.awake), self.given.awake),
+            (0xE708, "Awake", on(self.given.awake), self.given.awake),
             if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available with HDR").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &[&self.settings.minutes.to_string()]), |_| self.beside()), self.given.timer.is_some()) },
             (0xF0E2, "Tiling", layout, self.settings.tiling),
         ];
@@ -2652,6 +2677,7 @@ impl Notch {
         out += &format!("arranges {}\r\nboard is {}\r\n", self.arranges as u8, self.board.text());
         let (time, _) = self.small();
         out += &format!("time {time_wide:.0} {size:.0} {time}\r\npage {:?}\r\nweather {} offline: {}\r\n", crate::sheet::on_now(), self.given.weather.town, self.given.weather.offline, time_wide = self.canvas.figures_wide(&time) * self.tall(), size = self.tall());
+        out += &format!("says {:.3} {}\r\n", self.noted.at, self.note.as_ref().map_or(String::new(), |n| format!("{} {}", n.letters, n.words)));
         out += &format!("song {:.3}\r\nwith {}\r\ntune {:.3}\r\nside {:.3} {}\r\n", self.song.at, if self.song.at > 0.01 { on(self.pill()) } else { String::new() }, self.tune.at, self.side.at, self.aside);
         for (r, hit) in &self.zones {
             out += &format!("zone {} {hit:?}\r\n", on(if self.full.at > 0.01 { self.canvas_flip(*r) } else { *r }));
@@ -2689,6 +2715,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         crate::beat::off(hwnd, 2);
                     }
                     n.redraw();
+                });
+            }
+            WM_TIMER if w.0 == KNOWS => {
+                _ = KillTimer(Some(hwnd), KNOWS);
+                // Read once ahead, so that the board is complete the first time it opens.
+                with(|n| {
+                    if n.settings.notched() {
+                        crate::parts::look();
+                        n.ask();
+                    }
                 });
             }
             WM_TIMER if w.0 == 5 => _ = with(|n| n.watch()),
@@ -2857,6 +2893,10 @@ pub fn start() {
             last: None,
             gone: 0,
             aside: String::new(),
+            said: HashMap::new(),
+            note: None,
+            note_till: 0,
+            noted: Way::default(),
             hidden: Way::default(),
             hides: false,
             cover: (0, Vec::new()),
@@ -2886,6 +2926,7 @@ pub fn start() {
         };
         notch.place();
         THE.with(|n| *n.borrow_mut() = Some(notch));
+        SetTimer(Some(hwnd), KNOWS, 2500, None);
     }
 }
 
@@ -3175,6 +3216,31 @@ pub fn loud(level: u32, off: bool, long: u64) -> bool {
         n.wake();
         true
     }) == Some(true)
+}
+
+/// Says something beside the clock for a moment, in the way the song stands there: the notch gets wider for it and small
+/// again after. False: it is not there, or open, and something else has to say it.
+fn note(new: Note, long: u64) -> bool {
+    with(|n| {
+        if !n.settings.notched() || n.hides || n.lent || n.wants || n.open.at >= 0.05 {
+            return false;
+        }
+        (n.tunes, n.louds) = (false, 0);
+        (n.note, n.note_till) = (Some(new), ticks() + long);
+        unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };
+        n.wake();
+        true
+    }) == Some(true)
+}
+
+/// The language the keyboard writes now: its letters and its name.
+pub fn writes(letters: &str, name: &str, long: u64) -> bool {
+    note(Note { letters: letters.into(), sign: 0, words: name.into() }, long)
+}
+
+/// A switch that was turned from elsewhere.
+pub fn says(sign: u16, words: &str) -> bool {
+    note(Note { letters: String::new(), sign, words: crate::words::said(words).into() }, 1800)
 }
 
 /// What hangs from it stays longer.

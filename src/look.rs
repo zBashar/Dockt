@@ -26,7 +26,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 #[path = "look/stage.rs"]
 mod stage;
-pub use stage::{Lies, Moment, Stand};
+pub use stage::{Lies, Moment, Piece, Stand};
 
 pub type Color = D2D1_COLOR_F;
 pub type Dot = Vector2;

@@ -160,6 +160,9 @@ pub struct Settings {
     /// the key that must be held for it (0: none).
     pub corners: [usize; 4],
     pub corner_key: u32,
+    /// The screens whose corners do something else, and the programs corners open: what Windows starts and the name.
+    pub corner_screens: Vec<(u32, [usize; 4])>,
+    pub corner_apps: Vec<(String, String)>,
     /// The keyboard's language was offered on the bar once already.
     pub tongue: bool,
     /// Two kinds of money, as "usd sar": what one of the first is worth in the second. Empty: none.
@@ -220,7 +223,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: 0, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, rate: String::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: 0, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new() }
     }
 }
 
@@ -241,6 +244,12 @@ pub fn try_on(style: Option<usize>, own: usize) -> bool {
     let other = *t != new;
     *t = new;
     other
+}
+
+fn corners(value: &str) -> [usize; 4] {
+    let mut out = [0; 4];
+    value.trim().split(',').take(4).enumerate().for_each(|(i, v)| out[i] = crate::corners::still(v.parse().unwrap_or(0)));
+    out
 }
 
 impl Settings {
@@ -375,7 +384,9 @@ impl Settings {
                 "tile_keys_on" => s.tile_keys_on = on,
                 "tile_used" => s.tile_used = on,
                 "aside" => s.aside = on,
-                "corners" => value.trim().split(',').take(4).enumerate().for_each(|(i, v)| s.corners[i] = v.parse().unwrap_or(0).min(crate::corners::DOES.len() - 1)),
+                "corners" => s.corners = corners(value),
+                "corner_screens" => s.corner_screens = value.trim().split(';').filter_map(|p| p.split_once(':')).filter_map(|(k, c)| Some((k.parse().ok()?, corners(c)))).collect(),
+                "corner_apps" => s.corner_apps = value.trim().split('|').filter_map(|a| a.split_once('>')).map(|(id, name)| (id.into(), name.into())).collect(),
                 "corner_key" => s.corner_key = value.trim().parse().unwrap_or(0).min(4),
                 "rate" => s.rate = value.trim().to_lowercase(),
                 _ => {}
@@ -510,13 +521,45 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\nboard={}\r\ncursor={}\r\ncursor_colour={}\r\ncursor_size={}\r\ntile_screens={}\r\ntile_pads={}\r\ntile_drag={}\r\ntile_speed={}\r\ntile_join_at={}\r\ntile_fill={}\r\ntile_float={}\r\ntile_big={}\r\ntile_join={}\r\ntile_alone={}\r\ntile_keys={}\r\ntile_keys_on={}\r\ntile_used={}\r\naside={}\r\ncorners={}\r\ncorner_key={}\r\n",
+            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\nrate={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\nboard={}\r\ncursor={}\r\ncursor_colour={}\r\ncursor_size={}\r\ntile_screens={}\r\ntile_pads={}\r\ntile_drag={}\r\ntile_speed={}\r\ntile_join_at={}\r\ntile_fill={}\r\ntile_float={}\r\ntile_big={}\r\ntile_join={}\r\ntile_alone={}\r\ntile_keys={}\r\ntile_keys_on={}\r\ntile_used={}\r\naside={}\r\ncorners={}\r\ncorner_key={}\r\ncorner_screens={}\r\ncorner_apps={}\r\n",
             self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), self.style().name, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate
             , self.colour.map(|c| format!("{c:06X}")).unwrap_or_default(), b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring, self.board, self.cursor, self.cursor_colour.map(|c| format!("{c:06X}")).unwrap_or_default(), self.cursor_size
-            , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key);
+            , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key
+            , self.corner_screens.iter().map(|(k, c)| format!("{k}:{}", c.map(|c| c.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.corner_apps.iter().map(|(id, name)| format!("{id}>{name}")).collect::<Vec<_>>().join("|"));
         _ = std::fs::write(file(), text);
         self.tell();
         self.look = worn;
+    }
+
+    /// What the corners of this screen do.
+    pub fn corners_of(&self, screen: u32) -> [usize; 4] {
+        self.corner_screens.iter().find(|s| s.0 == screen).map_or(self.corners, |s| s.1)
+    }
+
+    /// Gives a corner of a screen something to do. With a single screen (`only`) it is what every screen gets.
+    pub fn corner_set(&mut self, screen: u32, only: bool, corner: usize, does: usize) {
+        let mut now = self.corners_of(screen);
+        now[corner] = does;
+        if only {
+            self.corners = now;
+            self.corner_screens.retain(|s| s.0 != screen);
+        } else {
+            self.corner_screens.retain(|s| s.0 != screen);
+            self.corner_screens.push((screen, now));
+        }
+    }
+
+    /// The number for a corner that opens this program. A place no corner uses any more is taken again.
+    pub fn corner_app(&mut self, id: &str, name: &str) -> usize {
+        let clean = |t: &str| t.replace(['|', '>', '\r', '\n'], " ");
+        let app = (clean(id), clean(name));
+        let used = |n: usize| self.corners.contains(&n) || self.corner_screens.iter().any(|s| s.1.contains(&n));
+        let i = match self.corner_apps.iter().position(|a| *a == app) {
+            Some(i) => i,
+            None => (0..self.corner_apps.len()).find(|i| !used(crate::corners::APP + i)).unwrap_or(self.corner_apps.len()),
+        };
+        if i == self.corner_apps.len() { self.corner_apps.push(app) } else { self.corner_apps[i] = app }
+        crate::corners::APP + i
     }
 
     /// The gaps of a screen, or those of all, to change. A screen gets gaps of its own by it.

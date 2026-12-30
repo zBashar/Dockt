@@ -95,8 +95,6 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
       }
       [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
     }
-    # What Windows shows when it is asked for each screen's own part of the desktop.
-    $p = [L]::FindWindowW("Progman", $nul); Take $rest; foreach ($s in $screens) { $own = [L]::Over($p, $s.Left, $s.Top, $s.Width, $s.Height, $s.Left - $whole.Left, $s.Top - $whole.Top, $s.Right - $whole.Left, $s.Bottom - $whole.Top); Take $now; "        asked for its own part at $($s.Left): $([L]::Differ($rest, $now, $whole.Width * 4, $s.Left - $whole.Left, $s.Top - $whole.Top, $s.Width, $s.Height, [int[]]@())) thousandths differ"; if ($s -eq $screens[-1]) { Say "part $($wide[0]) $kind" $shot }; [L]::DestroyWindow($own) | Out-Null; Start-Sleep -Milliseconds 300 }
     if ($extra) { Stop-Process $extra.Id -Force; Start-Sleep 1; [L]::SystemParametersInfoW(20, 0, "$PWD\tiles.bmp", 3) | Out-Null; Start-Sleep 1 }
   }
 }
