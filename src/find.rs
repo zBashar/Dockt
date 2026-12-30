@@ -621,6 +621,8 @@ struct Find {
     card_at: u64,
     /// Where the results end and the card begins, where a press on the card does what, and which is under the mouse.
     split: f32,
+    /// Where each result was drawn, so that the pointer always finds the one it is on.
+    lines: Vec<Rect>,
     acts: Vec<(Rect, Way)>,
     hot_way: Option<usize>,
     /// The chip that closes the window.
@@ -1735,6 +1737,7 @@ impl Find {
         // Everything below is reckoned from the top of the surface.
         let top = whole.t + FIELD;
         self.acts.clear();
+        self.lines.clear();
         if self.found.is_empty() {
             self.split = whole.r;
             self.canvas.text_in("No results", rect(0., top + 8., whole.r, top + 8. + ROW), Font::Body, look.dim, Align::Center, false);
@@ -1753,6 +1756,7 @@ impl Find {
         } else {
             crate::beat::on(self.hwnd, 1);
         }
+        self.lines = (0..self.found.len()).map(|i| rect(0., top + 8. + i as f32 * ROW, self.split, top + 8. + (i + 1) as f32 * ROW)).collect();
         let since = now.saturating_sub(self.listed) as f32;
         let t = top + 8. + self.slid * ROW;
         self.canvas.fill(rect(8., t, self.split - rules::GAP, t + ROW), faded(look.chosen, rules::ease(since / rules::CONTENT)), round(rules::inner(rules::PANEL, 8.)));
@@ -2127,6 +2131,9 @@ impl Find {
         out += &format!("esc {:.0} {:.0}\r\n", (self.esc.l + self.esc.r) / 2., (self.esc.t + self.esc.b) / 2.);
         if !self.typed.is_empty() && let Some(f) = self.found.get(self.chosen) {
             out += &format!("card {}\r\n", f.name);
+            for (n, r) in self.lines.iter().enumerate() {
+                out += &format!("row {n} {:.0} {:.0}\r\n", (r.l + r.r) / 2., (r.t + r.b) / 2.);
+            }
             for (n, (r, way)) in self.acts.iter().enumerate() {
                 let words = ways(f, &self.menu).get(n).map_or("", |w| w.1);
                 out += &format!("action {n} {way:?} {:.0} {:.0} {words}\r\n", (r.l + r.r) / 2., (r.t + r.b) / 2.);
@@ -2350,9 +2357,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.hot_way = on;
                         s.redraw();
                     }
-                    let y = p.y - s.panel.t - FIELD - 8.;
-                    if p.x < s.split && y >= 0. && ((y / ROW) as usize) < s.found.len() {
-                        let row = (y / ROW) as usize;
+                    if let Some(row) = s.lines.iter().position(|r| r.has(p)).filter(|n| *n < s.found.len()) {
                         if message == WM_LBUTTONUP {
                             s.chosen = row;
                             s.act(row);
@@ -2415,7 +2420,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);
