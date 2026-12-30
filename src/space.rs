@@ -56,6 +56,9 @@ struct Card {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     scene: usize,
+    /// This PC has no graphics card that can do it: Windows reckons the picture on the processor. Then it is made half
+    /// as wide and high, and is waited for, so that `live.rs` knows what it costs and gives everything else its room.
+    slow: Option<ID3D11Query>,
     whole: ID3D11VertexShader,
     paint: ID3D11PixelShader,
     maps: Vec<Option<ID3D11ShaderResourceView>>,
@@ -113,12 +116,21 @@ impl Card {
     fn new(scene: usize) -> Result<Card> {
         unsafe {
             let (mut device, mut context) = (None, None);
+            let mut slow = false;
             for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+                slow = kind == D3D_DRIVER_TYPE_WARP;
                 if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&[D3D_FEATURE_LEVEL_11_0]), D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context)).is_ok() {
                     break;
                 }
             }
             let (device, context): (ID3D11Device, ID3D11DeviceContext) = (device.ok_or_else(lost)?, context.ok_or_else(lost)?);
+            // A PC without a card may still name Windows' own processor drawing ("Basic Render") as one.
+            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?;
+            slow |= adapter.VendorId == 0x1414;
+            let mut done = None;
+            if slow {
+                device.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 }, Some(&mut done))?;
+            }
             // Never more than one picture waits for the card: a slow one is noticed, and gets fewer to draw.
             device.cast::<IDXGIDevice1>()?.SetMaximumFrameLatency(1)?;
             let mut maps = Vec::new();
@@ -154,7 +166,17 @@ impl Card {
             device.CreateSamplerState(&how, Some(&mut around))?;
             let sort = D3D11_BUFFER_DESC { ByteWidth: 16, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
             device.CreateBuffer(&sort, None, Some(&mut now))?;
-            Ok(Card { device, context, scene, whole: whole.ok_or_else(lost)?, paint: paint.ok_or_else(lost)?, maps, around: around.ok_or_else(lost)?, now: now.ok_or_else(lost)? })
+            Ok(Card { device, context, scene, slow: done, whole: whole.ok_or_else(lost)?, paint: paint.ok_or_else(lost)?, maps, around: around.ok_or_else(lost)?, now: now.ok_or_else(lost)? })
+        }
+    }
+}
+
+impl Drop for Card {
+    fn drop(&mut self) {
+        // Windows takes such things apart later, when it next has something to draw: here nothing comes next.
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
         }
     }
 }
@@ -164,6 +186,8 @@ pub struct Face {
     window: HWND,
     scene: usize,
     size: (i32, i32),
+    /// How large the picture itself is.
+    drawn: (i32, i32),
     /// Made with the first picture, and again when the graphics card was taken away (a new driver, a long sleep).
     swap: Option<(IDXGISwapChain, ID3D11RenderTargetView)>,
 }
@@ -171,7 +195,7 @@ pub struct Face {
 impl Face {
     /// Nothing when this PC cannot draw it: then the desktop stays as it is.
     pub fn new(window: HWND, scene: usize, size: (i32, i32)) -> Option<Face> {
-        let mut face = Face { window, scene, size, swap: None };
+        let mut face = Face { window, scene, size, drawn: size, swap: None };
         face.ready().ok().map(|_| face)
     }
 
@@ -186,8 +210,9 @@ impl Face {
             }
             let card = c.as_ref().ok_or_else(lost)?;
             if self.swap.is_none() {
+                self.drawn = if card.slow.is_some() { (self.size.0 / 2, self.size.1 / 2) } else { self.size };
                 let about = DXGI_SWAP_CHAIN_DESC {
-                    BufferDesc: DXGI_MODE_DESC { Width: self.size.0.max(1) as u32, Height: self.size.1.max(1) as u32, Format: DXGI_FORMAT_B8G8R8A8_UNORM, ..Default::default() },
+                    BufferDesc: DXGI_MODE_DESC { Width: self.drawn.0.max(1) as u32, Height: self.drawn.1.max(1) as u32, Format: DXGI_FORMAT_B8G8R8A8_UNORM, ..Default::default() },
                     SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                     BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     BufferCount: 1,
@@ -220,7 +245,7 @@ impl Face {
         let shown = CARD.with(|c| {
             let c = c.borrow();
             let (Some(card), Some((swap, view))) = (c.as_ref(), self.swap.as_ref()) else { return false };
-            let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+            let (w, h) = (self.drawn.0 as f32, self.drawn.1 as f32);
             let now = [w, h, t, 0f32];
             unsafe {
                 let x = &card.context;
@@ -234,6 +259,18 @@ impl Face {
                 x.PSSetSamplers(0, Some(&[Some(card.around.clone())]));
                 x.PSSetConstantBuffers(0, Some(&[Some(card.now.clone())]));
                 x.Draw(3, 0);
+                if let Some(done) = &card.slow {
+                    x.End(done);
+                    x.Flush();
+                    // S_FALSE until it is drawn.
+                    for _ in 0..500 {
+                        let mut yes = BOOL(0);
+                        if x.GetData(done, Some(&mut yes as *mut _ as *mut _), 4, 0).is_err() || yes.as_bool() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
                 swap.Present(0, DXGI_PRESENT(0)).is_ok()
             }
         });

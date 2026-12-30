@@ -235,22 +235,22 @@ float3 scene(float2 p, float pix, float t, float wide) {
 // The Carina Nebula as the Webb telescope saw it. The camera drifts through it: what glows lies deeper than what is
 // dark, so the ridge moves before the haze, and stars of our own go by in front.
 float3 scene(float2 p, float pix, float t, float wide) {
-    float zoom = 1.13 + 0.05 * sin(t * 0.0091);
-    float2 way = float2(sin(t * 0.0113), 0.6 * cos(t * 0.0083));
+    float zoom = 1.23 + 0.06 * sin(t * 0.026);
+    float2 way = float2(sin(t * 0.031), 0.6 * cos(t * 0.023));
     // The picture always fills the screen, whatever its shape: PICTURE is how much wider it is than high.
     float fill = max(wide / PICTURE, 1.0);
     float2 q = p / (fill * zoom);
-    float2 uv = float2(q.x / PICTURE + 0.5, q.y + 0.5) + way * 0.012 / fill;
+    float2 uv = float2(q.x / PICTURE + 0.5, q.y + 0.5) + way * 0.024 / fill;
     // Depth, from the picture made very soft: the ridge below is near, the haze above far.
     float near1 = TEXL(0, uv, 6.5).x * 0.7 + TEXL(0, uv, 6.5).z * -0.5;
     float depth = clamp(smoothstep(0.30, 0.95, uv.y) * 0.8 + near1 * 0.7, 0.0, 1.0);
-    uv += way * float2(0.0105, 0.0075) * (depth - 0.4) / fill;
+    uv += way * float2(0.022, 0.014) * (depth - 0.4) / fill;
     // The haze itself is never quite still.
-    float2 h = float2(rough(uv * float2(PICTURE, 1.0) * 5.0 + t * 0.012), rough(uv * float2(PICTURE, 1.0) * 5.0 + 9.0 - t * 0.010)) - 0.5;
-    uv += h * 0.0035 * (1.0 - depth);
+    float2 h = float2(rough(uv * float2(PICTURE, 1.0) * 5.0 + t * 0.05), rough(uv * float2(PICTURE, 1.0) * 5.0 + 9.0 - t * 0.04)) - 0.5;
+    uv += h * 0.006 * (1.0 - depth);
     float3 c = linear3(TEXL(0, uv, max(log2(TALL * pix / (fill * zoom)), 0.0)).xyz);
     c *= 1.0 + 0.10 * (rough(uv * 3.0 + t * 0.02) - 0.5);
-    float2 s1 = p * 0.94 + way * 0.030, s2 = p * 0.86 + way * 0.060;
+    float2 s1 = p * 0.94 + way * 0.07, s2 = p * 0.86 + way * 0.13;
     c += stars(s1, 0.13, pix, t, 5.0) * 0.55 + stars(s2, 0.31, pix, t, 23.0) * 0.9;
     return c * 0.92;
 }

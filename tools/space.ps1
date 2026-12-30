@@ -31,15 +31,19 @@ foreach ($scene in "moon", "earth", "jupiter", "carina", "milky way") {
   $rate = [Math]::Round(([int]$z.drawn - [int]$s.drawn) / $spent, 1); $light = Bright $a; $moved = Differ $a $b
   "$scene`: first picture within $came s, $rate pictures a second, $($after[0]) MB, $([Math]::Round(100 * ($after[1] - $before[1]) / $spent)) % of one processor"
   Check ($z.refused -eq "0" -and $z.behind -eq "1" -and $z.visible -eq "1" -and [int]$z.drawn -gt [int]$s.drawn) "$scene is drawn behind the icons ($($z.drawn) pictures)"
+  # Some of GitHub's PCs show Windows' welcome over the whole desktop: there the wallpaper is drawn but cannot be seen.
+  if ($light[0] -gt 200) { "covered: $scene cannot be looked at here"; continue }
   Check ($light[1] -gt 90 -and $light[0] -gt 2) "$scene is not black: $($light[0]) on average, $($light[1]) at most"
   Check ($moved -gt 0.5) "$scene moves: $moved % of it is different after 6 seconds"
   if (Test-Path "$env:DOCKT_FOLDER\space-error.txt") { Get-Content "$env:DOCKT_FOLDER\space-error.txt"; Remove-Item "$env:DOCKT_FOLDER\space-error.txt" }
   Print $b $scene.Replace(" ", "-")
 }
 # ---- chosen on the page itself, one after the other, then none: what they took goes again
-$walls = "DocktWalls"; Tell $walls 0x805A 2; Start-Sleep 3; Print (Look) "page"
+function None { Begin ""; Tell "Dockt" 0x800B; Start-Sleep 3; (Weight)[0] }
+$rest = @(None); foreach ($n in 1..5) { foreach ($scene in "moon", "earth", "carina") { Begin $scene; Tell "Dockt" 0x800B; Start-Sleep 2 }; $rest += None }
+Check ($rest[5] - $rest[2] -lt 4) "fifteen changes leave nothing behind, at rest between them: $($rest -join ' ') MB ($start before the first)"
+Begin "moon"; Tell "Dockt" 0x800B; $walls = "DocktWalls"; Tell $walls 0x805A 2; Start-Sleep 3; Print (Look) "page"
 Tell $walls 0x805A 0; Start-Sleep 2
-Begin ""; Tell "Dockt" 0x800B; Start-Sleep 4; $end = (Weight)[0]; $z = Live
-Check ($z.visible -eq "0" -or -not $z.scene) "taken away, the desktop is as it was"
-Check ($end -lt $start + 25) "and the memory is given back: $start MB before, $end MB after"
+$end = @(None)[-1]; $z = Live
+Check ($z.visible -eq "0" -or -not $z.scene) "taken away, the desktop is as it was ($end MB after the page was open too)"
 "$fails failed"; exit $fails
