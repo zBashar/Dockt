@@ -51,11 +51,50 @@ pub fn shown(all: &[Task], show: i32, apart: bool, down: impl Fn(isize) -> bool,
     out
 }
 
+/// The apps of a further dock: with their windows where they are open, else just as signs.
+pub fn own_apps(known: &[Task], own: &[(String, String)]) -> Vec<Task> {
+    own.iter()
+        .map(|(path, name)| {
+            let mut t = known.iter().find(|t| t.path.eq_ignore_ascii_case(path) || t.pin.eq_ignore_ascii_case(path)).cloned().unwrap_or_else(|| Task { key: path.to_lowercase(), name: name.clone(), path: path.clone(), pin: String::new(), windows: Vec::new() });
+            t.pin = path.clone();
+            t
+        })
+        .collect()
+}
+
 impl Dock {
+    /// The settings; a further dock has its own place, size and habits in them.
+    pub(super) fn take_settings(&mut self) {
+        self.settings = Settings::load();
+        if self.n > 0 {
+            self.own = docks::of(self.n);
+            let (s, o) = (&mut self.settings, &self.own);
+            (s.dock, s.dock_side, s.dock_on, s.dock_pin, s.dock_hide) = (o.on, o.side, o.screen, o.pin, o.hide);
+        }
+    }
+
+    pub(super) fn bare(&self) -> bool {
+        self.n > 0 && self.own.bare
+    }
+
+    /// How far a further dock hangs off its edge, in pixels: never so far that its names would leave the screen.
+    pub(super) fn away(&self) -> f32 {
+        if self.n == 0 || self.own.away <= 0. {
+            return 0.;
+        }
+        let on = haul::screen_of(self.screen()).0;
+        let far = (if self.side().upright() { on.right - on.left } else { on.bottom - on.top }) as f32;
+        (self.own.away * far).min(far - self.tall() * self.canvas.scale()).max(0.)
+    }
+
     /// Takes the programs as the bar knows them, and shows of them what is to be shown. True: something changed.
     pub(super) fn sort_out(&mut self) -> bool {
         let down = |w: isize| unsafe { IsIconic(HWND(w as _)).as_bool() };
-        let now = shown(&self.known, ways::get(ways::SHOW), ways::on(ways::APART), down, |p| items::of(p).is_some_and(|o| o.hide));
+        let now = if self.n > 0 {
+            shown(&own_apps(&self.known, &docks::of(self.n).apps), 0, ways::on(ways::APART), down, |_| false)
+        } else {
+            shown(&self.known, ways::get(ways::SHOW), ways::on(ways::APART), down, |p| items::of(p).is_some_and(|o| o.hide))
+        };
         let same = self.tasks.len() == now.len() && self.tasks.iter().zip(&now).all(|(a, b)| a.key == b.key && a.windows == b.windows);
         if !same {
             self.tasks = now;
@@ -71,6 +110,10 @@ impl Dock {
     pub(super) fn begin_in(&self, long: f32, total: f32) -> f32 {
         let room = self.ends() + SPARE;
         let most = (long - total - room).max(room);
+        if self.n > 0 {
+            let at = self.own.along.map_or((long - total) / 2., |a| a * long - total / 2.);
+            return if total + 2. * room >= long { (long - total) / 2. } else { at.clamp(room, most) };
+        }
         let at = match ways::get(ways::ALIGN) {
             0 => room,
             2 => most,
@@ -156,7 +199,7 @@ impl Dock {
 
     /// The shortcut that was chosen, asked of Windows. Another program may have it already; then nothing happens.
     pub(super) fn shortcut(&mut self) {
-        let which = if self.settings.dock { ways::get(ways::KEY) } else { 0 };
+        let which = if self.settings.dock && self.n == 0 { ways::get(ways::KEY) } else { 0 };
         if which == self.key {
             return;
         }
@@ -336,6 +379,9 @@ impl Dock {
 
     /// The order without the windows that stood apart: their numbers mean nothing the next time.
     pub(super) fn write_order(&self) {
+        if self.n > 0 {
+            return docks::change(self.n, |o| o.order = self.order.iter().filter(|o| !o.contains(PART)).cloned().collect());
+        }
         _ = std::fs::write(order_file(), self.order.iter().filter(|o| !o.contains(PART)).map(|o| format!("{o}\r\n")).collect::<String>());
     }
 
@@ -424,12 +470,12 @@ fn mirrored(p: &Picture) -> Option<Picture> {
 
 /// Changes one thing about how the dock behaves, and shows it.
 pub fn follow() {
-    with(|d| d.follow());
+    each(|d| d.follow());
 }
 
 /// The picture of this thing, or its name, is another one now.
 pub fn anew(path: &str) {
-    with(|d| {
+    each(|d| {
         d.pictures.remove(path);
         d.icons.remove(path);
         d.icons.remove(&format!("mirror:{path}"));
@@ -440,24 +486,24 @@ pub fn anew(path: &str) {
 
 /// Only a name changed.
 pub fn renamed() {
-    with(|d| {
+    each(|d| {
         d.fill();
     });
 }
 
 /// The picture of this thing as it stands on the dock.
 pub fn picture_of(path: &str) -> Option<Picture> {
-    with(|d| d.pictures.get(path).filter(|p| !p.pixels.is_empty()).cloned()).flatten()
+    (0..docks::MOST).find_map(|n| as_dock(n, || with(|d| d.pictures.get(path).filter(|p| !p.pixels.is_empty()).cloned())).flatten())
 }
 
 /// An app asks for attention.
 pub fn calls(window: isize) {
-    with(|d| d.calls(window));
+    each(|d| d.calls(window));
 }
 
 /// The apps and commands the dock knows, for the settings: path, usual name, and whether it is kept there.
 pub fn all() -> Vec<(String, String, bool)> {
-    with(|d| d.known.iter().map(|t| (t.path.clone(), t.name.clone(), !t.pin.is_empty())).collect()).unwrap_or_default()
+    first(|d| d.known.iter().map(|t| (t.path.clone(), t.name.clone(), !t.pin.is_empty())).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -481,6 +527,13 @@ mod tests {
         assert_eq!(keys(&all, 3, false), ["b", "cmd:lock"]);
         assert_eq!(keys(&all, 0, true), ["a", "b", "b/7", "c", "cmd:lock"]);
         assert_eq!(plain(&format!("b{PART}7")), "b");
+    }
+
+    #[test]
+    fn a_further_dock_shows_only_its_own() {
+        let all = [t("a", true, &[4]), t("b", false, &[])];
+        let own = own_apps(&all, &[("A".into(), "x".into()), ("C:\\new.exe".into(), "New".into())]);
+        assert_eq!((own.len(), own[0].windows.clone(), own[0].name.as_str(), own[1].key.as_str(), own[1].name.as_str()), (2, vec![4], "a", "c:\\new.exe", "New"));
     }
 
     #[test]

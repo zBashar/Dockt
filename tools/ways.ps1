@@ -54,17 +54,33 @@ $own = New-Object Drawing.Bitmap 256, 128; $g = [Drawing.Graphics]::FromImage($o
 [IO.File]::WriteAllText("$f\own.txt", "$($paint.ToLower())`t00aa.img`tDUNE`t`t0`t0`t0`r`n")
 [IO.File]::WriteAllText("$f\order.txt", "sign`r`n$($pad.ToLower())`r`nrule:1`r`n$($paint.ToLower())`r`ncmd:lock`r`ncmd:play`r`ncmd:dockt`r`nline`r`ndownloads`r`nbin`r`n")
 $soon = (Get-Date).AddMinutes(5); [IO.File]::WriteAllText("$f\alarms.txt", "1`t$($soon.Hour * 60 + $soon.Minute)`t0`tCoffee at DUNE`t$pad`r`n0`t435`t62`tMorning`t`r`n")
+# A second dock on the right, free of its edge and without a ground, and a third one on the left that is still empty.
+[IO.File]::WriteAllText("$f\dock-2.txt", "on=1`r`nside=2`r`nbare=1`r`nsize=52`r`nalong=0.6`r`naway=0.2`r`napp=$pad`tCharacter Map`r`napp=cmd:mute`tMute`r`napp=cmd:lock`tLock`r`nfolder=$env:SystemRoot\Fonts`r`n")
+[IO.File]::WriteAllText("$f\dock-3.txt", "on=1`r`nside=1`r`nsize=40`r`n")
 Away; Start-Process $Exe; Start-Sleep 9
 State | Select-Object -First 40; Look-Foot "dock"
 Check ((Items | Where-Object name -eq "DUNE") -ne $null) "the second app has its own name"
 Check ((Items | Where-Object what -like "Rule*").Count -eq 1 -or (Items | Where-Object what -like "Rule*") -ne $null) "a separator stands where it was put"
+function State-Of($n) { [W]::PostMessageW([W]::FindWindowW("DocktDock", "Dockt $n"), 0x8047, $none, $none) | Out-Null; Start-Sleep -Milliseconds 450; Get-Content "$f\dock-$n-shown.txt" }
+function Items-Of($n) { State-Of $n | Where-Object { $_ -match '^item (-?\d+) (-?\d+) (\S+) (\S+) (.*)$' } | ForEach-Object { [pscustomobject]@{ x = [int]$Matches[1]; y = [int]$Matches[2]; what = $Matches[3]; name = $Matches[5] } } }
+$two = @(Items-Of 2); $two | Format-Table | Out-String; Check ($two.Count -eq 4 -and [Math]::Abs($two[0].x - $two[3].x) -le 2 -and $two[0].x -lt $screen.Width * 0.85) "the second dock holds its four things, off its edge: $($two.Count) at $($two[0].x)"
+Mouse $two[0].x $two[0].y; Start-Sleep -Milliseconds 700; Look "docks" 0 0 $screen.Width $screen.Height
+$three = @(Items-Of 3); Check ($three.Count -eq 1 -and $three[0].what -eq "Add") "an empty dock offers to add apps"
 On "DUNE"; Look-Foot "own-icon"
 Away
-foreach ($p in @(13, "behavior"), @(14, "apps"), @(15, "alarms"), @(16, "backup"), @(3, "dock")) { Page $p[0]; Look-Window "$($p[1])" "DocktEdit"; if ($p[0] -in 13, 14, 15) { foreach ($more in 1..$(if ($p[0] -eq 13) { 4 } else { 1 })) { Wheel 5; Look-Window "$($p[1])-$more" "DocktEdit" } } }
+foreach ($p in @(13, "behavior"), @(14, "apps"), @(15, "alarms"), @(16, "backup"), @(17, "docks"), @(3, "dock")) { Page $p[0]; Look-Window "$($p[1])" "DocktEdit"; if ($p[0] -in 13, 14, 15, 17) { foreach ($more in 1..$(if ($p[0] -eq 13) { 4 } else { 1 })) { Wheel 5; Look-Window "$($p[1])-$more" "DocktEdit" } } }
 if ($OnlyPages) { Page 6; Wheel 4; Look-Window "windows" "DocktEdit"; Quit; "$fails failed"; if ($fails) { exit 1 }; exit 0 }
 # ---- the page of the behaviour changes the dock
 Page 13; Press "Way(To(1, 1))"; Check ((Get-Content "$f\ways.txt") -contains "middle=1") "a middle click brings to the front now"
-Press "Way(Usual)" ; Key @(0x1B); Start-Sleep 1
+Press "Way(Usual)"
+# ---- the further docks: taken away, one app less, and carried to another place by hand
+Page 17; Press "Way(DockOf(2))"; Wheel 40; Press "Way(DockGone)"; Check ((Get-Content "$f\dock-3.txt") -contains "on=0") "the third dock is gone"
+Page 17; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 3) "an app less on the second dock"; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 4) "and there again"
+Key @(0x1B); Start-Sleep 1; $s = State-Of 2 | Where-Object { $_ -like "shelf *" }; $r = $s.Substring(6).Split(" ") | ForEach-Object { [int]$_ }
+Mouse ([int](($r[0] + $r[2]) / 2)) ($r[1] + 5); [W]::mouse_event(2, 0, 0, 0, $none); foreach ($k in 1..20) { [W]::SetCursorPos([int](($r[0] + $r[2]) / 2 - $k * 12), [int]($r[1] + 5 + $k * 2)) | Out-Null; [W]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 30 }; Start-Sleep -Milliseconds 900; Look "docks-carried" 0 0 $screen.Width $screen.Height; [W]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Away
+$n = State-Of 2 | Where-Object { $_ -like "shelf *" }; Look "docks-let-go" 0 0 $screen.Width $screen.Height; Get-Content "$f\dock-2.txt" | Select-Object -First 10; Check ($n -ne $s) "it stays where it was let go: $s, then $n"
+$two = @(Items-Of 2) | Where-Object name -eq "Character Map"; Mouse $two.x $two.y; Click 8 16; Start-Sleep 1; Look "docks-menu" 0 0 $screen.Width $screen.Height; Key @(0x1B); Start-Sleep 1
+[IO.File]::WriteAllText("$f\dock-2.txt", "on=0`r`n")
 # ---- clicks
 function Apps { @(Get-Process charmap -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0) }
 Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force

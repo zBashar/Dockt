@@ -68,6 +68,7 @@ pub mod toast;
 pub mod update;
 pub mod usage;
 pub mod walls;
+pub mod docks;
 pub mod ways;
 pub mod weather;
 pub mod weigh;

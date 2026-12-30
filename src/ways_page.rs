@@ -3,6 +3,7 @@
 use super::*;
 use crate::backup::{self, Reset};
 use crate::ways::{self, Kind, WAYS};
+use crate::docks;
 use crate::{alarms, items};
 
 /// The two further pages of the dock are reached from its own, and stand under it on the left.
@@ -10,8 +11,9 @@ pub(super) const BEHAVES: usize = 12;
 pub(super) const APPS: usize = 13;
 pub(super) const ALARMS: usize = 14;
 pub(super) const BACKUP: usize = 15;
+pub(super) const DOCKS: usize = 16;
 const DOCK: usize = 2;
-const TABS: [(usize, &str); 3] = [(DOCK, "Appearance"), (BEHAVES, "Behavior"), (APPS, "Apps and commands")];
+const TABS: [(usize, &str); 4] = [(DOCK, "Appearance"), (BEHAVES, "Behavior"), (APPS, "Apps and commands"), (DOCKS, "More docks")];
 /// Which of the lines one types into belong to these pages.
 const NAME: usize = 4;
 const WORDS: usize = 5;
@@ -37,6 +39,17 @@ pub(super) enum Tap {
     /// A command, on the dock or not; an app that was hidden, shown again.
     Command(usize),
     Show(usize),
+    /// The further docks: another one, one of them, and of the chosen one its edge, the next screen, its size, its
+    /// switches, an app, a command, and off with it.
+    DockNew,
+    DockOf(usize),
+    DockSide(usize),
+    DockNext,
+    DockSize,
+    DockTurn(usize),
+    DockApp(usize),
+    DockCommand(usize),
+    DockGone,
     /// An alarm: chosen, on or off, another one; and of the chosen one its hour (0), its minute (1), a day, what it opens.
     Alarm(usize),
     Ring(usize),
@@ -59,17 +72,19 @@ pub(super) struct Ways {
     path: String,
     signs: std::collections::HashMap<String, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>,
     alarm: usize,
+    /// The further dock that is worked on.
+    dock: usize,
     /// What was pressed once and is done when it is pressed again.
     sure: Option<Tap>,
     said: Option<&'static str>,
 }
 
 pub(super) fn parent(page: usize) -> usize {
-    if matches!(page, BEHAVES | APPS) { DOCK } else { page }
+    if matches!(page, BEHAVES | APPS | DOCKS) { DOCK } else { page }
 }
 
 impl Edit {
-    /// The three pages of the dock, beside their name.
+    /// The pages of the dock, beside their name.
     pub(super) fn tabs(&mut self) {
         if parent(self.page) != DOCK {
             return;
@@ -258,6 +273,95 @@ impl Edit {
         }
     }
 
+    // ------------------------------------------------------------ further docks
+
+    pub(super) fn look_at_dock(&mut self, n: usize) {
+        self.ways.dock = n;
+    }
+
+    pub(super) fn docks_page(&mut self) {
+        if self.canvas.lost.replace(false) {
+            self.ways.signs.clear();
+        }
+        let look = self.look;
+        let round = if self.square { 0. } else { rules::CARD };
+        let there = docks::there();
+        if !there.contains(&self.ways.dock) {
+            self.ways.dock = there.first().copied().unwrap_or(0);
+        }
+        let mut y = HEAD;
+        if there.is_empty() {
+            let r = rect(LEFT, y, RIGHT, y + 96.);
+            self.canvas.fill(r, alpha(look.text, 0.06), round);
+            self.canvas.text_in("Another dock holds the apps, commands and folders you choose", r, Font::Body, look.dim, Align::Center, false);
+            y = r.b + 12.;
+        }
+        let mut rows: Vec<(&str, Hit, bool)> = there.iter().map(|&n| (["", "Dock 2", "Dock 3", "Dock 4"][n], Hit::Way(Tap::DockOf(n)), n == self.ways.dock)).collect();
+        if there.len() + 1 < docks::MOST {
+            rows.push(("Add another dock", Hit::Way(Tap::DockNew), false));
+        }
+        y = self.chips(&rows, y) + 4.;
+        let n = self.ways.dock;
+        if n == 0 {
+            return;
+        }
+        let own = docks::of(n);
+        self.label("Position on screen", y);
+        let mut rows: Vec<(&str, Hit, bool)> = ["Bottom", "Left", "Right"].into_iter().enumerate().map(|(k, words)| (words, Hit::Way(Tap::DockSide(k)), own.side == k && own.away <= 0.)).collect();
+        if crate::tile::screens().len() > 1 {
+            rows.push(("Move to the next screen", Hit::Way(Tap::DockNext), false));
+        }
+        y = self.chips(&rows, y + 24.);
+        self.canvas.text("Or drag the dock anywhere on the screen", rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, look.dim);
+        y += 32.;
+        y = self.sliders(&[(Hit::Way(Tap::DockSize), "Icon size", (own.size - 28) as f32 / 68., format!("{} px", own.size))], y);
+        let rows: Vec<(u16, &str, bool, Hit)> = [("Show the background", !own.bare), ("Auto-hide", own.hide), ("Keep windows clear of the dock", own.room), ("Pin here", own.pin)].into_iter().enumerate().map(|(k, (words, on))| (0, words, on, Hit::Way(Tap::DockTurn(k)))).collect();
+        y = self.group(&rows, y) + 4.;
+
+        const EACH: f32 = 56.;
+        self.label("Apps on this dock", y);
+        y += 24.;
+        let mut x = LEFT;
+        for (k, (path, _)) in self.dock_apps().into_iter().enumerate() {
+            if x + EACH > RIGHT {
+                (x, y) = (LEFT, y + EACH + 8.);
+            }
+            let r = rect(x, y, x + EACH, y + EACH);
+            let (on, hit) = (docks::holds(n, &path), Hit::Way(Tap::DockApp(k)));
+            self.canvas.fill(r, alpha(look.text, if on { 0.14 } else if self.hot == Some(hit) { 0.10 } else { 0.05 }), round);
+            if on {
+                self.canvas.stroke(r, look.accent_edge, round, 2.);
+            }
+            if let Some(bitmap) = self.sign_of(&path) {
+                self.canvas.image(&bitmap, r.inset(10., 10.), 1.);
+            }
+            self.zones.push((r, hit));
+            x += EACH + 8.;
+        }
+        y += EACH + 8.;
+        self.canvas.text("Or drop apps, files and folders on the dock", rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, look.dim);
+        y += 32.;
+        for group in ["Desktop", "Media", "System", "Settings"] {
+            self.label(group, y);
+            let rows: Vec<(&str, Hit, bool)> = items::COMMANDS.iter().enumerate().filter(|(_, c)| c.group == group).map(|(k, c)| (c.name, Hit::Way(Tap::DockCommand(k)), docks::holds(n, &format!("cmd:{}", c.id)))).collect();
+            y = self.chips(&rows, y + 24.) + 4.;
+        }
+        self.chip(LEFT, y + 8., "Remove this dock", Hit::Way(Tap::DockGone), false, false);
+    }
+
+    /// The apps that can stand on a further dock: those the first one knows, and what was put there by hand.
+    fn dock_apps(&self) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = crate::dock::all().into_iter().map(|a| (a.0, a.1)).collect();
+        all.extend(docks::of(self.ways.dock).apps);
+        let mut out: Vec<(String, String)> = Vec::new();
+        for a in all {
+            if !a.0.starts_with("cmd:") && !out.iter().any(|o| o.0.eq_ignore_ascii_case(&a.0)) {
+                out.push(a);
+            }
+        }
+        out
+    }
+
     fn name_of(&self, path: &str) -> String {
         let usual = crate::dock::all().into_iter().find(|a| a.0.eq_ignore_ascii_case(path)).map(|a| a.1).unwrap_or_else(|| leaf(path).trim_end_matches(".exe").to_string());
         items::name(path, &usual)
@@ -307,6 +411,9 @@ impl Edit {
             y += 48.;
         }
         let Some(a) = all.get(self.ways.alarm) else { return };
+        if self.focus != SAYS + 1 {
+            self.other[SAYS] = a.words.clone();
+        }
         y = self.sliders(&[(Hit::Way(Tap::Time(0)), "Hour", (a.at / 60) as f32 / 23., format!("{}", a.at / 60)), (Hit::Way(Tap::Time(1)), "Minute", (a.at % 60) as f32 / 59., format!("{:02}", a.at % 60))], y);
         self.label("Repeat", y + 4.);
         let rows: Vec<(&str, Hit, bool)> = DAYS.iter().enumerate().map(|(k, d)| (*d, Hit::Way(Tap::Day(k)), a.days >> k & 1 == 1)).collect();
@@ -411,6 +518,40 @@ impl Edit {
                 }
                 crate::bar::apps_anew();
             }
+            Tap::DockNew => {
+                if let Some(n) = docks::another(self.settings.dock_side) {
+                    self.ways.dock = n;
+                }
+                crate::dock::stand_up();
+            }
+            Tap::DockOf(n) => self.ways.dock = n,
+            Tap::DockSide(side) => crate::dock::stand_dock(self.ways.dock, side, 0),
+            Tap::DockNext => crate::dock::stand_dock(self.ways.dock, docks::of(self.ways.dock).side, 1),
+            Tap::DockSize => {}
+            Tap::DockTurn(k) => {
+                docks::change(self.ways.dock, |o| match k {
+                    0 => o.bare = !o.bare,
+                    1 => o.hide = !o.hide,
+                    2 => o.room = !o.room,
+                    _ => o.pin = !o.pin,
+                });
+                crate::dock::stand_up();
+            }
+            Tap::DockApp(k) => {
+                if let Some((path, name)) = self.dock_apps().get(k) {
+                    docks::turn(self.ways.dock, path, name);
+                    crate::dock::stand_up();
+                }
+            }
+            Tap::DockCommand(k) => {
+                let command = &items::COMMANDS[k];
+                docks::turn(self.ways.dock, &format!("cmd:{}", command.id), command.name);
+                crate::dock::stand_up();
+            }
+            Tap::DockGone => {
+                docks::change(self.ways.dock, |o| o.on = false);
+                crate::dock::stand_up();
+            }
             Tap::Alarm(n) => self.wake(n),
             Tap::Ring(n) => {
                 alarms::change(|all| all[n].on = !all[n].on);
@@ -501,6 +642,10 @@ impl Edit {
                     crate::dock::refit();
                 }
             }
+            Tap::DockSize => {
+                docks::change(self.ways.dock, |o| o.size = 28 + (part * 68.).round() as i32);
+                crate::dock::refit();
+            }
             Tap::Time(which) => self.alarm(|a| {
                 let (hour, minute) = (a.at / 60, a.at % 60);
                 a.at = if which == 0 { (part * 23.).round() as u32 * 60 + minute } else { hour * 60 + (part * 59.).round() as u32 };
@@ -511,7 +656,7 @@ impl Edit {
     }
 
     pub(super) fn way_slid_out(&mut self, tap: Tap) {
-        if let Tap::Way(_) = tap {
+        if let Tap::Way(_) | Tap::DockSize = tap {
             ways::keep();
             crate::dock::follow();
         }

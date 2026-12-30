@@ -48,7 +48,7 @@ const ROW: f32 = 30.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 16] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777)];
+const PAGES: [(&str, u16); 17] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
 /// The order they stand in on the left.
 const ORDER: [usize; 14] = [0, 8, 11, 1, 2, 9, 10, 3, 4, ways_page::ALARMS, 5, ways_page::BACKUP, 6, 7];
 
@@ -74,7 +74,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 131] = [
+const FIND: [(&str, usize); 134] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -99,6 +99,7 @@ const FIND: [(&str, usize); 131] = [
     ("Delay before hiding", 12), ("Delay before showing", 12), ("Effect", 12), ("Only for maximized windows", 12), ("Hide after opening an app", 12), ("Show when an app needs attention", 12), ("When an app starts", 12), ("When an app needs attention", 12), ("Menu size", 12),
     ("Choose an icon", 13), ("Launch options", 13), ("Always run as administrator", 13), ("Hide from the dock", 13), ("Commands on the dock", 13),
     ("Alarms", 14), ("Repeat", 14), ("Backup", 15), ("Restore from a backup", 15), ("Reset", 15), ("Reset everything", 15), ("Battery saver", 5),
+    ("Add another dock", 16), ("Apps on this dock", 16), ("Show the background", 16),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
@@ -958,6 +959,7 @@ impl Edit {
             papers_page::PAGE => self.papers_page(),
             ways_page::BEHAVES => self.behaves_page(),
             ways_page::APPS => self.apps_page(),
+            ways_page::DOCKS => self.docks_page(),
             ways_page::ALARMS => self.alarms_page(),
             ways_page::BACKUP => self.backup_page(),
             5 => {
@@ -2217,6 +2219,16 @@ pub fn open_icon(path: &str) {
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
             _ = PostMessageW(Some(window), WM_OPEN, WPARAM(ways_page::APPS + 1), LPARAM(if path.is_empty() { 1 } else { 0 }));
+        }
+    }
+}
+
+/// Opens the settings where this further dock is changed.
+pub fn open_dock(n: usize) {
+    with(|e| e.look_at_dock(n));
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(ways_page::DOCKS + 1), LPARAM(0));
         }
     }
 }
