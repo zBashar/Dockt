@@ -47,12 +47,14 @@ function Spots { $all = @{}; [M]::All($at.Left, $at.Top, $at.Right, $at.Bottom) 
 function Tell($r) { ($r.Keys | Sort-Object | ForEach-Object { "$_ $($r[$_] -join ',')" }) -join "; " }
 foreach ($look in "Mac", "Kashkool", "Liquid Glass") {
   $env:DOCKT_FOLDER = "$PWD\swap-$($look -replace ' ')"; $env:KASHKOOL_STYLE = "$PWD\swap-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$look`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`ntile_used=1`r`ntile_line=2`r`n"); Go 300 900; Start-Process $Exe; Start-Sleep 9
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$look`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`ntile_used=1`r`ntile_line=2`r`n$(if ($look -eq "Liquid Glass") { "tile_pads=0:8,8,8,8,8`r`n" })"); Go 300 900; Start-Process $Exe; Start-Sleep 9
   $own = @(); foreach ($n in "One", "Two", "Three") { $own += Form $n "200, 150" '$false'; Start-Sleep 5 }
   $r = Spots; "$look first: $(Tell $r)"; $names = @($r.Keys)
   # The upright gap: beside the window that reaches from the top to the foot.
   $left = $names | Sort-Object { $r[$_][0] } | Select-Object -First 1; $right = $names | Where-Object { $_ -ne $left } | Sort-Object { $r[$_][1] } | Select-Object -First 1; $low = $names | Where-Object { $_ -notin $left, $right } | Select-Object -First 1
   $x = [int](($r[$left][2] + $r[$right][0]) / 2); $y = [int](($r[$right][1] + $r[$right][3]) / 2); Go ($x - 200) $y; Start-Sleep -Milliseconds 300; Check ("$(State)" -match "gap None") "${look}: over a window there is no handle"
+  # In a gap of 8 points, and three points beside it.
+  if ($look -eq "Liquid Glass") { Check ([Math]::Abs($r[$left][0] - $r[$right][2]) -le 9 -or [Math]::Abs($r[$right][0] - $r[$left][2]) -le 9) "the gap is a narrow one"; $x += 7 }
   Go $x $y; Start-Sleep -Milliseconds 900; $s = State; Check ("$s" -match "upright: true" -and "$s" -match "there 1.00") "${look}: in the gap it comes: $s"; Say "$look-comes"
   $h = ($s -match "^at ") -split " "; Go ([int](([int]$h[1] + [int]$h[3]) / 2)) ([int]$h[4] - 14); Start-Sleep -Milliseconds 600; $s = State; Check ("$s" -match "Swap" -and "$s" -match "lit 1.00") "${look}: on the button both light up: $s"; Say "$look-swap"
   [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); Start-Sleep -Milliseconds 250; Say "$look-swapping"; Go 300 1000; Start-Sleep 2; $n = Spots; Check (($n[$left] -join ",") -eq ($r[$right] -join ",") -and ($n[$right] -join ",") -eq ($r[$left] -join ",") -and ($n[$low] -join ",") -eq ($r[$low] -join ",")) "${look}: they changed places: $(Tell $n)"

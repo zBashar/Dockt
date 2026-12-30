@@ -33,6 +33,8 @@ const RESTS: u64 = 160;
 const STAYS: u64 = 260;
 /// A gap wider than this, in points, is no gap between two neighbours.
 const WIDEST: f32 = 90.;
+/// How far beside a gap the mouse still finds it.
+const BESIDE: f32 = 4.;
 const COMES: f32 = 170.;
 
 /// The tiled windows at rest: which, on which screen, and where.
@@ -110,7 +112,9 @@ fn watch() {
             continue;
         }
         let scale = crate::tile::scale_of(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }.0 as isize);
-        let Some(gap) = gap_at(&all, [p.x as f32, p.y as f32], WIDEST * scale).filter(|g| free(p, g)) else {
+        // A narrow gap is hard to meet: a little beside it counts too.
+        let near = |by: [f32; 2]| gap_at(&all, [p.x as f32 + by[0] * scale, p.y as f32 + by[1] * scale], WIDEST * scale);
+        let Some(gap) = [[0., 0.], [BESIDE, 0.], [-BESIDE, 0.], [0., BESIDE], [0., -BESIDE]].into_iter().find_map(near).filter(|g| free(p, g)) else {
             since = None;
             continue;
         };
