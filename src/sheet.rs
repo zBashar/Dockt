@@ -692,7 +692,7 @@ impl Sheet {
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
                 1 => 44. + if self.mixes.is_empty() { 0. } else { 26. + self.mixes.len() as f32 * 36. } + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
-                2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + match crate::system::warm() { Some(true) => 78., Some(false) => 40., None => 0. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
+                2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + if crate::system::warm_known() == Some(true) { 78. } else { 40. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
                 4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
                 6 => (crate::layout::LAYOUTS.len() + crate::tile::own_layouts().len()).div_ceil(4) as f32 * (76. + gap) + if crate::tile::screens().len() > 1 { 84. } else { 0. },
@@ -1821,11 +1821,10 @@ impl Sheet {
         if let Some(on) = self.facts.bluetooth {
             tiles.push(("Bluetooth", 0xE702, Some(on), said(if on { "On" } else { "Off" }), Hit::Bluetooth, 3));
         }
-        // Night light is Dockt's own: Windows gives no switch for its one. Where HDR is on, the screen takes no warmth
-        // this way, and the tile says so instead of pretending.
-        match crate::system::warm() {
+        // Night light is Dockt's own: Windows gives no switch for its one. Where nothing works, the tile says so.
+        match crate::system::warm_known() {
             Some(on) => tiles.push(("Night light", 0xE708, Some(on), said(if on { "On" } else { "Off" }), Hit::Warm, 2)),
-            None => tiles.push(("Night light", 0xE708, None, said("Not available with HDR"), Hit::Page(2), 2)),
+            None => tiles.push(("Night light", 0xE708, None, said("Not available here"), Hit::Page(2), 2)),
         }
         if let Some(mode) = self.power {
             tiles.push(("Power", 0xE7E8, None, said(["Best power efficiency", "Balanced", "Best performance"][mode.min(2)]), Hit::Page(5), 5));
@@ -2208,13 +2207,19 @@ impl Sheet {
                     y += 40.;
                 }
                 // The night light: on and off right here.
-                if let Some(on) = crate::system::warm() {
+                {
+                    let known = crate::system::warm_known();
+                    let on = known == Some(true);
                     let row = rect(l, y, r, y + 36.);
                     self.plate(row.inset(0., 1.), Some(Hit::Warm), crate::rules::ROW, false);
                     self.canvas.text("Night light", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
-                    let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    if known.is_none() {
+                        self.canvas.text_in("This screen doesn't allow it", rect(row.l + 100., row.t, row.r - 12., row.b), Font::Small, second, Align::Right, false);
+                    } else {
+                        let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
+                        self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
+                        self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    }
                     self.zones.push((row, Hit::Warm));
                     y += 40.;
                     if on {
@@ -2991,19 +2996,15 @@ impl Sheet {
             Hit::Test => crate::system::test_sound(),
             Hit::Hdr => {
                 let on = crate::system::hdr(None) == Some(true);
-                // The night light of Dockt cannot lie over the wide colours: it goes first.
-                if !on {
-                    crate::system::set_warm(false);
-                }
                 crate::system::hdr(Some(!on));
+                // The night light is made in another way there.
+                crate::system::night_again();
             }
             Hit::Warmth(much) => {
                 let mut settings = crate::settings::Settings::load();
                 settings.warm = much;
                 settings.save();
-                // Off and on again, so that the new warmth is laid over what the screen had before.
-                crate::system::set_warm(false);
-                crate::system::set_warm(true);
+                crate::system::night(true);
             }
             Hit::Darken => {
                 let dark = !self.look.dark;
@@ -3018,9 +3019,8 @@ impl Sheet {
                 crate::bar::reread();
             }
             Hit::Warm => {
-                // What the tile shows afterwards is asked of the screens, not taken from the press.
-                let on = crate::system::warm() == Some(true);
-                crate::system::set_warm(!on);
+                // What the switch shows afterwards is what the screens took, not the press.
+                crate::system::night(crate::system::warm_known() != Some(true));
             }
             Hit::Tiling => {
                 tiling(|s| s.tiling = !s.tiling);

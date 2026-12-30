@@ -1,4 +1,5 @@
 //! What the small meters show: processor, memory, battery, sound and whether the PC is online.
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
@@ -362,6 +363,36 @@ pub fn own_brightness(set: Option<u32>) -> Option<u32> {
     }
 }
 
+#[repr(C)]
+struct HdrSet {
+    header: windows::Win32::Devices::Display::DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    on: u32,
+}
+
+/// What a screen can do with HDR: the first bit, it can show it; the second, it is on. Since Windows 11 24H2 the older
+/// question also says yes to colours that Windows manages without HDR, so the newer one is asked first.
+fn wide(p: &windows::Win32::Devices::Display::DISPLAYCONFIG_PATH_INFO) -> u32 {
+    use windows::Win32::Devices::Display::*;
+    #[repr(C)]
+    struct Newer {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        bits: u32,
+        coding: i32,
+        deep: u32,
+        mode: i32,
+    }
+    let head = |kind, size: usize| DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: kind, size: size as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+    unsafe {
+        let mut newer = Newer { header: head(DISPLAYCONFIG_DEVICE_INFO_TYPE(15), size_of::<Newer>()), bits: 0, coding: 0, deep: 0, mode: 0 };
+        if DisplayConfigGetDeviceInfo(&mut newer.header) == 0 {
+            return (newer.bits >> 4 & 1) | ((newer.mode == 2) as u32) << 1;
+        }
+        let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+        colour.header = head(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>());
+        if DisplayConfigGetDeviceInfo(&mut colour.header) == 0 { colour.Anonymous.value } else { 0 }
+    }
+}
+
 /// The screens by the names Windows draws on them with, each with whether HDR is on there.
 fn screens() -> Vec<(Vec<u16>, bool)> {
     use windows::Win32::Devices::Display::*;
@@ -382,10 +413,7 @@ fn screens() -> Vec<(Vec<u16>, bool)> {
             if DisplayConfigGetDeviceInfo(&mut name.header) != 0 {
                 continue;
             }
-            let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
-            colour.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
-            // The second bit: the wide colours (HDR) are switched on.
-            let hdr = DisplayConfigGetDeviceInfo(&mut colour.header) == 0 && colour.Anonymous.value & 2 != 0;
+            let hdr = wide(p) & 2 != 0;
             let end = name.viewGdiDeviceName.iter().position(|c| *c == 0).unwrap_or(0);
             let mut gdi = name.viewGdiDeviceName[..end].to_vec();
             gdi.push(0);
@@ -411,23 +439,23 @@ pub fn hdr(set: Option<bool>) -> Option<bool> {
             return None;
         }
         for p in &path[..paths as usize] {
-            let read = |p: &DISPLAYCONFIG_PATH_INFO| {
-                let mut colour = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
-                colour.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
-                // The first bit: the screen can show them. The second: they are on.
-                if DisplayConfigGetDeviceInfo(&mut colour.header) == 0 { colour.Anonymous.value } else { 0 }
-            };
-            if read(p) & 1 == 0 {
+            if wide(p) & 1 == 0 {
                 continue;
             }
             can = true;
             if let Some(want) = set {
+                // Windows 11 since 24H2 has a switch for HDR alone.
+                let newer = HdrSet { header: DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(16), size: size_of::<HdrSet>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id }, on: want as u32 };
+                if DisplayConfigSetDeviceInfo(&newer.header) == 0 {
+                    on |= wide(p) & 2 != 0;
+                    continue;
+                }
                 let mut state = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE::default();
                 state.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, size: size_of::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>() as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
                 state.Anonymous.value = want as u32;
                 _ = DisplayConfigSetDeviceInfo(&state.header);
             }
-            on |= read(p) & 2 != 0;
+            on |= wide(p) & 2 != 0;
         }
     }
     can.then_some(on)
@@ -459,61 +487,117 @@ fn ramp(screen: &[u16], set: Option<&Ramp>) -> Option<Ramp> {
     }
 }
 
-/// Dockt's own night light: None where it cannot be (every screen has HDR on, where Windows ignores the ramp),
-/// else whether it is on now.
+/// Dockt's own night light: whether it is on, None where this PC took it in none of the ways there are.
 pub fn warm() -> Option<bool> {
-    let now = look_warm();
-    WARM.store(now.map_or(2, |on| on as u8), std::sync::atomic::Ordering::Relaxed);
-    now
+    // It was on when the PC was switched off, or something else has put the colours back: laid on anew.
+    if LAID.load(Relaxed) == 1 && !ramps_lie() {
+        set_warm(true);
+    }
+    warm_known()
 }
 
-/// The same as it was found last: for what is drawn again and again.
 pub fn warm_known() -> Option<bool> {
-    match WARM.load(std::sync::atomic::Ordering::Relaxed) {
-        2 => None,
-        on => Some(on == 1),
+    match LAID.load(Relaxed) {
+        3 => None,
+        way => Some(way != 0),
     }
 }
-static WARM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-fn look_warm() -> Option<bool> {
-    let all = screens();
-    if all.is_empty() || all.iter().all(|s| s.1) {
-        return None;
-    }
-    Some((0..all.len()).any(|n| crate::base::exists(&ramp_file(n))))
+/// How it is made now, for the tests.
+pub fn warm_told() -> u8 {
+    LAID.load(Relaxed)
 }
 
-/// Warms the colours of every screen without HDR, or puts back exactly what was there before: also a ramp that a
-/// colour profile had loaded. What was there is kept in a file first, so that it comes back after a crash too.
-/// True: the screens took it, read back from them.
+/// What the night light is made with now: 0 it is off, 1 the ramps of the screens, 2 the colours of the whole picture,
+/// 3 nothing worked.
+static LAID: AtomicU8 = AtomicU8::new(0);
+/// One change at a time: it is asked for from the notch, the panel and the bar.
+static WARMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Whether the ramps that were laid are still there: a game, or a screen that was switched on, sets its own.
+fn ramps_lie() -> bool {
+    screens().iter().enumerate().all(|(n, (screen, _))| {
+        let Some(was) = std::fs::read(ramp_file(n)).ok().filter(|k| k.len() == 1536) else { return false };
+        let before = u16::from_le_bytes([was[1400], was[1401]]) as f32;
+        ramp(screen, None).is_some_and(|now| (now[700] as f32) < before * 0.9)
+    })
+}
+
+/// The night light as the person switches it: it is remembered, so it is there again after a new start.
+pub fn night(on: bool) -> bool {
+    let mut settings = crate::settings::Settings::load();
+    settings.night = on;
+    settings.save();
+    set_warm(on)
+}
+
+/// As the person left it: at the start, and when a screen came, went or changed.
+pub fn night_again() {
+    if crate::settings::Settings::load().night {
+        std::thread::spawn(|| {
+            // A screen that has just changed gets its own colours a moment later.
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            if LAID.load(Relaxed) != 1 || !ramps_lie() || screens().iter().any(|s| s.1) {
+                set_warm(true);
+            }
+        });
+    }
+}
+
+/// Warms the colours of the screens, or puts back what was there before. The gentlest way comes first: the ramp of each
+/// screen, which costs nothing. Screens with HDR ignore it, and some drivers refuse it: then the whole picture is
+/// coloured by Windows itself, the way its colour filters do it. True: it is as asked.
 pub fn set_warm(on: bool) -> bool {
+    let _one = WARMING.lock();
     // How warm: a little, as a lamp, or as a candle.
     let much = match crate::settings::Settings::load().warm { 1 => 0.5, 3 => 1.5, _ => 1. };
-    let mut fine = false;
-    for (n, (screen, hdr)) in screens().iter().enumerate() {
+    unramp();
+    if !on {
+        if LAID.swap(0, Relaxed) == 2 {
+            colour(None);
+        }
+        return true;
+    }
+    let was = LAID.load(Relaxed);
+    let all = screens();
+    let plain = !all.is_empty() && all.iter().all(|s| !s.1) && std::env::var("DOCKT_WARM").is_err();
+    let way = if plain && ramps(&all, much) {
+        1
+    } else {
+        // Never both on one screen.
+        unramp();
+        if colour(Some(much)) { 2 } else { 3 }
+    };
+    if was == 2 && way == 1 {
+        colour(None);
+    }
+    LAID.store(way, Relaxed);
+    way != 3
+}
+
+/// Puts back exactly the ramps that were there: also one that a colour profile had loaded.
+fn unramp() {
+    for (n, (screen, _)) in screens().iter().enumerate() {
         let file = ramp_file(n);
-        if !on {
-            if let Ok(kept) = std::fs::read(&file) {
-                let mut was = [0u16; 768];
-                for (i, pair) in kept.chunks_exact(2).take(768).enumerate() {
-                    was[i] = u16::from_le_bytes([pair[0], pair[1]]);
-                }
-                if kept.len() == 1536 {
-                    ramp(screen, Some(&was));
-                }
-                _ = std::fs::remove_file(&file);
-                fine = true;
+        let Ok(kept) = std::fs::read(&file) else { continue };
+        if kept.len() == 1536 {
+            let mut was = [0u16; 768];
+            for (i, pair) in kept.chunks_exact(2).enumerate() {
+                was[i] = u16::from_le_bytes([pair[0], pair[1]]);
             }
-            continue;
+            ramp(screen, Some(&was));
         }
-        if *hdr || crate::base::exists(&file) {
-            continue;
-        }
-        let Some(was) = ramp(screen, None) else { continue };
+        _ = std::fs::remove_file(&file);
+    }
+}
+
+/// True: every screen took it, read back from it. What was there is kept in a file first, so that it comes back after
+/// a crash too.
+fn ramps(all: &[(Vec<u16>, bool)], much: f32) -> bool {
+    all.iter().enumerate().all(|(n, (screen, _))| {
+        let Some(was) = ramp(screen, None) else { return false };
         let bytes: Vec<u8> = was.iter().flat_map(|v| v.to_le_bytes()).collect();
-        if std::fs::write(&file, bytes).is_err() {
-            continue;
+        if std::fs::write(ramp_file(n), bytes).is_err() {
+            return false;
         }
         // The warmth of a lamp: all of the red, less green, much less blue, on top of what was there.
         let mut new = was;
@@ -521,15 +605,61 @@ pub fn set_warm(on: bool) -> bool {
             new[256 + i] = (was[256 + i] as f32 * (1. - 0.16 * much)) as u16;
             new[512 + i] = (was[512 + i] as f32 * (1. - 0.38 * much)) as u16;
         }
-        match ramp(screen, Some(&new)) {
-            Some(now) if now[600].abs_diff(new[600]) < 512 => fine = true,
-            _ => {
-                ramp(screen, Some(&was));
-                _ = std::fs::remove_file(&file);
-            }
-        }
+        ramp(screen, Some(&new)).is_some_and(|now| now[700].abs_diff(new[700]) < 512)
+    })
+}
+
+/// Colours the whole picture of all screens, or lets it be as it is. Windows takes it back by itself when this program
+/// ends, however it ends. All of it is done on one thread, which stays, and comes and goes softly.
+fn colour(much: Option<f32>) -> bool {
+    use std::sync::mpsc::{Sender, channel};
+    static ASK: std::sync::Mutex<Option<Sender<(f32, Sender<bool>)>>> = std::sync::Mutex::new(None);
+    let Ok(mut ask) = ASK.lock() else { return false };
+    if ask.is_none() && much.is_none() {
+        return true;
     }
-    fine
+    let ask = ask.get_or_insert_with(|| {
+        let (give, take) = channel::<(f32, Sender<bool>)>();
+        std::thread::spawn(move || {
+            let mut is = 0f32;
+            while let Ok((to, back)) = take.recv() {
+                let from = is;
+                let mut fine = true;
+                for step in 1..=20 {
+                    is = from + (to - from) * step as f32 / 20.;
+                    fine = unsafe { matrix(is) };
+                    if !fine {
+                        is = from;
+                        break;
+                    }
+                    // Whoever asked is not kept waiting for the whole way.
+                    if step == 1 {
+                        _ = back.send(true);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(14));
+                }
+                _ = back.send(fine);
+            }
+        });
+        give
+    });
+    let (give, take) = channel();
+    ask.send((much.unwrap_or(0.), give)).is_ok() && take.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false)
+}
+
+/// Every point of the picture times these: red as it is, less green, much less blue. Read back, so that a no is known.
+unsafe fn matrix(much: f32) -> bool {
+    unsafe {
+        let (Some(begin), Some(put), Some(get)) = (call("magnification.dll", b"MagInitialize\0"), call("magnification.dll", b"MagSetFullscreenColorEffect\0"), call("magnification.dll", b"MagGetFullscreenColorEffect\0")) else { return false };
+        let put: unsafe extern "system" fn(*const [f32; 25]) -> i32 = std::mem::transmute(put);
+        let get: unsafe extern "system" fn(*mut [f32; 25]) -> i32 = std::mem::transmute(get);
+        static BEGUN: std::sync::Once = std::sync::Once::new();
+        BEGUN.call_once(|| _ = begin());
+        let mut to = [0f32; 25];
+        (to[0], to[6], to[12], to[18], to[24]) = (1., 1. - 0.16 * much, 1. - 0.38 * much, 1., 1.);
+        let mut now = [0f32; 25];
+        put(&to) != 0 && get(&mut now) != 0 && (now[12] - to[12]).abs() < 0.01
+    }
 }
 
 const NIGHT: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate";

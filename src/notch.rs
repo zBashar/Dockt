@@ -1508,20 +1508,29 @@ impl Notch {
                     Some(on) => {
                         *on = !*on;
                         crate::sheet::air_turn(i == 0, *on);
+                        // Looked at again when it had its time: a radio that Windows keeps as it was is shown as it is.
+                        if !crate::base::demo() {
+                            let window = Win::of(self.hwnd);
+                            std::thread::spawn(move || {
+                                for wait in [2000, 4000] {
+                                    std::thread::sleep(std::time::Duration::from_millis(wait));
+                                    window.send(WM_AIR, 0, crate::sheet::air());
+                                }
+                            });
+                        }
                     }
                     None => self.page(4, hit),
                 }
             }
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
             Hit::Tile(3) => crate::bar::awake(!self.given.awake),
-            Hit::Tile(4) if self.nightly() => match crate::system::warm() {
-                Some(on) => {
-                    crate::system::set_warm(!on);
-                    crate::system::warm();
-                    self.redraw();
+            Hit::Tile(4) if self.nightly() => {
+                // Refused in every way: the page says so.
+                if !crate::system::night(crate::system::warm_known() != Some(true)) {
+                    self.page(1, hit);
                 }
-                None => self.page(1, hit),
-            },
+                self.redraw();
+            }
             Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(0) }),
             // The board makes way for what the windows do.
             Hit::Tile(_) => {
@@ -2478,7 +2487,7 @@ impl Notch {
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
             (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
             (0xE708, "Awake", on(self.given.awake), self.given.awake),
-            if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available with HDR").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::timer::spoken(crate::timer::whole()), |_| self.beside()), self.given.timer.is_some()) },
+            if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available here").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::timer::spoken(crate::timer::whole()), |_| self.beside()), self.given.timer.is_some()) },
             (0xF0E2, "Tiling", layout, self.settings.tiling),
         ];
         let (gap, tall) = (10., 56.);
@@ -2927,6 +2936,7 @@ impl Notch {
         for (r, hit) in &self.zones {
             out += &format!("zone {} {hit:?}\r\n", on(if self.full.at > 0.01 { self.canvas_flip(*r) } else { *r }));
         }
+        out += &format!("switches quiet {} awake {} tiling {} dark {} night {}\r\n", crate::toast::is_quiet() as u8, self.given.awake as u8, self.settings.tiling as u8, self.look.dark as u8, crate::system::warm_told());
         let (names, load) = crate::parts::now();
         out += &format!("parts {names:?}\r\nload {load:?}\r\n");
         _ = std::fs::write(join(&crate::settings::folder(), "notch.txt"), out);

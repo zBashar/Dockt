@@ -141,6 +141,11 @@ pub fn glimpsing() -> bool {
 pub fn restore() {
     // The colours of the screens too, if this program had warmed them.
     crate::system::set_warm(false);
+    back();
+}
+
+/// Windows' own taskbar alone.
+pub fn back() {
     let Ok(was) = std::fs::read_to_string(note()) else { return };
     set_state(was.trim().parse().unwrap_or(0));
     for bar in bars() {

@@ -972,7 +972,7 @@ impl Bar {
         if self.settings.replace {
             taskbar::hide();
         } else {
-            taskbar::restore();
+            taskbar::back();
         }
     }
 
@@ -3118,6 +3118,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| b.place());
                 crate::cursor::again();
                 crate::live::read();
+                crate::system::night_again();
             }
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
                 // The person chose other cursors or another size for them, or high contrast came or went.
@@ -3397,6 +3398,7 @@ pub fn run() {
         crate::stack::start();
         crate::menu::start();
         crate::live::start();
+        crate::system::night_again();
         crate::desk::start();
         crate::second::start();
         crate::handle::start(&bar.settings);
