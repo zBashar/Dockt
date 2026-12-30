@@ -1049,7 +1049,9 @@ impl Stack {
                 let paths = self.picked();
                 std::thread::spawn(move || {
                     let _com = Com::start();
-                    paths.iter().for_each(|p| _ = recycle(p));
+                    if !crate::kept::does("recycle", "", &paths) {
+                        paths.iter().for_each(|p| _ = recycle(p));
+                    }
                 });
             }
             DELETE if now < self.sure_gone => self.act(Act::Deleted, self.picked()),
@@ -1080,6 +1082,7 @@ impl Stack {
 
     fn state(&self) {
         let mut out = format!("visible {}\r\nfolder {}\r\nthings {}\r\n", self.visible() as u8, self.folder, self.things.len());
+        out += &format!("by kept {}\r\n", crate::kept::TOOK.load(Ordering::Relaxed));
         out += &format!("ordered {}\r\ngap {}\r\ninto {}\r\nchosen {}\r\ncarried {}\r\n", self.ordered as u8, self.gap.map_or(-1, |g| g as i32), self.into.map_or("", |i| &self.things[i].0), self.chosen.len(), self.carried.len());
         for (n, b) in self.buttons() {
             let name = match n { usize::MAX => "all", EMPTY => "empty", NEWEST => "newest", RESTORE => "restore", DELETE => "delete", _ => "undo" };
@@ -1351,9 +1354,16 @@ static QUIET: AtomicBool = AtomicBool::new(false);
 pub fn take_in(folder: &str, paths: &[String]) {
     use windows::Win32::UI::Shell::*;
     if folder == BIN {
+        if crate::kept::does("recycle", "", paths) {
+            return;
+        }
         for path in paths {
             recycle(path);
         }
+        return;
+    }
+    let others: Vec<String> = paths.iter().filter(|p| std::path::Path::new(p).parent().is_none_or(|parent| !parent.to_string_lossy().eq_ignore_ascii_case(folder))).cloned().collect();
+    if crate::kept::does("move", folder, &others) {
         return;
     }
     let from: Vec<u16> = paths

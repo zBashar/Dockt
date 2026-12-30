@@ -22,6 +22,7 @@ pub mod cells;
 pub mod desk;
 pub mod dock;
 pub mod drops;
+pub mod kept;
 pub mod base;
 pub mod bring;
 pub mod menu;

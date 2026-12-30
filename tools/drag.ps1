@@ -1,6 +1,6 @@
 # Files carried by hand: out of the panel of a folder on the dock into another program and onto the desktop, one and
 # several; into it from another program, also when it is closed; onto a folder in it; and from one place in it to another.
-param([string]$Exe = ".\Dockt.exe")
+param([string]$Exe = ".\Dockt.exe", [string]$Kept)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -47,6 +47,12 @@ $i = 0; foreach ($n in "eight", "seven", "six", "five", "four", "three", "two", 
 (Get-Item "$down\Sub").LastWriteTime = (Get-Date).AddMinutes(-90)
 "in1", "in2", "in3", "in4", "in5" | ForEach-Object { Set-Content "$box\$_.txt" $_; (Get-Item "$box\$_.txt").LastWriteTime = (Get-Date).AddDays(-30) }
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Liquid Glass`r`ndark=1`r`ndock=1`r`n")
+if ($Kept) {
+  # The real Kept from its public page: it does the copying and moving, and has to say so.
+  $p = Start-Process $Kept "/quiet" -PassThru; $p.WaitForExit(120000) | Out-Null; Start-Sleep 6; $k = "$env:ProgramFiles\Kept\Kept.exe"; if (-not (Test-Path $k)) { $k = (Get-ChildItem "$env:ProgramFiles", "$env:LOCALAPPDATA\Programs" -Recurse -Filter Kept.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+  "Kept: $k $((Get-Item $k).VersionInfo.FileVersion)"; if ([L]::FindWindowW("KeptHome", [NullString]::Value) -eq [IntPtr]::Zero) { Start-Process $k; Start-Sleep 20 }; Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3
+  "its window: $([L]::FindWindowW("KeptHome", [NullString]::Value))"
+}
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process $Exe; Start-Sleep 9
 # Another program: files let go on it are written down, and pressed it hands out what stands in "give.txt".
 $form = @'
@@ -104,5 +110,6 @@ Open-It; $now = Names; Check ("$now" -eq "$before") "Escape leaves the order as 
 # ---- newest first again
 $r = [L]::Where([L]::FindWindowW("DocktStack", [NullString]::Value)); Check (Is "ordered 1") "the folder has its own order"; Picture "drag-ordered"
 $scale = ($r[2] - $r[0]) / 444; To ($r[2] - 166 * $scale) ($r[1] + 22 * $scale); Start-Sleep -Milliseconds 300; Down; Up; Start-Sleep 2; $now = Names; Check ((Is "ordered 0") -and ([array]::IndexOf($now, "one.txt") -lt [array]::IndexOf($now, "seven.txt"))) "one press brings back newest first: $($now -join ', ')"; Picture "drag-newest"
+$by = [int](((Panel) -match "^by kept " | Select-Object -First 1) -replace "\D"); "Kept did $by of them"; if ($Kept) { Check ($by -ge 5) "Kept did the copying and moving" } else { Check ($by -eq 0) "Windows did it by itself" }
 Remove-Item "$desk\eight.txt" -ErrorAction SilentlyContinue
 "$fails failed"; if ($fails) { exit 1 }

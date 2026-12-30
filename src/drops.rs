@@ -38,6 +38,10 @@ pub struct Ways {
 struct Now {
     data: Option<IDataObject>,
     folder: Option<(String, Option<IDropTarget>)>,
+    /// What the folder said last it would do: 1 copy, 2 move.
+    way: u32,
+    /// Carried with the right button: Windows asks then what is to be done.
+    right: bool,
 }
 
 /// Belongs to the one thread of the window: Windows calls the target of a drag only there, where it was registered.
@@ -65,6 +69,21 @@ fn taker(folder: &str) -> Option<IDropTarget> {
     unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(folder), None).ok()?;
         item.BindToHandler(None, &BHID_SFUIObject).ok()
+    }
+}
+
+/// Hands it to Kept, when it runs. What lies there already is left to Windows, which does nothing or makes a second one.
+fn by_kept(folder: &str, way: u32, paths: &[String]) -> bool {
+    let bin = folder == crate::stack::BIN;
+    let here = |p: &String| std::path::Path::new(p).parent().is_some_and(|parent| parent.to_string_lossy().eq_ignore_ascii_case(folder.trim_end_matches('\\')));
+    if !bin && (!std::path::Path::new(folder).is_dir() || paths.iter().any(here)) {
+        return false;
+    }
+    match way {
+        _ if bin => crate::kept::does("recycle", "", paths),
+        1 => crate::kept::does("copy", folder, paths),
+        2 => crate::kept::does("move", folder, paths),
+        _ => false,
     }
 }
 
@@ -129,6 +148,7 @@ impl Target {
                     if !told {
                         *effect = DROPEFFECT_NONE;
                     }
+                    self.now.borrow_mut().way = (*effect).0;
                 }
                 Onto::Own(way) => {
                     self.let_go();
@@ -146,7 +166,7 @@ impl Target {
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None };
+        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None, way: 0, right: keys.0 & 2 != 0 };
         self.ask(keys, at, effect);
         if let (Some(picture), Some(data)) = (self.picture.as_ref(), data.as_ref()) {
             let p = POINT { x: at.x, y: at.y };
@@ -182,12 +202,19 @@ impl IDropTarget_Impl for Target_Impl {
                 let p = POINT { x: at.x, y: at.y };
                 _ = picture.Drop(data, &p, if effect.is_null() { DROPEFFECT_NONE } else { *effect });
             }
-            let folder = self.now.borrow_mut().folder.take();
-            *self.now.borrow_mut() = Now::default();
+            let Now { folder, way, right, .. } = std::mem::take(&mut *self.now.borrow_mut());
             match folder {
                 Some((folder, Some(target))) => {
                     (self.ways.into)(&folder);
                     (self.ways.leave)();
+                    if !right && by_kept(&folder, way, &names(data)) {
+                        _ = target.DragLeave();
+                        // The one who carried them has nothing left to do, above all nothing to delete.
+                        if !effect.is_null() {
+                            *effect = if way == 1 { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+                        }
+                        return Ok(());
+                    }
                     // From here on it is between the one who carried them and the folder, the way back included.
                     return target.Drop(data, keys, *at, effect);
                 }
