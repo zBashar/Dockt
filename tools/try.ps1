@@ -632,7 +632,7 @@ if (-not $env:DOCKT_COVERED) {
       if ($i -eq 6) { Shot "drag-midway" }
     }
     # Resting there with the file in the hand opens the bin's own panel.
-    Start-Sleep -Milliseconds 1500; Shot "drag-sprung"; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
+    Start-Sleep -Milliseconds 1500; Shot "drag-sprung"; [W]::mouse_event(4,0,0,0,0); Wait { -not (Test-Path (Join-Path $down "notes.txt")) } 10 | Out-Null; Start-Sleep 1
     Check (-not (Test-Path (Join-Path $down "notes.txt"))) "a file carried from the panel to the bin of the dock leaves its folder"
     Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
     [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200

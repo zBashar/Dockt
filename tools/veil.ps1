@@ -69,7 +69,7 @@ public class V : NativeWindow {
   public static void Go(string kind, int x, int y, int w, int h) {
     var v = new V(); v.CreateHandle(new CreateParams { Caption = "Veil", X = x, Y = y, Width = w, Height = h, Style = unchecked((int)0x80000000), ExStyle = kind == "none" ? 0x200000 : 0x80000 });
     if (kind == "clear" || kind == "secret" || kind == "hidden") SetLayeredWindowAttributes(v.Handle, 0, 1, 2);
-    if (kind == "secret" || kind == "hidden") SetWindowDisplayAffinity(v.Handle, kind == "secret" ? 1 : 0x11);
+    if (kind == "secret" || kind == "hidden") SetWindowDisplayAffinity(v.Handle, kind == "secret" ? 1u : 0x11u);
     if (kind == "drawn") { var b = new Bitmap(w, h, PixelFormat.Format32bppPArgb); var d = CreateCompatibleDC(IntPtr.Zero); SelectObject(d, b.GetHbitmap(Color.FromArgb(0))); P at, size, zero; at.x = x; at.y = y; size.x = w; size.y = h; zero.x = zero.y = 0; int blend = 0x01FF0000; UpdateLayeredWindow(v.Handle, IntPtr.Zero, ref at, ref size, d, ref zero, 0, ref blend, 2); }
     ShowWindow(v.Handle, 4); Application.Run();
   }
