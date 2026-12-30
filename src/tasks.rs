@@ -73,6 +73,9 @@ pub fn proper(path: String) -> String {
 
 /// Starts a kept program. If its file is not where the pin says, it is looked for anew before giving up.
 pub fn start(path: &str) -> bool {
+    if crate::items::start(path) {
+        return true;
+    }
     if std::path::Path::new(path).exists() || !path.to_lowercase().contains(".exe") {
         return open(path, "");
     }
@@ -467,17 +470,25 @@ pub fn press(task: &Task, icon: Option<[f32; 4]>) -> bool {
             None => minimize(w),
         },
         Some(_) => return true,
-        None => {
-            let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
-            if let Some(&last) = task.windows.iter().min_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)) {
-                match icon.filter(|_| down(last)) {
-                    Some(at) => crate::tile::up(last, at),
-                    None => show(last),
-                }
-            }
-        }
+        None => forward(task, icon),
     }
     false
+}
+
+/// The window of it that was used last.
+pub fn last_used(task: &Task) -> Option<isize> {
+    let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
+    task.windows.iter().min_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)).copied()
+}
+
+/// Brings that window to the front, out of its sign when it was put away.
+pub fn forward(task: &Task, icon: Option<[f32; 4]>) {
+    if let Some(last) = last_used(task) {
+        match icon.filter(|_| unsafe { IsIconic(HWND(last as _)).as_bool() }) {
+            Some(at) => crate::tile::up(last, at),
+            None => show(last),
+        }
+    }
 }
 
 /// The window that was brought back last: a press just before may still be about to put it away.
@@ -782,6 +793,9 @@ fn coarse(p: &Picture) -> bool {
 }
 
 fn icon(path: &str, size: i32) -> Picture {
+    if let Some(own) = crate::items::picture(path, size) {
+        return own;
+    }
     let drawn = |path: &str| crate::logos::of(path).and_then(|name| crate::logos::draw(name, path, size));
     if draws(path) && let Some(found) = drawn(path) {
         return found;

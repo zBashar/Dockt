@@ -639,6 +639,24 @@ pub fn toggle_mute() {
     }
 }
 
+/// Whether the battery is to be spared now, as it was chosen: then nothing moves that need not.
+pub fn saves() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let when = crate::ways::get(crate::ways::SAVER);
+    if when == 0 {
+        return false;
+    }
+    let mut power = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut power) }.is_err() || power.BatteryFlag & 128 != 0 || power.ACLineStatus != 0 {
+        return false;
+    }
+    match when {
+        1 => true,
+        2 => power.BatteryLifePercent < 20,
+        _ => power.SystemStatusFlag == 1,
+    }
+}
+
 /// How loud the sound is right now, in parts of a hundred, and whether it is off.
 pub fn volume() -> Option<(u32, bool)> {
     if crate::base::demo() {

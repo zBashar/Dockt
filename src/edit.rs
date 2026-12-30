@@ -21,6 +21,8 @@ mod cursors_page;
 pub mod tiles_page;
 #[path = "fit_page.rs"]
 mod fit_page;
+#[path = "ways_page.rs"]
+mod ways_page;
 #[path = "papers_page.rs"]
 pub mod papers_page;
 
@@ -42,13 +44,13 @@ const RIGHT: f32 = WIDE - 24.;
 const HEAD: f32 = 64.;
 /// The small pictures of what goes with a style.
 const OFFER: (f32, f32) = (92., 54.);
-const ROW: f32 = 36.;
+const ROW: f32 = 30.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 12] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9)];
+const PAGES: [(&str, u16); 16] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777)];
 /// The order they stand in on the left.
-const ORDER: [usize; 12] = [0, 8, 11, 1, 2, 9, 10, 3, 4, 5, 6, 7];
+const ORDER: [usize; 14] = [0, 8, 11, 1, 2, 9, 10, 3, 4, ways_page::ALARMS, 5, ways_page::BACKUP, 6, 7];
 
 impl Edit {
     /// What a section is called: the one of the bar goes by what stands at the top now.
@@ -59,7 +61,7 @@ impl Edit {
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
-    matches!(page, 1 | 2 | 3 | 5 | 8 | 9 | 11)
+    matches!(page, 1 | 2 | 3 | 5 | 8 | 9 | 11..=15)
 }
 
 /// After how many seconds the song goes small.
@@ -72,7 +74,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 91] = [
+const FIND: [(&str, usize); 131] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -92,6 +94,11 @@ const FIND: [(&str, usize); 91] = [
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
     ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
+    ("Left click", 12), ("Middle click", 12), ("Right click", 12), ("Double click", 12), ("Show", 12), ("One icon per window", 12), ("Lock icons", 12), ("Icon opacity", 12), ("Shadow", 12), ("Reflection", 12),
+    ("Show names on hover", 12), ("Text size", 12), ("Show previews on hover", 12), ("Preview size", 12), ("Alignment", 12), ("Offset", 12), ("Layer", 12), ("Keep windows off the dock", 12), ("Show or hide shortcut", 12),
+    ("Delay before hiding", 12), ("Delay before showing", 12), ("Effect", 12), ("Only for maximized windows", 12), ("Hide after opening an app", 12), ("Show when an app needs attention", 12), ("When an app starts", 12), ("When an app needs attention", 12), ("Menu size", 12),
+    ("Choose an icon", 13), ("Launch options", 13), ("Always run as administrator", 13), ("Hide from the dock", 13), ("Commands on the dock", 13),
+    ("Alarms", 14), ("Repeat", 14), ("Backup", 15), ("Restore from a backup", 15), ("Reset", 15), ("Reset everything", 15), ("Battery saver", 5),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
@@ -100,6 +107,8 @@ const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "
 enum Hit {
     /// The pages of the tiling and of the corners.
     Tile(tiles_page::Tap),
+    /// How the dock behaves, its icons, the alarms and the backups.
+    Way(ways_page::Tap),
     /// The page of the wallpapers.
     Papers(papers_page::Tap),
     /// Dockt starts anew, or ends (`bar::RESTART`, `bar::QUIT`).
@@ -240,9 +249,10 @@ struct Edit {
     shared: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
     focus: usize,
-    other: [String; 4],
-    other_line: [crate::field::Field; 4],
+    other: [String; 7],
+    other_line: [crate::field::Field; 7],
     tiles: tiles_page::Tiling,
+    ways: ways_page::Ways,
     papers: papers_page::Papers,
     /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
     paper: usize,
@@ -497,6 +507,7 @@ impl Edit {
                 return self.redraw();
             }
             Hit::Tile(t) => return self.tile_press(t),
+            Hit::Way(t) => return self.way_press(t),
             Hit::Papers(t) => return self.paper_press(t),
             Hit::Ends(what) => return crate::bar::ask(what),
             Hit::Pointers => (s.cursor, s.cursors) = (String::new(), true),
@@ -875,8 +886,8 @@ impl Edit {
         }
         for (place, n) in ORDER.into_iter().enumerate().filter(|_| typed.trim().is_empty()) {
             let (words, sign) = (self.page_name(n), &PAGES[n].1);
-            let r = rect(12., HEAD + 36. + place as f32 * 37., SECTIONS - 12., HEAD + 36. + place as f32 * 37. + ROW);
-            let on = self.page == n;
+            let r = rect(12., HEAD + 36. + place as f32 * 32., SECTIONS - 12., HEAD + 36. + place as f32 * 32. + ROW);
+            let on = ways_page::parent(self.page) == n;
             let hot = self.hot == Some(Hit::Section(n));
             if on || hot {
                 self.canvas.fill(r, if on { alpha(look.text, 0.12) } else { alpha(look.text, 0.06) }, if self.square { 0. } else { rules::ROW });
@@ -914,6 +925,7 @@ impl Edit {
         let turn = if self.turned > self.born { rules::ease(ticks().saturating_sub(self.turned) as f32 / 180.) } else { rules::content(since, 1) };
         self.canvas.part(turn, 6.);
         self.canvas.text(self.page_name(self.page), rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
+        self.tabs();
         // A section with more than fits is one column that scrolls, softly, under its heading.
         let long = scrolls(self.page);
         let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 10.);
@@ -944,11 +956,16 @@ impl Edit {
             tiles_page::PAGE => self.tiles_page(),
             tiles_page::CORNERS => self.corners_page(),
             papers_page::PAGE => self.papers_page(),
+            ways_page::BEHAVES => self.behaves_page(),
+            ways_page::APPS => self.apps_page(),
+            ways_page::ALARMS => self.alarms_page(),
+            ways_page::BACKUP => self.backup_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
                 self.label("Display", y + 8.);
                 let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
+                let y = self.ways_of(&["Battery saver"], y + 8.);
                 self.label("From Windows", y + 8.);
                 let r = rect(LEFT, y + 32., RIGHT, y + 32. + 56.);
                 let hot = self.hot == Some(Hit::Bring);
@@ -1863,6 +1880,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if w.0 > 0 && w.0 <= PAGES.len() {
                         e.page = w.0 - 1;
                         e.scroll = 0;
+                        e.forget_signs();
+                        if l.0 == 1 {
+                            (e.led, e.led_fresh) = (Some("Desktop"), true);
+                        }
                     }
                     e.open()
                 })
@@ -1947,6 +1968,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         n => e.other_line[n - 1].letter(&mut e.other[n - 1], w.0 as u32),
                     };
                     if did {
+                        e.typed_way();
                         e.tiles.from = 0;
                         e.redraw();
                     }
@@ -1997,9 +2019,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         (e.tiles.corner, e.tiles.picks, e.tiles.drawing, e.focus) = (None, false, None, 0);
                         e.redraw();
                     }
-                    VK_ESCAPE if !e.typed.is_empty() => {
+                    VK_ESCAPE if !e.typed.is_empty() && e.focus == 0 => {
                         e.typed.clear();
                         e.line.end();
+                        e.redraw();
+                    }
+                    VK_RETURN | VK_ESCAPE if e.focus > 4 => {
+                        e.focus = 0;
                         e.redraw();
                     }
                     VK_ESCAPE => e.leave(),
@@ -2022,6 +2048,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     key if e.focus > 0 => {
                         let n = e.focus - 1;
                         if e.other_line[n].key(&mut e.other[n], key) != crate::field::Did::Nothing {
+                            e.typed_way();
                             e.redraw();
                         }
                     }
@@ -2168,7 +2195,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
@@ -2180,6 +2207,18 @@ pub fn told() {
 
 pub fn open() {
     open_at("")
+}
+
+/// Opens the settings where this icon of the dock is changed; without one, where commands are added.
+pub fn open_icon(path: &str) {
+    if !path.is_empty() {
+        with(|e| e.work_on(path.to_string()));
+    }
+    unsafe {
+        if let Ok(window) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(window), WM_OPEN, WPARAM(ways_page::APPS + 1), LPARAM(if path.is_empty() { 1 } else { 0 }));
+        }
+    }
 }
 
 /// Opens the settings on the page of this name, or where they were.

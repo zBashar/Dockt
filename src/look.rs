@@ -1272,9 +1272,9 @@ impl Canvas {
         self.lost.set(true);
     }
 
-    /// Draws all smaller by this much from the next `resize` on: 1 is as the screen says.
+    /// Draws all smaller or larger by this much from the next `resize` on: 1 is as the screen says.
     pub fn fit(&self, by: f32) {
-        self.fit.set(by.clamp(0.5, 1.));
+        self.fit.set(by.clamp(0.5, 2.));
     }
 
     pub fn resize(&self) {

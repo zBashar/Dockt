@@ -78,6 +78,9 @@ impl Edit {
             fit::put(i, value);
             if of(true).contains(&i) { crate::dock::refit() } else { crate::notch::refit() }
         }
+        if let Hit::Way(tap) = hit {
+            self.way_slid(tap, part);
+        }
         self.redraw();
     }
 
@@ -85,6 +88,9 @@ impl Edit {
     pub(super) fn slid_out(&mut self, hit: Hit) {
         if let Hit::Fit(_) = hit {
             self.apply();
+        }
+        if let Hit::Way(tap) = hit {
+            self.way_slid_out(tap);
         }
         self.redraw();
     }

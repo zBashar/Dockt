@@ -80,7 +80,7 @@ impl Dock {
     /// at another edge or on another screen is given back.
     pub(super) fn keep_room(&mut self) {
         self.off = 0;
-        if self.settings.dock_hide {
+        if self.settings.dock_hide || !crate::ways::on(crate::ways::ROOM) || self.hand == Some(false) {
             return self.give_room();
         }
         let (on, side) = (screen_of(self.screen()).0, self.side());
@@ -265,7 +265,15 @@ impl Dock {
     fn stands_at(&self, side: Side, screen: isize) -> (f32, f32) {
         let on = screen_of(screen).0;
         let deep = (under() + self.shelf() / 2.) * self.canvas.scale() + if self.haul.as_ref().is_some_and(|h| !h.held) { self.off as f32 } else { 0. };
-        let (x, y) = ((on.left + on.right) as f32 / 2., (on.top + on.bottom) as f32 / 2.);
+        // Along the edge as it is set: in the middle, or towards one of its ends.
+        let still = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let scale = self.canvas.scale();
+        let along = |from: i32, to: i32, turned: bool| {
+            let long = (to - from) as f32 / scale;
+            let at = self.begin_in(long, still) + still / 2.;
+            from as f32 + if turned { long - at } else { at } * scale
+        };
+        let (x, y) = (along(on.left, on.right, crate::words::arabic()), along(on.top, on.bottom, false));
         match side {
             Side::Bottom => (x, on.bottom as f32 - deep),
             Side::Left => (on.left as f32 + deep, y),
@@ -364,8 +372,8 @@ impl Dock {
             let along = x + w / 2.;
             x += w + self.gap();
             let at = dot(half + along * c * way, half + along * s);
-            if what == What::Line {
-                if crate::fit::get(crate::fit::LINES) != 0 {
+            if matches!(what, What::Line | What::Rule(_)) {
+                if what != What::Line || crate::fit::get(crate::fit::LINES) != 0 {
                     let long = self.shelf() / 2. - 12.;
                     let (w, h) = (0.5 + (long - 0.5) * s, long + (0.5 - long) * s);
                     self.canvas.fill(rect(at.x - w, at.y - h, at.x + w, at.y + h), self.look.line, 0.);

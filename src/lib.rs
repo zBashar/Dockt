@@ -1,13 +1,17 @@
 //! Dockt, a bar for Windows in place of the taskbar. The README says what each file does.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+pub mod items;
 pub mod kit;
 pub mod lens;
 pub mod liquid;
+pub mod acts;
+pub mod alarms;
 pub mod arrows;
 pub mod away;
 pub mod colour;
 pub mod cursor;
+pub mod backup;
 pub mod bar;
 mod board;
 pub mod beat;
@@ -64,6 +68,7 @@ pub mod toast;
 pub mod update;
 pub mod usage;
 pub mod walls;
+pub mod ways;
 pub mod weather;
 pub mod weigh;
 pub mod words;

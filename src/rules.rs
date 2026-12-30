@@ -123,7 +123,7 @@ pub fn still() -> bool {
     if known != 0 && now.saturating_sub(known >> 1) < 2000 {
         return known & 1 == 1;
     }
-    let still = !crate::settings::Settings::load().motion;
+    let still = !crate::settings::Settings::load().motion || crate::system::saves();
     KNOWN.store(now.max(1) << 1 | still as u64, Ordering::Relaxed);
     still
 }
