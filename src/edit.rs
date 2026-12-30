@@ -72,7 +72,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 88] = [
+const FIND: [(&str, usize); 91] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -87,7 +87,7 @@ const FIND: [(&str, usize); 88] = [
     ("Make it universal", 0),
     ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
-    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2),
+    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Pin here", 2), ("Move to the left", 2), ("Move to the right", 2),
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
@@ -114,6 +114,9 @@ enum Hit {
     Fit(usize),
     Turn(usize, i32),
     Usual(bool),
+    /// The edge of the screen the dock stands at, and whether it is pinned there.
+    Stand(usize),
+    Pinned,
     /// Copies what helps to find a fault.
     Tell,
     Motion,
@@ -460,7 +463,10 @@ impl Edit {
             return self.redraw();
         }
         let of_clock = self.of_clock();
+        // The dock may have been moved by hand meanwhile.
+        let kept = Settings::load();
         let s = &mut self.settings;
+        (s.dock_side, s.dock_on, s.dock_pin) = (kept.dock_side, kept.dock_on, kept.dock_pin);
         match hit {
             Hit::Find | Hit::Other(_) | Hit::Undo => {}
             Hit::Found(n) => self.lead(n),
@@ -516,6 +522,12 @@ impl Edit {
             Hit::Arrange => return crate::notch::arrange(),
             Hit::Fit(_) => return,
             Hit::Turn(i, value) => s.set_fit(i, value),
+            Hit::Stand(side) => {
+                s.dock_side = side;
+                crate::dock::stand(side);
+                return self.redraw();
+            }
+            Hit::Pinned => s.dock_pin = !s.dock_pin,
             Hit::Usual(dock) => fit_page::of(dock).iter().for_each(|&i| s.set_fit(i, crate::fit::FITS[i].usual)),
             Hit::Fixed(i) => {
                 let name = crate::settings::FIXED[i].0;
@@ -1439,6 +1451,13 @@ impl Edit {
         self.canvas.text("Your image: PNG or JPG, at least 256 x 256 px", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
         let top = top + 66. + 32.;
         let y = self.switches(&[(8, 0), (10, 0)], top);
+        self.label("Position", y + 4.);
+        let mut x = LEFT;
+        for (n, words) in ["Bottom", "Left", "Right"].into_iter().enumerate() {
+            x = self.chip(x, y + 28., words, Hit::Stand(n), s.dock_side == n, false);
+        }
+        self.canvas.text("Or drag the dock from between two icons", rect(x + 8., y + 28., RIGHT, y + 56.), Font::Small, look.dim);
+        let y = self.group(&[(0, "Pin here", s.dock_pin, Hit::Pinned)], y + 68.);
         let y = self.fits_of(true, y);
         self.label("Icon style", y + 4.);
         // Each style shows what it does to a sign: the same small sign, drawn in that style.

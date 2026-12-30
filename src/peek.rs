@@ -1,6 +1,7 @@
 //! Live pictures of a program's windows, shown when the mouse rests on it in the bar. A press brings that window
 //! forward, the cross closes it. Windows itself draws the pictures, so nothing is copied or kept.
 use crate::base::*;
+use crate::dock::Side;
 use crate::look::*;
 use crate::settings::Settings;
 use crate::tasks;
@@ -24,12 +25,21 @@ const GAP: f32 = 8.;
 /// How long the cards take to come up, in thousandths of a second.
 const RISE: u64 = crate::rules::GROW as u64;
 
+/// The screen this place is on, whole.
+pub fn monitor_at(x: i32, y: i32) -> RECT {
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { _ = GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut about) };
+    about.rcMonitor
+}
+
 /// What the bar hands over.
 pub struct About {
     pub windows: Vec<isize>,
     /// The program's place on the bar, in pixels of the screen: left, top, right, bottom.
     pub slot: [i32; 4],
     pub top: bool,
+    /// The edge of the screen its dock stands at: the pictures come beside one that stands upright.
+    pub side: Side,
 }
 
 /// A live picture of `source` inside `room` of the window `on`, as large as fits and never larger than the window
@@ -133,16 +143,19 @@ impl Peek {
         self.titles = self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
         unsafe {
             let scale = self.canvas.scale();
-            let screen = GetSystemMetrics(SM_CXSCREEN);
+            let [l, t, r, b] = self.about.slot;
+            let on = monitor_at((l + r) / 2, (t + b) / 2);
+            let screen = on.right - on.left - if self.about.side == Side::Bottom { 0 } else { 2 * (r - l) };
             let most = (((screen as f32 / scale - 2. * PAD + GAP) / (CARD + GAP)) as usize).max(1);
             self.about.windows.truncate(most);
             let count = self.about.windows.len().max(1) as f32;
             let (w, h) = (2. * PAD + count * (CARD + GAP) - GAP, 2. * PAD + NAME + SHOT);
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
-            let [l, t, r, b] = self.about.slot;
             let gap = (10. * scale) as i32;
-            let x = ((l + r - pw) / 2).clamp(0, (screen - pw).max(0));
-            let y = if self.about.top { b + gap } else { t - gap - ph };
+            let (x, y) = match self.about.side {
+                Side::Bottom => (((l + r - pw) / 2).clamp(on.left, (on.right - pw).max(on.left)), if self.about.top { b + gap } else { t - gap - ph }),
+                side => (if side == Side::Left { r + gap } else { l - gap - pw }, ((t + b - ph) / 2).clamp(on.top + gap, (on.bottom - ph - gap).max(on.top + gap))),
+            };
             self.rest = (x, y);
             self.born = ticks();
             self.hot = None;
@@ -164,7 +177,7 @@ impl Peek {
     /// How far from its place the window still is while it comes up, in pixels.
     fn shift(&self) -> i32 {
         let far = ((1. - self.risen()) * 12. * self.canvas.scale()) as i32;
-        if self.about.top { -far } else { far }
+        if self.about.side != Side::Bottom { 0 } else if self.about.top { -far } else { far }
     }
 
     /// One step of coming up. False: it has arrived.
@@ -190,7 +203,7 @@ impl Peek {
     }
 
     fn paint(&mut self) {
-        self.canvas.carry(self.born, 0, !self.about.top as usize, RISE as f32);
+        self.canvas.carry(self.born, 0, if self.about.side != Side::Bottom { 2 } else { !self.about.top as usize }, RISE as f32);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -297,7 +310,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false }, titles: Vec::new(), thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
+        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false, side: Side::Bottom }, titles: Vec::new(), thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
         THE.with(|s| *s.borrow_mut() = Some(peek));
         Win::of(hwnd)
     }

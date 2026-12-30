@@ -598,6 +598,8 @@ impl Tiles {
         let (all, r) = monitor(screen);
         let top = if r[1] > all[1] { (top - crate::kit::NOTCH_GAP * s).max(0.) } else { top };
         let bottom = if r[3] < all[3] { (bottom - crate::dock::OVER * s).max(0.) } else { bottom };
+        let right = if r[2] < all[2] { (right - crate::dock::OVER * s).max(0.) } else { right };
+        let left = if r[0] > all[0] { (left - crate::dock::OVER * s).max(0.) } else { left };
         // Every window keeps half the gap at each of its sides, also at the edge: so there it is taken off again.
         ([r[0] + left.round() - half, r[1] + top.round() - half, r[2] - right.round() + half, r[3] - bottom.round() + half], half)
     }

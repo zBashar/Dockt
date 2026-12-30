@@ -19,6 +19,10 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+#[path = "haul.rs"]
+mod haul;
+pub use haul::stand;
+
 pub const CLASS: PCWSTR = w!("DocktDock");
 const WM_ICON: u32 = WM_APP + 70;
 /// Writes what the dock shows into `dock.txt`, for the tests.
@@ -28,11 +32,31 @@ const WM_MENU: u32 = WM_APP + 73;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Room around the shelf that belongs to it, in points.
-const SPARE: f32 = 4.;
+const SPARE: f32 = 8.;
 /// The air over the shelf that belongs to the room it keeps.
 pub const OVER: f32 = 4.;
 
 const NAME: f32 = 40.;
+/// The same beside a dock that stands upright, where a name is written next to its sign.
+const NAME_WIDE: f32 = 240.;
+
+/// The edge of the screen the dock stands at. The top belongs to the notch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Side {
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn of(n: usize) -> Side {
+        [Side::Bottom, Side::Left, Side::Right][n.min(2)]
+    }
+
+    fn upright(self) -> bool {
+        self != Side::Bottom
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum What {
@@ -101,8 +125,8 @@ impl Dock {
     fn carry(&mut self, x: f32) {
         let Some((held, from)) = self.held.clone() else { return };
         let Some(n) = self.items.iter().position(|i| self.token(i) == held) else { return };
-        let wide = (self.at.right - self.at.left) as f32 / self.canvas.scale();
-        let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let wide = self.long();
+        let total = self.total();
         let own = x - self.items[n].size / 2. - (wide - total) / 2.;
         // Where it would begin in each place, with the others closed up.
         let (mut at, mut best, mut to, mut now, mut place) = (0., f32::MAX, n, f32::MAX, 0);
@@ -181,6 +205,17 @@ struct Dock {
     /// The sign that is held down (by its `token`), where that began, and whether it has been pulled away from there.
     held: Option<(String, f32)>,
     pulled: bool,
+    /// The dock itself is in the hand, or on its way to another place (`haul.rs`); where the mouse could take hold of it.
+    haul: Option<haul::Haul>,
+    grip: haul::Grip,
+    /// Its ground as it was when it was lifted, still there for a moment after it has landed: since then.
+    landed: u64,
+    snap: bool,
+    kept_turn: f32,
+    /// Where the shelf was drawn, as if it lay at the bottom.
+    shelf_at: Rect,
+    /// Where the mouse swells the signs: it rests while the mouse is between two of them, so that they stay as they are.
+    lens: Option<f32>,
     /// The order of everything on the shelf as it was pulled by hand, by `token`. Empty: never changed. And whether
     /// the sign in the hand has changed it.
     order: Vec<String>,
@@ -192,7 +227,7 @@ struct Dock {
     over: Option<(usize, u64, bool)>,
     /// The sign the menu was opened on.
     menu_for: Option<usize>,
-    /// Where the mouse is over the dock, from the left of the window.
+    /// Where the mouse is over the dock, along it.
     mouse: Option<f32>,
     hot: Option<usize>,
     /// The sign whose panel was just opened by a press: its name is not shown again until the mouse has left it.
@@ -202,8 +237,12 @@ struct Dock {
     out: bool,
     left: u64,
     registered: bool,
-    /// Where the room it keeps from the other windows begins, from the top of the screen. 0: it keeps none.
-    room_top: i32,
+    /// The strip it keeps from the other windows, on the screen. Empty: it keeps none. And how far from the edge of the
+    /// screen Windows put it, because something else keeps a strip there.
+    room: RECT,
+    off: i32,
+    /// Told that the main screen is filled; the dock may stand on another one.
+    told: bool,
     /// The whole window takes the mouse, not only the shelf: while signs are grown.
     open: (bool, usize, bool, i32),
     /// A film or a game fills the screen, or the taskbar of Windows is out for its icons.
@@ -276,10 +315,13 @@ impl Dock {
         if !self.settings.dock {
             return;
         }
-        let high = (self.tall() * self.canvas.scale()).round() as i32;
-        if high != self.at.bottom - self.at.top {
-            self.at.top = self.at.bottom - high;
-            unsafe { _ = SetWindowPos(self.hwnd, None, self.at.left, self.at.top, self.at.right - self.at.left, high, SWP_NOACTIVATE | SWP_NOZORDER) };
+        if self.haul.is_some() {
+            return;
+        }
+        let at = self.lies();
+        if at != self.at {
+            self.at = at;
+            unsafe { _ = SetWindowPos(self.hwnd, None, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOACTIVATE | SWP_NOZORDER) };
             self.canvas.resize();
         }
         self.open.1 = usize::MAX;
@@ -288,8 +330,62 @@ impl Dock {
         self.animate();
     }
 
+    /// How big a sign is at rest: as it was set, and smaller where so many would not fit along the edge.
     fn base(&self) -> f32 {
-        crate::fit::px(crate::fit::SIZE)
+        let size = crate::fit::px(crate::fit::SIZE);
+        let signs = self.items.iter().filter(|i| i.what != What::Line).count() as f32;
+        if signs < 1. || self.at.right <= self.at.left {
+            return size;
+        }
+        let taken = self.gap() * signs + 2. * self.ends() + 24. + if self.side().upright() { 2. * crate::fit::strip() } else { 0. };
+        size.min(((self.long() - taken) / signs).max(16.))
+    }
+
+    fn side(&self) -> Side {
+        Side::of(self.settings.dock_side)
+    }
+
+    /// How long the edge is it stands at, and how far its window reaches into the screen, in points.
+    fn long(&self) -> f32 {
+        (if self.side().upright() { self.at.bottom - self.at.top } else { self.at.right - self.at.left }) as f32 / self.canvas.scale()
+    }
+
+    fn deep(&self) -> f32 {
+        (if self.side().upright() { self.at.right - self.at.left } else { self.at.bottom - self.at.top }) as f32 / self.canvas.scale()
+    }
+
+    /// How long the row of signs is right now.
+    fn total(&self) -> f32 {
+        self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.)
+    }
+
+    /// Everything is reckoned as if the dock lay at the bottom. This is where such a box lies in the window: a dock on
+    /// the left has its foot on the left and its first sign at the top.
+    fn lay(&self, r: Rect) -> Rect {
+        let deep = self.deep();
+        match self.side() {
+            Side::Bottom => r,
+            Side::Left => rect(deep - r.b, r.l, deep - r.t, r.r),
+            Side::Right => rect(r.t, r.l, r.b, r.r),
+        }
+    }
+
+    /// The other way: a point of the window, in pixels, as if the dock lay at the bottom.
+    fn flat(&self, x: i32, y: i32) -> Dot {
+        let scale = self.canvas.scale();
+        let (x, y) = (x as f32 / scale, y as f32 / scale);
+        match self.side() {
+            Side::Bottom => dot(self.canvas.flip_x(x), y),
+            Side::Left => dot(y, self.deep() - x),
+            Side::Right => dot(y, x),
+        }
+    }
+
+    /// Where such a box lies on the screen, in pixels.
+    fn on_screen(&self, r: Rect) -> [f32; 4] {
+        let (r, s) = (self.canvas.flip(self.lay(r)), self.canvas.scale());
+        let (x, y) = (self.at.left as f32, self.at.top as f32);
+        [x + r.l * s, y + r.t * s, x + r.r * s, y + r.b * s]
     }
 
     fn grows(&self) -> f32 {
@@ -317,7 +413,7 @@ impl Dock {
 
     /// How tall the window is: the shelf, the room the signs grow into, and a name above them.
     fn tall(&self) -> f32 {
-        under() + self.shelf() + self.base() * (self.grows() - 1.) + NAME
+        under() + self.shelf() + crate::fit::px(crate::fit::SIZE) * (self.grows() - 1.) + if self.side().upright() { NAME_WIDE } else { NAME }
     }
 
     fn redraw(&self) {
@@ -334,28 +430,46 @@ impl Dock {
         // Showing the desktop (Windows+D) puts the desktop above everything. The dock belongs to the desktop, so it
         // comes back above it.
         if self.settings.dock && !self.below && !self.aside && self.out && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
-            let scale = self.canvas.scale();
-            if tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((under() + self.shelf() / 2.) * scale) as i32) {
+            let (x, y) = self.middle();
+            if self.haul.is_none() && tasks::desktop_over(x, y) {
                 unsafe { _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
             }
         }
-        if self.room_top == 0 || self.aside || !self.registered {
-            return;
-        }
-        unsafe {
-            let mut area = RECT::default();
-            _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-            if area.bottom > self.room_top + 2 {
-                let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
-                SHAppBarMessage(ABM_REMOVE, &mut data);
-                self.registered = false;
+        // On another screen than the main one it looks itself whether a film fills that screen.
+        if self.settings.dock && !self.aside && self.haul.is_none() {
+            let below = if self.elsewhere() { tasks::filled(self.hwnd) } else { self.told };
+            if below != self.below {
+                self.below = below;
                 self.read();
             }
         }
+        if self.room == RECT::default() || self.aside || !self.registered || self.haul.is_some() {
+            return;
+        }
+        let free = haul::screen_of(self.screen()).1;
+        let lost = match self.side() {
+            Side::Bottom => free.bottom > self.room.top + 2,
+            Side::Left => free.left < self.room.right - 2,
+            Side::Right => free.right > self.room.left + 2,
+        };
+        if lost {
+            self.give_room();
+            self.read();
+        }
+    }
+
+    /// Where the middle of its shelf is on the screen.
+    fn middle(&self) -> (i32, i32) {
+        let foot = self.deep() - under() - self.shelf() / 2.;
+        let r = self.on_screen(rect(self.long() / 2., foot, self.long() / 2., foot));
+        (r[0] as i32, r[1] as i32)
     }
 
     /// Reads the settings and takes its place at the bottom of the screen, or goes.
     fn read(&mut self) {
+        if self.haul.is_some() {
+            return;
+        }
         let (pack, dark, grown) = (self.settings.pack.clone(), self.look.dark, self.base() * self.grows());
         self.settings = Settings::load();
         // The person's own picture for the first sign is read anew: it may be another one now.
@@ -369,41 +483,23 @@ impl Dock {
         self.theme = self.settings.theme();
         self.look = Look::read(&self.theme);
         _ = self.canvas.set_fonts(&self.theme);
+        if !self.settings.dock {
+            self.give_room();
+            unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) };
+            return;
+        }
         unsafe {
-            let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
-            let keeps_room = self.settings.dock && !self.settings.dock_hide;
-            if !keeps_room && self.registered {
-                SHAppBarMessage(ABM_REMOVE, &mut data);
-                self.registered = false;
-            }
-            if !self.settings.dock {
-                _ = ShowWindow(self.hwnd, SW_HIDE);
-                return;
-            }
-            let scale = self.canvas.scale();
-            let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            let high = (self.tall() * scale).round() as i32;
-            let mut bottom = tall;
-            self.room_top = 0;
             SetTimer(Some(self.hwnd), 7, 1000, None);
-            if keeps_room {
-                // The windows of other programs end above the shelf.
-                if !self.registered {
-                    SHAppBarMessage(ABM_NEW, &mut data);
-                    self.registered = true;
-                }
-                let room = ((under() + self.shelf() + OVER) * scale).round() as i32;
-                data.uEdge = ABE_BOTTOM;
-                data.rc = RECT { left: 0, top: tall - room, right: wide, bottom: tall };
-                SHAppBarMessage(ABM_QUERYPOS, &mut data);
-                data.rc.top = data.rc.bottom - room;
-                SHAppBarMessage(ABM_SETPOS, &mut data);
-                bottom = data.rc.bottom;
-                self.room_top = data.rc.top;
+            // On its screen first: another one may have another scale, and everything is measured in that.
+            for _ in 0..2 {
+                self.at = self.lies();
+                _ = SetWindowPos(self.hwnd, None, self.at.left, self.at.top, self.at.right - self.at.left, self.at.bottom - self.at.top, SWP_NOACTIVATE | SWP_NOZORDER);
+                self.canvas.resize();
             }
-            self.at = RECT { left: 0, top: bottom - high, right: wide, bottom };
+            self.keep_room();
+            self.at = self.lies();
             self.out = !self.settings.dock_hide || self.mouse.is_some();
-            _ = SetWindowPos(self.hwnd, Some(if self.below { HWND_BOTTOM } else { HWND_TOPMOST }), 0, bottom - high, wide, high, SWP_NOACTIVATE | if self.aside || self.below { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
+            _ = SetWindowPos(self.hwnd, Some(if self.below { HWND_BOTTOM } else { HWND_TOPMOST }), self.at.left, self.at.top, self.at.right - self.at.left, self.at.bottom - self.at.top, SWP_NOACTIVATE | if self.aside || self.below { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
             self.canvas.resize();
             self.open.1 = usize::MAX; // so that `reach` sets the part that takes the mouse anew
             self.reach();
@@ -414,7 +510,6 @@ impl Dock {
             self.pictures.retain(|k, _| *k == own);
             self.icons.clear();
         }
-        self.items.iter_mut().for_each(|i| i.size = 0.);
         self.fill();
         self.animate();
     }
@@ -476,7 +571,7 @@ impl Dock {
     /// How big each thing wants to be: bigger the nearer the mouse is to its place at rest.
     fn wanted(&self) -> Vec<f32> {
         let (base, grows) = (self.base(), self.grows());
-        let wide = self.at.right as f32 / self.canvas.scale();
+        let wide = self.long();
         let total: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let mut x = (wide - total) / 2.;
         let reach = base * 2.6;
@@ -486,7 +581,7 @@ impl Dock {
                 let w = self.width(i, base);
                 let middle = x + w / 2.;
                 x += w + self.gap();
-                match self.mouse {
+                match self.lens {
                     Some(mouse) if i.what != What::Line && (mouse - middle).abs() < reach => {
                         let near = (std::f32::consts::FRAC_PI_2 * (mouse - middle).abs() / reach).cos();
                         base * (1. + (grows - 1.) * near * near)
@@ -539,6 +634,9 @@ impl Dock {
     }
 
     fn step(&mut self) -> bool {
+        if self.haul.as_ref().is_some_and(|h| h.going) {
+            return self.haul_step();
+        }
         let mut moving = false;
         let now = ticks();
         // After a rest the first step is as long as one picture; a late one makes up for it, within reason.
@@ -577,6 +675,7 @@ impl Dock {
             self.shown = goal;
         }
         moving |= self.settings.dock_hide && self.out && self.mouse.is_none();
+        moving |= self.landed > 0;
         self.reach();
         self.redraw();
         moving
@@ -594,17 +693,16 @@ impl Dock {
         self.open = now;
         unsafe {
             let scale = self.canvas.scale();
-            let (wide, high) = (self.at.right - self.at.left, self.at.bottom - self.at.top);
+            let (long, deep) = (self.long(), self.deep());
             let part = if grown {
-                CreateRectRgn(0, 0, wide, high)
-            } else if self.shown < 0.5 {
-                CreateRectRgn(wide / 4, high - (3. * scale) as i32, wide * 3 / 4, high)
+                CreateRectRgn(0, 0, self.at.right - self.at.left, self.at.bottom - self.at.top)
             } else {
                 // A few points more than the shelf on every side: it lies between two pixels, and is shifted by one now and
-                // then to spare the screen. Cut exactly, its rim was missing at the right end.
-                let half = (total / 2. + SPARE) * scale;
-                let (l, r) = (wide as f32 / 2. - half, wide as f32 / 2. + half);
-                CreateRectRgn(l.floor() as i32, high - ((under() + self.shelf() + SPARE) * scale).ceil() as i32, r.ceil() as i32, high)
+                // then to spare the screen. Cut exactly, its rim was missing at the right end. Sunk, a thin strip waits.
+                let half = total / 2. + SPARE;
+                let r = if self.shown < 0.5 { rect(long / 4., deep - 3., long * 3. / 4., deep) } else { rect(long / 2. - half, deep - under() - self.shelf() - SPARE, long / 2. + half, deep) };
+                let r = self.canvas.flip(self.lay(r));
+                CreateRectRgn((r.l * scale).floor() as i32, (r.t * scale).floor() as i32, (r.r * scale).ceil() as i32, (r.b * scale).ceil() as i32)
             };
             SetWindowRgn(self.hwnd, Some(part), false);
         }
@@ -620,6 +718,9 @@ impl Dock {
     }
 
     fn paint(&mut self) {
+        if self.haul.as_ref().is_some_and(|h| h.going) {
+            return self.haul_paint();
+        }
         self.canvas.nudge(self.care.0.0, self.care.0.1);
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
@@ -628,37 +729,32 @@ impl Dock {
         if self.canvas.lost.replace(false) {
             self.icons.clear();
         }
-        let scale = self.canvas.scale();
-        let (wide, high) = ((self.at.right - self.at.left) as f32 / scale, (self.at.bottom - self.at.top) as f32 / scale);
-        self.canvas.mirror(crate::words::arabic(), wide);
+        let (wide, high) = (self.long(), self.deep());
+        let side = self.side();
+        self.canvas.mirror(crate::words::arabic() && !side.upright(), wide);
         let (look, base) = (self.look, self.base());
         let kashkool = self.theme.square();
         let sunk = (1. - self.shown) * (under() + self.shelf() + 6.);
-        let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let total = self.total();
         let floor = high - under() + sunk;
         let shelf = rect((wide - total) / 2. - self.ends(), floor - self.shelf(), (wide + total) / 2. + self.ends(), floor);
 
         // ---- the shelf, in the way of the look
         let way = self.settings.way();
-        // A full capsule where the style is round, as the bar's islands are; `Look::corner` makes the style's own of it.
-        let round = match self.theme.shape() {
-            _ if self.theme.square() => 0.,
-            // The person's own, whatever the style makes of its corners.
-            _ if crate::fit::get(crate::fit::ROUND) >= 0 => self.shelf() / 2. * crate::fit::px(crate::fit::ROUND) / 100. * crate::rules::PANEL / look.panel_radius.max(0.1),
-            Shape::Windows | Shape::Aero | Shape::Mac => crate::rules::PANEL * 1.6,
-            _ => self.shelf() / 2.,
-        };
+        let round = self.round();
         // A square shelf keeps a little off the rim of its window, so that all four of its lines are whole, also
         // when the picture is shifted a pixel to spare the screen.
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
         // Its glass is made for the shelf at rest and drawn out as the icons grow: not made anew for every step.
         let still: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
         let rest = rect((wide - still) / 2. - self.ends(), high - under() - self.shelf(), (wide + still) / 2. + self.ends(), high - under());
-        self.canvas.drawn_out(shelf, round, rest, &look);
+        self.shelf_at = shelf;
+        self.canvas.drawn_out(self.lay(shelf), round, self.lay(rest), &look);
+        self.ground_kept(self.lay(shelf), round);
         // ---- what stands on it
         let mut zones = Vec::new();
         let mut x = (wide - total) / 2.;
-        let mut name: Option<(String, f32, f32)> = None;
+        let mut name: Option<(String, Rect)> = None;
         for n in 0..self.items.len() {
             let (what, size, icon, hop) = (self.items[n].what, self.items[n].size, self.items[n].icon.clone(), self.items[n].hop);
             let w = self.width(&self.items[n], size);
@@ -667,7 +763,7 @@ impl Dock {
                 continue;
             }
             if what == What::Line {
-                self.canvas.fill(rect(x + 4., shelf.t + 12., x + 5., shelf.b - 12.), look.line, 0.);
+                self.canvas.fill(self.lay(rect(x + 4., shelf.t + 12., x + 5., shelf.b - 12.)), look.line, 0.);
                 x += w + self.gap();
                 continue;
             }
@@ -680,8 +776,51 @@ impl Dock {
                 _ => self.shift.get(&icon).copied().unwrap_or(0.),
             };
             let up = up + if lifted { 7. } else { 0. };
-            let spot = rect(x + dx, floor - around() - size - up, x + dx + size, floor - around() - up);
+            let spot = self.lay(rect(x + dx, floor - around() - size - up, x + dx + size, floor - around() - up));
             zones.push((rect(x - self.gap() / 2., shelf.t - (size - base), x + size + self.gap() / 2., high), n));
+            self.sign(n, spot);
+            if let What::Task(t) = what
+                && let Some(task) = self.tasks.get(t)
+                && !task.windows.is_empty()
+                && crate::fit::get(crate::fit::DOT) < 2
+            {
+                let in_front = task.windows.contains(&self.front);
+                let half = if way == Way::Tiling || crate::fit::get(crate::fit::DOT) == 1 { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
+                let (cx, y) = (x + dx + size / 2., floor - (around() / 2. + 1.75).min(6.));
+                self.canvas.fill(self.lay(rect(cx - half, y, cx + half, y + 3.5)), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
+            }
+            if self.hot == Some(n) && self.mouse.is_some() && self.opened != Some(n) {
+                name = Some((self.items[n].name.clone(), spot));
+            }
+            x += w + self.gap();
+        }
+
+        // ---- the name of what is under the mouse, above it
+        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty()) {
+            let w = self.canvas.measure(&name, Font::Small) + 22.;
+            let plate = if side.upright() {
+                // Beside it, towards the middle of the screen.
+                let (w, y) = (w.min(NAME_WIDE - 24.), (spot.t + spot.b) / 2. - 13.);
+                let l = if side == Side::Left { spot.r + 12. } else { spot.l - 12. - w };
+                rect(l, y, l + w, y + 26.)
+            } else {
+                let middle = ((spot.l + spot.r) / 2.).clamp(w / 2. + 4., wide - w / 2. - 4.);
+                let top = (spot.t - 34.).max(2.);
+                rect(middle - w / 2., top, middle + w / 2., top + 26.)
+            };
+            self.canvas.fill(plate, if kashkool { look.base } else { alpha(crate::look::ground(&look), 0.97) }, if kashkool { 0. } else { 13. });
+            self.canvas.stroke(plate, if kashkool { look.text } else { look.line }, if kashkool { 0. } else { 13. }, 1.);
+            self.canvas.text_in(&name, plate, Font::Small, look.text, Align::Center, false);
+        }
+        self.zones = zones;
+        self.tell_icons();
+        self.canvas.end();
+    }
+
+    /// One sign, upright in this place of the window, whatever way the dock stands.
+    fn sign(&mut self, n: usize, spot: Rect) {
+        let (what, size, icon) = (self.items[n].what, self.items[n].size, self.items[n].icon.clone());
+        let (look, kashkool) = (self.look, self.theme.square());
             match what {
                 What::Sign => {
                     // The program's own sign: a square and a pill on a plate.
@@ -739,49 +878,34 @@ impl Dock {
                     None => self.canvas.fill(spot.inset(size * 0.12, size * 0.12), look.line, size * 0.2),
                 },
             }
-            if let What::Task(t) = what
-                && let Some(task) = self.tasks.get(t)
-                && !task.windows.is_empty()
-                && crate::fit::get(crate::fit::DOT) < 2
-            {
-                let in_front = task.windows.contains(&self.front);
-                let half = if way == Way::Tiling || crate::fit::get(crate::fit::DOT) == 1 { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
-                let (cx, y) = ((spot.l + spot.r) / 2., floor - (around() / 2. + 1.75).min(6.));
-                self.canvas.fill(rect(cx - half, y, cx + half, y + 3.5), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
-            }
-            if self.hot == Some(n) && self.mouse.is_some() && self.opened != Some(n) {
-                name = Some((self.items[n].name.clone(), (spot.l + spot.r) / 2., spot.t));
-            }
-            x += w + self.gap();
-        }
+    }
 
-        // ---- the name of what is under the mouse, above it
-        if let Some((name, middle, top)) = name.filter(|n| !n.0.is_empty()) {
-            let w = self.canvas.measure(&name, Font::Small) + 22.;
-            let middle = middle.clamp(w / 2. + 4., wide - w / 2. - 4.);
-            let plate = rect(middle - w / 2., (top - 34.).max(2.), middle + w / 2., (top - 34.).max(2.) + 26.);
-            self.canvas.fill(plate, if kashkool { look.base } else { alpha(crate::look::ground(&look), 0.97) }, if kashkool { 0. } else { 13. });
-            self.canvas.stroke(plate, if kashkool { look.text } else { look.line }, if kashkool { 0. } else { 13. }, 1.);
-            self.canvas.text_in(&name, plate, Font::Small, look.text, Align::Center, false);
+    /// How round the shelf is. A full capsule where the style is round, as the bar's islands are; `Look::corner` makes the
+    /// style's own of it.
+    fn round(&self) -> f32 {
+        match self.theme.shape() {
+            _ if self.theme.square() => 0.,
+            // The person's own, whatever the style makes of its corners.
+            _ if crate::fit::get(crate::fit::ROUND) >= 0 => self.shelf() / 2. * crate::fit::px(crate::fit::ROUND) / 100. * crate::rules::PANEL / self.look.panel_radius.max(0.1),
+            Shape::Windows | Shape::Aero | Shape::Mac => crate::rules::PANEL * 1.6,
+            _ => self.shelf() / 2.,
         }
-        self.zones = zones;
-        self.tell_icons();
-        self.canvas.end();
     }
 
     fn at(&self, l: LPARAM) -> (f32, Option<usize>) {
-        let scale = self.canvas.scale();
-        let p = dot(self.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
+        let p = self.point(l);
         (p.x, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1))
+    }
+
+    fn point(&self, l: LPARAM) -> Dot {
+        self.flat((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32)
     }
 
     /// Where a sign stands on the screen when the mouse is not on the dock, in pixels.
     fn icon_at(&self, n: usize) -> Option<[f32; 4]> {
-        let zone = self.canvas.flip(self.zones.iter().find(|z| z.1 == n)?.0);
-        let (s, size) = (self.canvas.scale(), self.base());
-        let (middle, foot) = ((zone.l + zone.r) / 2., self.at.bottom as f32 - (under() + 8.) * s);
-        let x = self.at.left as f32 + middle * s;
-        Some([x - size * s / 2., foot - size * s, x + size * s / 2., foot])
+        let zone = self.zones.iter().find(|z| z.1 == n)?.0;
+        let (size, middle, foot) = (self.base(), (zone.l + zone.r) / 2., self.deep() - under() - 8.);
+        Some(self.on_screen(rect(middle - size / 2., foot - size, middle + size / 2., foot)))
     }
 
     /// Tells the others where each window's program stands.
@@ -819,14 +943,19 @@ impl Dock {
             What::Downloads | What::Folder(_) | What::Bin => {
                 // The folder opens as a stack of its newest things, standing on its sign. So does the Recycle Bin.
                 let (folder, name) = (item.icon.clone(), item.name.clone());
-                let s = self.canvas.scale();
-                let middle = self.zones.iter().find(|z| z.1 == n).map_or(0., |z| { let z = self.canvas.flip(z.0); (z.l + z.r) / 2. });
-                let from = (self.at.left + (middle * s) as i32, self.at.bottom - ((under() + self.shelf()) * s) as i32);
+                let zone = self.zones.iter().find(|z| z.1 == n).map_or(rect(0., 0., 0., 0.), |z| z.0);
+                let r = self.on_screen(rect(zone.l, self.deep() - under() - self.shelf(), zone.r, self.deep()));
+                let side = self.side();
+                let from = match side {
+                    Side::Bottom => (((r[0] + r[2]) / 2.) as i32, r[1] as i32),
+                    Side::Left => (r[2] as i32, ((r[1] + r[3]) / 2.) as i32),
+                    Side::Right => (r[0] as i32, ((r[1] + r[3]) / 2.) as i32),
+                };
                 // Its name goes first: the panel takes a picture of what is behind it, and the name would be in it.
                 self.opened = Some(n);
                 self.paint();
                 unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
-                crate::stack::toggle(crate::stack::About { folder, name: crate::words::said(&name).into_owned(), from });
+                crate::stack::toggle(crate::stack::About { folder, name: crate::words::said(&name).into_owned(), from, side });
             }
             What::Line => {}
         }
@@ -846,11 +975,9 @@ impl Dock {
             _ = GetCursorPos(&mut at);
             if let Some((n, t)) = task {
                 if self.peeked != Some(t) && ticks() - self.rested >= 320 {
-                    let Some(zone) = self.zones.iter().find(|z| z.1 == n).map(|z| self.canvas.flip(z.0)) else { return true };
-                    let s = self.canvas.scale();
-                    let top = self.at.bottom - ((under() + self.shelf() + 8.) * s) as i32;
-                    let slot = [self.at.left + (zone.l * s) as i32, top, self.at.left + (zone.r * s) as i32, self.at.bottom];
-                    crate::peek::show(peek, crate::peek::About { windows: self.tasks[t].windows.clone(), slot, top: false });
+                    let Some(zone) = self.zones.iter().find(|z| z.1 == n).map(|z| z.0) else { return true };
+                    let slot = self.on_screen(rect(zone.l, self.deep() - under() - self.shelf() - 8., zone.r, self.deep())).map(|v| v as i32);
+                    crate::peek::show(peek, crate::peek::About { windows: self.tasks[t].windows.clone(), slot, top: false, side: self.side() });
                     self.peeked = Some(t);
                 }
                 return true;
@@ -859,7 +986,12 @@ impl Dock {
                 let mut over = RECT::default();
                 _ = GetWindowRect(peek.hwnd(), &mut over);
                 // The strip between the pictures and the dock counts too, so the way to them is safe.
-                if at.x >= over.left && at.x < over.right && at.y >= over.top && at.y < self.at.bottom {
+                match self.side() {
+                    Side::Bottom => over.bottom = self.at.bottom,
+                    Side::Left => over.left = self.at.left,
+                    Side::Right => over.right = self.at.right,
+                }
+                if at.x >= over.left && at.x < over.right && at.y >= over.top && at.y < over.bottom {
                     return true;
                 }
                 crate::peek::hide(peek);
@@ -902,6 +1034,19 @@ impl Dock {
             lines.push(rule());
         }
         lines.push(line(8, 0xE8F4, "Add a folder"));
+        lines.push(rule());
+        for (id, sign, words, side) in [(30, 0xE74B, "Move to the bottom", Side::Bottom), (31, 0xE72B, "Move to the left", Side::Left), (32, 0xE72A, "Move to the right", Side::Right)] {
+            if side != self.side() {
+                lines.push(line(id, sign, words));
+            }
+        }
+        if crate::tile::screens().len() > 1 {
+            lines.push(line(34, 0xE7F4, "Move to the next screen"));
+        }
+        let mut pin = line(33, 0xE718, "Pin here");
+        pin.on = self.settings.dock_pin;
+        lines.push(pin);
+        lines.push(rule());
         let mut hide = line(4, 0xE70D, "Auto-hide");
         hide.on = self.settings.dock_hide;
         lines.push(hide);
@@ -913,7 +1058,7 @@ impl Dock {
         lines.push(line(crate::bar::RESTART, 0xE72C, "Restart Dockt"));
         lines.push(line(crate::bar::QUIT, 0xE7E8, "Quit Dockt"));
         self.menu_for = n;
-        crate::menu::show(self.hwnd, WM_MENU, lines, true);
+        crate::menu::show(self.hwnd, WM_MENU, lines, !self.side().upright());
     }
 
     /// What was chosen in the menu, for the sign it was opened on.
@@ -937,6 +1082,18 @@ impl Dock {
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
                 3 => crate::edit::open_at("Dock"),
+                30..=32 => self.move_to(Side::of(chosen as usize - 30), self.screen()),
+                33 => {
+                    self.settings.dock_pin = !self.settings.dock_pin;
+                    self.keep();
+                }
+                34 => {
+                    let all = crate::tile::screens();
+                    let now = all.iter().position(|s| s.0 == self.screen()).unwrap_or(0);
+                    if let Some(next) = all.get((now + 1) % all.len().max(1)) {
+                        self.move_to(self.side(), next.0);
+                    }
+                }
                 298 | 299 => crate::bar::ask(chosen as usize),
                 7 => {
                     if let Some(folder) = &folder {
@@ -988,11 +1145,15 @@ impl Dock {
         let scale = self.canvas.scale();
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut out = format!("on {}\r\nvisible {}\r\nshown {:.2}\r\ntop {}\r\nbottom {}\r\n", self.settings.dock as u8, visible as u8, self.shown, self.at.top, self.at.bottom);
-        let covered = tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((under() + self.shelf() / 2.) * self.canvas.scale()) as i32);
+        let (x, y) = self.middle();
+        let covered = tasks::desktop_over(x, y);
+        out += &format!("side {:?}\r\npinned {}\r\nshelf {}\r\n", self.side(), self.settings.dock_pin as u8, self.on_screen(self.shelf_at).map(|v| format!("{v:.0}")).join(" "));
         out += &format!("covered {}\r\n", covered as u8);
         for (r, n) in &self.zones {
             let i = &self.items[*n];
-            let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - under() - self.shelf() / 2.);
+            let middle = self.deep() - under() - self.shelf() / 2.;
+            let at = self.on_screen(rect(r.l, middle, r.r, middle));
+            let (x, y) = ((at[0] + at[2]) / 2. / scale, (at[1] + at[3]) / 2. / scale);
             if let What::Task(t) = i.what {
                 self.tasks.get(t).iter().flat_map(|t| &t.windows).for_each(|w| out += &format!("window {w}\r\n"));
             }
@@ -1024,8 +1185,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::beat::off(hwnd, 1);
                 }
             }
+            WM_SETCURSOR if with(|d| d.takes_hold()) == Some(true) => {
+                SetCursor(LoadCursorW(None, IDC_HAND).ok());
+                return LRESULT(1);
+            }
             WM_LBUTTONDOWN => {
                 with(|d| {
+                    if d.takes_hold() {
+                        d.hold();
+                        SetCapture(hwnd);
+                        return;
+                    }
                     if let (x, Some(n)) = d.at(l)
                         && !matches!(d.items[n].what, What::Sign | What::Line)
                     {
@@ -1036,7 +1206,22 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE => {
                 with(|d| {
+                    if d.haul.is_some() {
+                        return d.hauled();
+                    }
                     let (x, hot) = d.at(l);
+                    d.grip = if d.held.is_none() { d.grip_at(d.point(l)) } else { haul::Grip::None };
+                    // Beside a dock that stands upright its window reaches far for the names: out there the mouse has left.
+                    if d.held.is_none() && d.side().upright() && d.point(l).y < d.deep() - under() - d.shelf() - d.base() * (d.grows() - 1.) - 12. {
+                        if d.mouse.is_some() {
+                            (d.mouse, d.lens, d.hot, d.left) = (None, None, None, ticks());
+                            d.animate();
+                        }
+                        return;
+                    }
+                    if d.grip != haul::Grip::Gap || d.lens.is_none_or(|l| (l - x).abs() > 24.) {
+                        d.lens = (d.grip != haul::Grip::Gap).then_some(x).or(d.lens);
+                    }
                     // A sign that is held and pulled sideways follows the mouse and takes the place nearest to it.
                     if let Some(from) = d.held.as_ref().map(|h| h.1)
                         && (d.pulled || (x - from).abs() > 8.)
@@ -1059,17 +1244,25 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSELEAVE => {
                 with(|d| {
-                    (d.mouse, d.hot, d.left) = (None, None, ticks());
+                    (d.mouse, d.lens, d.hot, d.left, d.grip) = (None, None, None, ticks(), haul::Grip::None);
                     d.animate();
                 });
             }
             WM_LBUTTONUP | WM_MBUTTONUP => {
                 with(|d| {
+                    // Let go somewhere, the dock goes on to its place there. Only pressed, it was a press on the sign beside.
+                    if d.haul.is_some() {
+                        if d.let_go() {
+                            _ = ReleaseCapture();
+                            return;
+                        }
+                        d.haul = None;
+                        _ = ReleaseCapture();
+                    }
                     let pulled = d.pulled;
                     // Let go, the sign settles softly into its place from where the mouse left it.
                     if pulled && let (Some((held, _)), Some(m)) = (d.held.clone(), d.mouse) {
-                        let scale = d.canvas.scale();
-                        let wide = (d.at.right - d.at.left) as f32 / scale;
+                        let wide = d.long();
                         let places = d.places();
                         let total = places.last().map_or(0., |l| l.1) + d.items.last().map_or(0., |i| d.width(i, i.size));
                         if let Some(n) = d.items.iter().position(|i| d.token(i) == held) {
@@ -1088,6 +1281,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if let (_, Some(n)) = d.at(l) {
                         d.press(n, message == WM_MBUTTONUP);
+                    }
+                });
+            }
+            WM_CAPTURECHANGED => {
+                with(|d| {
+                    if d.haul.as_ref().is_some_and(|h| h.held) && !d.let_go() {
+                        d.haul = None;
                     }
                 });
             }
@@ -1137,7 +1337,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
-                with(|d| d.read());
+                with(|d| d.read()); // on its way it looks after its size itself
             }
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
@@ -1156,7 +1356,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped, into: |_| {} });
@@ -1220,6 +1420,8 @@ pub fn care(care: ((f32, f32), f32)) {
 /// A film or a game fills the screen (it goes above the dock), or the taskbar of Windows is out (the dock makes room).
 pub fn give_way(below: bool, aside: bool) {
     with(|d| {
+        d.told = below;
+        let below = if d.elsewhere() { d.below } else { below };
         if (d.below, d.aside) != (below, aside) {
             (d.below, d.aside) = (below, aside);
             d.read();
@@ -1269,12 +1471,12 @@ fn hung(at: POINT, _: bool) -> crate::drops::Onto {
                 d.opened = None;
             }
             d.hot = n;
-            d.mouse = Some(x);
+            (d.mouse, d.lens) = (Some(x), Some(x));
             d.over = n.map(|n| (n, ticks(), false));
             crate::beat::on(d.hwnd, 1);
             d.redraw();
         }
-        d.mouse = Some(x);
+        (d.mouse, d.lens) = (Some(x), Some(x));
         let Some(item) = n.and_then(|n| d.items.get(n)) else { return Onto::Own(4) };
         let rested = d.over.is_some_and(|o| !o.2 && ticks() - o.1 > 450);
         let folder = item.icon.clone();
@@ -1308,7 +1510,7 @@ fn hung_away() {
     with(|d| {
         d.over = None;
         d.hot = None;
-        d.mouse = None;
+        (d.mouse, d.lens) = (None, None);
         crate::beat::on(d.hwnd, 1);
         d.redraw();
     });
@@ -1328,11 +1530,5 @@ pub fn calm() {
 
 /// Before the program ends: the room at the bottom is given back.
 pub fn leave() {
-    with(|d| {
-        if d.registered {
-            let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: d.hwnd, ..Default::default() };
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
-            d.registered = false;
-        }
-    });
+    with(|d| d.give_room());
 }

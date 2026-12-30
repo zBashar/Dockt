@@ -1360,7 +1360,7 @@ impl Bar {
                     let s = self.canvas.scale();
                     let zone = self.canvas.flip(zone);
                     let slot = [bar.left + (zone.l * s) as i32, bar.top, bar.left + (zone.r * s) as i32, bar.bottom];
-                    crate::peek::show(self.peek, crate::peek::About { windows: self.tasks[i].windows.clone(), slot, top: self.settings.top });
+                    crate::peek::show(self.peek, crate::peek::About { windows: self.tasks[i].windows.clone(), slot, top: self.settings.top, side: crate::dock::Side::Bottom });
                     self.peeked = Some(i);
                     self.panel_hide();
                 }

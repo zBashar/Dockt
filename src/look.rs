@@ -767,6 +767,14 @@ pub fn drawn() -> String {
     lines
 }
 
+/// The screen this window lies on.
+fn screen_of(window: HWND) -> RECT {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow};
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { _ = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &mut about) };
+    about.rcMonitor
+}
+
 /// A picture of its own that is being drawn: see `Canvas::set_aside`.
 pub struct Aside {
     made: ID2D1BitmapRenderTarget,
@@ -1661,6 +1669,19 @@ impl Canvas {
         }
     }
 
+    /// Shows a kept picture with its middle here, turned by this much (in quarters of a turn), this much of it there.
+    pub fn turn_aside(&self, id: usize, middle: Dot, quarters: f32, much: f32) {
+        if let Some((bitmap, r)) = self.asides.borrow().get(&id) {
+            let (s, c) = (quarters * std::f32::consts::FRAC_PI_2).sin_cos();
+            let t = self.t();
+            unsafe {
+                t.SetTransform(&(Matrix3x2 { m11: c, m12: s, m21: -s, m22: c, m31: middle.x, m32: middle.y } * self.home()));
+                t.DrawBitmap(bitmap, Some(&rect(-r.w() / 2., -r.h() / 2., r.w() / 2., r.h() / 2.).d2d()), much.clamp(0., 1.), D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                t.SetTransform(&self.home());
+            }
+        }
+    }
+
     pub fn forget(&self) {
         self.asides.borrow_mut().clear();
     }
@@ -1872,11 +1893,12 @@ impl Canvas {
                 (at.left, at.top)
             })
         } else {
-            (0, 0)
+            (screen_of(self.window).left, screen_of(self.window).top)
         };
         let seen = seen.unwrap_or_else(|| {
             let ((id, soft), (_, sharp)) = (crate::glass::wall_of(crate::glass::SOFT), crate::glass::wall_of(crate::glass::SHARP));
-            let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32) };
+            let on = screen_of(self.window);
+            let screen = ((on.right - on.left) as f32, (on.bottom - on.top) as f32);
             let by = |p: &Picture| (screen.0 / p.width.max(1) as f32, screen.1 / p.height.max(1) as f32);
             Seen { id, by: (by(&sharp), by(&soft)), sharp, soft }
         });
@@ -2134,8 +2156,9 @@ impl Canvas {
             _ = GetWindowRect(self.window, &mut at);
             let scale = self.scale();
             let size = bitmap.GetSize();
-            let (sx, sy) = (GetSystemMetrics(SM_CXSCREEN) as f32 / scale / size.width, GetSystemMetrics(SM_CYSCREEN) as f32 / scale / size.height);
-            let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: sx, m12: 0., m21: 0., m22: sy, m31: -at.left as f32 / scale, m32: -at.top as f32 / scale } };
+            let on = screen_of(self.window);
+            let (sx, sy) = ((on.right - on.left) as f32 / scale / size.width, (on.bottom - on.top) as f32 / scale / size.height);
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: sx, m12: 0., m21: 0., m22: sy, m31: (on.left - at.left) as f32 / scale, m32: (on.top - at.top) as f32 / scale } };
             let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
             let Ok(brush) = t.CreateBitmapBrush(bitmap, Some(&how), Some(&lay)) else { return };
             if radius > 0. {
@@ -2168,12 +2191,11 @@ impl Canvas {
             return if part.is_empty() { self.behind_light.get() } else { part.iter().sum::<f32>() / part.len() as f32 };
         }
         let (r, scale, mut at) = (self.flip(r), self.scale(), RECT::default());
-        let (w, h) = unsafe {
-            _ = GetWindowRect(self.window, &mut at);
-            (GetSystemMetrics(SM_CXSCREEN).max(1) as f32, GetSystemMetrics(SM_CYSCREEN).max(1) as f32)
-        };
+        unsafe { _ = GetWindowRect(self.window, &mut at) };
+        let on = screen_of(self.window);
+        let (w, h) = ((on.right - on.left).max(1) as f32, (on.bottom - on.top).max(1) as f32);
         let part = |v: f32, from: i32, whole: f32| ((from as f32 + v * scale) / whole).clamp(0., 1.);
-        crate::glass::light(part(r.l, at.left, w), part(r.t, at.top, h), part(r.r, at.left, w), part(r.b, at.top, h))
+        crate::glass::light(part(r.l, at.left - on.left, w), part(r.t, at.top - on.top, h), part(r.r, at.left - on.left, w), part(r.b, at.top - on.top, h))
     }
 
     /// How much of a pane's colour lies over what is behind it, by the kit's own rule. The picture is never one even
@@ -2311,7 +2333,9 @@ impl Canvas {
 
     /// The ground of a card, a bar or a shelf, in the material of the style.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
-        let radius = look.corner(radius, r.h());
+        // A dock that stands upright is as much a bar as one that lies.
+        let short = r.h().min(r.w());
+        let radius = look.corner(radius, short);
         ruler::note(ruler::Kind::Ground, self.flip(r), radius, String::new);
         let solid = rgb(look.kit.ground, 1.);
         if look.contrast {
@@ -2319,7 +2343,7 @@ impl Canvas {
             return self.outlined(r, look.text, radius, 1.);
         }
         // How much this is a panel and no longer a bar: a growing shape goes over from one to the other.
-        let tall = crate::rules::ease(((r.h() - 64.) / 80.).clamp(0., 1.));
+        let tall = crate::rules::ease(((short - 64.) / 80.).clamp(0., 1.));
         match look.shape {
             Shape::Windows | Shape::Mac => {
                 self.filled_box(r, solid, radius);
@@ -2507,14 +2531,31 @@ impl Canvas {
     /// its middle drawn out, while both ends stay as they are.
     pub fn drawn_out(&self, r: Rect, radius: f32, rest: Rect, look: &Look) {
         let still = [r.l - rest.l, r.t - rest.t, r.r - rest.r, r.b - rest.b].iter().all(|d| d.abs() < 0.05);
-        if still || !self.drops.get() || look.square || !look.glass || (r.h() - rest.h()).abs() > 0.05 {
+        if still || !self.drops.get() || look.square || !look.glass || (r.h() - rest.h()).abs() > 0.05 && (r.w() - rest.w()).abs() > 0.05 {
             return self.surface(if still { rest } else { r }, radius, look);
         }
-        let Some((pane, _)) = self.pane_of(rest, look.corner(radius, rest.h()), look.dark) else { return self.surface(r, radius, look) };
+        let Some((pane, _)) = self.pane_of(rest, look.corner(radius, rest.h().min(rest.w())), look.dark) else { return self.surface(r, radius, look) };
         let (t, r) = (self.t(), self.flip(r));
         unsafe {
             let size = pane.GetSize();
             let k = rest.w() / size.width.max(1.);
+            // Standing upright, it is drawn out from top to foot in the same way.
+            if (r.h() - rest.h()).abs() > 0.05 {
+                let k = rest.h() / size.height.max(1.);
+                let end = (rest.w() / 2. + 24.).min(rest.h() / 2.).min(r.h() / 2.);
+                let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+                let was = t.GetAntialiasMode();
+                t.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                let pull = (r.h() - 2. * end) / (rest.h() - 2. * end).max(1.);
+                for (top, foot, along, begins) in [(r.t, r.t + end, 1., r.t), (r.t + end, r.b - end, pull, r.t + end - end * pull), (r.b - end, r.b, 1., r.b - rest.h())] {
+                    let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: r.w() / size.width.max(1.), m12: 0., m21: 0., m22: k * along, m31: r.l, m32: begins } };
+                    if let Ok(brush) = t.CreateBitmapBrush(&pane, Some(&how), Some(&lay)) {
+                        t.FillRectangle(&D2D_RECT_F { left: r.l, top, right: r.r, bottom: foot }, &brush);
+                    }
+                }
+                t.SetAntialiasMode(was);
+                return;
+            }
             let end = (rest.h() / 2. + 24.).min(rest.w() / 2.).min(r.w() / 2.);
             let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
             let was = t.GetAntialiasMode();
