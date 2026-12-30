@@ -43,9 +43,10 @@ static class P {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessageW(string s);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   class New : Form {
-    int back = RegisterWindowMessageW("TaskbarCreated"); ContextMenu menu = new ContextMenu(new[] { new MenuItem("Settings of NAME"), new MenuItem("Quit") });
+    int back = RegisterWindowMessageW("TaskbarCreated"); ContextMenuStrip menu = new ContextMenuStrip();
+    public New() { menu.Items.Add("Settings of NAME"); menu.Items.Add("Quit"); }
     public void Put() { var n = new N(); n.size = Marshal.SizeOf(typeof(N)); n.window = Handle; n.id = 5; n.flags = 7; n.message = 0x8001; n.icon = SystemIcons.Shield.Handle; n.tip = "NAME"; Shell_NotifyIconW(0, ref n); n.version = 4; Shell_NotifyIconW(4, ref n); }
-    protected override void WndProc(ref Message m) { if (m.Msg == back) Put(); if (m.Msg == 0x8001) { int what = (int)(m.LParam.ToInt64() & 0xFFFF); if (what == 0x400) Toggle(); if (what == 0x7B) { SetForegroundWindow(Handle); menu.Show(this, PointToClient(Cursor.Position)); } } base.WndProc(ref m); }
+    protected override void WndProc(ref Message m) { if (m.Msg == back) Put(); if (m.Msg == 0x8001) { int what = (int)(m.LParam.ToInt64() & 0xFFFF); if (what == 0x400) Toggle(); if (what == 0x7B) { SetForegroundWindow(Handle); menu.Show(Cursor.Position); } } base.WndProc(ref m); }
   }
   [STAThread] static void Main() {
     for (int i = 0; i < load.Length; i += 4096) load[i] = 1;
@@ -79,6 +80,8 @@ function Row($name) {
   $at = [L]::Where([L]::FindWindowW("DocktSheet", [NullString]::Value)); $high = $at[3] - $at[1]
   foreach ($turn in 1..12) { $z = ($s -match "^zone App\($i\) ") -split " "; $push = [double](($s -match "^push ") -split " ")[1]; $y = [double]$z[3] - $push; if ($y -gt 60 -and $y -lt $high - 30) { return @([int]($at[0] + [double]$z[2] - 60), [int]($at[1] + $y), $opens) }; Mouse ($at[0] + 150) ($at[1] + 200); [L]::mouse_event(0x800, 0, 0, $(if ($y -gt $high - 30) { -120 } else { 120 }), $none); Start-Sleep -Milliseconds 400; $s = Read-It "DocktSheet" "sheet.txt" 0x8052 }
 }
+# A panel that is an ordinary window stays open, and an open program is not in the list: closed again.
+function Shut($file) { Get-Process $file -ErrorAction SilentlyContinue | ForEach-Object { if ($_.MainWindowHandle -ne 0) { $_.CloseMainWindow() | Out-Null; Start-Sleep 1 } } }
 function Of($file) { , [string[]][L]::Of([int[]]@(Get-Process $file -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })) }
 $names = @(@("Old Sign", "OldSign"), @("New Sign", "NewSign"), @("Twice Sign", "TwiceSign")); if ($warp) { $names += , @($said, "Cloudflare WARP") }
 foreach ($n in $names) {
@@ -88,7 +91,7 @@ foreach ($n in $names) {
     Mouse $r[0] $r[1]; Start-Sleep -Milliseconds 200; $was = Of $n[1]; Click; Start-Sleep -Milliseconds 3500; $w = @((Of $n[1]) | Where-Object { $was -notcontains $_ }); Say "$($n[0]) $round"
     $p = if ($w.Count) { $w[0] -split "\|" } else { $null }; Get-Content "$env:DOCKT_FOLDER\tray.txt" -ErrorAction SilentlyContinue | ForEach-Object { "        $_" }
     Check ($p -and [int]$p[3] -lt 200 -and [Math]::Abs(([int]$p[2] + [int]$p[4]) / 2 - 960) -lt 30) "$($n[0]) ${round}: its own panel is open by the notch and stays: $($w -join '; ')"
-    Mouse 300 900; Click; Start-Sleep -Milliseconds 900
+    Mouse 300 900; Click; Start-Sleep -Milliseconds 900; if ($n[1] -like "Cloud*") { Shut $n[1] }
   }
   $r = Row $n[0]; if ($r) { Mouse $r[0] $r[1]; Start-Sleep -Milliseconds 200; $was = Of $n[1]; Click $true; Start-Sleep -Milliseconds 2600; $w = @((Of $n[1]) | Where-Object { $was -notcontains $_ }); Say "$($n[0]) menu"; Check ($w.Count -gt 0) "$($n[0]): a right press brings its own menu: $($w -join '; ')"; Escape; Start-Sleep -Milliseconds 600; Mouse 300 900; Click }
 }

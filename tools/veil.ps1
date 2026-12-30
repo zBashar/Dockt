@@ -1,7 +1,7 @@
 # An empty window of another program lies over both screens, as overlays do: nobody sees it, but its live picture is black.
 # Windows are carried about and put aside over it on two screens of 1920x1080, as Bashar has them: nothing may turn black,
 # and the windows come back in the order they had.
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("part", "glass", "unset"))
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("bare", "none", "drawn"))
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -50,17 +50,36 @@ function Tell($turn, $what) { $line = "$turn, ${what}: black in $bad of $looks l
 function Find($n) { [L]::FindWindowW([NullString]::Value, "Window $n") }
 function Program($code) { Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $code"))) -PassThru }
 function Open($name, $x, $y, $colour) { Program "`$f = New-Object Windows.Forms.Form; `$f.Text = 'Window $name'; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $x, $y, 700, 560; `$f.BackColor = 'BACK'; [void]`$f.ShowDialog()".Replace("BACK", $colour) | Out-Null; foreach ($n in 1..80) { if ((Find $name) -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 } }
-# The empty window: wholly see-through (clear), or with one colour that is a hole, and it is all in that colour (hole).
-function Veil($kind) { $how = @{ clear = "`$f.Opacity = 0"; hole = "`$f.BackColor = 'Black'; `$f.TransparencyKey = 'Black'"; part = "`$f.BackColor = 'Black'; `$f.Region = New-Object Drawing.Region (New-Object Drawing.Rectangle 0, 0, 1, 1)"
-    glass = "`$f.BackColor = 'Black'; `$f.Add_Shown({ [V]::Glass(`$f.Handle) })"; unset = "`$f.BackColor = 'Black'; `$f.Add_Shown({ [V]::Unset(`$f.Handle) })" }[$kind]
-  $more = 'Add-Type ''using System; using System.Runtime.InteropServices; public static class V { [StructLayout(LayoutKind.Sequential)] public struct M { public int a, b, c, d; } [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref M m); [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int i); [DllImport("user32.dll")] static extern int SetWindowLongW(IntPtr h, int i, int v); public static void Glass(IntPtr h) { var m = new M(); m.a = m.b = m.c = m.d = -1; DwmExtendFrameIntoClientArea(h, ref m); SetWindowLongW(h, -20, GetWindowLongW(h, -20) | 0x20 | 0x80000); } public static void Unset(IntPtr h) { SetWindowLongW(h, -20, GetWindowLongW(h, -20) | 0x80000); } }''; '
-  Program "$more`$f = New-Object Windows.Forms.Form; `$f.Text = 'Veil'; `$f.FormBorderStyle = 'None'; `$f.ShowInTaskbar = `$false; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $($whole.Left), $($whole.Top), $($whole.Width), $($whole.Height); $how; [void]`$f.ShowDialog()" }
+# The empty window over both screens, which nobody can see: one that never said how it is laid over the rest (bare), one
+# without any picture of its own (none), one drawn with nothing in it (drawn), and the plain see-through one (clear).
+function Veil($kind) {
+  Program @"
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @'
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class V : NativeWindow {
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; }
+  [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr d, ref P at, ref P size, IntPtr s, ref P from, int key, ref int blend, int how);
+  [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte a, int how);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr d);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr d, IntPtr o);
+  protected override void WndProc(ref Message m) { if (m.Msg == 0x14) { m.Result = (IntPtr)1; return; } base.WndProc(ref m); }
+  public static void Go(string kind, int x, int y, int w, int h) {
+    var v = new V(); v.CreateHandle(new CreateParams { Caption = "Veil", X = x, Y = y, Width = w, Height = h, Style = unchecked((int)0x80000000), ExStyle = kind == "none" ? 0x200000 : 0x80000 });
+    if (kind == "clear") SetLayeredWindowAttributes(v.Handle, 0, 0, 2);
+    if (kind == "drawn") { var b = new Bitmap(w, h, PixelFormat.Format32bppPArgb); var d = CreateCompatibleDC(IntPtr.Zero); SelectObject(d, b.GetHbitmap(Color.FromArgb(0))); P at, size, zero; at.x = x; at.y = y; size.x = w; size.y = h; zero.x = zero.y = 0; int blend = 0x01FF0000; UpdateLayeredWindow(v.Handle, IntPtr.Zero, ref at, ref size, d, ref zero, 0, ref blend, 2); }
+    ShowWindow(v.Handle, 4); Application.Run();
+  }
+}
+'@
+[V]::Go('$kind', $($whole.Left), $($whole.Top), $($whole.Width), $($whole.Height))
+"@ }
 function WinD { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero); [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
 function Front($n) { [L]::SetForegroundWindow((Find $n)) | Out-Null; [L]::SetWindowPos((Find $n), [IntPtr]-1, 0, 0, 0, 0, 19) | Out-Null; [L]::SetWindowPos((Find $n), [IntPtr]-2, 0, 0, 0, 0, 19) | Out-Null; Start-Sleep -Milliseconds 300 }
 Open "A" 80 90 "Teal"; Open "B" 200 180 "Maroon"; Open "C" 320 270 "Navy"; Open "D" ($one.Width + 200) 120 "Olive"; Open "E" ($one.Width + 400) 240 "Purple"
 $env:KASHKOOL_STYLE = "$PWD\veil-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null
 foreach ($kind in $Kinds) {
-  $veil = Veil $kind; Start-Sleep 5; $h = [L]::FindWindowW([NullString]::Value, "Veil")
+  $veil = Veil $kind; Start-Sleep 5; $h = [L]::FindWindowW([NullString]::Value, "Veil"); $n = Black; "$kind is there: $h; black at rest: $n"; if ($h -eq [IntPtr]::Zero -or $n -gt 800) { "FAILED  $kind is not an unseen window"; $fails++; continue }
   foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
     foreach ($tiles in 0, 1) {
       $env:DOCKT_FOLDER = "$PWD\veil-$($turn[1])$tiles"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
