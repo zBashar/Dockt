@@ -495,7 +495,7 @@ impl Edit {
                 unsafe { SetTimer(Some(self.hwnd), 6, 2600, None) };
             }
             Hit::Section(i) => {
-                (self.tiles.corner, self.tiles.drawing) = (None, None);
+                (self.tiles.corner, self.tiles.picks, self.tiles.drawing) = (None, false, None);
                 (self.page, self.turned) = (i, ticks());
                 crate::beat::on(self.hwnd, 5);
                 self.redraw();
@@ -1823,6 +1823,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         n => e.other_line[n - 1].letter(&mut e.other[n - 1], w.0 as u32),
                     };
                     if did {
+                        e.tiles.from = 0;
                         e.redraw();
                     }
                 });
@@ -1869,7 +1870,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.redraw();
                     }
                     VK_ESCAPE if e.tiles.corner.is_some() || e.tiles.drawing.is_some() => {
-                        (e.tiles.corner, e.tiles.drawing, e.focus) = (None, None, 0);
+                        (e.tiles.corner, e.tiles.picks, e.tiles.drawing, e.focus) = (None, false, None, 0);
                         e.redraw();
                     }
                     VK_ESCAPE if !e.typed.is_empty() => {
@@ -2000,6 +2001,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|e| {
                     let up = (w.0 >> 16) as i16 > 0;
+                    if e.corner_wheel(up) {
+                        return;
+                    }
                     if scrolls(e.page) {
                         e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
                         e.slid_at = ticks();

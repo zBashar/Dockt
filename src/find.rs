@@ -560,13 +560,11 @@ struct Grown {
 /// What the compositor moves while Start comes out of the notch and goes back into it.
 #[derive(Clone, Copy)]
 enum On {
-    Glass,
+    /// The ground, its edge and the line around it.
+    Shape(Piece),
     Pill(Rect),
     /// Everything Start shows.
     All,
-    /// A corner of the line around it, or a side: right or upright, and low or far.
-    Corner(bool, bool),
-    Side(bool, bool),
     Clock,
 }
 
@@ -1522,7 +1520,7 @@ impl Find {
         let (look, square) = (self.look, self.square);
         let (end, round) = (self.end(g), if square { 0. } else { rules::PANEL.max(crate::notch::ROUND) });
         let mut on = Vec::new();
-        on.extend(self.canvas.stage_layer(Lies::Within, end, || self.canvas.bare(end, round, &look)).map(|r| (On::Glass, r)));
+        on.extend(self.canvas.stage_ground(end, round, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         if self.canvas.drops.get() && look.glass && !square {
             let pill = g.small;
             on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
@@ -1535,23 +1533,7 @@ impl Find {
             self.canvas.mirror(false, WIDTH);
             on.extend(self.canvas.stage_shut(Lies::Within, aside).map(|r| (On::All, r)));
         }
-        if let Some(sheet) = self.canvas.stage_sheet(end, || self.canvas.rim(end, round, &look)) {
-            let c = if square { 4. } else { round };
-            for (right, low) in [(false, false), (false, true), (true, false), (true, true)] {
-                let (l, t) = (if right { end.r - c } else { end.l }, if low { end.b - c } else { end.t });
-                let r = rect(l, t, l + c, t + c);
-                self.canvas.stage_cut(Lies::Over, sheet, r);
-                on.push((On::Corner(right, low), r));
-                let r = match (right, low) {
-                    (false, false) => rect(end.l + c, end.t, end.r - c, end.t + 3.),
-                    (false, true) => rect(end.l + c, end.b - 3., end.r - c, end.b),
-                    (true, false) => rect(end.l, end.t + c, end.l + 3., end.b - c),
-                    (true, true) => rect(end.r - 3., end.t + c, end.r, end.b - c),
-                };
-                self.canvas.stage_cut(Lies::Over, sheet, r);
-                on.push((On::Side(right, low), r));
-            }
-        }
+        on.extend(self.canvas.stage_rim(end, round, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         let (time, _) = crate::bar::clock_now(Settings::load().seconds);
         let (middle, half) = (dot((end.l + end.r) / 2., crate::notch::TOP + 26.), self.canvas.figures_wide(&time) * 10. + 8.);
         on.extend(self.canvas.stage_layer(Lies::Over, rect(middle.x - half, middle.y - 16., middle.x + half, middle.y + 16.), || self.canvas.figures(&time, middle, 20., look.text)).map(|r| (On::Clock, r)));
@@ -1587,20 +1569,16 @@ impl Find {
 
     fn moment(&self, g: Grown, now: u64) -> Moment {
         let way = self.on_way(g, now);
-        let (shape, end, c) = (way.shape, self.end(g), if self.square { 4. } else { way.round });
+        let (shape, end) = (way.shape, self.end(g));
+        let round = self.canvas.corner_now(shape, way.round, &self.look);
+        let c = if self.square { 1. } else { round / self.canvas.corner_now(end, rules::PANEL.max(crate::notch::ROUND), &self.look).max(1.) };
         let k = way.size / 20.;
         let at = self.staged.as_ref().map_or(Vec::new(), |s| {
             s.on.iter()
                 .map(|(on, r)| match *on {
-                    On::Glass => Stand::onto(end, rect(end.l.min(shape.l), end.t, end.r.max(shape.r), end.b.max(shape.b)), 1.),
+                    On::Shape(piece) => self.canvas.piece(piece, *r, end, shape, c, g.way.at),
                     On::Pill(was) => Stand::drawn(*r, was, shape, 1. - pour::soft(g.way.at, 0.005, 0.09)),
                     On::All => Stand::low((1. - way.clear) * 8., way.clear),
-                    On::Corner(right, low) => {
-                        let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });
-                        Stand::onto(*r, rect(l, t, l + c, t + c), 1.)
-                    }
-                    On::Side(false, far) => Stand::onto(*r, rect(shape.l + c, if far { shape.b - 3. } else { shape.t }, (shape.r - c).max(shape.l + c), if far { shape.b } else { shape.t + 3. }), 1.),
-                    On::Side(true, far) => Stand::onto(*r, rect(if far { shape.r - 3. } else { shape.l }, shape.t + c, if far { shape.r } else { shape.l + 3. }, (shape.b - c).max(shape.t + c)), 1.),
                     On::Clock => {
                         let was = dot((end.l + end.r) / 2., crate::notch::TOP + 26.);
                         Stand { x: way.clock.x - (was.x - r.l) * k - r.l, y: way.clock.y - (was.y - r.t) * k - r.t, wide: k, high: k, clear: 1. }
@@ -1608,7 +1586,7 @@ impl Find {
                 })
                 .collect()
         });
-        Moment { shape, round: self.canvas.corner_now(shape, way.round, &self.look), at }
+        Moment { shape: self.canvas.cut_of(shape, &self.look), round, at }
     }
 
     /// Where Start stands in the window when it is all there.

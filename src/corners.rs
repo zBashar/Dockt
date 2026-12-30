@@ -1,41 +1,85 @@
 //! Hot corners: the mouse pushed into a corner of the screen does something, as on a Mac. Off until a corner is given
-//! something to do. Only corners at the outside of all screens count, nothing happens while something is dragged or
-//! fills the screen, and each corner acts once until the mouse has left it.
+//! something to do. Every screen has four of its own. Where another screen lies beside a corner the mouse has to rest there
+//! a moment, because it may only be passing. Nothing happens while something is dragged or fills the screen, and each
+//! corner acts once until the mouse has left it.
 use crate::settings::Settings;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
-/// What a corner can do, by what people read.
-pub const DOES: [&str; 11] = ["Nothing", "Show desktop", "All windows", "Start", "Notifications", "Open the notch", "Lock", "Turn off display", "Screen saver", "Keep awake", "Stop keeping awake"];
+/// What a corner can do: its number in the settings and what people read, in the groups they stand in on the list.
+pub const DOES: [&[(usize, &str)]; 5] = [
+    &[(0, "Nothing")],
+    &[(APP, "Open an app…")],
+    &[(1, "Show desktop"), (2, "All windows"), (11, "Window tiling")],
+    &[(9, "Keep awake"), (6, "Lock"), (7, "Turn off display")],
+    &[(12, "Play or pause"), (13, "Mute")],
+];
+/// From here on: opens the program with this place in `Settings::corner_apps`.
+pub const APP: usize = 100;
+
+/// What an older version wrote, as it is counted now: what is gone does nothing, and ending "Keep awake" is the same as it.
+pub fn still(does: usize) -> usize {
+    match does {
+        10 => 9,
+        0 | 1 | 2 | 6 | 7 | 9 | 11..=13 | APP..=255 => does,
+        _ => 0,
+    }
+}
+
+/// What a corner does, for people to read.
+pub fn name_of(does: usize, s: &Settings) -> String {
+    if does >= APP {
+        return s.corner_apps.get(does - APP).map_or(String::new(), |a| crate::words::with("Open {}", &[&a.1]));
+    }
+    DOES.iter().flat_map(|g| g.iter()).find(|d| d.0 == does).map_or(String::new(), |d| crate::words::said(d.1).to_string())
+}
 /// The key that can be asked for with it.
 pub const HOLDS: [&str; 5] = ["No key", "Ctrl", "Alt", "Shift", "Win"];
 
-/// The four corners and the key, packed: one byte for each.
-static WANTED: AtomicU64 = AtomicU64::new(0);
+/// What the corners of a screen do that has none of its own, those that have, the key, and the programs.
+#[derive(Default, Clone)]
+struct Wanted {
+    all: [usize; 4],
+    own: Vec<(u32, [usize; 4])>,
+    key: u32,
+    apps: Vec<(String, String)>,
+}
+static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
 static RUNS: AtomicBool = AtomicBool::new(false);
 
+impl Wanted {
+    fn none(&self) -> bool {
+        self.all == [0; 4] && self.own.iter().all(|o| o.1 == [0; 4])
+    }
+    fn of(&self, screen: u32) -> [usize; 4] {
+        self.own.iter().find(|o| o.0 == screen).map_or(self.all, |o| o.1)
+    }
+}
+
 pub fn set(s: &Settings) {
-    let packed = s.corners.iter().enumerate().fold(0u64, |all, (i, c)| all | (*c as u64) << (i * 8)) | (s.corner_key as u64) << 32;
-    WANTED.store(packed, Ordering::Relaxed);
-    if packed & 0xFFFF_FFFF != 0 && !RUNS.swap(true, Ordering::Relaxed) {
+    let wanted = Wanted { all: s.corners, own: s.corner_screens.clone(), key: s.corner_key, apps: s.corner_apps.clone() };
+    let none = wanted.none();
+    *WANTED.lock().unwrap() = Some(wanted);
+    if !none && !RUNS.swap(true, Ordering::Relaxed) {
         std::thread::spawn(watch);
     }
 }
 
-/// Which corner of this screen the point is in (0 top left, 1 top right, 2 bottom left, 3 bottom right), if that
-/// corner lies at the outside of all screens.
-fn corner(screens: &[[f32; 4]], x: f32, y: f32) -> Option<usize> {
+/// Which screen the point is on and which corner of it (0 top left, 1 top right, 2 bottom left, 3 bottom right), and
+/// whether the mouse can only pass here on its way to another screen.
+fn corner(screens: &[[f32; 4]], x: f32, y: f32) -> Option<(usize, usize, bool)> {
     let within = |s: &[f32; 4], x: f32, y: f32| x >= s[0] && x < s[2] && y >= s[1] && y < s[3];
-    let s = screens.iter().find(|s| within(s, x, y))?;
+    let n = screens.iter().position(|s| within(s, x, y))?;
+    let s = &screens[n];
     let right = if x < s[0] + 2. { false } else if x >= s[2] - 2. { true } else { return None };
     let foot = if y < s[1] + 2. { false } else if y >= s[3] - 2. { true } else { return None };
     let (ox, oy) = (if right { s[2] + 1. } else { s[0] - 2. }, if foot { s[3] + 1. } else { s[1] - 2. });
-    // Another screen beside or above it: the mouse only passes here on its way there.
-    let open = |x: f32, y: f32| !screens.iter().any(|o| within(o, x, y));
-    (open(ox, y) && open(x, oy)).then_some(right as usize + 2 * foot as usize)
+    let taken = |x: f32, y: f32| screens.iter().any(|o| within(o, x, y));
+    Some((n, right as usize + 2 * foot as usize, taken(ox, y) || taken(x, oy)))
 }
 
 /// Something fills this whole screen: a game, a film, a slideshow.
@@ -55,22 +99,22 @@ fn filled(x: i32, y: i32) -> bool {
 }
 
 fn watch() {
-    let (mut screens, mut looked) = (Vec::new(), std::time::Instant::now());
-    let (mut was, mut acted): (Option<usize>, Option<(f32, f32)>) = (None, None);
+    let (mut screens, mut places, mut looked) = (Vec::new(), Vec::new(), std::time::Instant::now());
+    let (mut was, mut acted): (Option<(usize, usize, std::time::Instant)>, Option<(f32, f32)>) = (None, None);
     loop {
         std::thread::sleep(std::time::Duration::from_millis(30));
-        let wanted = WANTED.load(Ordering::Relaxed);
-        if wanted & 0xFFFF_FFFF == 0 {
-            RUNS.store(false, Ordering::Relaxed);
-            return;
-        }
-        if screens.is_empty() || looked.elapsed().as_secs() >= 3 {
-            screens = crate::tile::screens().into_iter().map(|s| s.2).collect::<Vec<_>>();
-            looked = std::time::Instant::now();
-        }
         let mut p = POINT::default();
         if unsafe { GetCursorPos(&mut p) }.is_err() {
             continue;
+        }
+        if screens.is_empty() || looked.elapsed().as_secs() >= 3 {
+            let all = crate::tile::screens();
+            (screens, places) = (all.iter().map(|s| s.1).collect::<Vec<_>>(), all.iter().map(|s| s.2).collect::<Vec<_>>());
+            looked = std::time::Instant::now();
+            if WANTED.lock().unwrap().as_ref().is_none_or(|w| w.none()) {
+                RUNS.store(false, Ordering::Relaxed);
+                return;
+            }
         }
         let (x, y) = (p.x as f32, p.y as f32);
         if let Some((ax, ay)) = acted {
@@ -80,14 +124,21 @@ fn watch() {
             }
             acted = None;
         }
-        let now = corner(&screens, x, y);
-        // Two looks in a row: not when the mouse is only flung past.
-        let there = now.is_some() && now == was;
-        was = now;
-        let Some(which) = now.filter(|_| there) else { continue };
-        let does = (wanted >> (which * 8) & 0xFF) as usize;
+        let Some((screen, which, passing)) = corner(&places, x, y) else {
+            was = None;
+            continue;
+        };
+        // Not when the mouse is only flung past.
+        let Some(since) = was.filter(|w| (w.0, w.1) == (screen, which)).map(|w| w.2) else {
+            was = Some((screen, which, std::time::Instant::now()));
+            continue;
+        };
+        if passing && since.elapsed().as_millis() < 260 {
+            continue;
+        }
+        let Some((does, key)) = WANTED.lock().unwrap().as_ref().map(|w| (w.of(screens[screen])[which], w.key)) else { continue };
         let down = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
-        let held = match wanted >> 32 {
+        let held = match key {
             1 => down(VK_CONTROL),
             2 => down(VK_MENU),
             3 => down(VK_SHIFT),
@@ -98,7 +149,7 @@ fn watch() {
             continue;
         }
         acted = Some((x, y));
-        if matches!(wanted >> 32, 2 | 4) {
+        if matches!(key, 2 | 4) {
             // The key held for it must not open a menu or Start when it is let go.
             crate::switch::keys(&[0xE8]);
         }
@@ -111,29 +162,40 @@ pub fn act(does: usize) {
     match does {
         1 => crate::tile::desktop(),
         2 => crate::switch::stay(),
-        3 => crate::find::toggle(),
-        4 => crate::sheet::ask(1),
-        5 => _ = crate::notch::called(0),
         6 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
-        7 | 8 => {
+        7 => {
             std::thread::spawn(move || unsafe {
                 // The mouse comes to rest first: every movement would wake the screen again.
                 std::thread::sleep(std::time::Duration::from_millis(700));
-                let set = crate::base::reg_text("Control Panel\\Desktop", "SCRNSAVE.EXE").is_some_and(|s| !s.is_empty());
-                if does == 8 && !set {
-                    let own = format!("{}\\System32\\scrnsave.scr", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
-                    _ = crate::base::open(&own, "/s");
-                    return;
-                }
                 if let Ok(bar) = FindWindowW(w!("Dockt"), None) {
-                    let (what, how) = if does == 7 { (SC_MONITORPOWER, 2) } else { (0xF140, 0) };
-                    _ = PostMessageW(Some(bar), WM_SYSCOMMAND, WPARAM(what as usize), LPARAM(how));
+                    _ = PostMessageW(Some(bar), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
                 }
             });
         }
-        9 | 10 => {
-            crate::bar::awake(does == 9);
+        9 => {
+            let on = crate::bar::awake_till().is_none();
+            crate::bar::awake(on);
             crate::notch::changed(false);
+            crate::notch::says(0xE708, if on { "Stays awake" } else { "May sleep" });
+        }
+        11 => {
+            let mut on = false;
+            crate::sheet::tiling(|s| {
+                s.tiling = !s.tiling;
+                on = s.tiling;
+            });
+            crate::notch::says(0xF0E2, if on { "Tiling on" } else { "Tiling off" });
+        }
+        12 => crate::bar::play_pause(),
+        13 => {
+            crate::system::toggle_mute();
+        }
+        APP.. => {
+            let id = WANTED.lock().unwrap().as_ref().and_then(|w| w.apps.get(does - APP).cloned());
+            if let Some((id, _)) = id {
+                // Away from the thread that moves things: Windows takes its time with some of them.
+                std::thread::spawn(move || crate::tasks::start(&id));
+            }
         }
         _ => {}
     }
@@ -144,19 +206,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_corners_at_the_outside_count() {
+    fn every_screen_has_four() {
         let all = [[0., 0., 5120., 1440.], [5120., 200., 7680., 1640.]];
-        assert_eq!(corner(&all, 0., 0.), Some(0));
-        assert_eq!(corner(&all, 0., 1439.), Some(2));
-        assert_eq!(corner(&all, 7679., 200.), Some(1));
-        assert_eq!(corner(&all, 7679., 1639.), Some(3));
-        // Between the two screens the mouse passes.
-        assert_eq!(corner(&all, 5119., 1439.), None);
-        assert_eq!(corner(&all, 5120., 200.), None);
-        // The edge of the main screen above the second one is a corner of its own.
-        assert_eq!(corner(&all, 5119., 0.), Some(1));
-        assert_eq!(corner(&all, 5120., 1639.), Some(2));
+        assert_eq!(corner(&all, 0., 0.), Some((0, 0, false)));
+        assert_eq!(corner(&all, 0., 1439.), Some((0, 2, false)));
+        assert_eq!(corner(&all, 7679., 200.), Some((1, 1, false)));
+        assert_eq!(corner(&all, 7679., 1639.), Some((1, 3, false)));
+        // Between the two screens the mouse may only be passing.
+        assert_eq!(corner(&all, 5119., 1439.), Some((0, 3, true)));
+        assert_eq!(corner(&all, 5120., 200.), Some((1, 0, true)));
+        assert_eq!(corner(&all, 5119., 0.), Some((0, 1, false)));
+        assert_eq!(corner(&all, 5120., 1639.), Some((1, 2, false)));
         assert_eq!(corner(&all, 2000., 0.), None);
         assert_eq!(corner(&all, 40., 40.), None);
+    }
+
+    #[test]
+    fn older_choices_are_understood() {
+        assert_eq!((0..=11).map(still).collect::<Vec<_>>(), [0, 1, 2, 0, 0, 0, 6, 7, 0, 9, 9, 11]);
     }
 }
