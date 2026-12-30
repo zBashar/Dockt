@@ -282,9 +282,13 @@ jobs:
       matrix:
         include:
           - { style: Windows, dark: 1, language: en, more: "" }
-          - { style: Liquid Glass, dark: 1, language: ar, more: "-OnlyPages" }
-          - { style: Mac, dark: 0, language: en, more: "-OnlyPages" }
-          - { style: Kashkool, dark: 1, language: ar, more: "-OnlyPages" }
+          - { style: Liquid Glass, dark: 0, language: en, more: "-OnlyPages" }
+          - { style: Mac, dark: 1, language: ar, more: "-OnlyPages" }
+          - { style: Aero, dark: 0, language: en, more: "-OnlyPages" }
+          - { style: Clear, dark: 1, language: en, more: "-OnlyPages" }
+          - { style: Linux, dark: 0, language: ar, more: "-OnlyPages" }
+          - { style: Kashkool, dark: 0, language: en, more: "-OnlyPages" }
+          - { style: Frosted, dark: 1, language: ar, more: "-OnlyPages" }
     steps:
       - uses: actions/download-artifact@v7
         with:

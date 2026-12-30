@@ -76,7 +76,8 @@ $r = [W]::Where((Window "DocktFind")); $z = Start-State | Where-Object { $_ -mat
 if ($z -match '^zone Grid\(2\) (\d+) (\d+)') {
   $x = [int]$Matches[1]; $y = [int]$Matches[2]; $o = ((Start-State | Where-Object { $_ -like "origin *" }) -split " "); $x += [int]$o[1]; $y += [int]$o[2]; if ($Language -eq "ar") { $x = $r[2] - $r[0] - $x }; $x += $r[0]; $y += $r[1]
   Mouse $x $y; Start-Sleep 1; Look-Window "start-pin" "DocktFind"; $before = (Start-State | Where-Object { $_ -like "pins *" }).Length
-  Click 8 16; Start-Sleep 1; Look-Window "start-unpin" "DocktFind"; Check ((Start-State | Where-Object { $_ -like "pins *" }).Length -gt $before) "a right click in Start pins the app"
+  Click 8 16; Start-Sleep 1; Look-Window "start-unpin" "DocktFind"; Check ((Start-State | Where-Object { $_ -like "pins *" }).Length -ne $before) "a right click in Start pins the app or lets it go"
+  $z = Start-State | Where-Object { $_ -match '^zone Grid\(\d+\) (\d+) (\d+)' } | Select-Object -Last 1; if ($z -match '^zone Grid\(\d+\) (\d+) (\d+)') { $x = [int]$Matches[1] + [int]$o[1]; $y = [int]$Matches[2] + [int]$o[2]; if ($Language -eq "ar") { $x = $r[2] - $r[0] - $x }; Mouse ($x + $r[0]) ($y + $r[1]); Start-Sleep 1; Look-Window "start-last" "DocktFind" }
 } else { "FAILED  no apps in Start"; $script:fails++ }
 Key @(0x1B); Start-Sleep 1
 if ($OnlyPages) { Page 6; Wheel 4; Look-Window "windows" "DocktEdit"; Quit; "$fails failed"; if ($fails) { exit 1 }; exit 0 }

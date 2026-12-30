@@ -452,7 +452,8 @@ fn told_now() {
 fn alarms() {
     for alarm in crate::alarms::due() {
         let title = if alarm.words.is_empty() { crate::words::said("Alarm").into_owned() } else { alarm.words.clone() };
-        crate::toast::show(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(alarm.at), long: true, ..Default::default() });
+        // Do Not Disturb does not hold it back: Windows lets alarms through too.
+        crate::toast::made(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(alarm.at), long: true, ..Default::default() });
         // An alarm is there to be heard, also when timers are silent.
         crate::system::ring(Settings::load().ring.min(2));
         if !alarm.opens.is_empty() {
