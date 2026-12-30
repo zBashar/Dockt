@@ -21,11 +21,11 @@ function Bright($b) { $sum = 0; $most = 0; $n = 0; for ($y = 60; $y -lt $b.Heigh
 function Differ($a, $b) { $d = 0; $n = 0; for ($y = 60; $y -lt $a.Height - 120; $y += 6) { for ($x = 200; $x -lt $a.Width; $x += 6) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 12) { $d++ }; $n++ } }; [Math]::Round(100 * $d / $n, 1) }
 function Live { $f = "$env:DOCKT_FOLDER\live.txt"; Remove-Item $f -ErrorAction SilentlyContinue; Tell "Dockt" 0x8006; foreach ($i in 1..30) { Start-Sleep -Milliseconds 100; if (Test-Path $f) { break } }; Start-Sleep -Milliseconds 100; $o = @{}; Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object { $k, $v = $_ -split " ", 2; if (-not $o.ContainsKey($k)) { $o[$k] = $v } }; $o }
 function Weight { $p = Get-Process Dockt | Sort-Object PrivateMemorySize64 | Select-Object -Last 1; $p.Refresh(); @([Math]::Round($p.PrivateMemorySize64 / 1MB, 1), $p.TotalProcessorTime.TotalSeconds) }
-function Begin($live) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`nlive=$live`r`n") }
-Begin ""; Start-Process $Exe; Start-Sleep 8; (New-Object -ComObject Shell.Application).MinimizeAll(); [L]::SetCursorPos(100, 500) | Out-Null; Start-Sleep 1
+function Choose($live) { [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`nlive=$live`r`n") }
+Choose ""; Start-Process $Exe; Start-Sleep 8; (New-Object -ComObject Shell.Application).MinimizeAll(); [L]::SetCursorPos(100, 500) | Out-Null; Start-Sleep 1
 $start = (Weight)[0]; "without: $start MB"
 foreach ($scene in "moon", "earth", "jupiter", "carina", "milky way") {
-  Begin $scene; Tell "Dockt" 0x800B
+  Choose $scene; Tell "Dockt" 0x800B
   $since = [Diagnostics.Stopwatch]::StartNew(); do { Start-Sleep -Milliseconds 300; $s = Live } until (($s.scene -eq $scene -and ([int]$s.drawn -gt 0 -or $s.refused -eq "1")) -or $since.Elapsed.TotalSeconds -gt 25); $came = [Math]::Round($since.Elapsed.TotalSeconds, 1); Start-Sleep 2
   $a = Look; $s = Live; $before = Weight; $w = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 6; $z = Live; $spent = $w.Elapsed.TotalSeconds; $after = Weight; $b = Look
   $rate = [Math]::Round(([int]$z.drawn - [int]$s.drawn) / $spent, 1); $light = Bright $a; $moved = Differ $a $b
@@ -39,11 +39,11 @@ foreach ($scene in "moon", "earth", "jupiter", "carina", "milky way") {
   Print $b $scene.Replace(" ", "-")
 }
 # ---- chosen on the page itself, one after the other, then none: what they took goes again
-function None { Begin ""; Tell "Dockt" 0x800B; Start-Sleep 3; (Weight)[0] }
-$rest = @(None); foreach ($n in 1..5) { foreach ($scene in "moon", "earth", "carina") { Begin $scene; Tell "Dockt" 0x800B; Start-Sleep 2 }; $rest += None }
+function Nothing { Choose ""; Tell "Dockt" 0x800B; Start-Sleep 3; (Weight)[0] }
+$rest = @(Nothing); foreach ($n in 1..5) { foreach ($scene in "moon", "earth", "carina") { Choose $scene; Tell "Dockt" 0x800B; Start-Sleep 2 }; $rest += Nothing }
 Check ($rest[5] - $rest[2] -lt 4) "fifteen changes leave nothing behind, at rest between them: $($rest -join ' ') MB ($start before the first)"
-Begin "moon"; Tell "Dockt" 0x800B; $walls = "DocktWalls"; Tell $walls 0x805A 2; Start-Sleep 3; Print (Look) "page"
+Choose "moon"; Tell "Dockt" 0x800B; $walls = "DocktWalls"; Tell $walls 0x805A 2; Start-Sleep 3; Print (Look) "page"
 Tell $walls 0x805A 0; Start-Sleep 2
-$end = @(None)[-1]; $z = Live
+$end = @(Nothing)[-1]; $z = Live
 Check ($z.visible -eq "0" -or -not $z.scene) "taken away, the desktop is as it was ($end MB after the page was open too)"
 "$fails failed"; exit $fails
