@@ -1665,7 +1665,8 @@ impl Edit {
         let look = self.look;
         let card = if self.square { 0. } else { rules::CARD };
         let ground = alpha(look.text, 0.06);
-        let middle = LEFT + (RIGHT - LEFT) * 0.5;
+        // Every name on the tiles stands whole: they have the larger half.
+        let middle = LEFT + (RIGHT - LEFT) * if self.settings.notched() { 0.42 } else { 0.5 };
         let below = LIST + ROWS as f32 * ROW + 28.;
         self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
         self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
@@ -1695,7 +1696,7 @@ impl Edit {
                 (sign, *words, self.settings.has(name), Hit::Add(i))
             }).collect()
         };
-        let across = if notched { 4 } else { 3 };
+        let across = 3;
         let gap = 6.;
         let each = (RIGHT - middle - 4. - 24. - gap * (across - 1) as f32) / across as f32;
         let high = ((below - 12. - LIST + gap) / tiles.len().div_ceil(across) as f32 - gap).min(44.);

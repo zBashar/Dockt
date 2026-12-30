@@ -36,7 +36,7 @@ $pins = @(); $kinds = [ordered]@{}
 foreach ($p in Get-AppxPackage | Where-Object { $_.InstallLocation -like "*\WindowsApps\*" -and -not $_.IsFramework }) {
   $list = "$($p.InstallLocation)\AppxManifest.xml"; if (-not (Test-Path $list)) { continue }; $a = @(([xml](Get-Content $list)).Package.Applications.Application)[0]; if (-not $a.Executable) { continue }
   "store: $($p.Name) $($p.Version) $($a.Executable)"
-  if ($p.Name -notmatch "WhatsApp|WindowsTerminal|WindowsNotepad|Paint|Calculator|Photos") { continue }
+  if ($p.Name -notmatch "WhatsApp|FeedbackHub|WindowsNotepad|Paint|Calculator|Photos") { continue }
   $file = "$($p.InstallLocation)\$($a.Executable)"; $kinds[$p.Name] = $file
 }
 $cmd = "$env:WINDIR\System32\charmap.exe"; $kinds["Ordinary"] = $cmd; $kinds["Hider"] = "$PWD\Hider.exe"; $kinds["Silent"] = "$PWD\Silent.exe"
@@ -55,13 +55,13 @@ foreach ($script:which in "before", "now") {
       if ($moved -and $kinds[$name] -notlike "*WindowsApps*") { continue }
       $line = State | Where-Object { $_ -match "^item (-?\d+) (-?\d+) Task\(\d+\) \d+ (.*)$" -and ($Matches[3] -eq $name -or $Matches[3] -replace " " -match ($name -replace "^Microsoft\.|Windows|^.*WhatsAppDesktop.*$" -replace "^$", "WhatsApp")) } | Select-Object -First 1
       if (-not $line) { Check $false "$name has a sign on the dock"; State | Where-Object { $_ -match "^item" }; continue }
-      $at = $line -split " "; $was = @(State | Where-Object { $_ -match "^window" }).Count
+      $at = $line -split " "; $older = @(State | Where-Object { $_ -match "^window" }); $was = $older.Count
       [M]::SetCursorPos([int]$at[1], [int]$at[2]) | Out-Null; [M]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 400; [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); [M]::SetCursorPos(900, 400) | Out-Null
       $took = 0; $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 9000) { $s = State; if (@($s | Where-Object { $_ -match "^window" }).Count -gt $was) { $took = $t.ElapsedMilliseconds; break } }
       $s = State; $hops = $s -match "^hops "; $says = "$which$(if ($moved) { ', the folder of an older version' }), ${name}: "
       if ($name -eq "Silent") { Check ("$hops" -eq "hops 0") "$says no window, and it hops no more ($hops)" } else { Check ($took -gt 0) "$says a window after $took ms" }
       Say "$which-$moved-$($name -replace '[^A-Za-z]')"
-      $s | Where-Object { $_ -match "^window (\d+)" } | ForEach-Object { [M]::PostMessageW([IntPtr][long]($_ -split " ")[1], 0x10, $none, $none) | Out-Null }; Start-Sleep 3
+      $s | Where-Object { $_ -match "^window (\d+)" -and $_ -notin $older } | ForEach-Object { [M]::PostMessageW([IntPtr][long]($_ -split " ")[1], 0x10, $none, $none) | Out-Null }; Start-Sleep 3
       # Whatever is left of it goes, but not the one that hides.
       if ($name -ne "Hider") { Get-Process ([IO.Path]::GetFileNameWithoutExtension($kinds[$name])) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }; Start-Sleep 1
     }

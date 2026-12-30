@@ -111,6 +111,10 @@ fn store_folder(path: &str) -> Option<String> {
 
 /// Starts a kept program. If its file is not where the pin says, it is looked for anew before giving up.
 pub fn start(path: &str) -> bool {
+    // A name in Windows' own list of programs, even where it ends like a file.
+    if path.to_lowercase().starts_with("shell:") {
+        return open(path, "");
+    }
     // A program from the Store is started by the name Windows knows it by. Its file alone starts without the rights
     // that belong to it, and many of them then end again without a word.
     if let Some((name, maker, _)) = package_of(path) {
