@@ -40,7 +40,7 @@ foreach ($scene in "moon", "earth", "jupiter", "carina", "milky way") {
 }
 # ---- chosen on the page itself, one after the other, then none: what they took goes again
 function Nothing { Choose ""; Tell "Dockt" 0x800B; Start-Sleep 3; (Weight)[0] }
-# What the thread of the wallpapers says at that moment is told too: one that is still busy with a picture is no leak.
+# Without a graphics card Windows keeps the last pictures (about 160 MB) for a few seconds: what counts is what stays.
 $rest = @(Nothing); $high = 0
 foreach ($n in 1..10) {
   foreach ($scene in "moon", "earth", "carina") { Choose $scene; Tell "Dockt" 0x800B; Start-Sleep 2 }

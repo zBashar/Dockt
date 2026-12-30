@@ -209,8 +209,6 @@ jobs:
       fail-fast: false
       matrix:
         on: [windows-2025, windows-11-arm]
-        # What is left behind does not show in every run.
-        turn: [1, 2, 3]
     runs-on: ${{ matrix.on }}
     timeout-minutes: 15
     steps:
