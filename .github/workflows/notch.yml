@@ -327,6 +327,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/crowd.ps1 build\Dockt.exe
+  # Every screen has corners of its own that do what was chosen, when a commit asks for it.
+  angles:
+    needs: build
+    if: contains(github.event.head_commit.message, 'corners pushed')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/angles.ps1 build\Dockt.exe
   # A browser is as quick beside Dockt as without it, when a commit asks for it.
   lag:
     needs: build

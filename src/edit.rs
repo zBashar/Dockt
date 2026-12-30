@@ -1250,6 +1250,10 @@ impl Edit {
         if of_cursors {
             return self.redraw();
         }
+        // A background is worn as it was picked: light or dark follows it, instead of turning it.
+        if let (2, Some(ground)) = (self.pick, picked) {
+            self.suit.dark = Some(crate::colour::on(ground) == 0xFFFFFF);
+        }
         self.try_on();
     }
 

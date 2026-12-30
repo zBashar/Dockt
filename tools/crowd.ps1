@@ -11,6 +11,7 @@ public static class M {
   [DllImport("user32.dll")] static extern bool EnumWindows(E e, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -26,7 +27,7 @@ public static class M {
   public static string[] All(int l, int t, int r, int b) { var o = new List<string>(); EnumWindows((h, p) => { if (!IsWindowVisible(h) || IsIconic(h) || (GetWindowLongW(h, -16) & 0x00C00000) != 0x00C00000 || (GetWindowLongW(h, -20) & 0x80) != 0) return true; int c; DwmGetWindowAttribute(h, 14, out c, 4); if (c != 0) return true; R x; DwmGetWindowAttribute(h, 9, out x, 16); var s = new StringBuilder(99); GetClassNameW(h, s, 99); if (s.ToString().StartsWith("Dockt")) return true; var n = new StringBuilder(60); GetWindowTextW(h, n, 60); int mx = (x.l + x.r) / 2, my = (x.t + x.b) / 2; if (mx >= l && mx < r && my >= t && my < b) o.Add(x.l + " " + x.t + " " + x.r + " " + x.b + " " + (n.Length > 0 ? n.ToString() : s.ToString())); return true; }, IntPtr.Zero); return o.ToArray(); }
 }
 "@
-[M]::SetProcessDPIAware() | Out-Null
+if (-not [M]::SetProcessDpiAwarenessContext([IntPtr]-4)) { [M]::SetProcessDPIAware() | Out-Null }
 . "$PSScriptRoot\second.ps1"
 $nul = [NullString]::Value; $none = [IntPtr]::Zero; $script:fails = 0; $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

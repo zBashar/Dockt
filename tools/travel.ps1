@@ -32,7 +32,7 @@ function Part($s) { $b = New-Object Drawing.Bitmap $w, $h, ([Drawing.Imaging.Pix
 function Bytes($b, $high) { $d = $b.LockBits((New-Object Drawing.Rectangle 0, 0, $w, $high), 1, $b.PixelFormat); $o = New-Object byte[] ($d.Stride * $high); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $o, 0, $o.Length); $b.UnlockBits($d); , $o }
 # Both screens side by side, moment by moment, each with its time.
 function Follow($name, $ms) { $all = @(); $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt $ms) { $all += , @($t.ElapsedMilliseconds, (Part $one), (Part $two)) }
-  $pick = @($all); if ($pick.Count -gt 12) { $pick = 0..11 | ForEach-Object { $all[[int]($_ * ($all.Count - 1) / 11)] } }
+  $pick = @($all); if ($pick.Count -gt 12) { $pick = 0..11 | ForEach-Object { , $all[[int]($_ * ($all.Count - 1) / 11)] } }
   $sheet = New-Object Drawing.Bitmap 1640, (250 * [Math]::Ceiling($pick.Count / 3)); $g = [Drawing.Graphics]::FromImage($sheet); $font = New-Object Drawing.Font "Segoe UI", 11; $n = 0
   foreach ($p in $pick) { $x = ($n % 3) * 547; $y = [int][Math]::Floor($n / 3) * 250; $g.DrawImage($p[1], $x, $y + 22, 268, 224); $g.DrawImage($p[2], $x + 272, $y + 22, 268, 224); $g.DrawString("$($p[0]) ms: first, second", $font, [Drawing.Brushes]::White, $x, $y); $n++ }
   $m = New-Object IO.MemoryStream; $sheet.Save($m, $jpeg, $null); "LOOK $name " + ([Convert]::ToBase64String($m.ToArray()) -replace '(..)', '$1.'); $all | ForEach-Object { $_[1].Dispose(); $_[2].Dispose() }; $g.Dispose(); $sheet.Dispose() }
