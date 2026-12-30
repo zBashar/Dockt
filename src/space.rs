@@ -173,9 +173,11 @@ impl Card {
 
 impl Drop for Card {
     fn drop(&mut self) {
-        // Windows takes such things apart later, when it next has something to draw: here nothing comes next.
+        // Windows takes such things apart later, when it next has something to draw: here nothing comes next. The large
+        // pictures are let go first, or the last flush would find them still in use and leave them lying.
         unsafe {
             self.context.ClearState();
+            self.maps.clear();
             self.context.Flush();
         }
     }
