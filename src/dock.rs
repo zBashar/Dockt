@@ -663,7 +663,7 @@ impl Dock {
             }
             moving |= i.hop > 0;
             // A program that never opened a window stops hopping after a while.
-            if i.hop > 0 && ticks() - i.hop > 12_000 {
+            if i.hop > 0 && ticks() - i.hop > 5_000 {
                 i.hop = 0;
             }
         }
@@ -939,7 +939,7 @@ impl Dock {
                 let Some(task) = self.tasks.get(t).cloned() else { return };
                 if task.windows.is_empty() || new {
                     self.items[n].hop = ticks();
-                    crate::tasks::start(&task.path);
+                    crate::tasks::launch(&task);
                 } else if tasks::press(&task, self.icon_at(n)) {
                     self.pictures_of(n, t);
                 }
@@ -1081,7 +1081,7 @@ impl Dock {
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
                         self.items[n].hop = ticks();
-                        crate::tasks::start(&task.path);
+                        crate::tasks::launch(&task);
                     }
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
@@ -1152,7 +1152,7 @@ impl Dock {
         let (x, y) = self.middle();
         let covered = tasks::desktop_over(x, y);
         out += &format!("side {:?}\r\npinned {}\r\nshelf {}\r\n", self.side(), self.settings.dock_pin as u8, self.on_screen(self.shelf_at).map(|v| format!("{v:.0}")).join(" "));
-        out += &format!("covered {}\r\n", covered as u8);
+        out += &format!("covered {}\r\nhops {}\r\n", covered as u8, self.items.iter().filter(|i| i.hop > 0).count());
         for (r, n) in &self.zones {
             let i = &self.items[*n];
             let middle = self.deep() - under() - self.shelf() / 2.;

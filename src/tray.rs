@@ -148,7 +148,7 @@ fn windows_of(ids: &[u32]) -> Vec<isize> {
 }
 
 /// The ones of them that can be seen, with where they are.
-fn seen_of(ids: &[u32]) -> Vec<(isize, RECT)> {
+pub fn seen_of(ids: &[u32]) -> Vec<(isize, RECT)> {
     use windows::Win32::Graphics::Dwm::*;
     windows_of(ids).into_iter().filter_map(|w| unsafe {
         let window = HWND(w as _);
@@ -279,7 +279,7 @@ fn go(ids: &[u32], path: &str, right: bool) {
                 }
             }
             // No sign, or it stays silent: starting it again brings most programs out.
-            None if !right => _ = open(path, ""),
+            None if !right => _ = crate::tasks::start(path),
             None => {}
         }
         until(300, || false);

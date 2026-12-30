@@ -71,6 +71,9 @@ function Look-At($what, $part, $ms) {
   if (-not [L]::Flickers) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $script:fails++ } else { "        $line" }
   if ([L]::Flickers) { Say "$($turn[1]) $style $what" }
 }
+$paper = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; if (-not $paper -or -not (Test-Path $paper)) { $paper = (Get-ChildItem "$env:WINDIR\Web\Wallpaper" -Recurse -Filter *.jpg | Select-Object -First 1).FullName }
+foreach ($n in "a", "b") { Copy-Item $paper "$PWD\paper-$n.jpg" -Force }; "wallpaper $paper"
+[IO.File]::WriteAllText("$PWD\names.ps1", "Add-Type 'using System.Runtime.InteropServices; public static class W { [DllImport(`"user32.dll`", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d); }'; while (`$true) { foreach (`$n in 'a', 'b') { [W]::SystemParametersInfoW(20, 0, `"$PWD\paper-`$n.jpg`", 3) | Out-Null; Start-Sleep -Milliseconds 700 } }")
 foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
   foreach ($style in "Windows", "Mac", "Aero", "Frosted", "Liquid Glass", "Clear", "Linux", "Kashkool") {
     $env:DOCKT_FOLDER = "$PWD\flicker-$($turn[1])-$($style -replace ' ')"; $env:KASHKOOL_STYLE = "$PWD\flicker-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
@@ -81,6 +84,13 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
     Mouse $middle ($one.Top + 14); Look-At "board opens" $board 1100; Start-Sleep 2; Look-At "board at rest" $board 3000
     Mouse ($one.Left + 200) ($one.Bottom - 200); Look-At "board closes" $board 1100; Start-Sleep 1
     Win; Look-At "Start opens" $board 1100; Start-Sleep 2; Look-At "Start at rest" $board 2500; Win; Look-At "Start closes" $board 1100; Start-Sleep 1
+    # A program for moving wallpapers tells Windows of a new picture again and again. Here it is the same one each time, under
+    # two names: whatever changes is Dockt's own doing.
+    if ($style -in "Mac", "Aero", "Liquid Glass") {
+      $names = Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "$PWD\names.ps1" -PassThru; Start-Sleep 3
+      Look-At "notch, new names" $board 6000; Look-At "dock, new names" $dock 8000; Mouse $middle ($one.Top + 14); Start-Sleep 3; Look-At "board, new names" $board 6000; Mouse ($one.Left + 200) ($one.Bottom - 200); Start-Sleep 1
+      Stop-Process $names.Id -Force -ErrorAction SilentlyContinue
+    }
     [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
   }
 }
