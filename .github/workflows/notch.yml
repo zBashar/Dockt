@@ -290,6 +290,30 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/twice.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # How the dock behaves as a person set it, the alarms and the backup, when a commit asks for it.
+  ways:
+    needs: build
+    if: contains(github.event.head_commit.message, 'ways tried')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { style: Windows, dark: 1, language: en, more: "" }
+          - { style: Liquid Glass, dark: 0, language: en, more: "-OnlyPages" }
+          - { style: Mac, dark: 1, language: ar, more: "-OnlyPages" }
+          - { style: Aero, dark: 0, language: en, more: "-OnlyPages" }
+          - { style: Clear, dark: 1, language: en, more: "-OnlyPages" }
+          - { style: Linux, dark: 0, language: ar, more: "-OnlyPages" }
+          - { style: Kashkool, dark: 0, language: en, more: "-OnlyPages" }
+          - { style: Frosted, dark: 1, language: ar, more: "-OnlyPages" }
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/ways.ps1 build\Dockt.exe -Style "${{ matrix.style }}" -Dark ${{ matrix.dark }} -Language ${{ matrix.language }} ${{ matrix.more }}
   # The dock is dragged to the left, the right, the bottom and the other screen, when a commit asks for it.
   moved:
     needs: build

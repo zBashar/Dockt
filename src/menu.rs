@@ -96,6 +96,8 @@ impl Menu {
         _ = self.canvas.set_fonts(&theme);
         (self.owner, self.answer, self.lines, self.up, self.hot) = (owner, answer, lines, up, None);
         (self.born, self.gone) = (ticks(), 0);
+        self.canvas.fit([0.88, 1., 1.2][crate::ways::get(crate::ways::MENU).clamp(0, 2) as usize]);
+        self.canvas.resize();
         self.wide = self.lines.iter().map(|l| self.canvas.measure(&l.words, Font::Body)).fold(120., f32::max) + 44. + 40.;
         unsafe {
             let scale = self.canvas.scale();

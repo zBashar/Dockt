@@ -130,7 +130,7 @@ pub fn is_quiet() -> bool {
     ticks() < quiet_for()
 }
 
-/// A made-up one, for the pictures of the tests: Windows' own calm does not hold it back.
+/// One that Windows' own calm does not hold back: an alarm, and the made-up ones for the pictures of the tests.
 pub fn made(note: Note) {
     with(|t| t.come(note));
 }

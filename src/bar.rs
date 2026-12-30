@@ -445,6 +445,20 @@ fn told_now() {
     }
 }
 
+/// The alarms of this minute ring, are told as a notification, and open what they were given to open.
+fn alarms() {
+    for alarm in crate::alarms::due() {
+        let title = if alarm.words.is_empty() { crate::words::said("Alarm").into_owned() } else { alarm.words.clone() };
+        // Do Not Disturb does not hold it back: Windows lets alarms through too.
+        crate::toast::made(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(alarm.at), long: true, ..Default::default() });
+        // An alarm is there to be heard, also when timers are silent.
+        crate::system::ring(Settings::load().ring.min(2));
+        if !alarm.opens.is_empty() {
+            crate::tasks::start(&alarm.opens);
+        }
+    }
+}
+
 /// What is written down next for today, its time and its words; without one, the day itself.
 pub fn ahead() -> (String, String) {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -492,6 +506,15 @@ pub fn media_key(key: Key) {
 }
 
 /// The sound was changed from a panel: the bar shows it at once, not at its next look.
+/// The programs are looked through at once: one was pinned, taken off or got another icon.
+pub fn apps_anew() {
+    unsafe {
+        if let Ok(bar) = FindWindowW(CLASS, None) {
+            SetTimer(Some(bar), LOOK_AGAIN, 10, None);
+        }
+    }
+}
+
 pub fn look_again() {
     with(|b| {
         if let Some((volume, muted)) = crate::system::volume() {
@@ -2442,6 +2465,11 @@ fn told_of_window(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
     const FRONT: usize = 4;
     let now = ticks();
     let what = w.0 & 0x7FFF;
+    // A program flashes its sign: it wants to be looked at.
+    if w.0 == 0x8006 {
+        crate::dock::calls(l.0);
+        return LRESULT(0);
+    }
     let mut answer = 0;
     let wait = match what {
         MOVES => {
@@ -2597,6 +2625,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if b.beat % 4 == 0 {
                         told_now();
+                        alarms();
+                        // On a battery that is to be spared nothing moves on the desktop.
+                        crate::live::rest(b.full_screen || crate::system::saves());
                     }
                     // Another program made its style universal: Dockt takes it too.
                     if b.beat % 4 == 0 {
@@ -3217,6 +3248,7 @@ pub fn run() {
         }
         let _com = Com::start();
         update::sweep_old_versions();
+        crate::backup::begin();
         let settings = Settings::load();
         crate::words::choose(&settings.language);
         crate::fit::set(settings.fits());

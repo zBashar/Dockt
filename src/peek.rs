@@ -141,6 +141,8 @@ impl Peek {
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         self.titles = self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
+        self.canvas.fit(crate::ways::get(crate::ways::PEEK_SIZE) as f32 / 100.);
+        self.canvas.resize();
         unsafe {
             let scale = self.canvas.scale();
             let [l, t, r, b] = self.about.slot;

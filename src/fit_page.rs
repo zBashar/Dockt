@@ -85,6 +85,9 @@ impl Edit {
             fit::put(i, value);
             if of(true).contains(&i) { crate::dock::refit() } else { crate::notch::refit() }
         }
+        if let Hit::Way(tap) = hit {
+            self.way_slid(tap, part);
+        }
         self.redraw();
     }
 
@@ -94,6 +97,9 @@ impl Edit {
             Hit::Fit(_) => self.apply(),
             Hit::Knob(_) => self.put_on(),
             _ => {}
+        }
+        if let Hit::Way(tap) = hit {
+            self.way_slid_out(tap);
         }
         self.redraw();
     }

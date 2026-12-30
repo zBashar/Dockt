@@ -71,10 +71,11 @@ impl Dock {
     pub(super) fn lies(&self) -> RECT {
         let on = screen_of(self.screen()).0;
         let deep = (self.tall() * self.canvas.scale()).round() as i32;
+        let off = self.off + self.away() as i32;
         match self.side() {
-            Side::Bottom => RECT { top: on.bottom - self.off - deep, bottom: on.bottom - self.off, ..on },
-            Side::Left => RECT { left: on.left + self.off, right: on.left + self.off + deep, ..on },
-            Side::Right => RECT { left: on.right - self.off - deep, right: on.right - self.off, ..on },
+            Side::Bottom => RECT { top: on.bottom - off - deep, bottom: on.bottom - off, ..on },
+            Side::Left => RECT { left: on.left + off, right: on.left + off + deep, ..on },
+            Side::Right => RECT { left: on.right - off - deep, right: on.right - off, ..on },
         }
     }
 
@@ -82,7 +83,7 @@ impl Dock {
     /// at another edge or on another screen is given back.
     pub(super) fn keep_room(&mut self) {
         self.off = 0;
-        if self.settings.dock_hide {
+        if self.settings.dock_hide || !(if self.n > 0 { self.own.room && self.own.away <= 0. } else { crate::ways::on(crate::ways::ROOM) }) || self.hand == Some(false) {
             return self.give_room();
         }
         let (on, side) = (screen_of(self.screen()).0, self.side());
@@ -140,6 +141,10 @@ impl Dock {
     /// The settings as they are here now are kept, and the bar hears of it.
     pub(super) fn keep(&mut self) {
         let (side, on, pin) = (self.settings.dock_side, self.settings.dock_on, self.settings.dock_pin);
+        if self.n > 0 {
+            crate::docks::change(self.n, |o| (o.side, o.screen, o.pin) = (side, on, pin));
+            return self.take_settings();
+        }
         self.settings = Settings::load();
         (self.settings.dock_side, self.settings.dock_on, self.settings.dock_pin) = (side, on, pin);
         self.settings.save();
@@ -202,17 +207,44 @@ impl Dock {
         if !h.going {
             return false;
         }
-        let (side, screen) = (h.side, h.screen);
+        let (side, screen, at) = (h.side, h.screen, h.at);
+        if self.n > 0 {
+            self.hang(side, screen, at);
+        }
         self.settle_at(side, screen);
         true
     }
 
+    /// A further dock stays where it was let go: along its edge, and off it when it was let go away from there. Near the
+    /// edge, or near the middle of it, it takes the last bit by itself.
+    fn hang(&mut self, side: Side, screen: isize, at: (f32, f32)) {
+        let (on, scale) = (screen_of(screen).0, self.canvas.scale());
+        let (wide, high) = ((on.right - on.left) as f32, (on.bottom - on.top) as f32);
+        let (along, far) = match side {
+            Side::Bottom => ((at.0 - on.left as f32) / wide, on.bottom as f32 - at.1),
+            Side::Left => ((at.1 - on.top as f32) / high, at.0 - on.left as f32),
+            Side::Right => ((at.1 - on.top as f32) / high, on.right as f32 - at.0),
+        };
+        let along = if side == Side::Bottom && crate::words::arabic() { 1. - along } else { along };
+        let off = far - (under() + self.shelf() / 2.) * scale;
+        let (long, deep) = if side.upright() { (high, wide) } else { (wide, high) };
+        crate::docks::change(self.n, |o| {
+            o.along = ((along - 0.5).abs() * long > 24. * scale).then_some(along.clamp(0., 1.));
+            o.away = if off < 40. * scale { 0. } else { off / deep };
+        });
+        self.own = crate::docks::of(self.n);
+    }
+
     /// Chosen in the menu or the settings: it goes there by itself.
     pub(super) fn move_to(&mut self, side: Side, screen: isize) {
-        if self.haul.is_some() || side == self.side() && screen == self.screen() {
+        if self.haul.is_some() || side == self.side() && screen == self.screen() && self.away() <= 0. && (self.n == 0 || self.own.along.is_none()) {
             return;
         }
         self.haul = Some(self.hauling(side, screen, false));
+        if self.n > 0 {
+            crate::docks::change(self.n, |o| (o.along, o.away) = (None, 0.));
+            self.own = crate::docks::of(self.n);
+        }
         self.lift();
         self.settle_at(side, screen);
     }
@@ -266,8 +298,16 @@ impl Dock {
     /// The middle of the shelf when it stands at that edge of that screen, in pixels.
     fn stands_at(&self, side: Side, screen: isize) -> (f32, f32) {
         let on = screen_of(screen).0;
-        let deep = (under() + self.shelf() / 2.) * self.canvas.scale() + if self.haul.as_ref().is_some_and(|h| !h.held) { self.off as f32 } else { 0. };
-        let (x, y) = ((on.left + on.right) as f32 / 2., (on.top + on.bottom) as f32 / 2.);
+        let deep = (under() + self.shelf() / 2.) * self.canvas.scale() + if self.haul.as_ref().is_some_and(|h| !h.held) { self.off as f32 + self.away() } else { 0. };
+        // Along the edge as it is set: in the middle, or towards one of its ends.
+        let still = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
+        let scale = self.canvas.scale();
+        let along = |from: i32, to: i32, turned: bool| {
+            let long = (to - from) as f32 / scale;
+            let at = self.begin_in(long, still) + still / 2.;
+            from as f32 + if turned { long - at } else { at } * scale
+        };
+        let (x, y) = (along(on.left, on.right, crate::words::arabic()), along(on.top, on.bottom, false));
         match side {
             Side::Bottom => (x, on.bottom as f32 - deep),
             Side::Left => (on.left as f32 + deep, y),
@@ -308,7 +348,13 @@ impl Dock {
             goal = Some(((at.x as f32 - hand.0, at.y as f32 - hand.1), 1. - crate::rules::ease(((far - PULL.1) / (PULL.0 - PULL.1)).clamp(0., 1.))));
         }
         let Some((side, screen)) = self.haul.as_ref().map(|h| (h.side, h.screen)) else { return false };
-        let place = self.stands_at(side, screen);
+        let mut place = self.stands_at(side, screen);
+        // In the hand, a further dock is drawn to the edge only, not along it.
+        if self.n > 0
+            && let Some((free, _)) = goal
+        {
+            if side.upright() { place.1 = free.1 } else { place.0 = free.0 }
+        }
         let still = crate::rules::still();
         let Some(h) = &mut self.haul else { return false };
         let to = goal.map_or(place, |(free, pull)| (free.0 + (place.0 - free.0) * pull, free.1 + (place.1 - free.1) * pull));
@@ -349,7 +395,8 @@ impl Dock {
         let half = (self.at.right - self.at.left) as f32 / scale / 2.;
         let middle = dot(half, half);
         let total = self.total();
-        if self.canvas.has_aside(GROUND) {
+        if self.bare() {
+        } else if self.canvas.has_aside(GROUND) {
             self.canvas.turn_aside(GROUND, middle, (turn - first) * turning(), 1.);
         } else {
             // Nothing was kept: a plain one, straight, which way it is nearer to.
@@ -366,8 +413,8 @@ impl Dock {
             let along = x + w / 2.;
             x += w + self.gap();
             let at = dot(half + along * c * way, half + along * s);
-            if what == What::Line {
-                if crate::fit::get(crate::fit::LINES) != 0 {
+            if matches!(what, What::Line | What::Rule(_)) {
+                if what != What::Line || crate::fit::get(crate::fit::LINES) != 0 {
                     let long = self.shelf() / 2. - 12.;
                     let (w, h) = (0.5 + (long - 0.5) * s, long + (0.5 - long) * s);
                     self.canvas.fill(rect(at.x - w, at.y - h, at.x + w, at.y + h), self.look.line, 0.);
@@ -407,8 +454,20 @@ fn turning() -> f32 {
 
 /// From the settings: the edge of the screen it stands at, and whether it is pinned there.
 pub fn stand(side: usize) {
-    with(|d| {
+    first(|d| {
         let screen = d.screen();
         d.move_to(Side::of(side), screen);
+    });
+}
+
+/// The same for one of the further docks, there on the screen that comes `by` screens after its own.
+pub fn stand_dock(n: usize, side: usize, by: usize) {
+    as_dock(n, || {
+        with(|d| {
+            let all = crate::tile::screens();
+            let now = all.iter().position(|s| s.0 == d.screen()).unwrap_or(0);
+            let screen = all.get((now + by) % all.len().max(1)).map_or(0, |s| s.0);
+            d.move_to(Side::of(side), screen);
+        });
     });
 }
