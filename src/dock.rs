@@ -28,6 +28,17 @@ mod dock_ways;
 pub use dock_ways::{all, anew, calls, follow, picture_of, renamed};
 
 pub const CLASS: PCWSTR = w!("DocktDock");
+/// Above the desktop again, after Windows was told to show it.
+const WM_UP: u32 = WM_APP + 190;
+
+/// Every dock comes above the desktop again. From any thread.
+pub fn come_up() {
+    let mut last = None;
+    while let Ok(dock) = unsafe { FindWindowExW(None, last, CLASS, None) } {
+        unsafe { _ = PostMessageW(Some(dock), WM_UP, WPARAM(0), LPARAM(0)) };
+        last = Some(dock);
+    }
+}
 const WM_ICON: u32 = WM_APP + 70;
 /// Writes what the dock shows into `dock.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 71;
@@ -1382,6 +1393,13 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_DOCKS => stand_up(),
+            WM_UP if IsWindowVisible(hwnd).as_bool() => {
+                // Taken off the top and put back; one that belongs among the windows or under them only comes above the desktop.
+                let top = with(|d| d.level() == HWND_TOPMOST) != Some(false);
+                for at in if top { [HWND_NOTOPMOST, HWND_TOPMOST] } else { [HWND_TOPMOST, HWND_NOTOPMOST] } {
+                    _ = SetWindowPos(hwnd, Some(at), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
             WM_HOTKEY => {
                 with(|d| d.toggle());
             }

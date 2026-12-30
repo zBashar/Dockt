@@ -32,7 +32,7 @@ function Check($good, $words) { if ($good) { "ok      $words" } else { "FAILED  
 function Mouse($x, $y) { [W]::SetCursorPos($x, $y) | Out-Null; [W]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 350 }
 function Click($down = 2, $up = 4) { [W]::mouse_event($down, 0, 0, 0, $none); Start-Sleep -Milliseconds 40; [W]::mouse_event($up, 0, 0, 0, $none) }
 function Key($keys) { foreach ($k in $keys) { [W]::keybd_event($k, 0, 0, $none) }; Start-Sleep -Milliseconds 60; foreach ($k in $keys[($keys.Count - 1)..0]) { [W]::keybd_event($k, 0, 2, $none) }; Start-Sleep -Milliseconds 300 }
-function State { [W]::PostMessageW((Window "DocktDock"), 0x8047, $none, $none) | Out-Null; Start-Sleep -Milliseconds 450; Get-Content "$env:DOCKT_FOLDER\dock.txt" }
+function State { [W]::PostMessageW([W]::FindWindowW("DocktDock", "Dockt"), 0x8047, $none, $none) | Out-Null; Start-Sleep -Milliseconds 450; Get-Content "$env:DOCKT_FOLDER\dock.txt" }
 function Items { State | Where-Object { $_ -match '^item (-?\d+) (-?\d+) (\S+) (\S+) (.*)$' } | ForEach-Object { [pscustomobject]@{ x = [int]$Matches[1]; y = [int]$Matches[2]; what = $Matches[3]; name = $Matches[5] } } }
 function Away { Mouse 300 300; Start-Sleep -Milliseconds 700 }
 function On($name) { Away; $i = Items | Where-Object { $_.name -eq $name } | Select-Object -First 1; if ($i) { Mouse $i.x $i.y; Start-Sleep -Milliseconds 500; $i = Items | Where-Object { $_.name -eq $name } | Select-Object -First 1; Mouse $i.x $i.y } else { "FAILED  no $name on the dock"; $script:fails++ } }
@@ -74,7 +74,7 @@ Key @(0x1B); Start-Sleep 1; [W]::PostMessageW((Window "DocktFind"), 0x801E, $non
 function Start-State { [W]::PostMessageW((Window "DocktFind"), 0x8022, $none, $none) | Out-Null; Start-Sleep -Milliseconds 450; Get-Content "$f\find.txt" }
 $r = [W]::Where((Window "DocktFind")); $z = Start-State | Where-Object { $_ -match '^zone Grid\(2\) (\d+) (\d+)' } | Select-Object -First 1
 if ($z -match '^zone Grid\(2\) (\d+) (\d+)') {
-  $x = [int]$Matches[1]; $y = [int]$Matches[2]; if ($Language -eq "ar") { $x = $r[2] - $r[0] - $x }; $x += $r[0]; $y += $r[1]
+  $x = [int]$Matches[1]; $y = [int]$Matches[2]; $o = ((Start-State | Where-Object { $_ -like "origin *" }) -split " "); $x += [int]$o[1]; $y += [int]$o[2]; if ($Language -eq "ar") { $x = $r[2] - $r[0] - $x }; $x += $r[0]; $y += $r[1]
   Mouse $x $y; Start-Sleep 1; Look-Window "start-pin" "DocktFind"; $before = (Start-State | Where-Object { $_ -like "pins *" }).Length
   Click 8 16; Start-Sleep 1; Look-Window "start-unpin" "DocktFind"; Check ((Start-State | Where-Object { $_ -like "pins *" }).Length -gt $before) "a right click in Start pins the app"
 } else { "FAILED  no apps in Start"; $script:fails++ }
@@ -82,12 +82,13 @@ Key @(0x1B); Start-Sleep 1
 if ($OnlyPages) { Page 6; Wheel 4; Look-Window "windows" "DocktEdit"; Quit; "$fails failed"; if ($fails) { exit 1 }; exit 0 }
 # ---- the page of the behaviour changes the dock
 Page 13; Press "Way(To(1, 1))"; Check ((Get-Content "$f\ways.txt") -contains "middle=1") "a middle click brings to the front now"
-Press "Way(Usual)"
+Wheel 60; Press "Way(Usual)"
 # ---- the further docks: taken away, one app less, and carried to another place by hand
 Page 17; Press "Way(DockOf(2))"; Wheel 40; Press "Way(DockGone)"; Check ((Get-Content "$f\dock-3.txt") -contains "on=0") "the third dock is gone"
 Page 17; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 3) "an app less on the second dock"; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 4) "and there again"
 Key @(0x1B); Start-Sleep 1; $s = State-Of 2 | Where-Object { $_ -like "shelf *" }; $r = $s.Substring(6).Split(" ") | ForEach-Object { [int]$_ }
-Mouse ([int](($r[0] + $r[2]) / 2)) ($r[1] + 5); [W]::mouse_event(2, 0, 0, 0, $none); foreach ($k in 1..20) { [W]::SetCursorPos([int](($r[0] + $r[2]) / 2 - $k * 12), [int]($r[1] + 5 + $k * 2)) | Out-Null; [W]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 30 }; Start-Sleep -Milliseconds 900; Look "docks-carried" 0 0 $screen.Width $screen.Height; [W]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Away
+function Between-Of { $i = @(Items-Of 2); [int]$i[1].x; [int](($i[1].y + $i[2].y) / 2) }
+$b = Between-Of; Mouse $b[0] $b[1]; $b = Between-Of; Mouse $b[0] $b[1]; [W]::mouse_event(2, 0, 0, 0, $none); foreach ($k in 1..20) { [W]::SetCursorPos($b[0] - $k * 12, $b[1] + $k * 2) | Out-Null; [W]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 30 }; Start-Sleep -Milliseconds 900; Look "docks-carried" 0 0 $screen.Width $screen.Height; [W]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Away
 $n = State-Of 2 | Where-Object { $_ -like "shelf *" }; Look "docks-let-go" 0 0 $screen.Width $screen.Height; Get-Content "$f\dock-2.txt" | Select-Object -First 10; Check ($n -ne $s) "it stays where it was let go: $s, then $n"
 $two = @(Items-Of 2) | Where-Object name -eq "Character Map"; Mouse $two.x $two.y; Click 8 16; Start-Sleep 1; Look "docks-menu" 0 0 $screen.Width $screen.Height; Key @(0x1B); Start-Sleep 1
 [IO.File]::WriteAllText("$f\dock-2.txt", "on=0`r`n")

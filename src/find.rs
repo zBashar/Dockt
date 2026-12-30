@@ -2105,6 +2105,8 @@ impl Find {
     fn state(&self) {
         let mut out = format!("typed {}\r\nvisible {}\r\nprograms {}\r\nfiles {}\r\n", self.typed, self.visible() as u8, self.all.len(), self.files.len());
         out += &format!("home {} zones {} lately {} every {}\r\n", self.typed.is_empty() as u8, self.zones.len(), self.lately.len(), self.every as u8);
+        let from = self.notch.map_or(dot(0., 0.), |g| g.origin);
+        out += &format!("origin {:.0} {:.0}\r\n", from.x, from.y);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, (r.l + r.r) / 2., (r.t + r.b) / 2.);
         }

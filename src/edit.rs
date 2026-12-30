@@ -61,7 +61,7 @@ impl Edit {
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
-    matches!(page, 1 | 2 | 3 | 5 | 8 | 9 | 11..=15)
+    matches!(page, 1 | 2 | 3 | 5 | 8 | 9 | 11..=16)
 }
 
 /// After how many seconds the song goes small.

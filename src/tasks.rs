@@ -363,7 +363,8 @@ unsafe extern "system" fn came(_: windows::Win32::UI::Accessibility::HWINEVENTHO
         std::thread::spawn(|| {
             for wait in [60, 250, 700] {
                 std::thread::sleep(std::time::Duration::from_millis(wait));
-                for class in [crate::bar::CLASS, crate::dock::CLASS] {
+                crate::dock::come_up();
+                for class in [crate::bar::CLASS] {
                     unsafe {
                         if let Ok(own) = FindWindowW(class, None)
                             && IsWindowVisible(own).as_bool()
