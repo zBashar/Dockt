@@ -87,7 +87,7 @@ foreach ($kind in $Kinds) {
     foreach ($tiles in 0, 1) {
       $env:DOCKT_FOLDER = "$PWD\veil-$($turn[1])$tiles"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
       [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ntiling=$tiles`r`nlayout=0`r`ntile_used=1`r`ncursors=0`r`n"); Start-Process $turn[0]; Start-Sleep 8
-      foreach ($n in "E", "D", "C", "B", "A") { Front $n }; [L]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, 19) | Out-Null; [L]::SetCursorPos(900, 1000) | Out-Null; Start-Sleep 1
+      foreach ($n in "E", "D", "C", "B", "A") { Front $n }; [L]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 0, 0, 19) | Out-Null; [L]::SetCursorPos(900, 700) | Out-Null; Start-Sleep 1
       if ($tiles) {
         foreach ($n in 1..2) {
           $r = [L]::Seen((Find "A")); $x = ($r[0] + $r[2]) / 2; $y = $r[1] + 12; $tx = if ($n -eq 2) { $one.Width * 1.4 } elseif ($x -lt $one.Width / 2) { $one.Width * 0.72 } else { $one.Width * 0.28 }
