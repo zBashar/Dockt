@@ -312,6 +312,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Something with this name is already there", "يوجد عنصر بهذا الاسم في مكانه"),
     ("Pin to the menu", "تثبيت في القائمة"),
     ("Unpin from the menu", "إزالة من القائمة"),
+    ("Right-click to pin", "انقر بالزر الأيمن للتثبيت"),
+    ("Right-click to unpin", "انقر بالزر الأيمن لإلغاء التثبيت"),
     ("Lock this PC?", "قفل هذا الحاسوب؟"),
     ("Your apps stay open. Sign in to continue.", "تبقى تطبيقاتك مفتوحة. سجّل الدخول للمتابعة."),
     ("Put this PC to sleep?", "وضع هذا الحاسوب في السكون؟"),
