@@ -71,6 +71,8 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
     [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$style`r`ndock=0`r`ndark=1`r`ncursors=0`r`ntile_used=1`r`n"); Mouse 200 600; Start-Process $turn[0]; Start-Sleep 14
     [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x8044, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep 8
     foreach ($panel in "Start", "board") {
+      # Windows' own Start, should it have come, would lie over everything that follows: said, and put away.
+      Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
       $open = { if ($panel -eq "Start") { Win } else { Mouse $middle 14 } }; $shut = { if ($panel -eq "Start") { Win } else { Mouse 200 ($high - 20) } }
       & $open; Start-Sleep 7; $rest = Take; $r = [L]::Shape($rest, $screen.Width, $high, $middle); $look = Say "$($turn[1]) $style $panel rest"; if ($turn[1] -eq "now" -or $style -eq "Aero") { $look }
       "        $($turn[1]) $style $panel at rest: $($r -join ' ')"
