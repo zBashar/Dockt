@@ -95,9 +95,9 @@ foreach ($kind in $Kinds) {
           Tell $turn[1] "$kind, carried $n"
         }
       } else {
-        foreach ($n in 1..2) {
+        foreach ($n in 1..$(if ($turn[1] -eq "now") { 5 } else { 2 })) {
           $order = [L]::Order(); Begin; WinD; For-A 1100; Tell $turn[1] "$kind, put aside $n"; Start-Sleep 1; Begin; WinD; For-A 1300; Tell $turn[1] "$kind, and back $n"; Start-Sleep 1; $after = [L]::Order()
-          if ($after -eq $order) { "ok      $($turn[1]), $kind ${n}: in the same order, $after" } elseif ($turn[1] -eq "now") { "FAILED  now, $kind ${n}: they were $order and are $after"; $fails++ } else { "        before, $kind ${n}: they were $order and are $after" }
+          if ($after -eq $order) { "ok      $($turn[1]), $kind ${n}: in the same order, $after" } elseif ($turn[1] -eq "now") { "FAILED  now, $kind ${n}: they were $order and are $after"; $fails++; "  windows: " + (("A", "B", "C", "D", "E" | ForEach-Object { "$_ $(Find $_)" }) -join ", ") + ", Veil $h"; [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x8006, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1; Get-Content "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^(desktop|home|order|glide)" } | Select-Object -Last 12 | ForEach-Object { "  $_" } } else { "        before, $kind ${n}: they were $order and are $after" }
         }
       }
       [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force

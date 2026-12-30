@@ -1717,6 +1717,7 @@ impl Tiles {
         let now = ticks();
         TURNED.store(now, Ordering::Relaxed);
         chosen();
+        self.log += &format!("desktop at {now} {}for {}\r\n", if self.gone.as_ref().is_some_and(|g| g.out) { "home " } else { "out " }, then.unwrap_or(0));
         if let Some(g) = &mut self.gone {
             // Halfway or all the way out: it turns round from where it is, as fast as it is.
             let p = if g.moving { ((now - g.since) as f32 / ASIDE).min(1.) } else { 1. };
@@ -1815,7 +1816,9 @@ impl Tiles {
     fn keep_order(&mut self) {
         let Some((all, since)) = &self.order else { return };
         let front = unsafe { GetForegroundWindow() }.0 as isize;
-        if self.gone.is_some() || ticks() - since > 900 || chosen() {
+        let own = chosen();
+        if self.gone.is_some() || ticks() - since > 900 || own {
+            self.log += &format!("order let go at {} chosen {own} front {front} of {all:?}\r\n", ticks());
             self.order = None;
         } else {
             crate::glide::in_order(all);
@@ -1935,6 +1938,7 @@ impl Tiles {
                 if g.then.is_some() || g.all.iter().any(|a| a.0 == front) {
                     crate::tasks::show(front);
                 }
+                self.log += &format!("home at {} then {:?} had {} gets {front} of {:?}\r\n", ticks(), g.then, g.front, g.all.iter().map(|a| a.0).collect::<Vec<_>>());
             }
             for h in &mut self.stage.hosts {
                 h.within = None;

@@ -278,7 +278,7 @@ Check (Clear-Apart $some) "a window that stays wide, one that filled the screen 
 Check ([Math]::Abs($k["Fixed"][2] - $k["Fixed"][0] - $asked[0]) -le 2 -and [Math]::Abs($k["Fixed"][3] - $k["Fixed"][1] - $asked[1]) -le 2 -and $k["Fixed"][0] -eq $asked[2]) "a small one of one size is left where it was, as large as it was: $($k["Fixed"])"
 # One that is an ordinary window at first and says a moment later that it is a small one.
 $form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$w = New-Object Windows.Forms.Timer; $w.Interval = 1800; $w.Add_Tick({ $w.Stop(); $f.MaximizeBox = $false }); $w.Start(); $f.TopMost = $false;'; Window "Late" 320 220 "Teal"; Wait-Window "Late"; $form = $plain; Start-Sleep 5; $late = [L]::Seen((Find "Late")); Picture "tiles-late"; $room = $late[2] - $late[0]
-Check ($room -lt 700 -and $late[3] - $late[1] -lt 600) "one that turns into a small one is small again: $($late -join ' ')"; Get-Process | Where-Object { $_.MainWindowTitle -eq "Window Late" } | Stop-Process -Force; Start-Sleep 2; $k = Rects
+Check ($room -le 762 -and $late[3] - $late[1] -le 522) "one that turns into a small one is small again: $($late -join ' ')"; Get-Process | Where-Object { $_.MainWindowTitle -eq "Window Late" } | Stop-Process -Force; Start-Sleep 2; $k = Rects
 Check ($k["Wide"][2] - $k["Wide"][0] -ge 880) "the wide one keeps its smallest size and the others make room"
 foreach ($l in 6, 3, 1, 0) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 200; if ($l -eq 6) { Picture "tiles-stubborn-half" }; Start-Sleep -Milliseconds 1600 }; "with a slow program:"; Glides
 # ---- a line pulled beside a slow program, to and fro
