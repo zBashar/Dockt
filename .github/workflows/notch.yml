@@ -221,6 +221,23 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/veil.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The desktop stands still while windows leave it, on two screens, when a commit asks for it.
+  ground:
+    needs: build
+    if: contains(github.event.head_commit.message, 'desktop stands still')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/ground.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Both ends of the dock are whole, in every style, when a commit asks for it.
   ends:
     needs: build
