@@ -53,19 +53,7 @@ $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_
 $code = [Windows.Forms.Screen].GetField("s_screens", "NonPublic,Static"); if ($code) { $code.SetValue($null, $null) }
 $screens = [Windows.Forms.Screen]::AllScreens | Sort-Object { -not $_.Primary } | ForEach-Object { , $_.Bounds }; $one = $screens[0]; $two = $screens[1]; $whole = [Windows.Forms.SystemInformation]::VirtualScreen; "first $one, second $two"
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
-# A program that draws the wallpaper itself, a window per screen behind the icons: soft bands of light that drift.
-$o = $none; [L]::SendMessageTimeoutW([L]::FindWindowW("Progman", $nul), 0x052C, [IntPtr]13, [IntPtr]1, 0, 1000, [ref]$o) | Out-Null; Start-Sleep 1
-$list = ($screens | ForEach-Object { "$($_.Left - $whole.Left),$($_.Top - $whole.Top),$($_.Width),$($_.Height)" }) -join ";"
-[IO.File]::WriteAllText("$PWD\bands.ps1", @"
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing 'using System; using System.Drawing; using System.Windows.Forms; using System.Runtime.InteropServices; public class Bands : Form { int at; Bitmap b; [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string n); [DllImport("user32.dll")] public static extern IntPtr SetParent(IntPtr h, IntPtr p); [DllImport("user32.dll")] public static extern IntPtr SetWindowLongPtrW(IntPtr h, int i, IntPtr v); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
-public Bands(int w, int h) { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; DoubleBuffered = true; b = new Bitmap(1200, h); using (var g = Graphics.FromImage(b)) for (int x = 0; x < 1200; x++) { double v = Math.Sin(x * Math.PI / 300) * 0.5 + 0.5; using (var p = new Pen(Color.FromArgb((int)(20 + 200 * v), (int)(40 + 120 * v), (int)(90 + 140 * v)))) g.DrawLine(p, x, 0, x, h); } var t = new Timer(); t.Interval = 33; t.Tick += (s, e) => { at = (at + 3) % 1200; Invalidate(); }; t.Start(); }
-protected override void OnPaintBackground(PaintEventArgs e) { } protected override void OnPaint(PaintEventArgs e) { for (int x = -at; x < Width; x += 1200) e.Graphics.DrawImageUnscaled(b, x, 0); } }'
-`$nul = [NullString]::Value; `$p = [Bands]::FindWindowW('Progman', `$nul); `$w = [Bands]::FindWindowExW(`$p, [IntPtr]::Zero, 'WorkerW', `$nul); if (`$w -eq [IntPtr]::Zero) { `$a = [IntPtr]::Zero; while ((`$a = [Bands]::FindWindowExW([IntPtr]::Zero, `$a, 'WorkerW', `$nul)) -ne [IntPtr]::Zero) { if ([Bands]::FindWindowExW(`$a, [IntPtr]::Zero, 'SHELLDLL_DefView', `$nul) -ne [IntPtr]::Zero) { `$w = [Bands]::FindWindowExW([IntPtr]::Zero, `$a, 'WorkerW', `$nul) } } }
-`$all = foreach (`$s in '$list'.Split(';')) { `$n = [int[]]`$s.Split(','); `$f = New-Object Bands `$n[2], `$n[3]; `$f.Show(); [void][Bands]::SetWindowLongPtrW(`$f.Handle, -16, [IntPtr]0x50000000); [void][Bands]::SetParent(`$f.Handle, `$w); [void][Bands]::SetWindowPos(`$f.Handle, [IntPtr]::Zero, `$n[0], `$n[1], `$n[2], `$n[3], 0x0070); `$f }
-[Windows.Forms.Application]::Run()
-"@)
-$bands = Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "$PWD\bands.ps1" -PassThru; Start-Sleep 7
+. "$PSScriptRoot\behind.ps1"
 function Mouse($x, $y) { [L]::SetCursorPos($x, $y) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none) }
 function Win { [L]::keybd_event(0x5B, 0, 1, $none); [L]::keybd_event(0x5B, 0, 3, $none) }
 # The three pictures beside each other: before, the moment itself, after.

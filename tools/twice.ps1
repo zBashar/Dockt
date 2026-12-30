@@ -20,6 +20,7 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr o);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string d, byte[] m, IntPtr h, uint f, IntPtr l);
   public static int Size(string d, int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsExW(d, m, IntPtr.Zero, 1, IntPtr.Zero); }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
@@ -68,8 +69,10 @@ function Page { $f = "$PWD\Pink.html"; [IO.File]::WriteAllText($f, "<!doctype ht
 function Find($n) { [L]::FindWindowW($nul, $n) }
 function Box($n) { $r = New-Object L+R; [L]::GetWindowRect((Find $n), [ref]$r) | Out-Null; $r }
 function Middle($n) { $r = Box $n; [int](($r.l + $r.r) / 2); [int](($r.t + $r.b) / 2 + 20) }
+foreach ($paper in "still", "behind") {
+if ($paper -eq "behind") { $screens = @($one, $two); . "$PSScriptRoot\behind.ps1" }
 foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
-  $env:DOCKT_FOLDER = "$PWD\twice-$($turn[1])"; $env:KASHKOOL_STYLE = "$PWD\twice-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
+  $env:DOCKT_FOLDER = "$PWD\twice-$paper-$($turn[1])"; $env:KASHKOOL_STYLE = "$PWD\twice-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`nlayout=0`r`ntile_used=1`r`n"); [L]::SetCursorPos(($one.Right - 40), ($one.Top + 500)) | Out-Null
   Start-Process $turn[0]; Start-Sleep 8; $own = @(); $k = 0; foreach ($n in "Red", "Green", "Blue") { $own += Form $n $one ($k++); Start-Sleep 3 }; Page; Start-Sleep 9
   foreach ($way in @("a window in the hand", @("Red", "Green", "Blue")), @("another", @("Blue", "Red", "Pink")), @("the browser in the hand", @("Pink", "Green", "Red")), @("back again", @("Green", "Pink", "Green")), @("to the other screen", @("Red", "Blue", "other"))) {
@@ -81,13 +84,15 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
       foreach ($c in $colours.Keys) { $v = $colours[$c]; if ([L]::Squares($now, $whole.Width * 4, $whole.Width, $whole.Height, $v[0], $v[1], $v[2]) -gt 1) { $twice[$c]++; if (-not $kept) { $order = [L]::Order(); $kept = $shot.Clone(); $when = [L]::Clock.ElapsedMilliseconds } } }
       if ([L]::Clock.ElapsedMilliseconds -gt 15000) { break }
     }
-    $sum = ($twice.Values | Measure-Object -Sum).Sum; $line = "$($turn[1]), $($way[0]): seen twice in $([int]$sum) of $looks looks ($(($twice.Keys | ForEach-Object { "$_ $($twice[$_])" }) -join ', ')), without the keyboard in $lost of $after"
+    $sum = ($twice.Values | Measure-Object -Sum).Sum; $line = "$($turn[1]), $paper wallpaper, $($way[0]): seen twice in $([int]$sum) of $looks looks ($(($twice.Keys | ForEach-Object { "$_ $($twice[$_])" }) -join ', ')), without the keyboard in $lost of $after"
     if (-not $sum -and -not $lost -and $looks -gt 20) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $script:fails++ } else { "        $line" }
-    if ($kept) { "        at $when ms:"; $order | ForEach-Object { "          $_" }; Say "$($turn[1]) $($way[0])" $kept; $kept.Dispose() }
+    if ($kept) { "        at $when ms:"; $order | ForEach-Object { "          $_" }; Say "$($turn[1]) $paper $($way[0])" $kept; $kept.Dispose() }
     Start-Sleep 1
   }
-  Take; Say "$($turn[1]) at the end" $shot
+  Take; Say "$($turn[1]) $paper at the end" $shot
   [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x8006, $none, $none) | Out-Null; Start-Sleep 1; Get-Content "$env:DOCKT_FOLDER\state.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^(tile|glide|pull|room) " } | ForEach-Object { "        $_" }
   [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; [L]::PostMessageW((Find "Pink"), 0x10, $none, $none) | Out-Null; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
 }
+}
+Stop-Process $bands.Id -Force -ErrorAction SilentlyContinue
 "$fails failed"; if ($fails) { exit 1 }
