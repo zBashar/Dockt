@@ -141,9 +141,6 @@ struct Bar {
     slide: HashMap<&'static str, f32>,
     slide_at: u64,
     hot: Option<Act>,
-    /// When the timer rings, in `ticks`.
-    timer: Option<u64>,
-    rang: u64,
     /// The small card by the clock (a timer, a notification, a login code) is out, and since when that is so.
     card: bool,
     card_woke: u64,
@@ -248,7 +245,7 @@ pub struct Glance {
 
 /// None while the bar is busy with a message of its own.
 pub fn glance() -> Option<Glance> {
-    with(|b| Glance { now: b.now, weather: b.weather.clone(), town: b.settings.town.clone(), song: b.song.clone(), timer: b.timer.map(|end| end.saturating_sub(ticks()).div_ceil(1000)), seconds: b.settings.seconds })
+    with(|b| Glance { now: b.now, weather: b.weather.clone(), town: b.settings.town.clone(), song: b.song.clone(), timer: crate::timer::end().map(|end| end.saturating_sub(ticks()).div_ceil(1000)), seconds: b.settings.seconds })
 }
 
 impl Bar {
@@ -326,8 +323,8 @@ pub fn given() -> Option<crate::notch::Given> {
             song: b.song.clone(),
             shown: b.song_shown(),
             cover: if b.cover.pixels.is_empty() { 0 } else { b.cover_turn },
-            timer: b.timer,
-            rang: ticks() < b.rang,
+            timer: crate::timer::end(),
+            rang: crate::timer::rang(),
             code: b.note.as_ref().map_or(String::new(), |n| n.0.code.clone()),
             now: b.now,
             weather: b.weather.clone(),
@@ -369,7 +366,7 @@ pub fn awake_till() -> Option<u64> {
 /// A timer of so many minutes, or none.
 pub fn timer(minutes: Option<u64>) {
     with(|b| {
-        b.timer = minutes.map(|m| ticks() + m * 60_000);
+        match minutes { Some(m) => crate::timer::start(m * 60_000), None => crate::timer::stop() }
         b.redraw();
     });
 }
@@ -470,6 +467,11 @@ pub fn cover() -> Option<Picture> {
     with(|b| (!b.cover.pixels.is_empty()).then(|| b.cover.clone())).flatten()
 }
 
+/// The program the song comes from, ready to be opened.
+pub fn player() -> Option<String> {
+    with(|b| b.song.as_ref().map(|_| b.source.clone())).flatten().filter(|s| !s.is_empty())
+}
+
 /// What these widgets say now: a sign or a short name, the words, and which one it is.
 pub fn said(names: &[String]) -> Vec<(u16, String, String, &'static str)> {
     with(|b| b.widgets_of(names, false)).unwrap_or_default()
@@ -515,30 +517,40 @@ fn speed(bytes: u64) -> String {
     }
 }
 
-/// What time it is in one of the towns of `WORLD`.
-fn world_time(town: &str) -> Option<String> {
+/// The clock of one of the towns of `WORLD`, now. Windows' list of zones is long: each is looked for once.
+pub fn world_at(town: &str) -> Option<SYSTEMTIME> {
     use windows::Win32::System::SystemInformation::GetSystemTime;
     use windows::Win32::System::Time::*;
+    thread_local! {
+        static ZONES: RefCell<HashMap<&'static str, DYNAMIC_TIME_ZONE_INFORMATION>> = RefCell::new(HashMap::new());
+    }
     let zone = WORLD.iter().find(|w| w.0 == town)?.1;
+    let known = ZONES.with(|z| z.borrow().get(zone).copied());
     unsafe {
-        let mut found = None;
-        for i in 0..400 {
-            let mut one = DYNAMIC_TIME_ZONE_INFORMATION::default();
-            if EnumDynamicTimeZoneInformation(i, &mut one) != 0 {
-                break;
+        let found = known.or_else(|| {
+            for i in 0..400 {
+                let mut one = DYNAMIC_TIME_ZONE_INFORMATION::default();
+                if EnumDynamicTimeZoneInformation(i, &mut one) != 0 {
+                    break;
+                }
+                if text(&one.TimeZoneKeyName) == zone {
+                    ZONES.with(|z| z.borrow_mut().insert(zone, one));
+                    return Some(one);
+                }
             }
-            if text(&one.TimeZoneKeyName) == zone {
-                found = Some(one);
-                break;
-            }
-        }
+            None
+        })?;
         let utc = GetSystemTime();
         let mut local = Default::default();
-        SystemTimeToTzSpecificLocalTimeEx(Some(&found?), &utc, &mut local).ok()?;
-        let mut time = [0u16; 64];
-        GetTimeFormatEx(crate::words::locale(), TIME_NOSECONDS, Some(&local), None, Some(&mut time));
-        Some(text(&time))
+        SystemTimeToTzSpecificLocalTimeEx(Some(&found), &utc, &mut local).ok()?;
+        Some(local)
     }
+}
+
+/// What time it is in one of the towns of `WORLD`.
+fn world_time(town: &str) -> Option<String> {
+    let at = world_at(town)?;
+    Some(time_said(at.wHour as u32 * 60 + at.wMinute as u32))
 }
 
 /// The day of the year from 1, the days the year has, and the number of the week as most of the world counts it.
@@ -1084,13 +1096,13 @@ impl Bar {
     /// Tells the meter which of the slower things are shown, and counts the two lists again.
     fn wants(&mut self) {
         use crate::system::*;
-        weather::PRAYERS.store(self.settings.uses("prayer"), std::sync::atomic::Ordering::Relaxed);
+        weather::PRAYERS.store(self.settings.uses("prayer") || crate::desk::PRAYS.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
         crate::notes::ON.store(self.settings.notes, std::sync::atomic::Ordering::Relaxed);
         crate::lyrics::ON.store(self.settings.lyrics, std::sync::atomic::Ordering::Relaxed);
         let s = &self.settings;
         let wanted = if s.uses("ping") { PING } else { 0 } | if s.uses("bin") { BIN } else { 0 } | if s.uses("address") { ADDRESS } else { 0 };
         WANTED.store(wanted, std::sync::atomic::Ordering::Relaxed);
-        self.lists = (lists::read(lists::TODO).len(), lists::read(lists::SHELF).len());
+        self.lists = (lists::open_things().len(), lists::read(lists::SHELF).len());
     }
 
     fn widget_width(&self, sign: u16, name: &str, value: &str) -> f32 {
@@ -1583,7 +1595,7 @@ impl Bar {
             self.note = None;
         }
         let aside = !self.settings.pill_all;
-        let card = aside && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang);
+        let card = aside && (self.note.is_some() || crate::timer::end().is_some() || crate::timer::rang());
         if card != self.card {
             (self.card, self.card_woke) = (card, ticks());
             crate::beat::on(self.hwnd, 4);
@@ -1591,7 +1603,7 @@ impl Bar {
         // What it shows: when that changes, what is on it comes anew, one thing after another.
         let what = match &self.note {
             Some((note, _, _)) => format!("{} {} {}", note.app, note.title, note.code),
-            None if self.timer.is_some() => "timer".into(),
+            None if crate::timer::end().is_some() => "timer".into(),
             None if card => "rang".into(),
             None => String::new(),
         };
@@ -1617,7 +1629,7 @@ impl Bar {
             Some(_) if code.is_some() && folded => 12. + 30. + figures + 30.,
             Some(_) if code.is_some() => (12. + 30. + label_w + 14. + figures + 12. + button_w + 6.).min(wide * 0.4),
             Some(_) => 300f32.min(wide * 0.24),
-            None if self.timer.is_some() => 104.,
+            None if crate::timer::end().is_some() => 104.,
             None => 176.,
         };
         // The surface first: its width follows where it should be, quick first and soft at the end.
@@ -1695,10 +1707,10 @@ impl Bar {
                         }
                     }
                 }
-            } else if let Some(end) = self.timer {
+            } else if let Some(end) = crate::timer::end() {
                 let left = end.saturating_sub(ticks()).div_ceil(1000);
                 self.canvas.icon(0xE916, rect(inner.l - 4., top, inner.l + 18., bottom), 13., alpha(look.text, 0.7 * there(0)));
-                self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, alpha(look.text, there(0)), Align::Right, false);
+                self.canvas.text_in(&crate::timer::said(left), rect(inner.l + 20., top, inner.r, bottom), Font::Strong, alpha(look.text, there(0)), Align::Right, false);
             } else if card {
                 self.canvas.circle(dot(inner.l + 4., cy), 4., alpha(look.danger, there(0)));
                 self.canvas.text("Timer finished", rect(inner.l + 16., top + rise(0), inner.r, bottom + rise(0)), Font::Strong, alpha(look.text, there(0)));
@@ -1720,14 +1732,14 @@ impl Bar {
         let mut pill_wide = 320f32.min(wide * 0.3).min(right - least).max(120.);
         // With only a timer in it the pill is as wide as what it says, and no wider.
         if self.song.is_none() && self.settings.pill_all && self.note.is_none() {
-            let says = if self.timer.is_some() { Some(self.canvas.measure("Timer", Font::Strong) + 14. + self.canvas.measure("00:00", Font::Strong)) } else if ticks() < self.rang { Some(self.canvas.measure("Timer finished", Font::Strong)) } else { None };
+            let says = if crate::timer::end().is_some() { Some(self.canvas.measure("Timer", Font::Strong) + 14. + self.canvas.measure("00:00", Font::Strong)) } else if crate::timer::rang() { Some(self.canvas.measure("Timer finished", Font::Strong)) } else { None };
             if let Some(says) = says {
                 pill_wide = pill_wide.min((says + 18. + 28.).min(220.));
             }
         }
         // The pill is there only while something goes on: a notification, a timer, a song. It grows out of its middle
         // when that starts, and draws back into it when it is over, from wherever it is at that moment.
-        let busy = (self.song_shown() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        let busy = (self.song_shown() && !self.settings.hides("song")) || (self.settings.pill_all && (self.note.is_some() || crate::timer::end().is_some() || crate::timer::rang()));
         let reached = |b: &Bar| {
             let come = crate::peek::ease((ticks() - b.woke) as f32 / 260.);
             b.out_from + (if b.busy { 1. } else { 0. } - b.out_from) * come
@@ -1741,7 +1753,7 @@ impl Bar {
         let out = reached(self);
         // A song alone goes small after a while: its cover and the moving bars. It is whole again under the mouse, with
         // its panel open, and for each new song.
-        let alone = self.song_shown() && !(self.settings.pill_all && (self.note.is_some() || self.timer.is_some() || ticks() < self.rang));
+        let alone = self.song_shown() && !(self.settings.pill_all && (self.note.is_some() || crate::timer::end().is_some() || crate::timer::rang()));
         if (matches!(self.hot, Some(Act::Pill | Act::Play)) || self.panel_open) && self.whole_since < ticks() {
             self.whole_since = ticks();
         }
@@ -1924,13 +1936,13 @@ impl Bar {
                 self.canvas.text(&code, rect(x, pill.t, x + w + 1., pill.b), Font::Strong, look.text);
                 self.canvas.text_in(if copied { "copied" } else { "press to copy" }, rect(x + w + 9., pill.t, inner.r, pill.b), Font::Small, look.dim, Align::Right, false);
             }
-        } else if let Some(end) = self.timer.filter(|_| all) {
+        } else if let Some(end) = crate::timer::end().filter(|_| all) {
             let left = end.saturating_sub(ticks()).div_ceil(1000);
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., alpha(look.text, 0.7));
             let clock_w = self.canvas.measure("00:00", Font::Strong);
             self.canvas.text("Timer", rect(inner.l + 18., pill.t, inner.r - clock_w - 8., pill.b), Font::Strong, look.text);
-            self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(inner.r - 80., pill.t, inner.r, pill.b), Font::Strong, look.text, Align::Right, false);
-        } else if all && ticks() < self.rang {
+            self.canvas.text_in(&crate::timer::said(left), rect(inner.r - 80., pill.t, inner.r, pill.b), Font::Strong, look.text, Align::Right, false);
+        } else if all && crate::timer::rang() {
             self.canvas.circle(dot(inner.l + 6., (pill.t + pill.b) / 2.), 4., look.danger);
             self.canvas.text("Timer finished", rect(inner.l + 18., pill.t, inner.r, pill.b), Font::Strong, look.text);
         } else if let Some(song) = worn {
@@ -2045,7 +2057,7 @@ impl Bar {
                     self.peek_rested = 1;
                 }
             }
-            Act::Card if self.note.is_none() => self.rang = 0,
+            Act::Card if self.note.is_none() => crate::timer::stop(),
             Act::Pill | Act::Card if self.note.is_some() && (matches!(act, Act::Card) || self.settings.pill_all) => {
                 // A press copies the code and keeps it a moment longer; without a code it puts the notification away.
                 match &mut self.note {
@@ -2070,7 +2082,6 @@ impl Bar {
                 } else {
                     self.panel_show();
                 }
-                self.rang = 0;
             }
             Act::Card => {}
             Act::Meters => crate::sheet::toggle_at(3, self.spot(act)),
@@ -2141,7 +2152,7 @@ impl Bar {
                 for (id, minutes) in [(320, 5), (321, 10), (322, 25), (323, 60)] {
                     lines.push(line(id, 0xE916, &crate::words::with("Timer for {} minutes", &[&minutes.to_string()])));
                 }
-                if self.timer.is_some() {
+                if crate::timer::end().is_some() {
                     lines.push(line(329, 0xE71A, "Stop the timer"));
                 }
             }
@@ -2223,8 +2234,8 @@ impl Bar {
             310 => _ = self.keys.send(Key::Previous),
             311 => _ = self.keys.send(Key::PlayPause),
             312 => _ = self.keys.send(Key::Next),
-            320..324 => self.timer = Some(ticks() + [5, 10, 25, 60][id - 320] * 60_000),
-            329 => self.timer = None,
+            320..324 => crate::timer::start([5, 10, 25, 60][id - 320] * 60_000),
+            329 => crate::timer::stop(),
             _ => return,
         }
         if (100..216).contains(&id) || (220..290).contains(&id) {
@@ -2272,6 +2283,7 @@ impl Bar {
             Some(t) => t.path.clone(),
             None => format!("shell:AppsFolder\\{}", song.source),
         };
+        crate::cards::played(&self.source);
         if let Some(t) = task {
             let title = song.title.to_lowercase();
             let titles: Vec<String> = t.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
@@ -2318,7 +2330,7 @@ impl Bar {
         let cover = (!self.panel_cover).then(|| self.cover.clone());
         self.panel_cover = true;
         let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty() && self.shows_player()).cloned();
-        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: self.timer, pill, top: self.settings.top, source, site: self.site.clone() });
+        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: crate::timer::end(), pill, top: self.settings.top, source, site: self.site.clone() });
         if !self.panel_open {
             // The press that opens it never counts as a press elsewhere.
             self.rested = ticks();
@@ -2396,7 +2408,7 @@ impl Bar {
         }
         out += &format!("weather {:?}\r\nrate {:?}\r\nnote {}\r\n", self.weather, self.rate, self.note.is_some());
         out += &format!("now cpu={} ram={} volume={:?} online={}\r\n", self.now.processor, self.now.memory, self.now.volume, self.now.online as u8);
-        out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, self.timer.is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
+        out += &format!("song {:?}\r\ntimer {}\r\npanel {}\r\npeek {}\r\n", self.song, crate::timer::end().is_some() as u8, self.panel_open as u8, self.peeked.map_or(0, |i| self.tasks.get(i).map_or(0, |t| t.windows.len())));
         out += &format!("pill {}\r\n", self.zones.iter().filter(|z| matches!(z.1, Act::Pill | Act::Play)).map(|z| z.0.w() as i32).max().unwrap_or(0));
         out += &crate::tile::told();
         _ = std::fs::write(join(&folder(), "state.txt"), out);
@@ -2505,7 +2517,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == 3 => {
                 // The bars beside a song that plays.
                 with(|b| {
-                    if b.song.as_ref().is_some_and(|s| s.playing) && b.timer.is_none() && !b.full_screen {
+                    if b.song.as_ref().is_some_and(|s| s.playing) && crate::timer::end().is_none() && !b.full_screen {
                         // A travelling name is drawn at every frame; the bars alone need far fewer.
                         let runs = std::mem::take(&mut b.runs);
                         if runs != b.fast {
@@ -2590,9 +2602,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let playing = b.song.as_ref().is_some_and(|s| s.playing);
                     if b.beat % 4 == 0 {
                         taskbar::keep_hidden();
-                        if b.timer.is_some_and(|end| ticks() >= end) {
-                            b.timer = None;
-                            b.rang = ticks() + 20_000;
+                        if crate::timer::due() {
                             if b.panel_open {
                                 b.panel_show();
                             }
@@ -2931,9 +2941,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         crate::panel::PREVIOUS => _ = b.keys.send(Key::Previous),
                         crate::panel::PLAY => _ = b.keys.send(Key::PlayPause),
                         crate::panel::NEXT => _ = b.keys.send(Key::Next),
-                        crate::panel::STOP => b.timer = None,
+                        crate::panel::STOP => crate::timer::stop(),
                         crate::panel::CHANGED => b.wants(),
-                        m if m > crate::panel::MINUTES => b.timer = Some(ticks() + (m - crate::panel::MINUTES) as u64 * 60_000),
+                        m if m > crate::panel::MINUTES => crate::timer::start((m - crate::panel::MINUTES) as u64 * 60_000),
                         _ => {}
                     }
                     b.panel_show();
@@ -2960,7 +2970,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if town != b.settings.town {
                         b.weather = Weather::default();
                     }
-                    if b.weather.town.is_empty() {
+                    b.wants();
+                    // The times of prayer are only asked for where somebody wants them: from now on they may be.
+                    let prays = crate::desk::PRAYS.load(Ordering::Relaxed) && b.weather.prayers.is_empty() && !b.settings.town.is_empty();
+                    if b.weather.town.is_empty() || prays {
                         _ = b.towns.send(b.settings.town.clone());
                     }
                     if b.rate.pair != b.settings.rate {
@@ -3037,7 +3050,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_SET_TIMER => {
                 with(|b| {
-                    b.timer = Some(ticks() + w.0 as u64 * 1000);
+                    crate::timer::start(w.0 as u64 * 1000);
                     b.redraw();
                 });
             }
@@ -3227,7 +3240,6 @@ pub fn run() {
             slide: HashMap::new(),
             slide_at: 0,
             hot: None,
-            timer: None,
             card: false,
             card_woke: 0,
             card_wide: 0.,
@@ -3235,7 +3247,6 @@ pub fn run() {
             card_what: String::new(),
             card_shown: 0,
             card_copied: 0,
-            rang: 0,
             keys,
             sound,
             shell_message,

@@ -30,6 +30,10 @@ fn write(list: &str, lines: &[String]) {
 pub fn add(list: &str, line: &str) {
     let line = line.trim().replace(['\r', '\n'], " ");
     let mut lines = read(list);
+    // The same thing once more: what was crossed out is open again.
+    if list == TODO {
+        lines.retain(|l| l.strip_prefix(DONE) != Some(line.as_str()));
+    }
     if !line.is_empty() && !lines.contains(&line) {
         lines.push(line);
         write(list, &lines);
@@ -41,6 +45,84 @@ pub fn remove(list: &str, index: usize) {
     if index < lines.len() {
         lines.remove(index);
         write(list, &lines);
+    }
+}
+
+/// What stands before a thing that is done. It stays in its place in the file, so that taken back it is where it was.
+const DONE: &str = "\u{2713} ";
+/// The one crossed out last, and when: it is crossed out before the eyes, and only then goes below the others.
+static CROSSED: Mutex<(String, u64)> = Mutex::new((String::new(), 0));
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Thing {
+    /// Its line in the file.
+    pub line: usize,
+    pub words: String,
+    pub done: bool,
+}
+
+/// The things to do as they are shown: the open ones, then the ones crossed out.
+pub fn things() -> Vec<Thing> {
+    let mut all: Vec<Thing> = read(TODO).into_iter().enumerate().map(|(line, l)| match l.strip_prefix(DONE) {
+        Some(words) => Thing { line, words: words.into(), done: true },
+        None => Thing { line, words: l, done: false },
+    }).collect();
+    all.sort_by_key(|t| t.done && crossed(&t.words) > 450);
+    all
+}
+
+/// How long ago this one was crossed out, in thousandths of a second. Long ago for all but the last.
+pub fn crossed(words: &str) -> u64 {
+    let last = CROSSED.lock().unwrap();
+    if last.0 == words { ticks().saturating_sub(last.1) } else { u64::MAX }
+}
+
+/// How many are still open.
+pub fn open_things() -> Vec<String> {
+    things().into_iter().filter(|t| !t.done).map(|t| t.words).collect()
+}
+
+/// Crosses it out, or takes that back.
+pub fn cross(line: usize) {
+    let mut lines = read(TODO);
+    let Some(l) = lines.get_mut(line) else { return };
+    match l.strip_prefix(DONE) {
+        Some(words) => *l = words.into(),
+        None => {
+            *CROSSED.lock().unwrap() = (l.clone(), ticks());
+            *l = format!("{DONE}{l}");
+        }
+    }
+    write(TODO, &lines);
+}
+
+/// Takes all away that are crossed out.
+pub fn clear_done() {
+    let mut lines = read(TODO);
+    lines.retain(|l| !l.starts_with(DONE));
+    write(TODO, &lines);
+}
+
+/// Other words for one; none at all take it away.
+pub fn reword(line: usize, words: &str) {
+    let words = words.trim().replace(['\r', '\n'], " ");
+    let mut lines = read(TODO);
+    let Some(l) = lines.get(line) else { return };
+    if words.is_empty() {
+        lines.remove(line);
+    } else {
+        lines[line] = if l.starts_with(DONE) { format!("{DONE}{words}") } else { words };
+    }
+    write(TODO, &lines);
+}
+
+/// Pulls one to the place of another.
+pub fn pull(line: usize, to: usize) {
+    let mut lines = read(TODO);
+    if line < lines.len() && to < lines.len() && line != to {
+        let l = lines.remove(line);
+        lines.insert(to, l);
+        write(TODO, &lines);
     }
 }
 

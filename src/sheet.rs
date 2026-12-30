@@ -2812,6 +2812,7 @@ impl Sheet {
                     9 => {
                         let mut settings = crate::settings::Settings::load();
                         settings.minutes = TIMERS[n.min(TIMERS.len() - 1)];
+                        crate::timer::set(settings.minutes as u64 * 60_000);
                         settings.save();
                         crate::notch::changed(true);
                     }
@@ -2829,6 +2830,7 @@ impl Sheet {
                 let mut settings = crate::settings::Settings::load();
                 let step = if settings.minutes > 30 || settings.minutes == 30 && !back { 5 } else { 1 };
                 settings.minutes = if back { settings.minutes.saturating_sub(step).max(1) } else { (settings.minutes + step).min(600) };
+                crate::timer::set(settings.minutes as u64 * 60_000);
                 settings.save();
                 crate::notch::changed(true);
             }

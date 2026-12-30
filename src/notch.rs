@@ -1035,7 +1035,7 @@ impl Notch {
         }
         if let Some(end) = self.given.timer {
             let left = end.saturating_sub(ticks()).div_ceil(1000);
-            return if left >= 3600 { format!("{}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60) } else { format!("{:02}:{:02}", left / 60, left % 60) };
+            return crate::timer::said(left);
         }
         if self.given.rang { crate::words::said("Time is up").into() } else { String::new() }
     }
@@ -2264,7 +2264,7 @@ impl Notch {
         let look = self.look;
         self.warmth(rect(r.l - 10., r.t - 6., r.r + 10., r.b + 6.), Hit::Card(part));
         let (name, says) = if PARTS[part].name == "todo" {
-            let todo = crate::lists::read(crate::lists::TODO);
+            let todo = crate::lists::open_things();
             let says = todo.first().cloned().unwrap_or_else(|| crate::words::said("Nothing to do").into());
             (crate::words::said("To do").to_string(), if todo.len() > 1 { format!("{says}  +{}", todo.len() - 1) } else { says })
         } else {
@@ -2290,7 +2290,7 @@ impl Notch {
         self.canvas.arc(middle, 27., 1., alpha(look.text, 0.13), 4.);
         if let Some(end) = self.given.timer {
             let left = end.saturating_sub(ticks()) as f32 / 60_000.;
-            self.canvas.arc(middle, 27., (left / (self.settings.minutes.max(left.ceil() as u32) as f32)).clamp(0.004, 1.), look.accent, 4.);
+            self.canvas.arc(middle, 27., (left * 60_000. / crate::timer::whole().max(1) as f32).clamp(0.004, 1.), look.accent, 4.);
             self.canvas.icon(0xE916, rect(middle.x - 14., middle.y - 14., middle.x + 14., middle.y + 14.), 16., look.text);
             self.canvas.large(&self.beside(), rect(r.l + 76., y - 20., r.r - 84., y + 20.), 26., true, look.text, Align::Left);
             let stop = rect(r.r - 76., y - 17., r.r, y + 17.);
@@ -2299,7 +2299,7 @@ impl Notch {
         }
         self.canvas.icon(0xE916, rect(middle.x - 14., middle.y - 14., middle.x + 14., middle.y + 14.), 16., look.text);
         self.canvas.text("Timer", rect(r.l + 72., r.t, r.r, r.t + 24.), Font::Strong, look.text);
-        let mut lengths = vec![5, 10, 25, self.settings.minutes];
+        let mut lengths: Vec<u32> = crate::timer::quick().iter().filter(|q| *q % 60_000 == 0).map(|q| (q / 60_000) as u32).chain([self.settings.minutes]).collect();
         lengths.sort_unstable();
         lengths.dedup();
         let (gap, n) = (6., lengths.len() as f32);
@@ -2532,7 +2532,7 @@ impl Notch {
         let card = rect(r.l - 10., r.t, r.r + 10., r.b);
         self.plate(card, Hit::Note, false, 20.);
         let notes = if crate::notes::ON.load(std::sync::atomic::Ordering::Relaxed) && crate::notes::allowed() { crate::notes::recent() } else { Vec::new() };
-        let todo = crate::lists::read(crate::lists::TODO);
+        let todo = crate::lists::open_things();
         let (sign, head, line, right) = match notes.first() {
             Some(n) => {
                 let title = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };

@@ -95,6 +95,11 @@ pub fn on(window: HWND, id: usize) {
     }
 }
 
+/// Whether the window hears this beat now.
+pub fn moves(window: HWND, id: usize) -> bool {
+    MOVING.lock().unwrap_or_else(|e| e.into_inner()).contains(&(window.0 as isize, id))
+}
+
 pub fn off(window: HWND, id: usize) {
     MOVING.lock().unwrap_or_else(|e| e.into_inner()).retain(|m| *m != (window.0 as isize, id));
 }

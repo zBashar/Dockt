@@ -25,6 +25,7 @@ jobs:
       - run: rustc --edition 2024 -A dead_code --test src/pour.rs -o /tmp/pour && /tmp/pour
       - run: rustc --edition 2024 -A dead_code --test src/board.rs -o /tmp/board && /tmp/board
       - run: rustc --edition 2024 -A dead_code --test src/layout.rs -o /tmp/layout && /tmp/layout
+      - run: rustc --edition 2024 -A dead_code --test src/place.rs -o /tmp/place && /tmp/place
       - run: ./build.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -89,6 +90,18 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/motion.ps1 build\Dockt.exe -Old before\Dockt.exe -Stills:$${{ contains(github.event.head_commit.message, 'with stills') }} -Again:$${{ contains(github.event.head_commit.message, 'measured again') }}
+  # The widgets of the desktop: pressed, carried, made larger, in every style, when a commit asks for it.
+  widgets:
+    needs: build
+    if: contains(github.event.head_commit.message, 'widgets pressed')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/widgets.ps1 build\Dockt.exe
   # The room inside every panel, card and menu, in every style, when a commit asks for it.
   ruler:
     needs: build
