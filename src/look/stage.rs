@@ -492,9 +492,14 @@ impl Canvas {
             Piece::Bend(right, low, size) => Stand::onto(r, nook(shape, right, low, fits(size)), 1.),
             Piece::Along(upright, far, size, deep) => {
                 let (c, deep) = (fits(size), fits(deep));
-                // Along the shape it stays where it was drawn, so that what shines through it does not slide.
+                // Along the shape it stays where it was drawn, so that what shines through it does not slide;
+                // but it always reaches the corners, which are smaller at first.
                 let to = side(shape, upright, far, c, deep);
-                let to = if upright { rect(to.l, over.t + size, to.r, over.b - size) } else { rect(over.l + size, to.t, over.r - size, to.b) };
+                let to = if upright {
+                    rect(to.l, (over.t + size).min(shape.t + c), to.r, (over.b - size).max(shape.b - c))
+                } else {
+                    rect((over.l + size).min(shape.l + c), to.t, (over.r - size).max(shape.r - c), to.b)
+                };
                 Stand::onto(r, to, 1.)
             }
             Piece::Corner(right, low, size) => Stand::onto(r, nook(shape, right, low, fits(size)), 1.),

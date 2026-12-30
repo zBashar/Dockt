@@ -276,7 +276,7 @@ impl Dock {
             }
             Act::New => {
                 self.starts(n);
-                tasks::start(&task.path);
+                tasks::launch(&task);
             }
             Act::Admin => {
                 self.starts(n);

@@ -595,6 +595,7 @@ enum Hit {
     /// The wallpapers that move: the list of them, one of the scenes, a video from the PC, none.
     Moving,
     Scene(usize),
+    Space(usize),
     Video,
     Still,
     /// Makes the window small, out of the way of the desktop, or big again.
@@ -622,6 +623,8 @@ struct Walls {
     ended: bool,
     found: Vec<Wall>,
     small: Vec<Option<(ID2D1Bitmap, u64)>>,
+    /// The stills of the scenes of space, while they are on show.
+    stills: Vec<Option<ID2D1Bitmap>>,
     kept: Vec<Option<Picture>>,
     /// How far the pictures are moved up, and how far they are meant to be: the first follows the second softly.
     moved: f32,
@@ -834,10 +837,11 @@ impl Walls {
         match hit {
             Hit::Close => self.hide(),
             Hit::Moving => {
-                (self.moving, self.open) = (true, None);
+                (self.moving, self.open, self.moved, self.aim) = (true, None, 0., 0.);
                 self.note.clear();
                 self.stir();
             }
+            Hit::Space(i) => self.move_it(crate::space::SCENES[i].name.to_string()),
             Hit::Scene(i) => self.move_it(crate::live::SCENES[i].0.to_string()),
             Hit::Still => self.move_it(String::new()),
             Hit::Video => {
@@ -1026,6 +1030,9 @@ impl Walls {
             self.zones.push((r, Hit::Kind(i)));
         }
 
+        if !self.moving {
+            self.stills.clear();
+        }
         self.group(2);
         let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., self.tall - FOOT - 6.);
         match self.open.filter(|i| *i < self.found.len()) {
@@ -1038,7 +1045,7 @@ impl Walls {
         self.group(3);
         let foot = rect(20., self.tall - FOOT, WIDE - 20., self.tall - 6.);
         if self.note.is_empty() {
-            self.canvas.text(if self.asked == "drawn" { "Made by Dockt for your screen resolution" } else { "Free images from Wikimedia Commons" }, foot, Font::Small, look.faint);
+            self.canvas.text(if self.moving { "Space images: NASA Earth Observatory, NASA, ESA, CSA, STScI" } else if self.asked == "drawn" { "Made by Dockt for your screen resolution" } else { "Free images from Wikimedia Commons" }, foot, Font::Small, look.faint);
         } else {
             self.canvas.text(&self.note, foot, Font::Small, look.text);
             let w = self.canvas.measure("Open folder", Font::Small) + 20.;
@@ -1118,18 +1125,33 @@ impl Walls {
         let round = if self.square { 0. } else { crate::rules::CARD };
         let now = Settings::load().live;
         let t = (ticks() - self.born) as f32 / 1000. + 40.;
-        let count = crate::live::SCENES.len();
+        // Space first, then the drawn ones, then a video and none.
+        let space = crate::space::SCENES.len();
+        let count = space + crate::live::SCENES.len();
+        if self.stills.is_empty() {
+            self.stills = crate::space::SCENES.iter().map(|s| crate::media::decode(s.still, 640).and_then(|p| self.canvas.bitmap(&p))).collect();
+        }
+        self.canvas.push(room);
         for i in 0..count + 2 {
             let (col, row) = (i % 3, i / 3);
-            let top = room.t + row as f32 * (h + 34. + GAP);
+            let top = room.t + row as f32 * (h + 34. + GAP) - self.moved;
+            if top > room.b || top + h + 30. < room.t {
+                continue;
+            }
             let r = rect(room.l + col as f32 * (w + GAP), top, room.l + col as f32 * (w + GAP) + w, top + h);
             let (hit, name, on) = match i {
-                i if i < count => (Hit::Scene(i), crate::live::SCENES[i].1, now == crate::live::SCENES[i].0),
+                i if i < space => (Hit::Space(i), crate::space::SCENES[i].title, now == crate::space::SCENES[i].name),
+                i if i < count => (Hit::Scene(i - space), crate::live::SCENES[i - space].1, now == crate::live::SCENES[i - space].0),
                 i if i == count => (Hit::Video, "Choose a video", now.starts_with("video:")),
                 _ => (Hit::Still, "None", now.is_empty()),
             };
-            if i < count {
-                crate::live::draw(&self.canvas, r, crate::live::SCENES[i].0, t);
+            if i < space {
+                self.canvas.fill(r, rgb(0, 1.), 0.);
+                if let Some(Some(still)) = self.stills.get(i) {
+                    self.canvas.picture(still, r, 0., 1.);
+                }
+            } else if i < count {
+                crate::live::draw(&self.canvas, r, crate::live::SCENES[i - space].0, t);
             } else {
                 self.canvas.fill(r, look.hover, round);
                 self.canvas.icon(if i == count { 0xE714 } else { 0xE71A }, r, 26., look.dim);
@@ -1137,8 +1159,9 @@ impl Walls {
             let hot = self.hot == Some(hit);
             self.canvas.stroke(r, if on { look.text } else if hot { alpha(look.text, 0.6) } else { look.line }, if i < count { 0. } else { round }, if on || hot { 2. } else { 1. });
             self.canvas.text(name, rect(r.l + 2., r.b + 4., r.r, r.b + 28.), Font::Small, if on { look.text } else { look.dim });
-            self.zones.push((r, hit));
+            self.zones.push((rect(r.l, r.t.max(room.t), r.r, r.b.min(room.b)), hit));
         }
+        self.canvas.pop();
     }
 
     fn move_it(&mut self, live: String) {
@@ -1154,6 +1177,10 @@ impl Walls {
     fn reach(&self) -> f32 {
         let room = rect(SIDE + 16., HEAD + 4., WIDE - 20., self.tall - FOOT - 6.);
         let (_, h) = Self::tile(room);
+        if self.moving {
+            let rows = (crate::space::SCENES.len() + crate::live::SCENES.len() + 2).div_ceil(3);
+            return (rows as f32 * (h + 34. + GAP) - GAP - room.h()).max(0.);
+        }
         (self.found.len().div_ceil(3) as f32 * (h + GAP) - GAP - room.h()).max(0.)
     }
 
@@ -1318,7 +1345,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             s.line.end();
                             s.ask(s.typed.trim().to_string());
                         }
-                        2 => s.moving = true,
+                        2 => (s.moving, s.moved, s.aim) = (true, 0., 0.),
                         n => s.press(Hit::Kind((n - 10).min(KINDS.len() - 1))),
                     }
                     s.show();
@@ -1428,7 +1455,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if s.open.is_none() {
                         let turned = (w.0 >> 16) as i16 as f32 / 120.;
                         s.aim = (s.aim - turned * 150.).clamp(0., s.reach());
-                        if s.aim > s.reach() - 300. {
+                        if !s.moving && s.aim > s.reach() - 300. {
                             s.more();
                         }
                         s.stir();
@@ -1478,6 +1505,7 @@ pub fn start() {
             ended: false,
             found: Vec::new(),
             small: Vec::new(),
+            stills: Vec::new(),
             kept: Vec::new(),
             moved: 0.,
             aim: 0.,

@@ -15,9 +15,9 @@ pub(super) const DOCKS: usize = 16;
 const DOCK: usize = 2;
 const TABS: [(usize, &str); 4] = [(DOCK, "Appearance"), (BEHAVES, "Behavior"), (APPS, "Apps and commands"), (DOCKS, "More docks")];
 /// Which of the lines one types into belong to these pages.
-const NAME: usize = 4;
-const WORDS: usize = 5;
-const SAYS: usize = 6;
+const NAME: usize = 5;
+const WORDS: usize = 6;
+const SAYS: usize = 7;
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const RESETS: [(Reset, &str); 3] = [(Reset::Dock, "Reset the dock"), (Reset::Settings, "Reset settings"), (Reset::All, "Reset everything")];
 

@@ -35,6 +35,8 @@ pub struct Haul {
     side: Side,
     screen: isize,
     since: u64,
+    /// How big a sign is: on its way the window says nothing about the room along the edge.
+    pub(super) base: f32,
 }
 
 /// A screen, and what of it is free for windows.
@@ -185,7 +187,7 @@ impl Dock {
     fn hauling(&self, side: Side, screen: isize, held: bool) -> Haul {
         let middle = self.middle();
         let turn = if self.side().upright() { 1. } else { 0. };
-        Haul { from: mouse(), held, going: false, hand: (0., 0.), at: (middle.0 as f32, middle.1 as f32), turn, first: turn, side, screen, since: ticks() }
+        Haul { from: mouse(), held, going: false, hand: (0., 0.), at: (middle.0 as f32, middle.1 as f32), turn, first: turn, side, screen, since: ticks(), base: self.base() }
     }
 
     /// The mouse moved with the button down: a little way does nothing yet.

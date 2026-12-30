@@ -180,6 +180,8 @@ struct Live {
     place: RECT,
     scene: String,
     player: Option<IMFPMediaPlayer>,
+    /// A scene of space, drawn by the graphics card itself.
+    space: Option<crate::space::Face>,
     /// The video could not be played.
     refused: bool,
     began: u64,
@@ -255,6 +257,7 @@ impl Live {
             unsafe { _ = p.Shutdown() }
         }
         self.runs = false;
+        self.space = None;
         unsafe {
             if self.scene.is_empty() {
                 _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -284,7 +287,17 @@ impl Live {
         }
         match self.scene.strip_prefix("video:").map(String::from) {
             Some(path) => self.play(&path),
-            None => self.runs = true,
+            None => match crate::space::number(&self.scene) {
+                Some(n) => {
+                    self.space = crate::space::Face::new(self.hwnd, n, self.size());
+                    (self.runs, self.refused) = (self.space.is_some(), self.space.is_none());
+                    if self.refused {
+                        // This PC cannot draw it: the picture of the desktop is better than a black one.
+                        unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
+                    }
+                }
+                None => self.runs = true,
+            },
         }
         self.redraw();
     }
@@ -369,6 +382,13 @@ impl Live {
     fn paint(&mut self) {
         if self.player.is_some() {
             unsafe { _ = self.player.as_ref().map(|p| p.UpdateVideo()) }
+            return;
+        }
+        if self.space.is_some() || crate::space::number(&self.scene).is_some() {
+            let t = (ticks() - self.began) as f32 / 1000.;
+            if self.space.as_mut().is_some_and(|s| s.paint(t)) {
+                self.count += 1;
+            }
             return;
         }
         if self.scene.is_empty() || !self.canvas.begin(rgb(0, 1.)) {
@@ -498,7 +518,7 @@ fn make(place: RECT, began: u64) -> Option<Live> {
             _ = DestroyWindow(hwnd);
             return None;
         };
-        Some(Live { hwnd, canvas, place, scene: String::new(), player: None, refused: false, began, drawn: 0, cost: 0, count: 0, resting: false, runs: false, behind: false, under: None })
+        Some(Live { hwnd, canvas, place, scene: String::new(), player: None, space: None, refused: false, began, drawn: 0, cost: 0, count: 0, resting: false, runs: false, behind: false, under: None })
     }
 }
 
@@ -514,6 +534,9 @@ fn read_here() {
     }
     for window in all() {
         with(window, |s| s.set());
+    }
+    if THE.with(|s| s.try_borrow().is_ok_and(|s| s.iter().all(|l| l.space.is_none()))) {
+        crate::space::done();
     }
 }
 

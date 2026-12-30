@@ -2073,7 +2073,7 @@ impl Bar {
                 let Some(t) = self.tasks.get(i).cloned() else { return };
                 self.front = tasks::front(); // the bar never comes to the front itself, so this is the window in use
                 if t.windows.is_empty() {
-                    crate::tasks::start(&t.path);
+                    crate::tasks::launch(&t);
                 } else if tasks::press(&t, None) {
                     // Several, and one of them is in front: their pictures, at the next look.
                     self.peek_rested = 1;
@@ -2246,7 +2246,7 @@ impl Bar {
             QUIT => unsafe { _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) },
             300 => {
                 if let Some(t) = task {
-                    crate::tasks::start(&t.path);
+                    crate::tasks::launch(&t);
                 }
             }
             301 => {
@@ -2778,7 +2778,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| match b.at(l) {
                     Some(Act::Task(i)) => {
                         if let Some(t) = b.tasks.get(i) {
-                            crate::tasks::start(&t.path);
+                            crate::tasks::launch(&t);
                         }
                     }
                     Some(Act::Status) => _ = b.sound.send(Sound::Mute),

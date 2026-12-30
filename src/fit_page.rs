@@ -48,6 +48,10 @@ impl Edit {
             (Hit::Fit(i), f.words, part, says)
         }).collect();
         let usual = of(dock).iter().all(|&i| now[i] == FITS[i].usual);
+        // Its colours, glass and corners are on the page of the styles, where every part has its own.
+        self.label("Style", y + 4.);
+        self.chip(LEFT, y + 28., "Customize style", Hit::Dress(if dock { crate::settings::DOCK } else { crate::settings::NOTCH }), false, false);
+        let y = y + 64.;
         self.label("Size and spacing", y + 4.);
         let mut y = self.sliders(&rows, y + 28.);
         if dock {
@@ -68,6 +72,9 @@ impl Edit {
     pub(super) fn slid_to(&mut self, hit: Hit, x: f32) {
         let Some(track) = self.slides.iter().find(|s| s.0 == hit).map(|s| s.1) else { return };
         let part = ((x - track.l) / track.w().max(1.)).clamp(0., 1.);
+        if let Hit::Knob(n) = hit {
+            return self.knob(n, part);
+        }
         if let Hit::Fit(i) = hit {
             let f = &FITS[i];
             let value = f.least + (part * (f.most - f.least) as f32).round() as i32;
@@ -86,8 +93,10 @@ impl Edit {
 
     /// It is let go: kept, and the windows of others get the room that is left.
     pub(super) fn slid_out(&mut self, hit: Hit) {
-        if let Hit::Fit(_) = hit {
-            self.apply();
+        match hit {
+            Hit::Fit(_) => self.apply(),
+            Hit::Knob(_) => self.put_on(),
+            _ => {}
         }
         if let Hit::Way(tap) = hit {
             self.way_slid_out(tap);

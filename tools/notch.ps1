@@ -186,11 +186,11 @@ function Place($hit) { $f = "$env:DOCKT_FOLDER\edit.txt"; Remove-Item $f -ErrorA
 function Click($hit) { $a = Place $hit; if ($a) { [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 900 } }
 # The style's own wallpaper: only after a press.
 $paper = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Page 1; Check ((Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper -eq $paper) "the wallpaper is only offered"
-Click "Paper"; Start-Sleep 4; $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Check ($now -match "Sails") "a press puts the style's wallpaper on: $now"; Say "paper-on" 170; Say "paper-desktop"
+foreach ($k in 1..6) { [L]::SetCursorPos(1200, 540) | Out-Null; [L]::mouse_event(0x0800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 400 }; Click "Paper"; Start-Sleep 4; $now = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; Check ($now -match "Sails") "a press puts the style's wallpaper on: $now"; Say "paper-on" 170; Say "paper-desktop"
 # Resting on a style, or going there with the arrows, changes nothing; a press or Enter does. Undo goes back step by step.
 function Look { (Get-Content "$env:DOCKT_FOLDER\settings.txt") -match "^look=" | Select-Object -First 1 }
 function Shared { Get-Content "$env:KASHKOOL_STYLE\style.txt", "$env:KASHKOOL_STYLE" -ErrorAction SilentlyContinue | Out-String }
-Page 1; $own = Look; $all = Shared; $a = Place "Look(5)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Say "rest-on-linux" 0
+foreach ($k in 1..12) { [L]::SetCursorPos(1200, 540) | Out-Null; [L]::mouse_event(0x0800, 0, 0, 120, [IntPtr]::Zero); Start-Sleep -Milliseconds 200 }; Page 1; $own = Look; $all = Shared; $a = Place "Look(5)"; [L]::SetCursorPos($a[0], $a[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Say "rest-on-linux" 0
 Check ((Look) -eq $own -and (Shared) -eq $all) "resting on a style changes nothing"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep -Milliseconds 400
 Click "Look(3)"; Start-Sleep 1; $one = Look; Click "Look(1)"; Start-Sleep 1; $two = Look; Say "undo-there" 0; Click "Undo"; Start-Sleep -Milliseconds 700; $first = Look; Click "Undo"; Start-Sleep -Milliseconds 700
 Check ($one -ne $own -and $two -ne $one -and $first -eq $one -and (Look) -eq $own) "Undo goes back step by step: $own, $one, $two, then $first, $(Look)"; [L]::SetCursorPos(300, 1000) | Out-Null; Start-Sleep -Milliseconds 500; Say "undo-done" 0

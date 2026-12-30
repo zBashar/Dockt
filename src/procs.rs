@@ -118,6 +118,25 @@ pub fn running(names: &[&str]) -> Option<(usize, String)> {
     }
 }
 
+/// The numbers of all that run from a file of this name, in small letters.
+pub fn ids_of(file: &str) -> Vec<u32> {
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut entry).is_ok();
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            if String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase() == file {
+                found.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snap, &mut entry).is_ok();
+        }
+        _ = CloseHandle(snap);
+    }
+    found
+}
+
 /// Every program this person runs, the ones that take most memory first. `before`: the look before this one and how
 /// many thousandths of a second ago it was, for the share of the processor.
 pub fn look(before: &[App], passed: u64) -> Vec<App> {

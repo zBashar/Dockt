@@ -410,6 +410,9 @@ impl Dock {
 
     /// How big a sign is at rest: as it was set, and smaller where so many would not fit along the edge.
     fn base(&self) -> f32 {
+        if let Some(h) = self.haul.as_ref().filter(|h| h.base > 0.) {
+            return h.base;
+        }
         let size = self.size();
         let signs = self.items.iter().filter(|i| !matches!(i.what, What::Line | What::Rule(_))).count() as f32;
         if signs < 1. || self.at.right <= self.at.left {
@@ -761,7 +764,7 @@ impl Dock {
             }
             moving |= i.hop > 0;
             // A program that never opened a window stops hopping after a while.
-            if i.hop > 0 && ticks() - i.hop > 12_000 {
+            if i.hop > 0 && ticks() - i.hop > 5_000 {
                 i.hop = 0;
             }
         }
@@ -906,7 +909,7 @@ impl Dock {
                 let calls = self.calling(task).is_some();
                 let half = if way == Way::Tiling || crate::fit::get(crate::fit::DOT) == 1 { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
                 let (cx, y) = (x + dx + size / 2., floor - (around() / 2. + 1.75).min(6.));
-                self.canvas.fill(self.lay(rect(cx - half, y, cx + half, y + 3.5)), if calls { look.danger } else if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
+                self.canvas.fill(self.lay(rect(cx - half, y, cx + half, y + 3.5)), if calls { look.danger } else if in_front { look.second } else { look.dim }, if kashkool { 0. } else { 1.75 });
             }
             if self.hot == Some(n) && self.mouse.is_some() && self.opened != Some(n) {
                 // Every window for itself: then its title tells them apart.
@@ -1230,7 +1233,7 @@ impl Dock {
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
                         self.starts(n);
-                        crate::tasks::start(&task.path);
+                        crate::tasks::launch(&task);
                     }
                 }
                 2 => task.iter().flat_map(|t| t.windows.iter()).for_each(|&w| tasks::close(w)),
@@ -1343,7 +1346,7 @@ impl Dock {
         let (x, y) = self.middle();
         let covered = tasks::desktop_over(x, y);
         out += &format!("side {:?}\r\npinned {}\r\nshelf {}\r\n", self.side(), self.settings.dock_pin as u8, self.on_screen(self.shelf_at).map(|v| format!("{v:.0}")).join(" "));
-        out += &format!("covered {}\r\n", covered as u8);
+        out += &format!("covered {}\r\nhops {}\r\n", covered as u8, self.items.iter().filter(|i| i.hop > 0).count());
         out += &format!("out {}\r\nhand {:?}\r\ncalls {}\r\nregion {:?}\r\n", self.out as u8, self.hand, self.called.len(), self.open);
         for (r, n) in &self.zones {
             let i = &self.items[*n];
@@ -1688,6 +1691,23 @@ pub fn set(tasks: &[Task], front: isize) {
 /// The settings have changed.
 pub fn read() {
     each(|d| d.read());
+}
+
+/// A style is being made in the settings: the dock wears it while the knob is still in the hand.
+pub fn dress() {
+    each(|d| {
+        if !d.settings.dock || d.haul.is_some() {
+            return;
+        }
+        let dark = d.look.dark;
+        d.theme = d.settings.theme_of(crate::settings::DOCK);
+        d.look = Look::read(&d.theme);
+        _ = d.canvas.set_fonts(&d.theme);
+        if dark != d.look.dark {
+            d.icons.clear();
+        }
+        d.refit();
+    });
 }
 
 pub fn refit() {

@@ -3415,6 +3415,23 @@ pub fn shift(part: usize, onto: usize) -> bool {
     }) == Some(true)
 }
 
+/// A style is being made in the settings: the notch wears it while the knob is still in the hand.
+pub fn dress() {
+    with(|n| {
+        n.take_back();
+        let theme = n.settings.theme_of(crate::settings::NOTCH);
+        n.look = Look::read(&theme).floating();
+        n.square = theme.square();
+        n.pace = pace(theme.own.style());
+        _ = n.canvas.set_fonts(&theme);
+        if n.open.at < 0.01 {
+            n.canvas.unsnap();
+        }
+        n.wake();
+        n.redraw();
+    });
+}
+
 /// A slider of the settings moves: the notch takes the new numbers at once.
 pub fn refit() {
     with(|n| {

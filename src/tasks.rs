@@ -65,10 +65,48 @@ pub fn proper(path: String) -> String {
     if !path.to_lowercase().ends_with(".exe") || std::path::Path::new(&path).exists() {
         return path;
     }
+    // A program from the Store lies in a folder that is called after its version: with every update in another one.
+    if let Some(now) = store_folder(&path) {
+        return now;
+    }
     // A program that moved (our own tools went to Program Files) is looked for at its place there.
     let name = path.rsplit('\\').next().unwrap_or_default().to_string();
     let moved = format!("{}\\{}\\{name}", std::env::var("ProgramFiles").unwrap_or_default(), &name[..name.len() - 4]);
     if std::path::Path::new(&moved).exists() { moved } else { path }
+}
+
+/// What of this path names the package of a program from the Store: its name and its maker, and where the rest begins.
+fn package_of(path: &str) -> Option<(&str, &str, usize)> {
+    let low = path.to_ascii_lowercase();
+    let at = low.find("\\windowsapps\\")? + 13;
+    let end = at + low[at..].find('\\')?;
+    let mut parts = path[at..end].split('_');
+    Some((parts.next()?, parts.next_back()?, end))
+}
+
+/// The same file of a program from the Store in the folder it has now, if it is still installed.
+fn store_folder(path: &str) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::*;
+    let (name, maker, end) = package_of(path)?;
+    let family = h(&format!("{name}_{maker}"));
+    let (mut count, mut long) = (0u32, 0u32);
+    unsafe {
+        _ = GetPackagesByPackageFamily(&family, &mut count, None, &mut long, None);
+        if count == 0 {
+            return None;
+        }
+        let (mut names, mut room) = (vec![PWSTR::null(); count as usize], vec![0u16; long as usize]);
+        if GetPackagesByPackageFamily(&family, &mut count, Some(names.as_mut_ptr()), &mut long, Some(PWSTR(room.as_mut_ptr()))).0 != 0 {
+            return None;
+        }
+        names.iter().take(count as usize).find_map(|n| {
+            let mut out = [0u16; 1024];
+            let mut size = out.len() as u32;
+            let ok = GetPackagePathByFullName(windows::core::PCWSTR(n.0), &mut size, Some(PWSTR(out.as_mut_ptr()))).0 == 0;
+            let file = format!("{}{}", text(&out), &path[end..]);
+            (ok && std::path::Path::new(&file).exists()).then_some(file)
+        })
+    }
 }
 
 /// Starts a kept program. If its file is not where the pin says, it is looked for anew before giving up.
@@ -76,11 +114,47 @@ pub fn start(path: &str) -> bool {
     if crate::items::start(path) {
         return true;
     }
+    // A program from the Store is started by the name Windows knows it by. Its file alone starts without the rights
+    // that belong to it, and many of them then end again without a word.
+    if let Some((name, maker, _)) = package_of(path) {
+        let family = format!("{name}_{maker}!").to_lowercase();
+        let known = store_name(&proper(path.to_string())).or_else(|| crate::find::programs().into_iter().find(|p| p.id.to_lowercase().starts_with(&family)).map(|p| format!("shell:AppsFolder\\{}", p.id)));
+        if let Some(known) = known {
+            return open(&known, "");
+        }
+    }
     if std::path::Path::new(path).exists() || !path.to_lowercase().contains(".exe") {
         return open(path, "");
     }
     let found = proper(path.to_string());
     std::path::Path::new(&found).exists() && open(&found, "")
+}
+
+/// Starts a program from its sign. One that runs already, but without a window, does not always open one when it is
+/// started again: then its sign by the clock is pressed, as a hand would.
+pub fn launch(task: &Task) {
+    let (path, key) = (task.path.clone(), task.key.clone());
+    std::thread::spawn(move || {
+        unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        // A pin can be a shortcut: then its key is the file it leads to.
+        let file = leaf(if path.to_lowercase().ends_with(".lnk") { &key } else { &path }).to_lowercase();
+        let there = || windows().into_iter().any(|w| leaf(&program_of(HWND(w as _))).to_lowercase() == file);
+        let runs = if file.ends_with(".exe") && !there() { crate::procs::ids_of(&file) } else { Vec::new() };
+        let shown = crate::tray::seen_of(&runs).len();
+        if !start(&path) || runs.is_empty() {
+            return;
+        }
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if there() || crate::tray::seen_of(&runs).len() > shown {
+                return;
+            }
+        }
+        let still: Vec<u32> = crate::procs::ids_of(&file).into_iter().filter(|i| runs.contains(i)).collect();
+        if !still.is_empty() {
+            crate::tray::press(still, path, false);
+        }
+    });
 }
 
 pub fn class_of(window: HWND) -> String {

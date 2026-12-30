@@ -402,19 +402,31 @@ fn ready(tile: &Tile) -> bool {
     now == asked || took > 400
 }
 
-/// Windows that can lie in a layout: ordinary ones whose size can be changed.
+/// Whether a window is an ordinary one that has a single size. It gets a place too, or it would lie over the others, and
+/// stands in the middle of it.
+fn fixed(window: isize) -> bool {
+    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd(window), GWL_STYLE) } as u32);
+    !style.contains(WS_THICKFRAME) && style.contains(WS_CAPTION | WS_MINIMIZEBOX)
+}
+
+/// Windows that can lie in a layout: the ordinary ones.
 fn fits(window: isize) -> bool {
     unsafe {
         let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd(window), GWL_STYLE) as u32);
+        let sized = style.contains(WS_THICKFRAME) || fixed(window);
         let more = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd(window), GWL_EXSTYLE) as u32);
         let mut owner = 0;
         GetWindowThreadProcessId(hwnd(window), Some(&mut owner));
-        style.contains(WS_THICKFRAME) && !more.contains(WS_EX_TOPMOST) && owner != GetCurrentProcessId()
+        sized && !more.contains(WS_EX_TOPMOST) && owner != GetCurrentProcessId()
     }
 }
 
 /// The smallest a window says it can be, without its unseen edges.
 fn least(window: isize) -> [f32; 2] {
+    if fixed(window) {
+        let at = seen(window).0;
+        return [at[2] - at[0], at[3] - at[1]];
+    }
     let mut about = MINMAXINFO::default();
     unsafe {
         let mut out = 0usize;
@@ -694,7 +706,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: fixed(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -785,6 +797,15 @@ impl Tiles {
                 (r[i], r[i + 2]) = (r[i] - over, r[i + 2] - over);
             }
         }
+        for (n, r) in &mut out {
+            let t = &self.all[mine[*n]];
+            if fixed(t.window) {
+                for i in 0..2 {
+                    let spare = ((r[i + 2] - r[i] - t.least[i]) / 2.).max(0.).floor();
+                    (r[i], r[i + 2]) = (r[i] + spare, r[i] + spare + t.least[i]);
+                }
+            }
+        }
         out.sort_by_key(|o| o.0);
         out
     }
@@ -845,6 +866,10 @@ impl Tiles {
             let room = self.room(screen).0;
             for t in self.all.iter_mut().filter(|t| t.here && t.screen == screen && t.learnt.is_some_and(|r| r != room)) {
                 (t.least, t.learnt) = (least(t.window), None);
+            }
+            // Its one size is another one on a screen of another scale.
+            for t in self.all.iter_mut().filter(|t| t.here && t.screen == screen && !t.moving && fixed(t.window)) {
+                t.least = least(t.window);
             }
             self.rooms.push((screen, room));
             let Some(layout) = self.rule(screen) else {

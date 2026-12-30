@@ -23,6 +23,8 @@ pub mod tiles_page;
 mod fit_page;
 #[path = "ways_page.rs"]
 mod ways_page;
+#[path = "style_page.rs"]
+mod style_page;
 #[path = "papers_page.rs"]
 pub mod papers_page;
 
@@ -61,7 +63,7 @@ impl Edit {
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
-    matches!(page, 1 | 2 | 3 | 5 | 8 | 9 | 11..=16)
+    matches!(page, 0 | 1 | 2 | 3 | 5 | 8 | 9 | 11..=16)
 }
 
 /// After how many seconds the song goes small.
@@ -74,7 +76,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 134] = [
+const FIND: [(&str, usize); 141] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -86,7 +88,7 @@ const FIND: [(&str, usize); 134] = [
     ("Custom files", 8),
     ("Dockt volume and notification popups", 5),
     ("Window tiling", 9),
-    ("Make it universal", 0),
+    ("Make it universal", 0), ("Apply to all of Dockt", 0), ("Your styles", 0), ("Material and shape", 0), ("Save as your own style", 0), ("See-through", 0), ("Glow", 0), ("Motion speed", 0),
     ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Pin here", 2), ("Move to the left", 2), ("Move to the right", 2),
@@ -142,6 +144,21 @@ enum Hit {
     Plain,
     /// The other programs of the kit take this style too.
     Universal,
+    /// The page of the styles: what is dressed (0 all of Dockt, then its parts), which colour the wheel turns, a style
+    /// that was made here, a knob, a switch, back to the style as it comes, back to what Dockt wears, all of Dockt
+    /// takes it, and one's own style kept, copied and deleted. And from the page of a part to its style.
+    Part(usize),
+    Pick(usize),
+    Mine(usize),
+    Knob(usize),
+    Flag(usize),
+    Bases,
+    Follow,
+    Everywhere,
+    Keep,
+    Twin,
+    Forget,
+    Dress(usize),
     /// The wallpaper and the cursors of the style, offered: they come only when pressed.
     Paper,
     Pointers,
@@ -248,10 +265,18 @@ struct Edit {
     told_motion: bool,
     /// When the style was made universal here.
     shared: u64,
+    shared_all: bool,
+    /// The page of the styles: the part that is dressed, what it wears, which of its colours the wheel turns, the
+    /// styles made here, and when the dock and the notch last followed a knob.
+    part: Option<usize>,
+    suit: crate::kit::Made,
+    pick: usize,
+    mine: Vec<(Look, crate::kit::Made)>,
+    tried: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
     focus: usize,
-    other: [String; 7],
-    other_line: [crate::field::Field; 7],
+    other: [String; 8],
+    other_line: [crate::field::Field; 8],
     tiles: tiles_page::Tiling,
     ways: ways_page::Ways,
     papers: papers_page::Papers,
@@ -300,8 +325,12 @@ struct Worn {
     look: usize,
     colour: Option<u32>,
     dark: Option<bool>,
+    made: Option<crate::kit::Made>,
+    wears: [Option<crate::kit::Made>; crate::settings::PARTS.len()],
     more: Vec<String>,
     left: Vec<String>,
+    /// The other programs were told of what came after it, so they are told of this again.
+    universal: bool,
 }
 
 impl Edit {
@@ -317,7 +346,7 @@ impl Edit {
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
-        self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
+        self.dress();
         self.first = self.first.min(self.rows().saturating_sub(ROWS));
     }
 
@@ -424,10 +453,10 @@ impl Edit {
         }
     }
 
-    /// The style, the colour and light or dark as they are, before one of them changes.
-    fn note(&mut self) {
+    /// The styles as they are, before one of them changes, here or in all the programs.
+    fn note(&mut self, universal: bool) {
         let s = &self.settings;
-        let now = Worn { look: s.look, colour: s.colour, dark: s.dark, more: s.more.clone(), left: s.left.clone() };
+        let now = Worn { look: s.look, colour: s.colour, dark: s.dark, made: s.made.clone(), wears: s.wears.clone(), more: s.more.clone(), left: s.left.clone(), universal };
         if self.before.last() != Some(&now) {
             self.before.push(now);
         }
@@ -440,13 +469,18 @@ impl Edit {
     fn undo(&mut self) {
         while let Some(was) = self.before.pop() {
             let s = &mut self.settings;
-            if (s.look, s.colour, s.dark) == (was.look, was.colour, was.dark) {
+            if !was.universal && (s.look, s.colour, s.dark, &s.made, &s.wears) == (was.look, was.colour, was.dark, &was.made, &was.wears) {
                 continue;
             }
-            (s.look, s.colour, s.dark, s.more, s.left) = (was.look, was.colour, was.dark, was.more, was.left);
+            (s.look, s.colour, s.dark, s.made, s.wears, s.more, s.left) = (was.look, was.colour, was.dark, was.made, was.wears, was.more, was.left);
+            if was.universal {
+                s.universal();
+            }
             self.paper = 0;
             self.stand(None);
-            return self.apply();
+            self.apply();
+            self.other[4] = self.suit.name.clone();
+            return;
         }
         self.redraw();
     }
@@ -455,9 +489,8 @@ impl Edit {
         if hit == Hit::Undo {
             return self.undo();
         }
-        if matches!(hit, Hit::Look(_) | Hit::Shade(_)) || hit == Hit::Plain && self.page == 0 {
-            self.note();
-            self.stand(None);
+        if self.style_press(hit) {
+            return;
         }
         if !matches!(hit, Hit::Find | Hit::Found(_)) {
             self.led = None;
@@ -485,17 +518,9 @@ impl Edit {
                 self.leave();
                 return;
             }
-            Hit::Look(i) => {
-                s.look = i;
-                self.paper = 0;
-                // The numbers of the desktops at the left belong to that kind of bar.
-                if STYLES[i].shape == crate::kit::Shape::Linux && !s.has("desktops") {
-                    s.turn("desktops", true);
-                    s.left.retain(|l| l != "desktops");
-                    s.left.push("desktops".into());
-                }
-            }
             Hit::Wheel | Hit::Light | Hit::Point => return,
+            // The page of the styles sees to these itself.
+            Hit::Look(_) | Hit::Shade(_) | Hit::Universal | Hit::Part(_) | Hit::Pick(_) | Hit::Mine(_) | Hit::Knob(_) | Hit::Flag(_) | Hit::Bases | Hit::Follow | Hit::Everywhere | Hit::Keep | Hit::Twin | Hit::Forget | Hit::Dress(_) => return,
             Hit::Plain => *self.hue() = None,
             Hit::Set(_) | Hit::Wide(_) | Hit::Own(_) | Hit::Bare(_) | Hit::OwnOn => self.cursor_press(hit),
             Hit::Paper => {
@@ -512,11 +537,6 @@ impl Edit {
             Hit::Papers(t) => return self.paper_press(t),
             Hit::Ends(what) => return crate::bar::ask(what),
             Hit::Pointers => (s.cursor, s.cursors) = (String::new(), true),
-            Hit::Universal => {
-                s.universal();
-                self.shared = ticks();
-                unsafe { SetTimer(Some(self.hwnd), 6, 2600, None) };
-            }
             Hit::Section(i) => {
                 (self.tiles.corner, self.tiles.picks, self.tiles.drawing) = (None, false, None);
                 (self.page, self.turned) = (i, ticks());
@@ -594,7 +614,6 @@ impl Edit {
                 crate::base::open("https://github.com/sponsors/zBashar", "");
                 return;
             }
-            Hit::Shade(i) => s.dark = [None, Some(false), Some(true)][i],
             Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
             Hit::Row(_) => return,
             Hit::Side(i) if s.notched() => {
@@ -1079,66 +1098,10 @@ impl Edit {
     }
 
     /// The styles, each as a small picture of itself in its own material, and under them the one colour.
-    fn looks_page(&mut self) {
-        let look = self.look;
-        let each = (RIGHT - LEFT - 3. * 12.) / 4.;
-        for (i, style) in STYLES.iter().enumerate() {
-            let (l, t) = (LEFT + (i % 4) as f32 * (each + 12.), HEAD + 4. + (i / 4) as f32 * 132.);
-            let tile = rect(l, t, l + each, t + 100.);
-            let its = self.looks.get(i).copied().unwrap_or(look);
-            let (chosen, hot) = (self.settings.look == i, self.hot == Some(Hit::Look(i)) || self.tries == Some(i));
-            // The desktop, the notch at its top, and an opened panel under it.
-            self.canvas.backdrop_of(tile, 12., true);
-            self.canvas.push(tile);
-            let small = rect(l + each / 2. - 26., t + 7., l + each / 2. + 26., t + 21.);
-            self.canvas.surface(small, 7., &its);
-            self.canvas.circle(dot(small.r - 9., (small.t + small.b) / 2.), 2.2, its.accent);
-            let panel = rect(l + 18., t + 28., l + each - 18., t + 92.);
-            self.canvas.surface(panel, 14., &its);
-            self.canvas.text_in("Aa", rect(panel.l + 12., panel.t + 7., panel.l + 44., panel.t + 31.), Font::Strong, its.text, Align::Left, false);
-            let round = if its.square { 0. } else { 4. };
-            let row = rect(panel.l + 10., panel.t + 36., panel.r - 14., panel.t + 52.);
-            self.canvas.fill(row, its.chosen, round);
-            self.canvas.fill(rect(row.l + 7., row.t + 6., row.l + 48., row.t + 10.), its.on_chosen, if its.square { 0. } else { 2. });
-            self.canvas.fill(rect(panel.r - 40., panel.t + 12., panel.r - 16., panel.t + 26.), its.accent, round);
-            self.canvas.pop();
-            self.canvas.stroke(tile, if chosen { look.accent_edge } else if hot { look.dim } else { look.line }, if self.square { 0. } else { 12. }, if chosen { 2.5 } else { 1. });
-            self.canvas.text_in(style.name, rect(l, t + 104., l + each, t + 124.), Font::Small, if chosen || hot { look.text } else { look.dim }, Align::Center, false);
-            if chosen {
-                let at = dot(tile.r - 15., tile.t + 15.);
-                self.canvas.circle(at, 10., look.accent);
-                self.canvas.icon(0xE73E, rect(at.x - 10., at.y - 10., at.x + 10., at.y + 10.), 10., look.on_accent);
-            }
-            self.zones.push((rect(l, t, l + each, t + 126.), Hit::Look(i)));
-        }
-        if !self.before.is_empty() {
-            let w = self.canvas.measure("Undo", Font::Small) + 24.;
-            self.chip(RIGHT - 44. - w, 18., "Undo", Hit::Undo, false, false);
-        }
-        self.colour(HEAD + 4. + 264.);
-        let mut x = LEFT;
-        let shade = match self.settings.dark {
-            None => 0,
-            Some(false) => 1,
-            Some(true) => 2,
-        };
-        for (i, words) in ["Match Windows", "Light", "Dark"].into_iter().enumerate() {
-            x = self.chip(x, TALL - 44., words, Hit::Shade(i), shade == i, false);
-        }
-        // One press gives the whole kit this style: Kept, Typt and Snipt take it within a moment.
-        let done = self.shared > 0 && ticks().saturating_sub(self.shared) < 2500;
-        let words = if done { "Applied to all apps" } else { "Make it universal" };
-        let w = self.canvas.measure(words, Font::Small) + 24.;
-        let r = rect(RIGHT - w, TALL - 44., RIGHT, TALL - 16.);
-        self.canvas.fill(r, if self.hot == Some(Hit::Universal) { look.selected } else { look.hover }, if self.square { 0. } else { 14. });
-        self.canvas.text_in(words, r, Font::Small, look.accent_text, Align::Center, false);
-        self.zones.push((r, Hit::Universal));
-    }
-
     /// The one colour: a wheel to pull a point about on, how light it is, and what becomes of it in this style.
     fn colour(&mut self, top: f32) {
         let look = self.look;
-        let card = rect(LEFT, top, RIGHT, TALL - 56.);
+        let card = rect(LEFT, top, RIGHT, top + 252.);
         self.canvas.fill(card, look.plate(), if self.square { 0. } else { rules::CARD });
         let size = card.h() - 32.;
         let at = rect(card.l + 16., card.t + 16., card.l + 16. + size, card.t + 16. + size);
@@ -1156,8 +1119,10 @@ impl Edit {
         if let Some((_, _, picture)) = &self.wheel {
             self.canvas.picture(picture, at, 0., 1.);
         }
-        let shown = [look.accent.r, look.accent.g, look.accent.b].iter().fold(0u32, |all, v| all << 8 | (v * 255.).round() as u32);
-        let (turn, out, _) = crate::colour::place(self.settings.colour.unwrap_or(shown));
+        let now = self.picked_now();
+        let chosen = *self.turned_colour();
+        let shown = [now.r, now.g, now.b].iter().fold(0u32, |all, v| all << 8 | (v * 255.).round() as u32);
+        let (turn, out, _) = crate::colour::place(chosen.unwrap_or(shown));
         let (y, x) = (turn * std::f32::consts::TAU).sin_cos();
         let spot = dot((at.l + at.r) / 2. + x * out * size / 2., (at.t + at.b) / 2. - y * out * size / 2.);
         // The wheel turns the same way in Arabic, so the point is set there where the picture has it.
@@ -1165,12 +1130,12 @@ impl Edit {
         let big = if self.turning == Some(Hit::Wheel) || self.hot == Some(Hit::Wheel) { 12. } else { 10. };
         self.canvas.circle(spot, big + 1., rgb(0, 0.35));
         self.canvas.circle(spot, big, rgb(0xFFFFFF, 1.));
-        self.canvas.circle(spot, big - 2.5, look.accent);
+        self.canvas.circle(spot, big - 2.5, rgb(chosen.unwrap_or(shown), 1.));
         self.zones.push((at, Hit::Wheel));
 
         let (l, r) = (at.r + 28., card.r - 20.);
         self.canvas.text("Colour", rect(l, card.t + 12., r, card.t + 36.), Font::Strong, look.text);
-        if self.settings.colour.is_some() {
+        if chosen.is_some() {
             let w = self.canvas.measure("Reset colour", Font::Small) + 24.;
             self.chip(r - w, card.t + 10., "Reset colour", Hit::Plain, false, false);
         }
@@ -1304,9 +1269,11 @@ impl Edit {
         if of_cursors {
             return self.redraw();
         }
-        self.look = Look::read(&self.settings.theme());
-        self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
-        self.redraw();
+        // A background is worn as it was picked: light or dark follows it, instead of turning it.
+        if let (2, Some(ground)) = (self.pick, picked) {
+            self.suit.dark = Some(crate::colour::on(ground) == 0xFFFFFF);
+        }
+        self.try_on();
     }
 
     /// The bar: a picture of it as it is set, and each of its own things to show or to take off.
@@ -1985,7 +1952,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         return false;
                     }
                     let back = crate::words::arabic() != (key == VK_LEFT);
-                    let at = e.tries.unwrap_or(e.settings.look);
+                    let at = e.tries.or(STYLES.iter().position(|s| s.name == e.suit.base)).unwrap_or(0);
                     let to = match key {
                         VK_Z if GetKeyState(VK_CONTROL.0 as i32) < 0 => {
                             e.undo();
@@ -2026,11 +1993,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.line.end();
                         e.redraw();
                     }
-                    VK_RETURN | VK_ESCAPE if e.focus > 4 => {
+                    VK_RETURN | VK_ESCAPE if e.focus > 5 => {
                         e.focus = 0;
                         e.redraw();
                     }
                     VK_ESCAPE => e.leave(),
+                    VK_RETURN if e.focus == 5 => e.press(Hit::Keep),
                     VK_RETURN if e.focus == 4 => e.press(Hit::Papers(papers_page::Tap::Search)),
                     VK_RETURN if e.focus == 3 => e.press(Hit::Tile(tiles_page::Tap::Keep)),
                     VK_RETURN if e.focus > 0 => {
@@ -2076,7 +2044,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if let Some(hit @ (Hit::Wheel | Hit::Light)) = e.at(l) {
                         if e.page == 0 {
-                            e.note();
+                            e.note(false);
                         }
                         e.turning = Some(hit);
                         SetCapture(hwnd);
@@ -2090,6 +2058,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         return e.redraw();
                     }
                     if let Some(hit) = e.at(l).filter(|h| e.slides.iter().any(|s| s.0 == *h)) {
+                        if e.page == 0 {
+                            e.note(false);
+                        }
                         e.slide = Some(hit);
                         SetCapture(hwnd);
                         let p = e.spot(l);
@@ -2112,7 +2083,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|e| {
                     if e.turning.take().is_some() {
                         _ = ReleaseCapture();
-                        return e.apply();
+                        return if e.page == 0 { e.put_on() } else { e.apply() };
                     }
                     if e.tiles.pad.take().is_some() {
                         _ = ReleaseCapture();
@@ -2197,7 +2168,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

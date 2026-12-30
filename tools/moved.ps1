@@ -57,8 +57,8 @@ function Look($side, $on, $free, $name) {
 Look "Bottom" $one 0 "first"
 Drag (Between) @(($one.Left + 60), ($one.Top + 520)) "left"; Look "Left" $one 0 "left"
 # Its name beside a sign, and the menu.
-$i = State | Where-Object { $_ -match '^item (-?\d+) (-?\d+) Downloads' } | ForEach-Object { , @([int]$Matches[1], [int]$Matches[2]) }
-[M]::SetCursorPos($i[0][0], $i[0][1]) | Out-Null; Start-Sleep 1; Say "left-name"; [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Say "left-stack"; [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 1
+$i = State | Where-Object { $_ -match '^item (-?\d+) (-?\d+) Downloads' } | Select-Object -First 1; $i = "$i" -split " "
+[M]::SetCursorPos([int]$i[1], [int]$i[2]) | Out-Null; Start-Sleep 1; Say "left-name"; [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Say "left-stack"; [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 1
 [M]::mouse_event(8, 0, 0, 0, $none); [M]::mouse_event(16, 0, 0, 0, $none); Start-Sleep 1; Say "left-menu"; [M]::SetCursorPos(1000, 700) | Out-Null; [M]::mouse_event(2, 0, 0, 0, $none); [M]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 1
 Drag (Between) @(($one.Right - 60), ($one.Top + 520)) "right"; Look "Right" $one 0 "right"
 Drag (Between) @(($two.Left + 960), ($two.Bottom - 50)) "other"; Look "Bottom" $two 0 "other screen"

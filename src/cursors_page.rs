@@ -52,7 +52,7 @@ fn at(n: usize) -> (&'static str, &'static str) {
 impl Edit {
     /// The settings' colour that the wheel turns on this page.
     pub(super) fn hue(&mut self) -> &mut Option<u32> {
-        if self.page == PAGE { &mut self.settings.cursor_colour } else { &mut self.settings.colour }
+        if self.page == PAGE { &mut self.settings.cursor_colour } else { self.turned_colour() }
     }
 
     /// One cursor of a set as a picture. While its new colour is still to come, the old one stands.
