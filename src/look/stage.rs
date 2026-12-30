@@ -466,14 +466,15 @@ impl Canvas {
         if !(self.drops.get() && look.glass) && self.deep(look).is_some() {
             return on;
         }
-        let Some(sheet) = self.stage_sheet(end, || self.rim(end, round, look)) else { return on };
+        let Some(sheet) = self.stage_sheet(end.inset(-BESIDE, -BESIDE), || self.rim(end, round, look)) else { return on };
         let deep = if look.shape == Shape::Kashkool && !look.contrast { 9. } else { 3. };
         let size = self.corner_now(end, round, look).max(deep + 1.);
         for (one, other) in [(false, false), (false, true), (true, false), (true, true)] {
-            let r = nook(end, one, other, size);
+            let r = beside(nook(end, one, other, size), Some(one), Some(other));
             self.stage_cut(Lies::Over, sheet, r);
             on.push((Piece::Corner(one, other, size), r));
             let r = side(end, one, other, size, deep);
+            let r = if one { beside(r, Some(other), None) } else { beside(r, None, Some(other)) };
             self.stage_cut(Lies::Over, sheet, r);
             on.push((Piece::Side(one, other, size, deep), r));
         }
@@ -502,8 +503,8 @@ impl Canvas {
                 };
                 Stand::onto(r, to, 1.)
             }
-            Piece::Corner(right, low, size) => Stand::onto(r, nook(shape, right, low, fits(size)), 1.),
-            Piece::Side(upright, far, size, deep) => Stand::onto(r, side(shape, upright, far, fits(size), deep), 1.),
+            Piece::Corner(right, low, size) => Stand::drawn(r, nook(end, right, low, size), nook(shape, right, low, fits(size)), 1.),
+            Piece::Side(upright, far, size, deep) => Stand::drawn(r, side(end, upright, far, size, deep), side(shape, upright, far, fits(size), deep), 1.),
         }
     }
 
@@ -516,6 +517,16 @@ impl Canvas {
     pub fn corner_now(&self, r: Rect, radius: f32, look: &Look) -> f32 {
         if look.square { 0. } else if self.drops.get() && look.glass { self.panel_corner(r, radius) } else { look.corner(radius, r.h()) }
     }
+}
+
+/// Clear room outside the line, in its own layer: between two rows of points the line is shared out to both, and without
+/// this room the outer share would be cut off, so that the line grew faint and strong again as it moved.
+const BESIDE: f32 = 2.;
+
+/// This piece with that room at its outer side: to the right (or left) and at the foot (or head), or not that way at all.
+fn beside(r: Rect, right: Option<bool>, low: Option<bool>) -> Rect {
+    let by = |on: Option<bool>, far: bool| if on == Some(far) { BESIDE } else { 0. };
+    rect(r.l - by(right, false), r.t - by(low, false), r.r + by(right, true), r.b + by(low, true))
 }
 
 /// A corner of this shape, so large.
