@@ -287,14 +287,16 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             FRONT.store(front.0 as isize, Ordering::Relaxed);
                             FRONT_OURS.store(is_ours(front), Ordering::Relaxed);
                         }
-                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && (same_front() || FRONT_OURS.load(Ordering::Relaxed)) {
+                    } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && (same_front() || FRONT_OURS.load(Ordering::Relaxed) || crate::tile::turned()) {
                         // Windows opens its Start when the key goes up with nothing in between. So a key that means
                         // nothing goes in between, and then the Windows key is let go by us.
                         let one = |key: u16, up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
                         SendInput(&[one(0xE8, false), one(0xE8, true), one(k.vkCode as u16, true)], size_of::<INPUT>() as i32);
                         // The search opens a moment later, once it is sure that no other key went with it.
                         note("alone".into());
-                        if same_front() {
+                        // Windows+D put the windows away or brought them back just now: then another one is in front by our
+                        // own doing, and the key was still pressed alone.
+                        if same_front() || crate::tile::turned() {
                             if !crate::find::shown() {
                                 HOLD.store(ticks() + 900, Ordering::SeqCst);
                             }

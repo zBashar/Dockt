@@ -20,7 +20,7 @@ public static class L {
 [L]::SetProcessDPIAware() | Out-Null; $fails = 0; $none = [IntPtr]::Zero; $env:DOCKT_QUIET = "1"; $spots = @{}
 function Finder { [L]::FindWindowW("DocktFind", [NullString]::Value) }
 function Found { $f = "$env:DOCKT_FOLDER\find.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW((Finder), 0x8022, $none, $none) | Out-Null; foreach ($n in 1..40) { Start-Sleep -Milliseconds 50; if (Test-Path $f) { break } }; Start-Sleep -Milliseconds 60; Get-Content $f }
-function Try($exe, $name, $way, $more) {
+function Point-At($exe, $name, $way, $more) {
   $env:DOCKT_FOLDER = "$PWD\rows-$name-$way"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "dark=1`r`ndock=1`r`ncursors=0`r`n$more")
   [L]::SetCursorPos(20, 500) | Out-Null; Start-Process $exe; Start-Sleep 6
@@ -40,5 +40,5 @@ function Try($exe, $name, $way, $more) {
   [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, $none, $none) | Out-Null; Start-Sleep 2; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 $ways = [ordered]@{ "Liquid Glass" = "look=Liquid Glass`r`n"; Mac = "look=Mac`r`n"; Kashkool = "look=Kashkool`r`n"; Arabic = "look=Windows`r`nlanguage=ar`r`n"; Bar = "look=Windows`r`nnotch=0`r`n" }
-foreach ($w in $ways.Keys) { Try $Exe "now" $w $ways[$w]; if ($Old) { Try $Old "before" $w $ways[$w] } }
+foreach ($w in $ways.Keys) { Point-At $Exe "now" $w $ways[$w]; if ($Old) { Point-At $Old "before" $w $ways[$w] } }
 "$fails failed"; if ($fails) { exit 1 }

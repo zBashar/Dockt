@@ -114,6 +114,108 @@ fn fit(size: [f32; 2], frame: [f32; 2], zoom: bool) -> (f32, [f32; 2]) {
     (by, [(frame[0] / by).min(size[0]), (frame[1] / by).min(size[1])])
 }
 
+/// A still picture of a whole window, taken while it was drawn as it should be. A window of ours far beside all screens holds
+/// it, so that it is shown in the same way as a live one. For what gives up its live picture: a program that is put away,
+/// and one that draws nothing while its size changes.
+struct Print {
+    own: isize,
+    size: [f32; 2],
+    edge: Four,
+}
+
+/// As it was taken: a bitmap and its size.
+struct Raw {
+    map: isize,
+    wide: i32,
+    tall: i32,
+    edge: Four,
+}
+
+impl Drop for Raw {
+    fn drop(&mut self) {
+        unsafe { _ = DeleteObject(HBITMAP(self.map as *mut _).into()) };
+    }
+}
+
+/// What a window looks like, also where others cover it. None: it may not be photographed, or drew nothing.
+fn photograph(window: isize) -> Option<Raw> {
+    unsafe {
+        let (mut r, mut kept) = (RECT::default(), 0u32);
+        GetWindowRect(hwnd(window), &mut r).ok()?;
+        _ = GetWindowDisplayAffinity(hwnd(window), &mut kept);
+        let (wide, tall) = (r.right - r.left, r.bottom - r.top);
+        if kept != 0 || wide < 8 || tall < 8 || wide as i64 * tall as i64 > 16_000_000 || IsIconic(hwnd(window)).as_bool() || IsHungAppWindow(hwnd(window)).as_bool() {
+            return None;
+        }
+        let screen = GetDC(None);
+        let ours = CreateCompatibleDC(Some(screen));
+        let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: wide, biHeight: -tall, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let map = CreateDIBSection(Some(ours), &about, DIB_RGB_COLORS, &mut bits, None, 0);
+        let mut raw = None;
+        if let Ok(map) = map && !bits.is_null() {
+            let made = Raw { map: map.0 as isize, wide, tall, edge: seen(window).1 };
+            let was = SelectObject(ours, map.into());
+            // 2: also what the graphics card drew.
+            let taken = windows::Win32::Storage::Xps::PrintWindow(hwnd(window), ours, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2)).as_bool();
+            _ = GdiFlush();
+            SelectObject(ours, was);
+            // Nothing but black: it was not drawn for us.
+            let all = std::slice::from_raw_parts(bits as *const u32, wide as usize * tall as usize);
+            raw = (taken && all.iter().step_by(997).any(|p| p & 0x00F0_F0F0 != 0)).then_some(made);
+        }
+        _ = DeleteDC(ours);
+        ReleaseDC(None, screen);
+        raw
+    }
+}
+
+impl Print {
+    fn of(raw: &Raw) -> Option<Print> {
+        unsafe {
+            let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            let own = CreateWindowExW(style, CLASS, w!("Dockt"), WS_POPUP, FAR, FAR, raw.wide, raw.tall, None, None, Some(GetModuleHandleW(None).unwrap_or_default().into()), None).ok()?;
+            let screen = GetDC(None);
+            let ours = CreateCompatibleDC(Some(screen));
+            let was = SelectObject(ours, HBITMAP(raw.map as *mut _).into());
+            let (size, at, from) = (SIZE { cx: raw.wide, cy: raw.tall }, POINT { x: FAR, y: FAR }, POINT::default());
+            let shown = UpdateLayeredWindow(own, Some(screen), Some(&at), Some(&size), Some(ours), Some(&from), COLORREF(0), None, ULW_OPAQUE).is_ok();
+            SelectObject(ours, was);
+            _ = DeleteDC(ours);
+            ReleaseDC(None, screen);
+            if !shown {
+                _ = DestroyWindow(own);
+                return None;
+            }
+            let yes: BOOL = true.into();
+            _ = DwmSetWindowAttribute(own, DWMWA_TRANSITIONS_FORCEDISABLED, &yes as *const _ as *const _, 4);
+            _ = ShowWindow(own, SW_SHOWNOACTIVATE);
+            Some(Print { own: own.0 as isize, size: [raw.wide as f32, raw.tall as f32], edge: raw.edge })
+        }
+    }
+}
+
+/// How long a still picture is waited for.
+const WAITS: u64 = 500;
+
+/// Beside every screen there can be.
+const FAR: i32 = -30000;
+
+/// The window among these that this one belongs to, as a panel of tools does to its program: it goes where that goes.
+pub fn leader(window: isize, among: &[isize]) -> Option<isize> {
+    let (mut at, mut found) = (hwnd(window), None);
+    for _ in 0..8 {
+        at = match unsafe { GetWindow(at, GW_OWNER) } {
+            Ok(w) if !w.is_invalid() => w,
+            _ => break,
+        };
+        if among.contains(&(at.0 as isize)) {
+            found = Some(at.0 as isize);
+        }
+    }
+    found
+}
+
 /// The live picture of one window.
 pub struct Host {
     own: isize,
@@ -139,14 +241,39 @@ pub struct Host {
     /// the corner of the whole picture.
     still: isize,
     into: [f32; 2],
+    /// A still picture of the whole window, shown in place of the live one.
+    print: Option<Print>,
 }
 
 impl Host {
+    fn source(&self) -> isize {
+        self.print.as_ref().map_or(self.window, |p| p.own)
+    }
+
+    /// From here on the still picture is shown. It lies there before the live one goes, so that nothing is seen of it.
+    fn take(&mut self, raw: &Raw) {
+        let Some(print) = Print::of(raw).filter(|_| self.print.is_none() && (self.dots - 1.).abs() < 0.01) else { return };
+        let was = std::mem::take(&mut self.thumbs);
+        self.print = Some(print);
+        self.drawn = None;
+        self.show();
+        for t in was.into_iter().filter(|t| *t != 0) {
+            unsafe { _ = DwmUnregisterThumbnail(t) };
+        }
+    }
+
     /// Puts it where it is to be seen now.
     fn show(&mut self) {
         let whole = RECT { left: self.at[0].round() as i32, top: self.at[1].round() as i32, right: self.at[2].round() as i32, bottom: self.at[3].round() as i32 };
         let mut r = whole;
         if let Some(w) = self.within {
+            if whole.right <= w[0] as i32 || whole.left >= w[2] as i32 || whole.bottom <= w[1] as i32 || whole.top >= w[3] as i32 {
+                // Wholly beside its screen: not even a line of it stays at the edge.
+                if self.drawn.take().is_some() {
+                    unsafe { _ = SetWindowPos(hwnd(self.own), None, FAR, FAR, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+                }
+                return;
+            }
             r = RECT { left: r.left.max(w[0] as i32), top: r.top.max(w[1] as i32), right: r.right.min(w[2] as i32), bottom: r.bottom.min(w[3] as i32) };
         }
         (r.right, r.bottom) = (r.right.max(r.left + 1), r.bottom.max(r.top + 1));
@@ -155,16 +282,19 @@ impl Host {
             self.edge = edge;
         }
         // The size of the picture itself: the window can have taken another one that is not drawn yet.
-        let e = self.edge;
+        let e = self.print.as_ref().map_or(self.edge, |p| p.edge);
+        let dots = if self.print.is_some() { 1. } else { self.dots };
         let size = unsafe { DwmQueryThumbnailSourceSize(self.thumbs[0]) }.unwrap_or_default();
-        let size = if size.cx > 0 && size.cy > 0 { [size.cx as f32 / self.dots - (e[2] - e[0]), size.cy as f32 / self.dots - (e[3] - e[1])] } else { [now[2] - now[0], now[3] - now[1]] };
+        let size = if let Some(p) = &self.print {
+            [p.size[0] - (e[2] - e[0]), p.size[1] - (e[3] - e[1])]
+        } else if size.cx > 0 && size.cy > 0 { [size.cx as f32 / dots - (e[2] - e[0]), size.cy as f32 / dots - (e[3] - e[1])] } else { [now[2] - now[0], now[3] - now[1]] };
         let size = size.map(|s| s.max(8.));
         let frame = [(whole.right - whole.left).max(1) as f32, (whole.bottom - whole.top).max(1) as f32];
         let (by, part) = fit(size, frame, self.zoom);
         let (x, y) = ((whole.left - r.left) as f32, (whole.top - r.top) as f32);
         // The picture is of the whole window: its unseen edges are left out.
         let from = |l: f32, t: f32, r: f32, b: f32| {
-            let on = |v: f32, by: f32| ((v - by) * self.dots).round() as i32;
+            let on = |v: f32, by: f32| ((v - by) * dots).round() as i32;
             RECT { left: on(l, e[0]), top: on(t, e[1]), right: on(r, e[0]).max(on(l, e[0]) + 1), bottom: on(b, e[1]).max(on(t, e[1]) + 1) }
         };
         let to = |l: f32, t: f32, r: f32, b: f32| RECT { left: (x + l).round() as i32, top: (y + t).round() as i32, right: (x + r).round() as i32, bottom: (y + b).round() as i32 };
@@ -191,7 +321,7 @@ impl Host {
         }
         for (i, p) in pieces.iter().enumerate() {
             if self.thumbs[i] == 0 && p.is_some() {
-                self.thumbs[i] = unsafe { DwmRegisterThumbnail(hwnd(self.own), hwnd(self.window)) }.unwrap_or(0);
+                self.thumbs[i] = unsafe { DwmRegisterThumbnail(hwnd(self.own), hwnd(self.source())) }.unwrap_or(0);
             }
             if self.thumbs[i] != 0 && (p.is_some() || was.is_none_or(|w| w[i].is_some())) {
                 piece(self.thumbs[i], *p, opacity);
@@ -257,6 +387,9 @@ impl Host {
             for t in std::mem::take(&mut self.thumbs).into_iter().filter(|t| *t != 0) {
                 _ = DwmUnregisterThumbnail(t);
             }
+            if let Some(p) = self.print.take() {
+                _ = DestroyWindow(hwnd(p.own));
+            }
         }
     }
 }
@@ -279,6 +412,9 @@ pub struct Stage {
     pub since: u64,
     /// Over the desktop too, while Windows shows that above every window.
     pub over: bool,
+    /// Still pictures that were asked for: they are taken on a thread of their own, as a program can take long to give one.
+    asked: Vec<(isize, u64)>,
+    came: std::sync::Arc<std::sync::Mutex<Vec<(isize, Option<Raw>)>>>,
 }
 
 /// Every ordinary window that is seen on these screens, the front one first.
@@ -433,6 +569,44 @@ impl Stage {
     }
 
     /// Makes a few windows ahead, so that the first movement does not wait for them.
+    /// Asks for still pictures of these windows, one after the other.
+    pub fn print(&mut self, windows: &[isize]) {
+        let new: Vec<isize> = windows.iter().copied().filter(|w| !self.asked.iter().any(|a| a.0 == *w) && self.hosts.iter().any(|h| h.window == *w && h.print.is_none())).collect();
+        if new.is_empty() {
+            return;
+        }
+        self.asked.extend(new.iter().map(|w| (*w, ticks())));
+        let came = self.came.clone();
+        std::thread::spawn(move || {
+            for w in new {
+                let raw = photograph(w);
+                if let Ok(mut c) = came.lock() {
+                    c.push((w, raw));
+                }
+            }
+        });
+    }
+
+    /// Shows those that have come. True: some are still on their way, and not for so long that they are given up.
+    pub fn printing(&mut self) -> bool {
+        if self.asked.is_empty() {
+            return false;
+        }
+        for (window, raw) in self.came.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default() {
+            // One that was given up and comes after all shows the window as it was then.
+            let wanted = self.asked.iter().any(|a| a.0 == window && ticks() - a.1 < WAITS);
+            self.asked.retain(|a| a.0 != window);
+            if let Some(raw) = raw.filter(|_| wanted) && let Some(h) = self.host(window) {
+                h.take(&raw);
+            }
+        }
+        self.asked.iter().any(|a| ticks() - a.1 < WAITS)
+    }
+
+    pub fn printed(&self, window: isize) -> bool {
+        self.hosts.iter().any(|h| h.window == window && h.print.is_some())
+    }
+
     pub fn prepare(&mut self) {
         while self.spare.len() + self.hosts.len() < 8 {
             let own = sheet(true);
@@ -473,7 +647,7 @@ impl Stage {
         .unwrap_or_default();
         let dots = if size.cx > 0 && whole.right - whole.left > 200 { size.cx as f32 / (whole.right - whole.left) as f32 } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
-        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0, into: [0.; 2] });
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0, into: [0.; 2], print: None });
         self.hosts.last_mut()
     }
 
@@ -648,6 +822,7 @@ impl Stage {
             self.remove(self.hosts.len() - 1);
         }
         self.uncover();
+        self.asked.clear();
         self.since = 0;
     }
 }

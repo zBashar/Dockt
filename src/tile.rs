@@ -34,6 +34,8 @@ const DRAWS: u64 = 48;
 const DOWN: f32 = 320.;
 /// How long the pictures stay after the last window has arrived, so that it has drawn itself.
 const SETTLE: u64 = 90;
+/// The same for one that draws nothing while its size changes.
+const DRAWN: u64 = 450;
 /// How much of each window still shows at the edge while the desktop is in sight, in units that grow with the screen.
 const STRIP: f32 = 12.;
 /// No place is made smaller than this, before the scale of the screen.
@@ -135,6 +137,8 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static AWAY: AtomicBool = AtomicBool::new(false);
 /// The windows that Dockt has put aside, the hindmost first.
 static GONE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+/// When the windows last set out to the edges or back, in `ticks`.
+static TURNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static QUIET: AtomicBool = AtomicBool::new(false);
 /// What the thread last said about itself, for the tests.
 static TOLD: Mutex<String> = Mutex::new(String::new());
@@ -251,6 +255,11 @@ pub fn even() {
     ask(Ask::Even);
 }
 
+/// Whether the windows have just been put aside or brought back.
+pub fn turned() -> bool {
+    ticks().saturating_sub(TURNED.load(Ordering::Relaxed)) < 2500
+}
+
 /// Whether the windows are aside.
 pub fn away() -> bool {
     AWAY.load(Ordering::Relaxed)
@@ -351,6 +360,11 @@ struct Tile {
     window: isize,
     /// The file of its program, in small letters.
     program: String,
+    /// It draws nothing while a mouse button is held and its size has changed (Illustrator and its family): it gets its new
+    /// size only once all is still, and until then a picture of it goes on.
+    blank: bool,
+    /// It has not got that size yet.
+    owed: bool,
     /// The screen it belongs to.
     screen: isize,
     /// Where it was before tiling, and whether it filled the screen.
@@ -524,6 +538,8 @@ struct Gone {
     shown: bool,
     /// The windows themselves have been put away, under their pictures.
     down: bool,
+    /// Still pictures of them have been asked for.
+    taken: bool,
     /// The window that was in front, to be there again.
     front: isize,
     /// The windows that were already put away before.
@@ -746,11 +762,12 @@ impl Tiles {
             unsafe { _ = GetWindowPlacement(hwnd(window), &mut place) };
             let at = seen(window).0;
             let before = if full { four(place.rcNormalPosition) } else { at };
-            let (screen, program) = (screen_of(window), crate::base::leaf(&crate::tasks::program_of(hwnd(window))).to_lowercase());
+            let file = crate::tasks::program_of(hwnd(window)).to_lowercase();
+            let (screen, program, blank) = (screen_of(window), crate::base::leaf(&file).to_string(), file.split(['\\', '/']).any(|p| p.starts_with("adobe")));
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: fixed(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: fixed(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program, blank, owed: false };
             if joins {
                 open_up(window);
             }
@@ -872,8 +889,11 @@ impl Tiles {
             }
         }
         (t.from, t.aim, t.time, t.since) = (t.at, Some(to), time, now + wait);
-        (t.moving, t.asked, t.again, t.late) = (true, None, 0, 0);
+        (t.moving, t.asked, t.again, t.late, t.owed) = (true, None, 0, 0, false);
         self.landed = 0;
+        if smooth && t.blank && !t.new {
+            self.stage.print(&[t.window]);
+        }
     }
 
     /// Covers the screens on which something is about to move with live pictures. Without them (switched off, or a
@@ -1006,6 +1026,12 @@ impl Tiles {
             if now < t.since {
                 continue;
             }
+            if smooth && t.blank && !t.new {
+                if part >= 1. {
+                    (t.moving, t.owed) = (false, true);
+                }
+                continue;
+            }
             // A new window gets its last size at once and only its picture grows: so it is drawn before it is seen.
             // One that gets larger is asked for its last size at once too: its contents are laid out anew one time, early,
             // and the frame grows over them. One that gets smaller is so when most of the way is done. Under the pictures each lies at its
@@ -1041,6 +1067,8 @@ impl Tiles {
             }
         }
         if smooth {
+            self.stage.printing();
+            self.along();
             self.stage.draw();
         }
         if !lost.is_empty() {
@@ -1053,9 +1081,44 @@ impl Tiles {
         }
     }
 
+    /// The panels of a program stay within its picture, as they do once it has its new size.
+    fn along(&mut self) {
+        let all: Vec<isize> = self.all.iter().filter(|t| t.blank && t.here && t.tiled && (t.moving || t.owed || t.late > 0)).map(|t| t.window).collect();
+        if all.is_empty() {
+            return;
+        }
+        for h in &mut self.stage.hosts {
+            let Some(at) = crate::glide::leader(h.window, &all).and_then(|w| self.all.iter().find(|t| t.window == w)).map(|t| t.at) else { continue };
+            let is = seen(h.window).0;
+            let to = [0, 1].map(|i| is[i].min(at[i + 2] - (is[i + 2] - is[i]) - 8.).max(at[i]));
+            h.at = [to[0], to[1], to[0] + is[2] - is[0], to[1] + is[3] - is[1]];
+        }
+    }
+
+    /// Those that wait for their new size get it now. True: there were some.
+    fn owe(&mut self) -> bool {
+        let mut some = false;
+        for t in self.all.iter_mut().filter(|t| t.owed) {
+            t.owed = false;
+            if let Some(aim) = t.aim {
+                _ = put(t, aim);
+                t.late = ticks();
+                some = true;
+            }
+        }
+        some
+    }
+
     /// When all have arrived: the pictures go as soon as the windows under them are where they are seen.
     fn land(&mut self) {
         if self.all.iter().any(|t| t.moving) || self.held.is_some() || self.gone.is_some() {
+            return;
+        }
+        if self.all.iter().any(|t| t.owed) {
+            // Its picture first: the live one goes as soon as its size changes.
+            if !self.stage.printing() {
+                self.owe();
+            }
             return;
         }
         let now = ticks();
@@ -1123,7 +1186,7 @@ impl Tiles {
         if self.landed == 0 {
             self.landed = now.max(1);
         }
-        if self.stage.up() && now - self.landed < SETTLE {
+        if self.stage.up() && now - self.landed < if self.all.iter().any(|t| t.blank && self.stage.printed(t.window)) { DRAWN } else { SETTLE } {
             return;
         }
         let back: Vec<isize> = self.all.iter().filter(|t| t.full && t.here && !t.tiled && t.aim.is_some()).map(|t| t.window).collect();
@@ -1651,6 +1714,7 @@ impl Tiles {
 
     fn desktop(&mut self, then: Option<isize>) {
         let now = ticks();
+        TURNED.store(now, Ordering::Relaxed);
         if let Some(g) = &mut self.gone {
             // Halfway or all the way out: it turns round from where it is, as fast as it is.
             let p = if g.moving { ((now - g.since) as f32 / ASIDE).min(1.) } else { 1. };
@@ -1688,7 +1752,11 @@ impl Tiles {
             return;
         }
         let mut turn = false;
-        let all = order.iter().filter_map(|w| {
+        let mut ways: Vec<(isize, f32)> = Vec::new();
+        // Those that others belong to come first: a panel goes the way of its program, not one of its own.
+        let mut first: Vec<(isize, Option<isize>)> = order.iter().map(|w| (*w, crate::glide::leader(*w, &order).filter(|l| screen_of(*l) == screen_of(*w)))).collect();
+        first.sort_by_key(|f| f.1.is_some());
+        let mut all: Vec<(isize, Four, Four, Four, Four)> = first.iter().filter_map(|(w, lead)| {
             let h = self.stage.host(*w)?;
             let screen = screens.iter().find(|s| s.0 == screen_of(*w))?;
             let r = h.at;
@@ -1697,15 +1765,22 @@ impl Tiles {
             let strip = STRIP * unsafe { GetDpiForWindow(hwnd(*w)) }.max(96) as f32 / 96.;
             let far = (r[0] + r[2]) / 2. - (screen.2[0] + screen.2[2]) / 2.;
             // To the side it is nearer to; those in the very middle go in turns.
-            let left = if far.abs() < 24. { turn = !turn; turn } else { far < 0. };
-            let by = if left { screen.2[0] + strip - r[2] } else { screen.2[2] - strip - r[0] };
+            let by = match lead.and_then(|l| ways.iter().find(|x| x.0 == l)) {
+                Some(way) => way.1,
+                None => {
+                    let left = if far.abs() < 24. { turn = !turn; turn } else { far < 0. };
+                    if left { screen.2[0] + strip - r[2] } else { screen.2[2] - strip - r[0] }
+                }
+            };
+            ways.push((*w, by));
             Some((*w, r, [r[0] + by, r[1], r[2] + by, r[3]], r, [0.; 4]))
         }).collect();
+        all.sort_by_key(|a| order.iter().position(|w| *w == a.0));
         let iconic = crate::tasks::windows().into_iter().filter(|w| unsafe { IsIconic(hwnd(*w)) }.as_bool()).collect();
         self.stage.over = true;
         self.stage.lift();
         self.pictures.clear();
-        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
+        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, taken: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
         AWAY.store(true, Ordering::Relaxed);
     }
 
@@ -1751,7 +1826,15 @@ impl Tiles {
             self.stage.thaw();
         }
         // A moment later than the last step, so that the screen has it when the still pictures are taken.
-        if g.out && !g.down && now - g.since > ASIDE as u64 + 60 {
+        if g.out && !g.down && now - g.since > ASIDE as u64 + 60 && !g.taken {
+            // Coming back a program that was put away has no picture at first, or one with holes: a still one, taken while
+            // it is whole, is shown instead until it is there again. The front ones are what is seen.
+            g.taken = true;
+            let front: Vec<isize> = g.all.iter().map(|a| a.0).filter(|w| !g.iconic.contains(w)).take(10).collect();
+            self.stage.print(&front);
+        }
+        let waits = self.stage.printing();
+        if g.out && !g.down && g.taken && !waits {
             // The pictures are aside and the covers still over them: only now the windows go away beneath, the hindmost
             // first, since a browser stops drawing at once when it is put away and its picture went black on the way.
             // Windows' own way of showing the desktop is not used: it forgets some of them when others come back in between.
@@ -1767,7 +1850,7 @@ impl Tiles {
                 }
             }
         }
-        if g.out && !g.shown && now - g.since > 700 + ASIDE as u64 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
+        if g.out && !g.shown && now - g.since > 1200 + ASIDE as u64 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
             // One belongs to a program with more rights than ours: Windows puts that away.
             g.shown = true;
             std::thread::spawn(toggle_desktop);
@@ -1782,7 +1865,7 @@ impl Tiles {
         }
         if g.out {
             // The desktop itself is there now, to be used; only the strips stay. It must really be there first.
-            if desktop_is_up() || now - g.since > 1500 + ASIDE as u64 {
+            if desktop_is_up() || now - g.since > 2000 + ASIDE as u64 {
                 g.moving = false;
                 self.stage.uncover();
                 self.stage.lift();
@@ -1834,6 +1917,7 @@ impl Tiles {
             }
             self.step();
         }
+        self.owe();
         if self.stage.up() && self.gone.is_none() {
             self.stage.down();
             self.all.iter().for_each(|t| plain(t.window, t.tiled && t.here && !t.float));
