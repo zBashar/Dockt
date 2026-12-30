@@ -548,6 +548,8 @@ struct Gone {
     iconic: Vec<isize>,
     /// To the front once all are back.
     then: Option<isize>,
+    /// All that were open when it began, those that nobody sees too: Windows gives them the front by itself.
+    known: Vec<isize>,
 }
 
 /// One window into its icon or out of it.
@@ -1779,11 +1781,13 @@ impl Tiles {
             Some((*w, r, [r[0] + by, r[1], r[2] + by, r[3]], r, [0.; 4]))
         }).collect();
         all.sort_by_key(|a| order.iter().position(|w| *w == a.0));
-        let iconic = crate::tasks::windows().into_iter().filter(|w| unsafe { IsIconic(hwnd(*w)) }.as_bool()).collect();
+        let every = crate::tasks::windows();
+        let iconic: Vec<isize> = every.iter().copied().filter(|w| unsafe { IsIconic(hwnd(*w)) }.as_bool()).collect();
+        let known = all.iter().map(|a| a.0).chain(every.into_iter().filter(|w| !iconic.contains(w))).collect();
         self.stage.over = true;
         self.stage.lift();
         self.pictures.clear();
-        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, told: 0, taken: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
+        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, told: 0, taken: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, known, then: None });
         AWAY.store(true, Ordering::Relaxed);
     }
 
@@ -2187,7 +2191,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         // A window was opened or brought to the front while the others are aside: all come back.
                         if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
                             // While they go, Windows itself puts the next one to the front each time: nobody asked for that.
-                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 1500) || !g.all.iter().any(|a| a.0 == window)) || chosen() {
+                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 3000) || !g.known.contains(&window)) || chosen() {
                                 tiles.desktop(Some(window));
                             }
                             continue;
