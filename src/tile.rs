@@ -1707,6 +1707,7 @@ impl Tiles {
     fn desktop(&mut self, then: Option<isize>) {
         let now = ticks();
         TURNED.store(now, Ordering::Relaxed);
+        chosen();
         if let Some(g) = &mut self.gone {
             // Halfway or all the way out: it turns round from where it is, as fast as it is.
             let p = if g.moving { ((now - g.since) as f32 / ASIDE).min(1.) } else { 1. };
@@ -1834,8 +1835,8 @@ impl Tiles {
         if !g.out && now - g.since > 50 {
             self.stage.thaw();
         }
-        // A moment later than the last step, so that the screen has it when the still pictures are taken.
-        if g.out && !g.down && now - g.since > ASIDE as u64 + 60 && !g.taken {
+        // Early on the way, so that nothing has to be waited for at its end.
+        if g.out && !g.down && now - g.since > 120 && !g.taken {
             // Coming back a program that was put away has no picture at first, or one with holes: a still one, taken while
             // it is whole, is shown instead until it is there again. The front ones are what is seen.
             g.taken = true;
@@ -1844,7 +1845,8 @@ impl Tiles {
         }
         // Not for long: the desktop is wanted for something that lies on it.
         let waits = self.stage.printing() && now - g.since < ASIDE as u64 + 300;
-        if g.out && !g.down && g.taken && !waits {
+        // A moment later than the last step, so that the screen has it.
+        if g.out && !g.down && g.taken && !waits && now - g.since > ASIDE as u64 + 60 {
             // The pictures are aside and the covers still over them: only now the windows go away beneath, the hindmost
             // first, since a browser stops drawing at once when it is put away and its picture went black on the way.
             // Windows' own way of showing the desktop is not used: it forgets some of them when others come back in between.
@@ -2167,7 +2169,10 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         let (window, event) = (m.lParam.0, m.wParam.0 as u32);
                         // A window was opened or brought to the front while the others are aside: all come back.
                         if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
-                            tiles.desktop(Some(window));
+                            // While they go, Windows itself puts the next one to the front each time: nobody asked for that.
+                            if tiles.gone.as_ref().is_some_and(|g| !g.moving || !g.all.iter().any(|a| a.0 == window)) || chosen() {
+                                tiles.desktop(Some(window));
+                            }
                             continue;
                         }
                         if !tiles.plan.on || tiles.gone.is_some() {
