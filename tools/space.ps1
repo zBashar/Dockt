@@ -40,8 +40,15 @@ foreach ($scene in "moon", "earth", "jupiter", "carina", "milky way") {
 }
 # ---- chosen on the page itself, one after the other, then none: what they took goes again
 function Nothing { Choose ""; Tell "Dockt" 0x800B; Start-Sleep 3; (Weight)[0] }
-$rest = @(Nothing); foreach ($n in 1..5) { foreach ($scene in "moon", "earth", "carina") { Choose $scene; Tell "Dockt" 0x800B; Start-Sleep 2 }; $rest += Nothing }
-Check ($rest[5] - $rest[2] -lt 4) "fifteen changes leave nothing behind, at rest between them: $($rest -join ' ') MB ($start before the first)"
+# Without a graphics card Windows keeps the last pictures (about 160 MB) for a few seconds: what counts is what stays.
+$rest = @(Nothing); $high = 0
+foreach ($n in 1..10) {
+  foreach ($scene in "moon", "earth", "carina") { Choose $scene; Tell "Dockt" 0x800B; Start-Sleep 2 }
+  $mb = Nothing; $z = Live
+  if ($mb -gt $start + 40) { $said = "scene '$($z.scene)' visible '$($z.visible)'"; Start-Sleep 8; $later = (Weight)[0]; "round $n`: $mb MB at rest, $said, 8 s later $later MB"; $mb = $later; if ($later -gt $start + 40) { $high++ } }
+  $rest += $mb
+}
+Check ($high -eq 0 -and $rest[10] - $rest[4] -lt 6) "thirty changes leave nothing behind, at rest between them: $($rest -join ' ') MB ($start before the first)"
 Choose "moon"; Tell "Dockt" 0x800B; $walls = "DocktWalls"; Tell $walls 0x805A 2; Start-Sleep 3; Print (Look) "page"
 Tell $walls 0x805A 0; Start-Sleep 2
 $end = @(Nothing)[-1]; $z = Live
