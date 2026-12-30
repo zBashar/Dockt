@@ -508,6 +508,50 @@ pub fn close(window: isize) {
     unsafe { _ = PostMessageW(Some(HWND(window as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) }
 }
 
+/// How often the keyboard was with no window that can be seen, and was given back.
+pub static ASTRAY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Looks whether the keyboard is with a window nobody sees: one that is gone, put away or hidden, as is left behind now
+/// and then when a panel or a sign by the clock closes. What is typed goes nowhere then, and no program seems to be in
+/// use. After a good half second the program that was used last gets it back, or the desktop when none is open.
+/// `lost`: since when it is so.
+pub fn find_front(lost: &mut u64) {
+    use windows::Win32::System::StationsAndDesktops::*;
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut cloaked = 0u32;
+        if !front.is_invalid() {
+            _ = windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(front, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        }
+        if !front.is_invalid() && IsWindowVisible(front).as_bool() && !IsIconic(front).as_bool() && cloaked == 0 {
+            *lost = 0;
+            return;
+        }
+        let now = ticks();
+        if *lost == 0 {
+            *lost = now;
+        }
+        if now - *lost < 550 || [VK_LBUTTON, VK_RBUTTON, VK_MENU].iter().any(|k| GetAsyncKeyState(k.0 as i32) as u16 & 0x8000 != 0) {
+            return;
+        }
+        // A menu belongs to such a hidden window on purpose, and on the lock screen nothing is ours.
+        let mut about = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if GetGUIThreadInfo(0, &mut about).is_ok() && about.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE).0 != 0 {
+            return;
+        }
+        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) else { return };
+        _ = CloseDesktop(desktop);
+        *lost = now;
+        let there = |w: &isize| {
+            let w = HWND(*w as _);
+            IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !class_of(w).starts_with("Dockt")
+        };
+        let to = windows().into_iter().find(there).unwrap_or(GetShellWindow().0 as isize);
+        ASTRAY.fetch_add(1, Ordering::Relaxed);
+        show(to);
+    }
+}
+
 /// The window in front, when it is one of the bar's.
 pub fn front() -> isize {
     unsafe { GetForegroundWindow().0 as isize }

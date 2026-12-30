@@ -324,7 +324,7 @@ pub fn given() -> Option<crate::notch::Given> {
         }
         crate::notch::Given {
             song: b.song.clone(),
-            shown: b.song_shown(),
+            shown: b.song_shown() && !b.settings.hides("song"),
             cover: if b.cover.pixels.is_empty() { 0 } else { b.cover_turn },
             timer: b.timer,
             rang: ticks() < b.rang,
@@ -853,7 +853,19 @@ impl Bar {
     fn place(&mut self) {
         unsafe {
             let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
-            let high = (if self.settings.notched() { crate::notch::STRIP } else { BAR } * scale).round() as i32;
+            if self.settings.notched() && crate::fit::hides() {
+                // The notch hides: windows have all of the screen, and only its very edge hears the mouse.
+                if self.registered {
+                    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
+                    SHAppBarMessage(ABM_REMOVE, &mut data);
+                    self.registered = false;
+                }
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, GetSystemMetrics(SM_CXSCREEN), (3. * scale).ceil() as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                self.canvas.resize();
+                crate::notch::changed(true);
+                return self.redraw();
+            }
+            let high = (if self.settings.notched() { crate::fit::strip() } else { BAR } * scale).round() as i32;
             let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
             if !self.registered {
@@ -895,7 +907,7 @@ impl Bar {
     }
 
     fn read_look(&mut self) {
-        let mut theme = self.settings.theme();
+        let mut theme = self.settings.theme_of(crate::settings::NOTCH);
         if self.settings.notched() {
             // Only the notch stands there, in the look's own way.
         } else if self.settings.mac() {
@@ -1348,7 +1360,7 @@ impl Bar {
                     let s = self.canvas.scale();
                     let zone = self.canvas.flip(zone);
                     let slot = [bar.left + (zone.l * s) as i32, bar.top, bar.left + (zone.r * s) as i32, bar.bottom];
-                    crate::peek::show(self.peek, crate::peek::About { windows: self.tasks[i].windows.clone(), slot, top: self.settings.top });
+                    crate::peek::show(self.peek, crate::peek::About { windows: self.tasks[i].windows.clone(), slot, top: self.settings.top, side: crate::dock::Side::Bottom });
                     self.peeked = Some(i);
                     self.panel_hide();
                 }
@@ -2361,7 +2373,7 @@ impl Bar {
                 mouse_heard(false);
             }
             // Another picture on the desktop: the clear Mac bar may need its words in the other colour.
-            if self.settings.mac() && (self.behind() - f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed))).abs() > 0.02 {
+            if self.settings.mac() && !self.settings.notched() && (self.behind() - f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed))).abs() > 0.02 {
                 self.read_look();
             }
             // A press on a pill with a panel of its own is no press elsewhere: that panel takes the place of this one.
@@ -2957,6 +2969,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
                 with(|b| {
                     let town = std::mem::replace(&mut b.settings, Settings::load()).town;
+                    crate::fit::set(b.settings.fits());
                     if town != b.settings.town {
                         b.weather = Weather::default();
                     }
@@ -3184,12 +3197,13 @@ pub fn run() {
         update::sweep_old_versions();
         let settings = Settings::load();
         crate::words::choose(&settings.language);
+        crate::fit::set(settings.fits());
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 48, None, None, Some(instance.into()), None) else { return };
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let (keys, key_end) = channel();
         let (sound, sound_end) = channel::<Sound>();

@@ -221,6 +221,88 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/veil.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The desktop stands still while windows leave it, on two screens, when a commit asks for it.
+  ground:
+    needs: build
+    if: contains(github.event.head_commit.message, 'desktop stands still')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/ground.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # No window is seen twice while one is carried over the others, when a commit asks for it.
+  twice:
+    needs: build
+    if: contains(github.event.head_commit.message, 'never seen twice')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/twice.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The dock is dragged to the left, the right, the bottom and the other screen, when a commit asks for it.
+  moved:
+    needs: build
+    if: contains(github.event.head_commit.message, 'dock moved')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/moved.ps1 build\Dockt.exe
+  # Nothing flickers, in every style, over a moving wallpaper, when a commit asks for it.
+  flicker:
+    needs: build
+    if: contains(github.event.head_commit.message, 'nothing flickers')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/flicker.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The edge of a panel travels with it, in every style, when a commit asks for it.
+  edges:
+    needs: build
+    if: contains(github.event.head_commit.message, 'edge travels')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/edges.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Both ends of the dock are whole, in every style, when a commit asks for it.
   ends:
     needs: build

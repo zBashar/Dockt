@@ -19,6 +19,8 @@ use windows::core::*;
 mod cursors_page;
 #[path = "tiles_page.rs"]
 pub mod tiles_page;
+#[path = "fit_page.rs"]
+mod fit_page;
 #[path = "papers_page.rs"]
 pub mod papers_page;
 
@@ -65,18 +67,17 @@ fn scrolls(page: usize) -> bool {
 const PAIRS: [&str; 6] = ["usd sar", "eur sar", "gbp sar", "eur usd", "btc usd", "usd egp"];
 /// How long a paused song keeps its pill on the bar.
 const REST: [(i32, &str); 4] = [(0, "At once"), (30, "After 30 seconds"), (300, "After 5 minutes"), (-1, "Never")];
-const GROW: [(u32, &str); 4] = [(100, "Off"), (130, "Gentle"), (160, "Normal"), (200, "Strong")];
-const GAPS: [(u32, &str); 3] = [(4, "Tight"), (8, "Normal"), (14, "Wide")];
 const SMALL: [(u32, &str); 4] = [(0, "Never"), (5, "After 5 seconds"), (15, "After 15 seconds"), (60, "After a minute")];
-const SIZES: [(u32, &str); 4] = [(38, "Small"), (46, "Medium"), (56, "Large"), (66, "Largest")];
 const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), ("dockt", "Dockt"), ("image", "Your image"), ("none", "None")];
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 76] = [
+const FIND: [(&str, usize); 91] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
+    ("Padding", 2), ("Space between icons", 2), ("Distance from the edge", 2), ("Corner roundness", 2), ("Divider", 2), ("Dot under open apps", 2),
+    ("Height", 1), ("Extra width", 1), ("Distance from the top", 1), ("Clock size", 1), ("Padding when open", 1), ("Space between columns", 1),
     ("Show the notch", 1), ("Notch content", 1),
     ("Cursors", 8),
     ("Custom cursor", 8),
@@ -86,7 +87,7 @@ const FIND: [(&str, usize); 76] = [
     ("Make it universal", 0),
     ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
-    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2),
+    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Pin here", 2), ("Move to the left", 2), ("Move to the right", 2),
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
@@ -109,6 +110,13 @@ enum Hit {
     /// A part of the notch: put on it or taken off. And the board itself, opened to pull them about.
     Board(usize),
     Arrange,
+    /// A slider of the dock or the notch (`fit`), one of its steps or states, and all of the page back to the usual.
+    Fit(usize),
+    Turn(usize, i32),
+    Usual(bool),
+    /// The edge of the screen the dock stands at, and whether it is pinned there.
+    Stand(usize),
+    Pinned,
     /// Copies what helps to find a fault.
     Tell,
     Motion,
@@ -156,8 +164,6 @@ enum Hit {
     Fixed(usize),
     /// The dock's first sign, its size, and when the song goes small.
     Sign(usize),
-    Size(usize),
-    Step(i32),
     Small(usize),
     Donate,
     /// Looks for a new version: the line on the page about Dockt (true), or the one under the sections.
@@ -169,9 +175,6 @@ enum Hit {
     Rest(usize),
     /// The style of the dock's icons.
     Pack(usize),
-    /// How much the dock's signs grow under the mouse, and the room between them.
-    Grow(usize),
-    Gap(usize),
 }
 
 struct Edit {
@@ -193,6 +196,11 @@ struct Edit {
     hot: Option<Hit>,
     /// The row that is being pulled.
     pulled: Option<usize>,
+    /// The slider in the hand, and where each one lies.
+    slide: Option<Hit>,
+    slides: Vec<(Hit, Rect)>,
+    /// The last part that was asked for found no room in the notch.
+    full: bool,
     /// Rows scrolled past, when there are more than fit.
     first: usize,
     /// The colour wheel as it is drawn: for how light, how large, and the picture. And what of it is being pulled.
@@ -299,7 +307,7 @@ impl Edit {
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
-        self.first = self.first.min(self.settings.more.len().saturating_sub(ROWS));
+        self.first = self.first.min(self.rows().saturating_sub(ROWS));
     }
 
     /// Saves, tells the bar, and shows the change here too.
@@ -455,7 +463,10 @@ impl Edit {
             return self.redraw();
         }
         let of_clock = self.of_clock();
+        // The dock may have been moved by hand meanwhile.
+        let kept = Settings::load();
         let s = &mut self.settings;
+        (s.dock_side, s.dock_on, s.dock_pin) = (kept.dock_side, kept.dock_on, kept.dock_pin);
         match hit {
             Hit::Find | Hit::Other(_) | Hit::Undo => {}
             Hit::Found(n) => self.lead(n),
@@ -495,7 +506,7 @@ impl Edit {
                 unsafe { SetTimer(Some(self.hwnd), 6, 2600, None) };
             }
             Hit::Section(i) => {
-                (self.tiles.corner, self.tiles.drawing) = (None, None);
+                (self.tiles.corner, self.tiles.picks, self.tiles.drawing) = (None, false, None);
                 (self.page, self.turned) = (i, ticks());
                 crate::beat::on(self.hwnd, 5);
                 self.redraw();
@@ -503,11 +514,21 @@ impl Edit {
             }
             // The board keeps itself in the settings.
             Hit::Board(part) => {
-                crate::notch::put(part);
+                self.full = !crate::notch::put(part);
                 self.settings = Settings::load();
+                self.forget_near();
                 return self.redraw();
             }
             Hit::Arrange => return crate::notch::arrange(),
+            Hit::Fit(_) => return,
+            Hit::Turn(i, value) => s.set_fit(i, value),
+            Hit::Stand(side) => {
+                s.dock_side = side;
+                crate::dock::stand(side);
+                return self.redraw();
+            }
+            Hit::Pinned => s.dock_pin = !s.dock_pin,
+            Hit::Usual(dock) => fit_page::of(dock).iter().for_each(|&i| s.set_fit(i, crate::fit::FITS[i].usual)),
             Hit::Fixed(i) => {
                 let name = crate::settings::FIXED[i].0;
                 if s.hides(name) { s.hide.retain(|h| h != name) } else { s.hide.push(name.into()) }
@@ -522,18 +543,9 @@ impl Edit {
                 s.dock_sign = "image".into();
             }
             Hit::Sign(i) => s.dock_sign = SIGNS[i].0.into(),
-            Hit::Step(by) => s.dock_size = (s.dock_size as i32 + by).clamp(28, 96) as u32,
-            Hit::Size(i) => s.dock_size = SIZES[i].0,
             Hit::Small(i) => s.pill_small = SMALL[i].0,
             Hit::Rest(i) => s.pill_rest = REST[i].0,
             Hit::Pack(i) => s.pack = crate::packs::STYLES[i].0.into(),
-            Hit::Grow(i) => {
-                s.dock_zoom = GROW[i].0 > 100;
-                if s.dock_zoom {
-                    s.dock_grow = GROW[i].0;
-                }
-            }
-            Hit::Gap(i) => s.dock_gap = GAPS[i].0,
             Hit::Tell => {
                 let mut said = format!("Dockt {}\r\n", crate::VERSION);
                 said += &std::fs::read_to_string(join(&crate::settings::folder(), "media.txt")).unwrap_or_default();
@@ -573,6 +585,20 @@ impl Edit {
             Hit::Shade(i) => s.dark = [None, Some(false), Some(true)][i],
             Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
             Hit::Row(_) => return,
+            Hit::Side(i) if s.notched() => {
+                // Beside the clock at rest, or not. Two at the most: a third takes the place of the first.
+                let Some(name) = crate::board::Board::read(&s.board).parts().get(i).map(|p| crate::board::PARTS[*p].name.to_string()) else { return };
+                if s.near.contains(&name) { s.near.retain(|n| *n != name) } else { s.near.push(name) }
+                if s.near.len() > 2 {
+                    s.near.remove(0);
+                }
+            }
+            Hit::Off(i) if s.notched() => {
+                if let Some(part) = crate::board::Board::read(&s.board).parts().get(i) {
+                    self.press(Hit::Board(*part));
+                }
+                return;
+            }
             Hit::Side(i) => {
                 let Some(name) = s.more.get(i).cloned() else { return };
                 if s.left.contains(&name) { s.left.retain(|l| *l != name) } else { s.left.push(name) }
@@ -656,8 +682,18 @@ impl Edit {
     /// While a row is pulled: it takes the place the mouse is over.
     fn pull(&mut self, y: f32) {
         let Some(from) = self.pulled else { return };
-        let count = self.settings.more.len();
+        let parts = self.settings.notched().then(|| crate::board::Board::read(&self.settings.board).parts());
+        let count = parts.as_ref().map_or(self.settings.more.len(), Vec::len);
         let to = (((y - LIST) / ROW).floor().max(0.) as usize + self.first).min(count.saturating_sub(1));
+        if let Some(parts) = parts {
+            if to != from && from < count && crate::notch::shift(parts[from], parts[to]) {
+                self.settings = Settings::load();
+                // A swap of two large parts puts it where the other was, wherever that is in the list.
+                self.pulled = crate::board::Board::read(&self.settings.board).parts().iter().position(|p| *p == parts[from]);
+                self.redraw();
+            }
+            return;
+        }
         if to != from && from < count {
             let name = self.settings.more.remove(from);
             self.settings.more.insert(to, name);
@@ -698,7 +734,9 @@ impl Edit {
         if want.is_empty() {
             return Vec::new();
         }
-        FIND.iter().filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
+        // What only the bar has is not found by somebody who has the notch.
+        let bar = ["Bar at the top", "Swap left and right", "Clock on the left", "Status on the left", "Show on the bar", "CPU and RAM", "Window title", "Compact music player", "Match album colour", "Show player icon", "Lyrics (lrclib.net)", "Show timers and alerts"];
+        FIND.iter().filter(|(words, _)| !self.settings.notched() || !bar.contains(words)).filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
     }
 
     /// Goes to a setting the search found.
@@ -793,6 +831,7 @@ impl Edit {
         let slid = if scrolls(self.page) { self.slid } else { 0. };
         self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| if z.0.l >= LEFT { rect(z.0.l, z.0.t + slid, z.0.r, z.0.b + slid) } else { z.0 })));
         self.zones.clear();
+        self.slides.clear();
         self.canvas.mirror(crate::words::arabic(), WIDE);
         let look = self.look;
         let whole = rect(0., 0., WIDE, TALL);
@@ -1252,8 +1291,8 @@ impl Edit {
     }
 
     /// The bar: a picture of it as it is set, and each of its own things to show or to take off.
-    /// The notch: how it looks when it is small, what is on it when it is open, and where it stands.
-    fn notch_page(&mut self) {
+    /// The small notch as it is with a song.
+    fn notch_picture(&mut self) -> Rect {
         let look = self.look;
         let round = if self.square { 0. } else { rules::CARD };
         let card = rect(LEFT, HEAD, RIGHT, HEAD + 72.);
@@ -1271,7 +1310,12 @@ impl Edit {
             let x = whole.r - 28. + k as f32 * 5.;
             self.canvas.fill(rect(x, (t + b) / 2. - tall, x + 3., (t + b) / 2. + tall), look.text, own(1.5));
         }
+        card
+    }
 
+    /// The notch: how it looks when it is small, what is on it when it is open, and where it stands.
+    fn notch_page(&mut self) {
+        let card = self.notch_picture();
         self.label("Notch content", card.b + 14.);
         let board = crate::board::Board::read(&self.settings.board);
         let (mut x, mut y) = (LEFT, card.b + 38.);
@@ -1285,7 +1329,8 @@ impl Edit {
         self.chip(LEFT, y, "Customize", Hit::Arrange, false, false);
         y += 44.;
         self.label("Position", y);
-        self.switches(&[(26, 0xE96D), (1, 0xE916), (22, 0xE7F4)], y + 24.);
+        let y = self.switches(&[(26, 0xE96D), (1, 0xE916), (22, 0xE7F4)], y + 24.);
+        self.fits_of(false, y);
     }
 
     fn bar_page(&mut self) {
@@ -1370,6 +1415,7 @@ impl Edit {
             let size = s.dock_size as f32;
             let gap = s.dock_gap as f32;
             let count = if s.dock_sign == "none" { 5. } else { 6. };
+            // As it is set, a little smaller where it would not fit into the picture.
             let w = count * (size + gap) + 14.;
             let shelf = rect((card.l + card.r - w) / 2., card.b - 14. - size - 12., (card.l + card.r + w) / 2., card.b - 14.);
             self.canvas.surface(shelf, if look.radius == 0. { 0. } else { (size + 12.) * 0.3 }, &look);
@@ -1404,42 +1450,15 @@ impl Edit {
         }
         self.canvas.text("Your image: PNG or JPG, at least 256 x 256 px", rect(LEFT, top + 70., RIGHT, top + 88.), Font::Small, look.faint);
         let top = top + 66. + 32.;
-        let each = (RIGHT - LEFT - 24.) / 4.;
-        self.label("Size", top);
-        // The exact size, a step at a time, beside the four ready ones.
-        {
-            let round = if self.square { 0. } else { rules::CHIP };
-            let said = crate::words::with("{} px", &[&s.dock_size.to_string()]);
-            for (n, (by, sign)) in [(-2, "-"), (2, "+")].into_iter().enumerate() {
-                let r = if n == 1 { rect(RIGHT - 28., top - 4., RIGHT, top + 20.) } else { rect(RIGHT - 124., top - 4., RIGHT - 96., top + 20.) };
-                self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Step(by)) { 0.14 } else { 0.07 }), round);
-                self.canvas.text_in(sign, r, Font::Body, look.text, Align::Center, false);
-                self.zones.push((r, Hit::Step(by)));
-            }
-            self.canvas.text_in(&said, rect(RIGHT - 96., top - 4., RIGHT - 28., top + 20.), Font::Small, look.text, Align::Center, false);
-        }
-        for (i, (size, words)) in SIZES.iter().enumerate() {
-            let r = rect(LEFT + i as f32 * (each + 8.), top + 24., LEFT + i as f32 * (each + 8.) + each, top + 24. + 66.);
-            let picture = self.choice(r, words, s.dock_size == *size, Hit::Size(i));
-            let half = *size as f32 * 0.22;
-            let (mx, my) = ((picture.l + picture.r) / 2., (picture.t + picture.b) / 2.);
-            self.canvas.fill(rect(mx - half, my - half, mx + half, my + half), alpha(look.text, 0.3), if self.square { 0. } else { half * 0.5 });
-        }
-        let y = self.switches(&[(8, 0), (10, 0)], top + 24. + 66. + 12.);
-        // How much the signs grow under the mouse, and beside it the room between them.
-        self.label("Magnify on hover", y + 4.);
+        let y = self.switches(&[(8, 0), (10, 0)], top);
+        self.label("Position", y + 4.);
         let mut x = LEFT;
-        for (i, (grow, words)) in GROW.iter().enumerate() {
-            let on = if *grow == 100 { !s.dock_zoom } else { s.dock_zoom && s.dock_grow == *grow };
-            x = self.chip(x, y + 28., words, Hit::Grow(i), on, false);
+        for (n, words) in ["Bottom", "Left", "Right"].into_iter().enumerate() {
+            x = self.chip(x, y + 28., words, Hit::Stand(n), s.dock_side == n, false);
         }
-        let half = LEFT + (RIGHT - LEFT) / 2. + 4.;
-        self.canvas.text("Spacing", rect(half, y + 4., RIGHT, y + 24.), Font::Small, if self.led == Some("Spacing") { look.accent_text } else { look.dim });
-        let mut x = half;
-        for (i, (gap, words)) in GAPS.iter().enumerate() {
-            x = self.chip(x, y + 28., words, Hit::Gap(i), s.dock_gap == *gap, false);
-        }
-        let y = y + 64.;
+        self.canvas.text("Or drag the dock from between two icons", rect(x + 8., y + 28., RIGHT, y + 56.), Font::Small, look.dim);
+        let y = self.group(&[(0, "Pin here", s.dock_pin, Hit::Pinned)], y + 68.);
+        let y = self.fits_of(true, y);
         self.label("Icon style", y + 4.);
         // Each style shows what it does to a sign: the same small sign, drawn in that style.
         let pack = self.settings.pack.clone();
@@ -1489,6 +1508,18 @@ impl Edit {
     fn song_page(&mut self) {
         let look = self.look;
         let s = self.settings.clone();
+        // In the notch the song has one shape, and the rest of what can be chosen is for the bar alone.
+        if s.notched() {
+            let card = self.notch_picture();
+            self.label("Content", card.b + 12.);
+            let y = self.group(&[(0xE8D6u16, "Show music player", !s.hides("song"), Hit::Fixed(0))], card.b + 36.) + 4.;
+            self.label("Hide music player when paused", y);
+            let mut x = LEFT;
+            for (i, (seconds, words)) in REST.iter().enumerate() {
+                x = self.chip(x, y + 24., words, Hit::Rest(i), s.pill_rest == *seconds, false);
+            }
+            return;
+        }
         let round = if self.square { 0. } else { rules::CARD };
         let card = rect(LEFT, HEAD, RIGHT, HEAD + 88.);
         self.canvas.backdrop(card, round);
@@ -1535,25 +1566,89 @@ impl Edit {
         }
     }
 
-    /// The small widgets: what is on the bar, in its order, and what can be added.
+    /// How many things there are in the list of the widgets: on the bar, or in the notch.
+    fn rows(&self) -> usize {
+        if self.settings.notched() { crate::board::Board::read(&self.settings.board).parts().len() } else { self.settings.more.len() }
+    }
+
+    /// What was taken out of the notch does not stay beside its clock.
+    fn forget_near(&mut self) {
+        let board = crate::board::Board::read(&self.settings.board);
+        let near: Vec<String> = self.settings.near.iter().filter(|n| crate::board::number(n).is_some_and(|p| board.has(p))).cloned().collect();
+        if near != self.settings.near {
+            self.settings.near = near;
+            self.apply();
+        }
+    }
+
+    /// The city, the currencies and so on go by what is shown, wherever that is.
+    fn shows(&self, name: &str) -> bool {
+        if self.settings.notched() { self.settings.uses(name) } else { self.settings.has(name) }
+    }
+
     /// Something on the bar goes by the city.
     fn by_place(&self) -> bool {
-        ["weather", "sun", "prayer"].iter().any(|n| self.settings.has(n))
+        ["weather", "sun", "prayer"].iter().any(|n| self.shows(n))
     }
 
     /// The row of cities is for the world clock: it was asked for, or nothing else needs a city.
     fn of_clock(&self) -> bool {
-        self.settings.has("world") && (self.clock || !self.by_place())
+        self.shows("world") && (self.clock || !self.by_place())
     }
 
-    fn widgets_page(&mut self) {
+    /// What is in the notch, as it is read there. The pin puts one or two of them beside the clock at rest.
+    fn notch_list(&mut self, middle: f32, below: f32) {
         let look = self.look;
-        let card = if self.square { 0. } else { rules::CARD };
-        let ground = alpha(look.text, 0.06);
-        let middle = LEFT + (RIGHT - LEFT) * 0.5;
-        let below = LIST + ROWS as f32 * ROW + 28.;
-        self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
-        self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
+        self.canvas.text("In the notch  ·  drag to reorder", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
+        let parts = crate::board::Board::read(&self.settings.board).parts();
+        if parts.is_empty() {
+            self.canvas.text("Nothing added yet", rect(LEFT + 12., LIST, middle - 12., LIST + ROW), Font::Body, look.faint);
+        }
+        for (n, part) in parts.iter().enumerate().skip(self.first).take(ROWS) {
+            let (t, part) = (LIST + (n - self.first) as f32 * ROW, &crate::board::PARTS[*part]);
+            let row = rect(LEFT + 6., t, middle - 10., t + ROW - 4.);
+            let round = if self.square { 0. } else { rules::ROW };
+            let pulled = self.pulled == Some(n);
+            if pulled || matches!(self.hot, Some(Hit::Row(i) | Hit::Side(i) | Hit::Off(i)) if i == n) {
+                self.canvas.fill(row, if pulled { look.selected } else { look.hover }, round);
+            }
+            self.canvas.icon(0xE700, rect(row.l + 2., row.t, row.l + 30., row.b), 12., look.faint);
+            let off = rect(row.r - 30., row.t, row.r, row.b);
+            let mut end = off.l - 6.;
+            // Only what can say something in a word or two can stand beside the clock.
+            if MORE.iter().any(|m| m.0 == part.name) {
+                let on = self.settings.near.iter().any(|m| m == part.name);
+                let side = rect(off.l - self.canvas.measure(&crate::words::said("By the clock"), Font::Small) - 24., row.t + 4., off.l - 4., row.b - 4.);
+                self.canvas.fill(side, if on { look.accent } else if self.hot == Some(Hit::Side(n)) { look.selected } else { look.hover }, if self.square { 0. } else { 10. });
+                self.canvas.text_in("By the clock", side, Font::Small, if on { look.on_accent } else { look.dim }, Align::Center, false);
+                self.zones.push((side, Hit::Side(n)));
+                end = side.l - 6.;
+            }
+            let room = rect(row.l + 34., row.t, end, row.b);
+            let words = match part.name {
+                "world" if !self.settings.world.is_empty() => crate::words::with("{} time", &[&crate::words::said(&self.settings.world)]),
+                _ => crate::words::said(part.words).to_string(),
+            };
+            let font = if self.canvas.measure(&words, Font::Body) > room.w() - 2. { Font::Small } else { Font::Body };
+            self.canvas.text(&words, room, font, look.text);
+            self.canvas.icon(0xE711, off, 10., if self.hot == Some(Hit::Off(n)) { look.text } else { look.dim });
+            self.zones.push((off, Hit::Off(n)));
+            if part.name == "world" {
+                self.zones.push((room, Hit::Town));
+            }
+            self.zones.push((row, Hit::Row(n)));
+        }
+        let foot = rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.);
+        if self.full {
+            self.canvas.text("The notch is full. Take something out first.", foot, Font::Small, look.text);
+        } else if parts.len() > ROWS {
+            self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(parts.len()).to_string(), &parts.len().to_string()]), foot, Font::Small, look.faint);
+        }
+    }
+
+    /// What is on the bar, in its order.
+    fn bar_list(&mut self, middle: f32, below: f32) {
+        let look = self.look;
         self.canvas.text("On the bar  ·  drag to reorder", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
         let more = self.settings.more.clone();
         if more.is_empty() {
@@ -1596,6 +1691,23 @@ impl Edit {
         if more.len() > ROWS {
             self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
         }
+    }
+
+    /// The small widgets: what is in the notch or on the bar, and what can be added.
+    fn widgets_page(&mut self) {
+        let look = self.look;
+        let card = if self.square { 0. } else { rules::CARD };
+        let ground = alpha(look.text, 0.06);
+        let middle = LEFT + (RIGHT - LEFT) * 0.5;
+        let below = LIST + ROWS as f32 * ROW + 28.;
+        self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
+        self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
+        let notched = self.settings.notched();
+        if notched {
+            self.notch_list(middle, below);
+        } else {
+            self.bar_list(middle, below);
+        }
 
         // ---- the widgets of the desktop itself: a press puts one there or takes it away
         self.canvas.text("Desktop widgets", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
@@ -1616,39 +1728,47 @@ impl Edit {
             self.zones.push((tile, Hit::Desk(i)));
         }
 
-        // ---- every widget as a tile: a press puts it on the bar or takes it off
-        self.canvas.text("Add to bar", rect(middle + 16., HEAD + 4., RIGHT, HEAD + 26.), Font::Small, look.dim);
+        // ---- every widget as a tile: a press puts it on the bar, or into the notch, or takes it off
+        self.canvas.text(if notched { "Add to the notch" } else { "Add to bar" }, rect(middle + 16., HEAD + 4., RIGHT - 12., HEAD + 26.), Font::Small, look.dim);
         let battery = unsafe {
             let mut power = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
             windows::Win32::System::Power::GetSystemPowerStatus(&mut power).is_ok() && power.BatteryFlag & 128 == 0 && power.BatteryFlag != 255
         };
-        let each = (RIGHT - middle - 4. - 24. - 12.) / 3.;
-        let mut shown = 0;
-        for (i, (name, words)) in MORE.iter().enumerate() {
+        let tiles: Vec<(u16, &str, bool, Hit)> = if notched {
+            let board = crate::board::Board::read(&self.settings.board);
+            crate::board::PARTS.iter().enumerate().filter(|(n, _)| crate::notch::knows(*n)).map(|(n, p)| (p.sign, p.words, board.has(n), Hit::Board(n))).collect()
+        } else {
             // A PC without a battery is not offered one.
-            if *name == "battery" && !battery && !self.settings.has(name) {
-                continue;
-            }
-            let (col, row) = (shown % 3, shown / 3);
-            shown += 1;
-            let l = middle + 16. + col as f32 * (each + 6.);
-            let t = LIST + row as f32 * 50.;
-            let tile = rect(l, t, l + each, t + 44.);
-            let on = self.settings.has(name);
-            let hot = self.hot == Some(Hit::Add(i));
+            MORE.iter().enumerate().filter(|(_, m)| m.0 != "battery" || battery || self.settings.has(m.0)).map(|(i, (name, words))| {
+                let sign = match *name {
+                    "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
+                    "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, "desktops" => 0xE7C4, _ => 0xE83F
+                };
+                (sign, *words, self.settings.has(name), Hit::Add(i))
+            }).collect()
+        };
+        let across = if notched { 4 } else { 3 };
+        let gap = 6.;
+        let each = (RIGHT - middle - 4. - 24. - gap * (across - 1) as f32) / across as f32;
+        let high = ((below - 12. - LIST + gap) / tiles.len().div_ceil(across) as f32 - gap).min(44.);
+        for (n, (sign, words, on, hit)) in tiles.into_iter().enumerate() {
+            let (l, t) = (middle + 16. + (n % across) as f32 * (each + gap), LIST + (n / across) as f32 * (high + gap));
+            let (tile, hot) = (rect(l, t, l + each, t + high), self.hot == Some(hit));
             let round = if self.square { 0. } else { rules::ROW };
             self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
             if on {
                 self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
             }
-            let sign = match *name {
-                "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
-                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, "desktops" => 0xE7C4, _ => 0xE83F,
-            };
-            self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 32., tile.b), 14., if on { look.text } else { look.dim });
-            // A name of two words that is too long for one line takes two.
-            self.canvas.text_in(words, rect(tile.l + 34., tile.t, tile.r - 4., tile.b), Font::Small, look.text, Align::Left, true);
-            self.zones.push((tile, Hit::Add(i)));
+            self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 28., tile.b), 14., if on { look.text } else { look.dim });
+            // On one line in the middle of the tile, beside its sign; a name of two words that is too long takes two.
+            let room = rect(tile.l + 30., tile.t, tile.r - 4., tile.b);
+            if self.canvas.measure(&crate::words::said(words), Font::Small) <= room.w() {
+                self.canvas.text(words, room, Font::Small, look.text);
+            } else {
+                let (mid, line) = ((tile.t + tile.b) / 2., 16.);
+                self.canvas.text_in(words, rect(room.l, mid - line, room.r, mid + line), Font::Small, look.text, Align::Left, true);
+            }
+            self.zones.push((tile, hit));
         }
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here
         // Under the widgets of the desktop, so that the two never lie on each other.
@@ -1667,7 +1787,7 @@ impl Edit {
             }
             y += 36.;
         }
-        if self.settings.has("rate") {
+        if self.shows("rate") {
             let mut x = LEFT;
             self.canvas.text("Currency", rect(x, y, x + 90., y + 28.), Font::Small, look.dim);
             x += self.canvas.measure("Currency", Font::Small) + 14.;
@@ -1678,7 +1798,7 @@ impl Edit {
         }
         // Any other city or pair of currencies is typed right here; Enter takes it.
         let mut x = LEFT;
-        for (n, (words, hint, shown)) in [("Other city", "Jeddah", self.settings.has("weather") || self.settings.has("sun") || self.settings.has("prayer")), ("Other currencies", "EUR / USD", self.settings.has("rate"))].into_iter().enumerate() {
+        for (n, (words, hint, shown)) in [("Other city", "Jeddah", self.shows("weather") || self.shows("sun") || self.shows("prayer")), ("Other currencies", "EUR / USD", self.shows("rate"))].into_iter().enumerate() {
             if !shown {
                 continue;
             }
@@ -1793,6 +1913,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let p = e.spot(l);
                         return e.pull_pad(p.x);
                     }
+                    if let Some(hit) = e.slide {
+                        let p = e.spot(l);
+                        return e.slid_to(hit, p.x);
+                    }
                     if e.tiles.line.is_some() {
                         let p = e.spot(l);
                         return e.draw_line(dot(p.x, p.y + e.slid));
@@ -1823,6 +1947,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         n => e.other_line[n - 1].letter(&mut e.other[n - 1], w.0 as u32),
                     };
                     if did {
+                        e.tiles.from = 0;
                         e.redraw();
                     }
                 });
@@ -1869,7 +1994,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.redraw();
                     }
                     VK_ESCAPE if e.tiles.corner.is_some() || e.tiles.drawing.is_some() => {
-                        (e.tiles.corner, e.tiles.drawing, e.focus) = (None, None, 0);
+                        (e.tiles.corner, e.tiles.picks, e.tiles.drawing, e.focus) = (None, false, None, 0);
                         e.redraw();
                     }
                     VK_ESCAPE if !e.typed.is_empty() => {
@@ -1935,6 +2060,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.pull_pad(p.x);
                         return e.redraw();
                     }
+                    if let Some(hit) = e.at(l).filter(|h| e.slides.iter().any(|s| s.0 == *h)) {
+                        e.slide = Some(hit);
+                        SetCapture(hwnd);
+                        let p = e.spot(l);
+                        e.slid_to(hit, p.x);
+                        return e.redraw();
+                    }
                     if let Some(Hit::Tile(tiles_page::Tap::Line(id))) = e.at(l) {
                         e.tiles.line = Some(id);
                         SetCapture(hwnd);
@@ -1956,6 +2088,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.tiles.pad.take().is_some() {
                         _ = ReleaseCapture();
                         return e.apply();
+                    }
+                    if let Some(hit) = e.slide.take() {
+                        _ = ReleaseCapture();
+                        return e.slid_out(hit);
                     }
                     if e.tiles.line.take().is_some() {
                         _ = ReleaseCapture();
@@ -2000,13 +2136,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|e| {
                     let up = (w.0 >> 16) as i16 > 0;
+                    if e.corner_wheel(up) {
+                        return;
+                    }
                     if scrolls(e.page) {
                         e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
                         e.slid_at = ticks();
                         // The beat carries the scrolling until it has arrived.
                         crate::beat::on(e.hwnd, 5);
                     }
-                    let most = e.settings.more.len().saturating_sub(ROWS);
+                    let most = e.rows().saturating_sub(ROWS);
                     e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };
                     e.redraw();
                 });
@@ -2029,7 +2168,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

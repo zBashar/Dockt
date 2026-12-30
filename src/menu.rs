@@ -90,7 +90,7 @@ impl Menu {
     }
 
     fn show(&mut self, owner: HWND, answer: u32, lines: Vec<Line>, up: bool) {
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::MENUS);
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
@@ -343,7 +343,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::MENUS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let menu = Menu { hwnd, canvas, look: Look::read(&theme), square: false, lines: Vec::new(), owner: HWND::default(), answer: 0, hot: None, born: 0, gone: 0, wide: 200., up: false };
         THE.with(|s| *s.borrow_mut() = Some(menu));

@@ -88,19 +88,6 @@ fn sheet(round: bool) -> isize {
         h.0 as isize
     }
 }
-
-fn dress(thumb: isize, r: RECT, opacity: u8) {
-    let about = DWM_THUMBNAIL_PROPERTIES {
-        dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-        rcDestination: r,
-        opacity,
-        fVisible: true.into(),
-        fSourceClientAreaOnly: false.into(),
-        ..Default::default()
-    };
-    unsafe { _ = DwmUpdateThumbnailProperties(thumb, &about) };
-}
-
 /// A piece of a picture: what of the window it shows, and where on ours. None: it is not needed now.
 type Piece = Option<(RECT, RECT)>;
 
@@ -517,7 +504,11 @@ impl Stage {
                 let mut thumbs = Vec::new();
                 for (window, r) in ground.iter().filter(|g| touch(&g.1, &at)) {
                     if let Ok(t) = unsafe { DwmRegisterThumbnail(hwnd(own), hwnd(*window)) } {
-                        dress(t, RECT { left: (r[0] - at[0]) as i32, top: (r[1] - at[1]) as i32, right: (r[2] - at[0]) as i32, bottom: (r[3] - at[1]) as i32 }, 255);
+                        // Asked for by its place: with several screens Windows takes the desktop's picture to be only
+                        // as large as the first of them, and would draw that out over all.
+                        let (l, top, right, b) = (r[0].max(at[0]), r[1].max(at[1]), r[2].min(at[2]), r[3].min(at[3]));
+                        let part = |x: f32, y: f32| RECT { left: (l - x) as i32, top: (top - y) as i32, right: (right - x) as i32, bottom: (b - y) as i32 };
+                        piece(t, Some((part(r[0], r[1]), part(at[0], at[1]))), 255);
                         thumbs.push(t);
                     }
                 }

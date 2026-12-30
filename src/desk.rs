@@ -117,7 +117,7 @@ impl Desk {
             let instance = GetModuleHandleW(None).unwrap_or_default();
             let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
             let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-            let theme = Settings::load().theme();
+            let theme = Settings::load().theme_of(crate::settings::DESK);
             let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
             let mut widget = Widget { hwnd, canvas, kind, size: size.min(2), held: None, carried: false, aim: None, zones: Vec::new(), hot: None, cover: None, born: ticks(), typed: String::new(), line: Default::default(), raised: false, look_until: 0 };
             // A new one takes the first free place down the right side of the screen.
@@ -534,7 +534,7 @@ pub fn fore(desktop: bool) {
 /// The settings changed: the widgets take the new look.
 pub fn read() {
     with(|d| {
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::DESK);
         d.look = Look::read(&theme);
         d.square = theme.square();
         for x in &d.widgets {
@@ -796,7 +796,7 @@ pub fn start() {
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
     }
-    let theme = Settings::load().theme();
+    let theme = Settings::load().theme_of(crate::settings::DESK);
     let desk = Desk { look: Look::read(&theme), square: theme.square(), widgets: Vec::new() };
     THE.with(|s| *s.borrow_mut() = Some(desk));
     let kept = std::fs::read_to_string(file()).unwrap_or_default();

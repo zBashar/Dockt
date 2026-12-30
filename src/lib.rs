@@ -23,6 +23,7 @@ pub mod edit;
 mod eye;
 pub mod field;
 pub mod find;
+pub mod fit;
 pub mod glass;
 pub mod json;
 pub mod drawn;

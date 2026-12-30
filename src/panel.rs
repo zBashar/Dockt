@@ -345,7 +345,7 @@ impl Panel {
         self.todo = lists::read(lists::TODO);
         self.shelf = lists::read(lists::SHELF);
         self.today();
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::NOTCH);
         self.look = Look::read(&theme);
         self.badge = None;
         self.square = theme.square();
@@ -1129,7 +1129,7 @@ pub fn start() -> Win {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
         let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));

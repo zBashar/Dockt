@@ -4,7 +4,14 @@
 use std::collections::HashMap;
 
 /// The layouts that come with Dockt, by what people read.
-pub const LAYOUTS: [&str; 8] = ["Main left", "Main centre", "Rows", "3 columns", "4 columns", "Wide middle", "Grid", "Main right"];
+pub const LAYOUTS: [&str; 9] = ["Main left", "Main centre", "Rows", "3 columns", "4 columns", "Wide middle", "Grid", "Main right", "Golden spiral"];
+/// The one that is there at first: the first window has the golden share of the room, the next one the golden share of
+/// what is left, and so on, round and round.
+pub const GOLDEN: usize = 8;
+/// In which order they are offered.
+pub const ORDER: [usize; 9] = [GOLDEN, 0, 1, 2, 3, 4, 5, 6, 7];
+/// The larger part of the golden ratio.
+const LARGE: f32 = 0.618_034;
 /// A layout drawn by hand has its own number and this.
 pub const OWN: usize = 1000;
 /// The smallest part of a room that a pulled line leaves.
@@ -69,8 +76,12 @@ pub fn build(layout: usize, n: usize, own: &[Own]) -> Node {
     if layout >= OWN {
         return match own.iter().find(|o| o.id == layout - OWN) {
             Some(o) => fit(&o.tree, n),
-            None => build(0, n, own),
+            None => build(GOLDEN, n, own),
         };
+    }
+    if layout == GOLDEN {
+        // Without a screen to look at: one that is a little wide.
+        return golden(&(0..n).collect::<Vec<_>>(), 0, [1.6, 1.]);
     }
     let sides = |from: usize| -> (Vec<usize>, Vec<usize>) { ((from..n).step_by(2).collect(), (from + 1..n).step_by(2).collect()) };
     match layout {
@@ -121,6 +132,161 @@ pub fn build(layout: usize, n: usize, own: &[Own]) -> Node {
             if layout == 7 { split(false, 1, 0.5, rest, big) } else { split(false, 1, 0.5, big, rest) }
         }
     }
+}
+
+/// These windows in a golden spiral in a room of this size: each splits the longer side. `turned` says at which splits
+/// (a bit for each) it is the other side instead.
+fn golden(all: &[usize], turned: u32, size: [f32; 2]) -> Node {
+    fn go(all: &[usize], turned: u32, size: [f32; 2], deep: u32, sides: [bool; 2]) -> Node {
+        if all.len() < 2 {
+            return Node::Leaf(all.first().copied().unwrap_or(0));
+        }
+        let down = (size[1] > size[0]) != (turned >> deep.min(31) & 1 == 1);
+        let i = down as usize;
+        let (mut left, mut next) = (size, sides);
+        left[i] *= 1. - LARGE;
+        next[i] = !next[i];
+        let rest = go(&all[1..], turned, left, deep + 1, next);
+        let one = Node::Leaf(all[0]);
+        // Left, above, right, below, and round again.
+        let id = 9500 + deep * 2 + i as u32;
+        if sides[i] { split(down, id, 1. - LARGE, rest, one) } else { split(down, id, LARGE, one, rest) }
+    }
+    go(all, turned, size, 0, [false; 2])
+}
+
+/// Groups beside each other (`across`: under each other), each of the same size, the windows of a group the other way.
+fn shelves(groups: &[Vec<usize>], across: bool, id: u32) -> Node {
+    let one = share(&groups[0], !across, id * 10 + groups.len() as u32);
+    if groups.len() == 1 { one } else { split(across, id * 1000 + groups.len() as u32, 1. / groups.len() as f32, one, shelves(&groups[1..], across, id)) }
+}
+
+/// The layout for windows of which some cannot be small: `least` says how small each can be at best. None of them may
+/// lie over another, so if the layout itself has no room for them as they are, those that need more take the larger
+/// places; else they lie in a spiral that turns another way, or in columns or rows; and only if the screen is too small
+/// for all of them do some share one place, one wholly behind the other. Gives the places, and who shares whose.
+pub fn arrange(layout: usize, n: usize, own: &[Own], area: Four, half: f32, least: &[[f32; 2]]) -> (Node, Vec<(usize, usize)>) {
+    let size = [area[2] - area[0], area[3] - area[1]];
+    let first = if layout == GOLDEN && n > 1 { golden(&(0..n).collect::<Vec<_>>(), 0, size) } else { build(layout, n, own) };
+    let least: Vec<[f32; 2]> = (0..n).map(|i| least.get(i).copied().unwrap_or_default()).collect();
+    if n < 2 || goes(&first, &least, half, size) {
+        return (first, Vec::new());
+    }
+    // Those that share a place count as one that is as large as the larger of them.
+    let mut groups: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    loop {
+        let needs: Vec<[f32; 2]> = groups.iter().map(|g| [0, 1].map(|i| g.iter().map(|w| least[*w][i]).fold(0., f32::max))).collect();
+        let whole = groups.len() == n;
+        if let Some(tree) = other(whole.then_some(&first), &needs, half, size) {
+            let mut tree = tree;
+            fn name(node: &mut Node, groups: &[Vec<usize>]) {
+                match node {
+                    Node::Leaf(i) => *i = groups[*i][0],
+                    Node::Split { kids, .. } => {
+                        name(&mut kids.0, groups);
+                        name(&mut kids.1, groups);
+                    }
+                }
+            }
+            name(&mut tree, &groups);
+            return (tree, groups.iter().flat_map(|g| g[1..].iter().map(|w| (*w, g[0]))).collect());
+        }
+        // The two later ones that are most alike in size; the first keeps its own as long as there are others.
+        let from = (groups.len() > 2) as usize;
+        let apart = |a: usize, b: usize| [0, 1].iter().map(|&i| (needs[a][i] - needs[b][i]).abs()).sum::<f32>() + 200. * (groups[a].len() + groups[b].len()) as f32;
+        let pairs = (from..groups.len()).flat_map(|a| (a + 1..groups.len()).map(move |b| (a, b)));
+        let Some((a, b)) = pairs.min_by(|x, y| apart(x.0, x.1).total_cmp(&apart(y.0, y.1))) else { return (Node::Leaf(0), (1..n).map(|w| (w, 0)).collect()) };
+        let more = groups.remove(b);
+        groups[a].extend(more);
+    }
+}
+
+/// Whether there is room for all as small as they can be.
+fn goes(node: &Node, least: &[[f32; 2]], half: f32, size: [f32; 2]) -> bool {
+    let n = needs(node, least, half);
+    n[0] <= size[0] + 0.5 && n[1] <= size[1] + 0.5
+}
+
+fn other(first: Option<&Node>, least: &[[f32; 2]], half: f32, size: [f32; 2]) -> Option<Node> {
+    let n = least.len();
+    if n == 1 {
+        return Some(Node::Leaf(0));
+    }
+    let room = |i: &usize| (least[*i][0] + 2. * half) * (least[*i][1] + 2. * half);
+    if (0..n).map(|i| room(&i)).sum::<f32>() > size[0] * size[1] + 1. {
+        return None;
+    }
+    let mut large: Vec<usize> = (0..n).collect();
+    large.sort_by(|a, b| room(b).total_cmp(&room(a)));
+    // The same places, the large ones for those that need them.
+    if let Some(first) = first {
+        let mut all = Vec::new();
+        places(first, [0., 0., size[0], size[1]], 0., &|_, at, _| at, &mut all);
+        all.sort_by(|a, b| ((b.1[2] - b.1[0]) * (b.1[3] - b.1[1])).total_cmp(&((a.1[2] - a.1[0]) * (a.1[3] - a.1[1]))));
+        let mut to = vec![0; n];
+        all.iter().zip(&large).for_each(|(leaf, w)| to[leaf.0] = *w);
+        fn turn(node: &mut Node, to: &[usize]) {
+            match node {
+                Node::Leaf(i) => *i = to[*i],
+                Node::Split { kids, .. } => {
+                    turn(&mut kids.0, to);
+                    turn(&mut kids.1, to);
+                }
+            }
+        }
+        let mut tree = first.clone();
+        turn(&mut tree, &to);
+        if goes(&tree, least, half, size) {
+            return Some(tree);
+        }
+    }
+    // A spiral that turns elsewhere, as late and as seldom as it can.
+    let usual: Vec<usize> = (0..n).collect();
+    let mut turns: Vec<u32> = (0..1u32 << (n - 1).min(11)).collect();
+    turns.sort_by_key(|t| (t.count_ones(), std::cmp::Reverse(t.trailing_zeros())));
+    for order in [&usual, &large] {
+        if let Some(tree) = turns.iter().map(|t| golden(order, *t, size)).find(|t| goes(t, least, half, size)) {
+            return Some(tree);
+        }
+    }
+    // Columns or rows, about as many as make them square.
+    let best = (n as f32 * size[0] / size[1].max(1.)).sqrt();
+    let mut counts: Vec<usize> = (1..=n).collect();
+    counts.sort_by(|a, b| (*a as f32 - best).abs().total_cmp(&(*b as f32 - best).abs()));
+    for count in counts {
+        for across in [false, true] {
+            let (wide, tall) = (across as usize, !across as usize);
+            let long = |w: usize| least[w][tall] + 2. * half;
+            // Each into the group with the most room left; or those of the same width together, one group after the other.
+            let mut by_long = usual.clone();
+            by_long.sort_by(|a, b| long(*b).total_cmp(&long(*a)));
+            let mut even: Vec<(f32, Vec<usize>)> = vec![(0., Vec::new()); count];
+            for w in by_long {
+                if let Some(g) = even.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) {
+                    g.0 += long(w);
+                    g.1.push(w);
+                }
+            }
+            let mut by_wide = usual.clone();
+            by_wide.sort_by(|a, b| least[*b][wide].total_cmp(&least[*a][wide]));
+            let mut full: Vec<(f32, Vec<usize>)> = vec![(0., Vec::new()); count];
+            for w in by_wide {
+                let at = full.iter().position(|g| g.0 + long(w) <= size[tall] + 0.5).unwrap_or(count - 1);
+                full[at].0 += long(w);
+                full[at].1.push(w);
+            }
+            for groups in [even, full] {
+                let mut groups: Vec<Vec<usize>> = groups.into_iter().map(|g| g.1).filter(|g| !g.is_empty()).collect();
+                groups.iter_mut().for_each(|g| g.sort());
+                groups.sort();
+                let tree = shelves(&groups, across, 90 + across as u32);
+                if goes(&tree, least, half, size) {
+                    return Some(tree);
+                }
+            }
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- drawn by hand
@@ -484,6 +650,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn many_windows_never_lie_over_each_other() {
+        // Small ones of ours, a browser, one that will not shrink, and one that is large.
+        let kinds = [[220., 140.], [486., 88.], [604., 380.], [500., 400.], [940., 600.]];
+        for size in [[1920., 1000.], [2560., 1340.], [5120., 1340.]] {
+            for layout in (0..LAYOUTS.len()).chain([OWN + 1]) {
+                for n in 2..16 {
+                    for mix in 0..5 {
+                        let least: Vec<[f32; 2]> = (0..n).map(|i| if mix == 0 { kinds[0] } else { kinds[(i * mix + i / 3) % 5] }).collect();
+                        let (tree, behind) = arrange(layout, n, &own(), [0., 0., size[0], size[1]], 8., &least);
+                        let mut out = Vec::new();
+                        let max: Vec<[f32; 2]> = (0..n).map(|i| behind.iter().filter(|b| b.1 == i).fold(least[i], |m, b| [m[0].max(least[b.0][0]), m[1].max(least[b.0][1])])).collect();
+                        lay(&tree, [0., 0., size[0], size[1]], 8., &|_, at| at, &max, &mut out);
+                        assert_eq!(out.len() + behind.len(), n);
+                        if mix == 0 {
+                            assert!(behind.is_empty(), "{size:?} {layout} {n}");
+                        }
+                        for (i, (w, a)) in out.iter().enumerate() {
+                            assert!(a[2] - a[0] >= max[*w][0] - 1. && a[3] - a[1] >= max[*w][1] - 1. && a[0] >= 0. && a[1] >= 0. && a[2] <= size[0] + 1. && a[3] <= size[1] + 1., "{size:?} {layout} {n} {mix} {a:?}");
+                            for (_, b) in &out[i + 1..] {
+                                assert!(a[2] <= b[0] + 0.5 || b[2] <= a[0] + 0.5 || a[3] <= b[1] + 0.5 || b[3] <= a[1] + 0.5, "{size:?} {layout} {n} {mix}: {a:?} {b:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_spiral_has_golden_shares() {
+        let mut out = Vec::new();
+        lay(&arrange(GOLDEN, 5, &[], [0., 0., 2560., 1440.], 0., &[]).0, [0., 0., 2560., 1440.], 0., &|_, at| at, &[], &mut out);
+        out.sort_by_key(|o| o.0);
+        for pair in out.windows(2).take(3) {
+            let by = area(&pair[0].1) / area(&pair[1].1);
+            assert!((by - 1.618 * 1.618).abs() < 1.1 && by > 1.5, "{by}");
+        }
+        assert!((out[0].1[2] - 1582.).abs() < 1.);
     }
 
     #[test]

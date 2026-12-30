@@ -298,7 +298,7 @@ fn under(screen: HMONITOR) -> i32 {
     use windows::Win32::UI::HiDpi::*;
     let (mut x, mut y) = (96, 96);
     unsafe { _ = GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
-    ((crate::notch::STRIP + 12.) * x as f32 / 96.) as i32
+    ((crate::fit::strip() + 12.) * x as f32 / 96.) as i32
 }
 
 /// The files of all programs that ever had a sign by the clock, in small letters. None: this Windows keeps no such list.

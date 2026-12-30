@@ -39,6 +39,8 @@ pub const SAME: usize = 9;
 
 /// The board of the notch opens, where this hangs: it makes room.
 pub const GONE: usize = 10;
+/// The keyboard writes another language now, whatever changed it.
+pub const WRITES: usize = 11;
 /// How far down it hangs under the notch now, in its own measure: notifications go below it.
 static HANGS: AtomicI32 = AtomicI32::new(0);
 pub fn hangs() -> f32 {
@@ -64,6 +66,28 @@ pub fn chooses() -> bool {
 pub fn press(what: usize) {
     unsafe { _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as _)), WM_DO, WPARAM(what), LPARAM(0)) }
 }
+/// Watches which language the window in front writes: Alt+Shift, Ctrl+Shift, a click on the sign of Windows and other
+/// programs change it without telling anybody. Another window with a language of its own is not a change.
+fn listen() {
+    let mut was = (0isize, 0isize, 0u64);
+    let mut lost = 0u64;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        crate::tasks::find_front(&mut lost);
+        let now = crate::system::keyboard_of_front();
+        if front != was.0 {
+            was = (front, now, ticks());
+        } else if now != was.1 && now != 0 {
+            let settled = ticks() - was.2 > 300 && was.1 != 0;
+            was.1 = now;
+            if settled {
+                press(WRITES);
+            }
+        }
+    }
+}
+
 /// What the bar of Windows for the sound and the brightness wants to say, when it comes up although this program took
 /// the keys: a headset changed the sound, or a key of the laptop the brightness. True: this program says it itself.
 pub fn heard() -> bool {
@@ -148,6 +172,8 @@ struct Pop {
     off: bool,
     languages: Vec<(String, String)>,
     chosen: usize,
+    /// When the next language was last asked for with its key.
+    asked: u64,
     /// Where the light behind the chosen one is: it glides.
     light: f32,
     /// Only the screens Windows can really use are offered.
@@ -253,6 +279,27 @@ impl Pop {
         self.come(Kind::Sound, STAYS);
     }
 
+    /// Says which language is written now: the notch does it beside its clock, and without the notch all of them show here.
+    fn writes(&mut self, all: Vec<(isize, String, String)>, from: usize) {
+        follow(STAYS);
+        let new = &all[self.chosen];
+        if crate::notch::writes(&new.1, &new.2, 1800) {
+            if self.there() && self.kind == Kind::Language {
+                self.leave();
+            }
+            return;
+        }
+        // The open board shows it by itself.
+        if crate::notch::opened() {
+            return;
+        }
+        self.languages = all.into_iter().map(|l| (l.1, l.2)).collect();
+        if !(self.there() && self.kind == Kind::Language) {
+            self.light = from.min(self.languages.len() - 1) as f32;
+        }
+        self.come(Kind::Language, STAYS);
+    }
+
     fn song(&self) -> Option<crate::media::Song> {
         (self.kind == Kind::Sound).then(|| crate::bar::glance().and_then(|g| g.song)).flatten()
     }
@@ -293,14 +340,21 @@ impl Pop {
                     return;
                 }
                 // Pressed again while the window in front has not followed yet, it goes on from the last choice.
-                let from = if self.there() && self.kind == Kind::Language { self.chosen } else { all.iter().position(|l| l.0 == crate::system::keyboard_of_front()).unwrap_or(0) };
+                let from = if now.saturating_sub(self.asked) < 700 { self.chosen } else { all.iter().position(|l| l.0 == crate::system::keyboard_of_front()).unwrap_or(0) };
+                self.asked = now;
                 self.chosen = (from + 1) % all.len();
                 crate::system::use_keyboard(all[self.chosen].0);
-                self.languages = all.into_iter().map(|l| (l.1, l.2)).collect();
-                if !(self.there() && self.kind == Kind::Language) {
-                    self.light = from as f32;
+                self.writes(all, from);
+            }
+            WRITES => {
+                // What was asked for by its own key is already said.
+                if now.saturating_sub(self.asked) < 700 {
+                    return;
                 }
-                self.come(Kind::Language, STAYS);
+                let all = crate::system::languages();
+                let Some(is) = all.iter().position(|l| l.0 == crate::system::keyboard_of_front()) else { return };
+                let from = std::mem::replace(&mut self.chosen, is);
+                self.writes(all, from);
             }
             PROJECT => {
                 if self.there() && self.kind == Kind::Project {
@@ -339,7 +393,7 @@ impl Pop {
         let there = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         if !there {
             let settings = Settings::load();
-            let theme = settings.theme();
+            let theme = settings.theme_of(crate::settings::NOTCH);
             self.look = Look::read(&theme);
             self.canvas.floats.set(settings.notched());
             if settings.notched() {
@@ -788,15 +842,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 
 /// Makes the hidden window. On the thread that handles the messages.
 pub fn start() {
+    std::thread::spawn(listen);
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 320, 60, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), spout: None, way: Way::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
+        let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, asked: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), spout: None, way: Way::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
         THE.with(|s| *s.borrow_mut() = Some(pop));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         std::thread::spawn(|| {

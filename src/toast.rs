@@ -187,7 +187,7 @@ impl Toast {
         let now = ticks();
         if self.cards.is_empty() {
             let settings = Settings::load();
-            let theme = settings.theme();
+            let theme = settings.theme_of(crate::settings::NOTCH);
             self.look = Look::read(&theme);
             self.canvas.floats.set(settings.notched());
             if settings.notched() {
@@ -820,7 +820,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, WIDE as i32, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), spout: None, avoid: None, zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(toast));

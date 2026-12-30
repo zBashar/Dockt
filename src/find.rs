@@ -43,7 +43,9 @@ pub const WM_FILM: u32 = WM_APP + 36;
 const WIDTH: f32 = 700.;
 /// As one piece with the notch: the row at its top with the clock, and how tall its window is, all in all.
 const HEAD: f32 = 46.;
-pub const ALL: f32 = crate::notch::TOP + HEAD + TALL + crate::notch::ROOM;
+pub fn all() -> f32 {
+    crate::fit::top() + HEAD + TALL + crate::notch::ROOM
+}
 /// The window is never asked to be lower than this, where the screen has the room.
 const TALL: f32 = 600.;
 const PAD: f32 = rules::PAD;
@@ -555,18 +557,19 @@ struct Grown {
     /// Since when it leaves the board's shape for the small one, which is where it goes back to.
     since: u64,
     origin: Dot,
+    /// It comes from behind the top edge of its screen and goes back there.
+    hangs: bool,
+    apart: bool,
 }
 
 /// What the compositor moves while Start comes out of the notch and goes back into it.
 #[derive(Clone, Copy)]
 enum On {
-    Glass,
+    /// The ground, its edge and the line around it.
+    Shape(Piece),
     Pill(Rect),
     /// Everything Start shows.
     All,
-    /// A corner of the line around it, or a side: right or upright, and low or far.
-    Corner(bool, bool),
-    Side(bool, bool),
     Clock,
 }
 
@@ -1083,14 +1086,17 @@ impl Find {
             if self.notch.is_some() {
                 // Where the board of the notch is, so that one grows out of the other; about half the screen tall.
                 let mut old = RECT::default();
-                if let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
+                if self.notch.is_some_and(|g| !g.apart)
+                    && let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
                     _ = GetWindowRect(notch, &mut old);
                 }
                 let w = if old.right > old.left { old.right - old.left } else { ((WIDTH + 2. * crate::notch::ROOM) * scale) as i32 };
-                self.cap = TALL.min((area.bottom - all.top) as f32 / scale - crate::notch::TOP - HEAD - 16.);
+                // An odd leftover would put it half a pixel beside the middle.
+                let w = w + (all.right - all.left - w).rem_euclid(2);
+                self.cap = TALL.min((area.bottom - all.top) as f32 / scale - crate::fit::top() - HEAD - 16.);
                 (self.top, self.rest) = (true, ((all.left + all.right - w) / 2, all.top));
-                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, (ALL * scale) as i32, SWP_NOACTIVATE);
-                self.canvas.own_rows.set((crate::notch::STRIP * scale) as usize);
+                _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, (self::all() * scale) as i32, SWP_NOACTIVATE);
+                self.canvas.own_rows.set((crate::fit::strip() * scale) as usize);
                 self.canvas.resize();
                 return;
             }
@@ -1107,7 +1113,7 @@ impl Find {
         crate::pace::begin("Start opens", 600);
         self.take_back();
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::PANELS);
         self.look = Look::read(&theme);
         self.canvas.floats.set(settings.notched());
         if settings.notched() {
@@ -1134,24 +1140,24 @@ impl Find {
         self.pinned = tasks::pinned();
         let still_here = self.notch.filter(|_| unsafe { IsWindowVisible(self.hwnd).as_bool() });
         let lent = if still_here.is_some() { None } else { crate::notch::lend() };
-        self.notch = still_here.or(lent.map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.) }));
+        self.notch = still_here.or(lent.as_ref().map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: crate::fit::figures(), small: Rect::default(), since: 0, origin: dot(0., 0.), hangs: lent.as_ref().is_some_and(|l| l.hangs), apart: lent.as_ref().is_some_and(|l| l.apart) }));
         self.size();
         // Notifications that are out make room for it and come again beside it.
         if self.notch.is_some() {
             let (s, all) = (self.canvas.scale(), self.screen.all);
             let (mid, half) = ((all.left + all.right) / 2, (WIDTH * s / 2.) as i32);
-            crate::toast::aside(RECT { left: mid - half, top: all.top, right: mid + half, bottom: all.top + (ALL * s) as i32 });
+            crate::toast::aside(RECT { left: mid - half, top: all.top, right: mid + half, bottom: all.top + (self::all() * s) as i32 });
         }
-        if let (Some(g), Some((shape, round, open))) = (&mut self.notch, lent) {
+        if let (Some(g), Some(crate::notch::Lent { shape, round, open, .. })) = (&mut self.notch, lent) {
             let (s, (x, y)) = (self.canvas.scale(), self.rest);
             let own = |r: RECT| rect((r.left - x) as f32 / s, (r.top - y) as f32 / s, (r.right - x) as f32 / s, (r.bottom - y) as f32 / s);
             let mut size = RECT::default();
             unsafe { _ = GetClientRect(self.hwnd, &mut size) };
-            (g.from, g.round, g.clock) = (own(shape), round, 15. + 57. * open);
+            (g.from, g.round, g.clock) = (own(shape), round, { let small = crate::fit::figures(); small + (72. - small) * open });
             g.small = crate::notch::home().map_or(g.from, own);
             // Straight out of the small one there is nothing to leave.
             g.since = if open > 0.02 { ticks() } else { 0 };
-            g.origin = dot((size.right as f32 / s - WIDTH) / 2., crate::notch::TOP + HEAD);
+            g.origin = dot((size.right as f32 / s - WIDTH) / 2., crate::fit::top() + HEAD);
             self.canvas.aside.set(if open > 0.02 { 2 } else { 0 });
             // The board leaves within this shape from the first picture on.
             GLASS.set(Some((shape, round)));
@@ -1199,6 +1205,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            crate::notch::returns();
             crate::pace::begin("Start closes", 500);
             if self.notch.is_some() {
                 // What is typed from now on is for the program that was in front; a moment later, so that one that is
@@ -1343,6 +1350,11 @@ impl Find {
                 staged = None;
                 self.canvas.stage_leave();
             }
+        }
+        if self.staged.is_none()
+            && let Some(g) = self.notch
+        {
+            self.canvas.slide(&[self.slid(g)], 1.);
         }
         if self.notch.is_some() {
             self.canvas.grow_from(1., true);
@@ -1522,7 +1534,7 @@ impl Find {
         let (look, square) = (self.look, self.square);
         let (end, round) = (self.end(g), if square { 0. } else { rules::PANEL.max(crate::notch::ROUND) });
         let mut on = Vec::new();
-        on.extend(self.canvas.stage_layer(Lies::Within, end, || self.canvas.bare(end, round, &look)).map(|r| (On::Glass, r)));
+        on.extend(self.canvas.stage_ground(end, round, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         if self.canvas.drops.get() && look.glass && !square {
             let pill = g.small;
             on.extend(self.canvas.stage_layer(Lies::Within, pill, || self.canvas.parting(pill, pill.h() / 2., 1., &look)).map(|r| (On::Pill(pill), r)));
@@ -1535,25 +1547,9 @@ impl Find {
             self.canvas.mirror(false, WIDTH);
             on.extend(self.canvas.stage_shut(Lies::Within, aside).map(|r| (On::All, r)));
         }
-        if let Some(sheet) = self.canvas.stage_sheet(end, || self.canvas.rim(end, round, &look)) {
-            let c = if square { 4. } else { round };
-            for (right, low) in [(false, false), (false, true), (true, false), (true, true)] {
-                let (l, t) = (if right { end.r - c } else { end.l }, if low { end.b - c } else { end.t });
-                let r = rect(l, t, l + c, t + c);
-                self.canvas.stage_cut(Lies::Over, sheet, r);
-                on.push((On::Corner(right, low), r));
-                let r = match (right, low) {
-                    (false, false) => rect(end.l + c, end.t, end.r - c, end.t + 3.),
-                    (false, true) => rect(end.l + c, end.b - 3., end.r - c, end.b),
-                    (true, false) => rect(end.l, end.t + c, end.l + 3., end.b - c),
-                    (true, true) => rect(end.r - 3., end.t + c, end.r, end.b - c),
-                };
-                self.canvas.stage_cut(Lies::Over, sheet, r);
-                on.push((On::Side(right, low), r));
-            }
-        }
+        on.extend(self.canvas.stage_rim(end, round, &look).into_iter().map(|(p, r)| (On::Shape(p), r)));
         let (time, _) = crate::bar::clock_now(Settings::load().seconds);
-        let (middle, half) = (dot((end.l + end.r) / 2., crate::notch::TOP + 26.), self.canvas.figures_wide(&time) * 10. + 8.);
+        let (middle, half) = (dot((end.l + end.r) / 2., crate::fit::top() + 26.), self.canvas.figures_wide(&time) * 10. + 8.);
         on.extend(self.canvas.stage_layer(Lies::Over, rect(middle.x - half, middle.y - 16., middle.x + half, middle.y + 16.), || self.canvas.figures(&time, middle, 20., look.text)).map(|r| (On::Clock, r)));
         if !self.canvas.unseen() || !self.canvas.stage_ready() {
             return;
@@ -1571,10 +1567,12 @@ impl Find {
         const EVERY: u64 = 8;
         let Some(mut g) = self.notch else { return };
         let (aim, swing) = if self.gone > 0 { (0., pour::SHUT) } else { (1., QUICK) };
+        let mut slides = vec![self.slid(g)];
         let mut film = vec![self.moment(g, now)];
         for n in 1..160 {
             let moves = g.way.step(now + n * EVERY, aim, swing);
             film.push(self.moment(g, now + n * EVERY));
+            slides.push(self.slid(g));
             if !moves {
                 break;
             }
@@ -1582,38 +1580,42 @@ impl Find {
         if !self.canvas.stage_play(&film, EVERY as f32) {
             self.staged = None;
             self.redraw();
+        } else {
+            self.canvas.slide(&slides, EVERY as f32);
         }
+    }
+
+    /// How far above its place all of it stands: on a screen without a clock it comes from behind the edge, and out of
+    /// the open board it does not come but only goes.
+    fn slid(&self, g: Grown) -> f32 {
+        if g.hangs && (g.since == 0 || self.gone > 0) { crate::notch::above(pour::soft(g.way.at, 0., 0.35)) } else { 0. }
     }
 
     fn moment(&self, g: Grown, now: u64) -> Moment {
         let way = self.on_way(g, now);
-        let (shape, end, c) = (way.shape, self.end(g), if self.square { 4. } else { way.round });
+        let (shape, end) = (way.shape, self.end(g));
+        let round = self.canvas.corner_now(shape, way.round, &self.look);
+        let c = if self.square { 1. } else { round / self.canvas.corner_now(end, rules::PANEL.max(crate::notch::ROUND), &self.look).max(1.) };
         let k = way.size / 20.;
         let at = self.staged.as_ref().map_or(Vec::new(), |s| {
             s.on.iter()
                 .map(|(on, r)| match *on {
-                    On::Glass => Stand::onto(end, rect(end.l.min(shape.l), end.t, end.r.max(shape.r), end.b.max(shape.b)), 1.),
+                    On::Shape(piece) => self.canvas.piece(piece, *r, end, shape, c, g.way.at),
                     On::Pill(was) => Stand::drawn(*r, was, shape, 1. - pour::soft(g.way.at, 0.005, 0.09)),
                     On::All => Stand::low((1. - way.clear) * 8., way.clear),
-                    On::Corner(right, low) => {
-                        let (l, t) = (if right { shape.r - c } else { shape.l }, if low { shape.b - c } else { shape.t });
-                        Stand::onto(*r, rect(l, t, l + c, t + c), 1.)
-                    }
-                    On::Side(false, far) => Stand::onto(*r, rect(shape.l + c, if far { shape.b - 3. } else { shape.t }, (shape.r - c).max(shape.l + c), if far { shape.b } else { shape.t + 3. }), 1.),
-                    On::Side(true, far) => Stand::onto(*r, rect(if far { shape.r - 3. } else { shape.l }, shape.t + c, if far { shape.r } else { shape.l + 3. }, (shape.b - c).max(shape.t + c)), 1.),
                     On::Clock => {
-                        let was = dot((end.l + end.r) / 2., crate::notch::TOP + 26.);
+                        let was = dot((end.l + end.r) / 2., crate::fit::top() + 26.);
                         Stand { x: way.clock.x - (was.x - r.l) * k - r.l, y: way.clock.y - (was.y - r.t) * k - r.t, wide: k, high: k, clear: 1. }
                     }
                 })
                 .collect()
         });
-        Moment { shape, round: self.canvas.corner_now(shape, way.round, &self.look), at }
+        Moment { shape: self.canvas.cut_of(shape, &self.look), round, at }
     }
 
     /// Where Start stands in the window when it is all there.
     fn end(&self, g: Grown) -> Rect {
-        rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + self.tall.min(self.cap))
+        rect(g.origin.x, crate::fit::top(), g.origin.x + WIDTH, g.origin.y + self.tall.min(self.cap))
     }
 
     /// The shape at this moment, how round, the clock on it, and how much there is of the rest.
@@ -1624,22 +1626,22 @@ impl Find {
         // Out of the board it changes straight into Start, while where it would go back to becomes the small notch.
         let over = if g.since == 0 { 1. } else { pour::soft(now.saturating_sub(g.since) as f32, 0., 320.) };
         let shape = between(between(g.from, g.small, over), self.end(g), p);
-        let shape = rect(shape.l, crate::notch::TOP, shape.r, shape.b.max(g.small.b));
+        let shape = rect(shape.l, crate::fit::top(), shape.r, shape.b.max(g.small.b));
         let round = if self.square { 0. } else { mix(mix(g.round, g.small.h() / 2., over), rules::PANEL.max(crate::notch::ROUND), p.clamp(0., 1.)).min(shape.h() / 2.) };
         // From the size it had to a quiet one at the top, and back into the notch.
-        let (size, high) = (mix(g.clock, 15., over), mix(crate::notch::TOP + mix(16., 58., (g.clock - 15.) / 57.), g.small.b / 2. + crate::notch::TOP / 2., over));
+        let (size, high) = (mix(g.clock, crate::fit::figures(), over), mix(crate::fit::top() + mix(16., 58., ((g.clock - crate::fit::figures()) / (72. - crate::fit::figures())).max(0.)), g.small.b / 2. + crate::fit::top() / 2., over));
         // Out of the open board it waits until what was on it has gone.
         let (from, to) = if g.clock > 20. { (0.45, 0.85) } else { (0.03, 0.45) };
         // Back the same way it came: it goes as the room for it goes, and never leaves an empty shape behind.
         let clear = pour::soft(p, from, to);
-        OnWay { shape, round, clock: dot((shape.l + shape.r) / 2., mix(high, crate::notch::TOP + 26., p)), size: mix(size, 20., p), clear }
+        OnWay { shape, round, clock: dot((shape.l + shape.r) / 2., mix(high, crate::fit::top() + 26., p)), size: mix(size, 20., p), clear }
     }
 
     /// The notch, grown into Start: its shape on the way, the clock that goes along, and from here on what Start shows,
     /// within the shape and as clear as there is room for it. Answers whether the shape cuts what follows.
     fn grown(&mut self, g: Grown, whole: Rect, round: f32) -> Option<bool> {
         let OnWay { shape, round: own, clock, size, clear } = self.on_way(g, ticks());
-        let end = rect(g.origin.x, crate::notch::TOP, g.origin.x + WIDTH, g.origin.y + whole.b);
+        let end = rect(g.origin.x, crate::fit::top(), g.origin.x + WIDTH, g.origin.y + whole.b);
         self.canvas.through(shape, own, end, round.max(crate::notch::ROUND), &self.look);
         let s = self.canvas.scale();
         let on = |v: f32| (v * s).round() as i32;
@@ -2360,7 +2362,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));

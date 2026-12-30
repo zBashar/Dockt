@@ -11,6 +11,10 @@ const SPEEDS: [&str; 4] = ["Off", "Fast", "Normal", "Slow"];
 const JOINS: [&str; 3] = ["Last place", "Main place", "Next to the active window"];
 const CLOSES: [&str; 2] = ["Others fill the space", "Keep the space empty"];
 
+/// How many programs the list of a corner shows at once, and all there are: what Windows starts and the name.
+const SEEN: usize = 8;
+static PROGRAMS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
 /// What can be pressed on these pages.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tap {
@@ -49,6 +53,9 @@ pub enum Tap {
     Corner(usize),
     Does(usize),
     Hold(usize),
+    /// The screen whose corners are shown, and a program of the list.
+    Beside(usize),
+    App(usize),
     /// Another program arranges windows too: its own settings, or our tiling off.
     Theirs,
     Yield,
@@ -66,6 +73,10 @@ pub struct Tiling {
     pub waits: Option<usize>,
     /// The corner whose list is open.
     pub corner: Option<usize>,
+    /// Which screen's corners are shown; the programs to choose from, once they are asked for, and the first one seen.
+    beside: usize,
+    pub picks: bool,
+    pub from: usize,
     /// The slider in the hand, and where each one lies.
     pub pad: Option<usize>,
     tracks: [Rect; 6],
@@ -233,7 +244,7 @@ impl Edit {
                 continue;
             }
             let n = n - without;
-            let (id, name) = if n < LAYOUTS.len() { (n, LAYOUTS[n].to_string()) } else { let o = &own[n - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
+            let (id, name) = if n < LAYOUTS.len() { (layout::ORDER[n], LAYOUTS[layout::ORDER[n]].to_string()) } else { let o = &own[n - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
             let on = now == Some(id);
             // The small signs for one's own lie over the card, so they come first where a press is looked up.
             if matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
@@ -547,7 +558,7 @@ impl Edit {
                 tile::keep_layouts(&own.into_iter().filter(|o| OWN + o.id != n).collect::<Vec<_>>());
                 // Where it was in use the usual one comes.
                 if self.settings.layout == n {
-                    self.settings.layout = 0;
+                    self.settings.layout = layout::GOLDEN;
                 }
                 for s in &mut self.settings.tile_screens {
                     if s.1 == Some(n) {
@@ -575,6 +586,7 @@ impl Edit {
                 self.tiles.drawing = None;
                 return self.redraw();
             }
+            Tap::Keep if self.tiles.picks => return self.tile_press(Tap::App(0)),
             Tap::Keep => {
                 if let Some(mut o) = self.tiles.drawing.take() {
                     let name = self.other[2].trim().to_string();
@@ -620,11 +632,33 @@ impl Edit {
             Tap::Usual => self.settings.tile_keys = tile::KEYS.iter().map(|k| (k.1, k.2)).collect(),
             Tap::Corner(i) => {
                 self.tiles.corner = if self.tiles.corner == Some(i) { None } else { Some(i) };
+                (self.tiles.picks, self.focus) = (false, 0);
                 return self.redraw();
             }
-            Tap::Does(n) => {
-                if let Some(c) = self.tiles.corner.take() {
-                    self.settings.corners[c] = n;
+            Tap::Beside(i) => {
+                (self.tiles.beside, self.tiles.corner, self.tiles.picks) = (i, None, false);
+                return self.redraw();
+            }
+            Tap::Does(crate::corners::APP) => {
+                (self.tiles.picks, self.tiles.from, self.focus) = (true, 0, 3);
+                self.other[2].clear();
+                self.other_line[2].end();
+                let window = Win::of(self.hwnd);
+                std::thread::spawn(move || {
+                    unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+                    let all = crate::find::programs();
+                    *PROGRAMS.lock().unwrap() = all.into_iter().map(|p| (p.id, p.name)).collect();
+                    window.tell(WM_TIMER, 6);
+                });
+                return self.redraw();
+            }
+            Tap::Does(n) => self.corner_does(n),
+            Tap::App(i) => {
+                let app = self.picked().get(i).cloned();
+                if let Some((id, name)) = app {
+                    let id = if id.contains(":\\") && !id.starts_with("shell:") { id } else { format!("shell:AppsFolder\\{id}") };
+                    let n = self.settings.corner_app(&id, &name);
+                    self.corner_does(n);
                 }
             }
             Tap::Hold(n) => self.settings.corner_key = n as u32,
@@ -669,34 +703,92 @@ impl Edit {
         true
     }
 
+    /// The corner whose list is open does this from now on.
+    fn corner_does(&mut self, does: usize) {
+        (self.tiles.picks, self.focus) = (false, 0);
+        let screens = tile::screens();
+        if let (Some(c), Some(s)) = (self.tiles.corner.take(), screens.get(self.tiles.beside)) {
+            self.settings.corner_set(s.1, screens.len() == 1, c, does);
+        }
+    }
+
+    /// The programs whose name holds what is typed; those that begin with it come first.
+    fn picked(&self) -> Vec<(String, String)> {
+        let want = self.other[2].trim().to_lowercase();
+        let mut all: Vec<_> = PROGRAMS.lock().unwrap().iter().filter(|p| p.1.to_lowercase().contains(&want)).cloned().collect();
+        all.sort_by_key(|p| !p.1.to_lowercase().starts_with(&want));
+        all
+    }
+
+    /// The wheel over the open list of programs. True: it was for the list.
+    pub(super) fn corner_wheel(&mut self, up: bool) -> bool {
+        if self.page != CORNERS || !self.tiles.picks {
+            return false;
+        }
+        let most = self.picked().len().saturating_sub(SEEN);
+        self.tiles.from = if up { self.tiles.from.saturating_sub(3) } else { (self.tiles.from + 3).min(most) };
+        self.redraw();
+        true
+    }
+
     pub(super) fn corners_page(&mut self) {
         let look = self.look;
         let round = if self.square { 0. } else { rules::CARD };
-        let y = self.switches(&[(30, 0)], HEAD);
-        self.label("Hot corners", y + 4.);
-        let room = rect(LEFT, y + 28., RIGHT, y + 28. + 248.);
+        let small = if self.square { 0. } else { rules::ROW };
+        let mut y = self.switches(&[(30, 0)], HEAD);
+        let screens = tile::screens();
+        self.tiles.beside = self.tiles.beside.min(screens.len().saturating_sub(1));
+        let Some(&(_, key, place)) = screens.get(self.tiles.beside) else { return };
+        // ---- which screen
+        if screens.len() > 1 {
+            self.label("Screens", y + 4.);
+            let room = rect(LEFT, y + 28., RIGHT, y + 28. + 84.);
+            self.canvas.fill(room, alpha(look.text, 0.06), round);
+            for (i, r) in stand(&screens, room.inset(20., 12.)).into_iter().enumerate() {
+                // The picture of the screens is never mirrored: they stand as they stand on the table.
+                let r = self.canvas.flip(r);
+                let (hot, chosen) = (self.hot == Some(Hit::Tile(Tap::Beside(i))), self.tiles.beside == i);
+                self.canvas.fill(r, alpha(look.text, if hot { 0.16 } else { 0.10 }), small.min(6.));
+                self.canvas.text_in(&(i + 1).to_string(), r, Font::Strong, if chosen { look.text } else { look.dim }, Align::Center, false);
+                if chosen {
+                    self.canvas.stroke(r.inset(-2., -2.), look.accent_edge, small.min(6.) + 2., 2.);
+                }
+                self.tap(r, Tap::Beside(i));
+            }
+            y = room.b + 8.;
+        }
+        if self.led == Some("Hot corners") || screens.len() == 1 {
+            self.label("Hot corners", y + 4.);
+        } else {
+            self.label(&crate::words::with("Hot corners on screen {}", &[&(self.tiles.beside + 1).to_string()]), y + 4.);
+        }
+        let room = rect(LEFT, y + 28., RIGHT, y + 28. + 232.);
         self.canvas.fill(room, alpha(look.text, 0.06), round);
         // The screen in the middle, and at each of its corners what that corner does.
-        let (mx, my) = ((room.l + room.r) / 2., (room.t + room.b) / 2.);
-        let screen = rect(mx - 124., my - 70., mx + 124., my + 70.);
-        self.canvas.fill(screen, alpha(look.text, 0.10), if self.square { 0. } else { 10. });
-        self.canvas.stroke(screen, look.dim, if self.square { 0. } else { 10. }, 1.4);
+        let (mx, my) = ((room.l + room.r) / 2., (room.t + room.b) / 2. - 6.);
+        let shape = (place[2] - place[0]) / (place[3] - place[1]).max(1.);
+        let (w, h) = if shape > 248. / 140. { (248., 248. / shape) } else { (140. * shape, 140.) };
+        let screen = rect(mx - w / 2., my - h / 2., mx + w / 2., my + h / 2.);
+        self.canvas.fill(screen, alpha(look.text, 0.10), small);
+        self.canvas.stroke(screen, look.dim, small, 1.4);
         self.canvas.fill(rect(mx - 22., screen.b, mx + 22., screen.b + 16.), alpha(look.text, 0.10), 0.);
         self.canvas.fill(rect(mx - 46., screen.b + 14., mx + 46., screen.b + 18.), alpha(look.text, 0.20), 2.);
+        let now = self.settings.corners_of(key);
         let mut fields = Vec::new();
         for i in 0..4 {
             // The corners of a screen are where they are, whatever the language: never mirrored.
             let left = (i % 2 == 0) != crate::words::arabic();
             let top = i < 2;
-            let does = self.settings.corners[i];
+            let does = now[i];
             let (cx, cy) = (if left { screen.l } else { screen.r }, if top { screen.t } else { screen.b });
-            let field = if left { rect(room.l + 16., cy - 17., screen.l - 26., cy + 17.) } else { rect(screen.r + 26., cy - 17., room.r - 16., cy + 17.) };
+            let field = if left { rect(room.l + 16., cy - 17., mx - 150., cy + 17.) } else { rect(mx + 150., cy - 17., room.r - 16., cy + 17.) };
             let open = self.tiles.corner == Some(i);
             let hot = open || self.hot == Some(Hit::Tile(Tap::Corner(i)));
-            self.canvas.fill(rect(cx.min(field.l.max(field.r.min(cx))) , cy - 0.75, cx.max(field.r.min(field.l.max(cx))), cy + 0.75), if does > 0 { look.accent } else { look.line }, 0.);
+            let ends = if left { (field.r, cx) } else { (cx, field.l) };
+            self.canvas.fill(rect(ends.0, cy - 0.75, ends.1, cy + 0.75), if does > 0 { look.accent } else { look.line }, 0.);
             self.canvas.circle(dot(cx, cy), if hot { 7. } else { 5.5 }, if does > 0 { look.accent } else { look.dim });
-            self.canvas.fill(field, alpha(look.text, if hot { 0.16 } else { 0.10 }), if self.square { 0. } else { rules::ROW });
-            self.canvas.text(crate::corners::DOES[does], rect(field.l + 10., field.t, field.r - 24., field.b), Font::Small, if does > 0 { look.text } else { look.dim });
+            self.canvas.fill(field, alpha(look.text, if hot { 0.16 } else { 0.10 }), small);
+            self.canvas.text(&crate::corners::name_of(does, &self.settings), rect(field.l + 10., field.t, field.r - 24., field.b), Font::Small, if does > 0 { look.text } else { look.dim });
             self.canvas.icon(0xE70D, rect(field.r - 26., field.t, field.r - 4., field.b), 9., look.dim);
             fields.push(field);
         }
@@ -709,25 +801,60 @@ impl Edit {
         self.canvas.text("Corners act once until the pointer leaves, and never in full screen or while dragging.", rect(LEFT + 2., y + 60., RIGHT, y + 82.), Font::Small, look.dim);
         // The open list lies over everything else: it is drawn last, and looked up first.
         if let Some(c) = self.tiles.corner {
-            let f = fields[c];
             const EACH: f32 = 30.;
-            let tall = crate::corners::DOES.len() as f32 * EACH + 8.;
+            let f = fields[c];
+            let tall = if self.tiles.picks { 48. + SEEN as f32 * EACH + 4. } else { crate::corners::DOES.iter().map(|g| g.len()).sum::<usize>() as f32 * EACH + (crate::corners::DOES.len() - 1) as f32 * 9. + 8. };
             let t = (f.b + 4.).min(TALL - 18. - tall);
-            let list = rect(f.l, t, f.r.max(f.l + 170.), t + tall);
+            let list = rect(f.l, t, f.r.max(f.l + 230.), t + tall);
             let list = if list.r > RIGHT { rect(list.l - (list.r - RIGHT), list.t, RIGHT, list.b) } else { list };
             self.canvas.fill(list, crate::look::ground(&look), if self.square { 0. } else { rules::CARD });
             self.canvas.stroke(list, look.line, if self.square { 0. } else { rules::CARD }, 1.);
             let mut over = Vec::new();
-            for (n, words) in crate::corners::DOES.iter().enumerate() {
-                let r = rect(list.l + 4., list.t + 4. + n as f32 * EACH, list.r - 4., list.t + 4. + (n + 1) as f32 * EACH);
-                if self.hot == Some(Hit::Tile(Tap::Does(n))) {
-                    self.canvas.fill(r, look.hover, if self.square { 0. } else { rules::ROW });
+            let row = |s: &Self, r: Rect, words: &str, t: Tap, on: bool| {
+                if s.hot == Some(Hit::Tile(t)) {
+                    s.canvas.fill(r, look.hover, small);
                 }
-                self.canvas.text(words, rect(r.l + 10., r.t, r.r - 26., r.b), Font::Small, look.text);
-                if self.settings.corners[c] == n {
-                    self.canvas.icon(0xE73E, rect(r.r - 26., r.t, r.r - 4., r.b), 10., look.accent_text);
+                s.canvas.text(words, rect(r.l + 10., r.t, r.r - 26., r.b), Font::Small, look.text);
+                if on {
+                    s.canvas.icon(0xE73E, rect(r.r - 26., r.t, r.r - 4., r.b), 10., look.accent_text);
                 }
-                over.push((r, Hit::Tile(Tap::Does(n))));
+                (r, Hit::Tile(t))
+            };
+            if self.tiles.picks {
+                let field = rect(list.l + 8., list.t + 8., list.r - 8., list.t + 40.);
+                self.canvas.fill(field, alpha(look.text, 0.10), small);
+                let typed = self.other[2].clone();
+                self.other_line[2].draw(&self.canvas, &typed, "Search apps", rect(field.l + 10., field.t, field.r - 8., field.b), Font::Small, &look);
+                over.push((field, Hit::Other(2)));
+                let all = self.picked();
+                let from = self.tiles.from.min(all.len().saturating_sub(SEEN));
+                let mine = now[c].checked_sub(crate::corners::APP).and_then(|n| self.settings.corner_apps.get(n)).map(|a| a.1.clone());
+                for (n, (_, name)) in all.iter().enumerate().skip(from).take(SEEN) {
+                    let t = list.t + 48. + (n - from) as f32 * EACH;
+                    over.push(row(self, rect(list.l + 4., t, list.r - 4., t + EACH), name, Tap::App(n), mine.as_ref() == Some(name)));
+                }
+                if all.is_empty() {
+                    let words = if PROGRAMS.lock().unwrap().is_empty() { "Loading…" } else { "No results" };
+                    self.canvas.text(words, rect(list.l + 14., list.t + 48., list.r - 14., list.t + 48. + EACH), Font::Small, look.dim);
+                }
+                if all.len() > SEEN {
+                    let (high, part) = (SEEN as f32 * EACH, SEEN as f32 / all.len() as f32);
+                    let t = list.t + 48. + high * from as f32 / all.len() as f32;
+                    self.canvas.fill(rect(list.r - 4., t, list.r - 1., t + (high * part).max(16.)), alpha(look.text, 0.22), 1.5);
+                }
+            } else {
+                let mut t = list.t + 4.;
+                for (g, group) in crate::corners::DOES.iter().enumerate() {
+                    if g > 0 {
+                        self.canvas.fill(rect(list.l + 12., t + 4., list.r - 12., t + 5.), look.line, 0.);
+                        t += 9.;
+                    }
+                    for (n, words) in group.iter() {
+                        let on = now[c] == *n || *n == crate::corners::APP && now[c] >= *n;
+                        over.push(row(self, rect(list.l + 4., t, list.r - 4., t + EACH), words, Tap::Does(*n), on));
+                        t += EACH;
+                    }
+                }
             }
             over.push((list, Hit::Tile(Tap::Draw)));
             self.zones.extend(over);

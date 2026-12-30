@@ -47,6 +47,22 @@ pub struct Moment {
     pub at: Vec<Stand>,
 }
 
+/// What the shape itself is made of on its way. The edge travels with it: glass is bent and lit along its edge, and that
+/// belongs to where the edge is now, not to where it will be.
+#[derive(Clone, Copy)]
+pub enum Piece {
+    /// The ground without its edge.
+    Plain,
+    /// The ground as it will be, which comes as the shape reaches its place.
+    Whole,
+    /// The edge of the ground, by corners (right, low, how large) and sides (upright, far, from where, how deep).
+    Bend(bool, bool, f32),
+    Along(bool, bool, f32, f32),
+    /// The line around it, the same way.
+    Corner(bool, bool, f32),
+    Side(bool, bool, f32, f32),
+}
+
 struct Layer {
     lies: Lies,
     /// Its place on the window as it was drawn, and the picture it is cut from.
@@ -294,6 +310,26 @@ impl Canvas {
         played
     }
 
+    /// How far below its place all of the window's picture stands, a value for every `every` thousandths of a second from
+    /// now on (one alone: at once). What reaches over the edge of the window is cut there. False: it cannot be here.
+    pub fn slide(&self, film: &[f32], every: f32) -> bool {
+        let Surface::Composed(c) = &*self.surface.borrow() else { return false };
+        let film: Vec<f32> = film.iter().map(|v| v * self.scale()).collect();
+        let every = (every * crate::base::slowness()) as f64 / 1000.;
+        let run = || -> Result<()> {
+            let device = &c._keep.0;
+            unsafe {
+                if let [one] = film[..] {
+                    c.root.SetOffsetY2(one)?;
+                } else {
+                    runs!(device, c.root, SetOffsetY, SetOffsetY2, film, every);
+                }
+                device.Commit()
+            }
+        };
+        !film.is_empty() && run().is_ok()
+    }
+
     pub fn staged(&self) -> bool {
         matches!(&*self.surface.borrow(), Surface::Composed(c) if c.stage.borrow().is_some())
     }
@@ -317,24 +353,178 @@ impl Canvas {
         match look.shape {
             Shape::Liquid if look.glass && self.drops.get() => self.lit_rim(r, round, look),
             Shape::Windows | Shape::Mac => {
-                self.outlined(r, look.panel_line, round, 1.);
+                self.outlined(r, look.panel_line, round, look.edge());
                 if look.dark {
                     self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.mac { 0.09 } else { 0.04 }), (round - 1.).max(0.), 1.);
                 }
             }
             Shape::Linux => self.outlined(r, look.outline(), 0., look.edge()),
             Shape::Aero => {
-                self.outlined(r, look.panel_line, round, 1.);
+                self.outlined(r, look.panel_line, round, look.edge());
                 self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.dark { 0.3 } else { 0.7 }), (round - 1.).max(0.), 1.);
             }
-            Shape::Frosted | Shape::Kashkool => {}
-            _ => self.outlined(r, look.panel_line, round, 1.),
+            Shape::Kashkool => {
+                let (body, off) = (self.body(r, look), hard(r));
+                let side = if self.rtl.get() { -off } else { off };
+                let (l, right) = (body.l + side, body.r + side);
+                self.filled_box(if side > 0. { rect(body.r, body.t + off, right, body.b + off) } else { rect(l, body.t + off, body.l, body.b + off) }, look.outline(), 0.);
+                self.filled_box(rect(l, body.b, right, body.b + off), look.outline(), 0.);
+                self.outlined(body, look.outline(), 0., look.edge());
+            }
+            Shape::Frosted if look.thick.is_none_or(|t| t <= 0.) => {}
+            _ => self.outlined(r, look.panel_line, round, look.edge()),
         }
+    }
+
+    /// How deep the edge of a style's ground reaches, and from where on it fades into the rest.
+    fn deep(&self, look: &Look) -> Option<(f32, f32)> {
+        if look.contrast || look.square {
+            None
+        } else if self.drops.get() && look.glass {
+            Some((crate::lens::RIM * 0.3, crate::lens::RIM + 2.))
+        } else {
+            (look.shape == Shape::Aero || look.glow > 0.).then_some((9., 14.))
+        }
+    }
+
+    /// The ground a shape grows into, in layers: `piece` says where each of them stands on the way.
+    pub fn stage_ground(&self, end: Rect, round: f32, look: &Look) -> Vec<(Piece, Rect)> {
+        let mut on = Vec::new();
+        let Some((full, none)) = self.deep(look) else {
+            let draw = || if look.shape == Shape::Kashkool { self.surface(end.inset(-12., -12.), 0., look) } else { self.bare(end, round, look) };
+            on.extend(self.stage_layer(Lies::Within, end, draw).map(|r| (Piece::Plain, r)));
+            return on;
+        };
+        let glass = self.drops.get() && look.glass;
+        let Some(whole) = self.stage_sheet(end, || if glass { self.bare(end, round, look) } else { self.surface(end, round, look) }) else { return on };
+        let Some((picture, at)) = self.asides.borrow().get(&whole).cloned() else { return on };
+        let plain = || {
+            if glass {
+                // Its clear middle, drawn out as far as the edge: what lies behind is soft, so nobody sees it.
+                let (from, to) = (D2D_RECT_F { left: none + 2., top: none + 2., right: at.w() - none - 2., bottom: at.h() - none - 2. }, at.d2d());
+                unsafe { self.t().DrawBitmap(&picture, Some(&to), 1., D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&from)) };
+            } else {
+                self.surface(rect(end.l - 16., end.t, end.r + 16., end.b + 16.), round, look);
+            }
+        };
+        on.extend(self.stage_layer(Lies::Within, end, plain).map(|r| (Piece::Plain, r)));
+        self.stage_cut(Lies::Within, whole, at);
+        on.push((Piece::Whole, at));
+        let corner = self.corner_now(end, round, look);
+        let mask = self.bitmap(&self.edge_mask(end, at, corner, full, none));
+        let edge = self.stage_sheet(end, || unsafe {
+            let t = self.t();
+            let lay = D2D1_BRUSH_PROPERTIES { opacity: 1., transform: Matrix3x2 { m11: 1., m12: 0., m21: 0., m22: 1., m31: at.l, m32: at.t } };
+            let (Some(mask), Ok(brush)) = (&mask, t.CreateBitmapBrush(&picture, None, Some(&lay))) else { return };
+            let (was, size) = (t.GetAntialiasMode(), mask.GetSize());
+            t.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            t.FillOpacityMask(mask, &brush, D2D1_OPACITY_MASK_CONTENT_GRAPHICS, Some(&at.d2d()), Some(&D2D_RECT_F { left: 0., top: 0., right: size.width, bottom: size.height }));
+            t.SetAntialiasMode(was);
+        });
+        if let Some(edge) = edge {
+            let size = corner.max(none).ceil();
+            // The sides first: they run on beneath the corners, which hide what is too long of them.
+            for (upright, far) in [(false, false), (false, true), (true, false), (true, true)] {
+                let r = side(end, upright, far, size, none);
+                self.stage_cut(Lies::Within, edge, r);
+                on.push((Piece::Along(upright, far, size, none), r));
+            }
+            for (right, low) in [(false, false), (false, true), (true, false), (true, true)] {
+                let r = nook(end, right, low, size);
+                self.stage_cut(Lies::Within, edge, r);
+                on.push((Piece::Bend(right, low, size), r));
+            }
+        }
+        on
+    }
+
+    /// How much of the ground belongs to its edge, point by point: all of it as deep as `full`, nothing from `none` on.
+    fn edge_mask(&self, end: Rect, at: Rect, round: f32, full: f32, none: f32) -> Picture {
+        let scale = self.scale();
+        let (w, h) = ((at.w() * scale).round().max(1.) as usize, (at.h() * scale).round().max(1.) as usize);
+        let mut pixels = vec![0u8; w * h * 4];
+        let (wide, tall, full, none, round) = (end.w() * scale, end.h() * scale, full * scale, none * scale, round * scale);
+        let (left, top, far) = ((end.l - at.l) * scale, (end.t - at.t) * scale, none.max(round) as usize + 2);
+        for (y, row) in pixels.chunks_exact_mut(w * 4).enumerate() {
+            let middle = y > far && y + far < h;
+            for x in 0..w {
+                if middle && x > far && x + far < w {
+                    continue;
+                }
+                let (d, ..) = crate::lens::edge(x as f32 + 0.5 - left - wide / 2., y as f32 + 0.5 - top - tall / 2., wide, tall, round);
+                let v = ((1. - crate::pour::soft(-d, full, none)) * 255. + 0.5) as u8;
+                row[x * 4..x * 4 + 4].fill(v);
+            }
+        }
+        Picture { width: w as _, height: h as _, pixels, ..Default::default() }
+    }
+
+    /// The line around it, in eight pieces that lie over everything.
+    pub fn stage_rim(&self, end: Rect, round: f32, look: &Look) -> Vec<(Piece, Rect)> {
+        let mut on = Vec::new();
+        // The frame of Aero is wide, and is an edge as that of glass is.
+        if !(self.drops.get() && look.glass) && self.deep(look).is_some() {
+            return on;
+        }
+        let Some(sheet) = self.stage_sheet(end, || self.rim(end, round, look)) else { return on };
+        let deep = if look.shape == Shape::Kashkool && !look.contrast { 9. } else { 3. };
+        let size = self.corner_now(end, round, look).max(deep + 1.);
+        for (one, other) in [(false, false), (false, true), (true, false), (true, true)] {
+            let r = nook(end, one, other, size);
+            self.stage_cut(Lies::Over, sheet, r);
+            on.push((Piece::Corner(one, other, size), r));
+            let r = side(end, one, other, size, deep);
+            self.stage_cut(Lies::Over, sheet, r);
+            on.push((Piece::Side(one, other, size, deep), r));
+        }
+        on
+    }
+
+    /// Where a piece drawn on `r` for `end` stands while the shape is `shape`, its corners `k` of what they become, and
+    /// `p` of the way is behind it.
+    pub fn piece(&self, piece: Piece, r: Rect, end: Rect, shape: Rect, k: f32, p: f32) -> Stand {
+        let over = rect(end.l.min(shape.l), end.t.min(shape.t), end.r.max(shape.r), end.b.max(shape.b));
+        let fits = |size: f32| (size * k).min(shape.h() / 2.).min(shape.w() / 2.).max(0.01);
+        match piece {
+            // Swinging past its end the ground is drawn out a little with the shape.
+            Piece::Plain => Stand::onto(end, over, 1.),
+            Piece::Whole => Stand::onto(end, over, crate::pour::soft(p, 0.86, 0.995)),
+            Piece::Bend(right, low, size) => Stand::onto(r, nook(shape, right, low, fits(size)), 1.),
+            Piece::Along(upright, far, size, deep) => {
+                let (c, deep) = (fits(size), fits(deep));
+                // Along the shape it stays where it was drawn, so that what shines through it does not slide.
+                let to = side(shape, upright, far, c, deep);
+                let to = if upright { rect(to.l, over.t + size, to.r, over.b - size) } else { rect(over.l + size, to.t, over.r - size, to.b) };
+                Stand::onto(r, to, 1.)
+            }
+            Piece::Corner(right, low, size) => Stand::onto(r, nook(shape, right, low, fits(size)), 1.),
+            Piece::Side(upright, far, size, deep) => Stand::onto(r, side(shape, upright, far, fits(size), deep), 1.),
+        }
+    }
+
+    /// The cut of a shape: where its line lies further in than its shadow, as far as the line.
+    pub fn cut_of(&self, shape: Rect, look: &Look) -> Rect {
+        self.body(shape, look)
     }
 
     /// The corner a shape of this size is really drawn with.
     pub fn corner_now(&self, r: Rect, radius: f32, look: &Look) -> f32 {
         if look.square { 0. } else if self.drops.get() && look.glass { self.panel_corner(r, radius) } else { look.corner(radius, r.h()) }
+    }
+}
+
+/// A corner of this shape, so large.
+fn nook(r: Rect, right: bool, low: bool, c: f32) -> Rect {
+    let (l, t) = (if right { r.r - c } else { r.l }, if low { r.b - c } else { r.t });
+    rect(l, t, l + c, t + c)
+}
+
+/// A side of it, from corner to corner.
+fn side(r: Rect, upright: bool, far: bool, c: f32, deep: f32) -> Rect {
+    if upright {
+        rect(if far { r.r - deep } else { r.l }, r.t + c, if far { r.r } else { r.l + deep }, (r.b - c).max(r.t + c))
+    } else {
+        rect(r.l + c, if far { r.b - deep } else { r.t }, (r.r - c).max(r.l + c), if far { r.b } else { r.t + deep })
     }
 }
 
