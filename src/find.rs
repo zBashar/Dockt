@@ -555,6 +555,9 @@ struct Grown {
     /// Since when it leaves the board's shape for the small one, which is where it goes back to.
     since: u64,
     origin: Dot,
+    /// It comes from behind the top edge of its screen and goes back there.
+    hangs: bool,
+    apart: bool,
 }
 
 /// What the compositor moves while Start comes out of the notch and goes back into it.
@@ -1081,10 +1084,13 @@ impl Find {
             if self.notch.is_some() {
                 // Where the board of the notch is, so that one grows out of the other; about half the screen tall.
                 let mut old = RECT::default();
-                if let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
+                if self.notch.is_some_and(|g| !g.apart)
+                    && let Ok(notch) = FindWindowW(crate::notch::CLASS, None) {
                     _ = GetWindowRect(notch, &mut old);
                 }
                 let w = if old.right > old.left { old.right - old.left } else { ((WIDTH + 2. * crate::notch::ROOM) * scale) as i32 };
+                // An odd leftover would put it half a pixel beside the middle.
+                let w = w + (all.right - all.left - w).rem_euclid(2);
                 self.cap = TALL.min((area.bottom - all.top) as f32 / scale - crate::notch::TOP - HEAD - 16.);
                 (self.top, self.rest) = (true, ((all.left + all.right - w) / 2, all.top));
                 _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, (ALL * scale) as i32, SWP_NOACTIVATE);
@@ -1132,7 +1138,7 @@ impl Find {
         self.pinned = tasks::pinned();
         let still_here = self.notch.filter(|_| unsafe { IsWindowVisible(self.hwnd).as_bool() });
         let lent = if still_here.is_some() { None } else { crate::notch::lend() };
-        self.notch = still_here.or(lent.map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.) }));
+        self.notch = still_here.or(lent.as_ref().map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: 15., small: Rect::default(), since: 0, origin: dot(0., 0.), hangs: lent.as_ref().is_some_and(|l| l.hangs), apart: lent.as_ref().is_some_and(|l| l.apart) }));
         self.size();
         // Notifications that are out make room for it and come again beside it.
         if self.notch.is_some() {
@@ -1140,7 +1146,7 @@ impl Find {
             let (mid, half) = ((all.left + all.right) / 2, (WIDTH * s / 2.) as i32);
             crate::toast::aside(RECT { left: mid - half, top: all.top, right: mid + half, bottom: all.top + (ALL * s) as i32 });
         }
-        if let (Some(g), Some((shape, round, open))) = (&mut self.notch, lent) {
+        if let (Some(g), Some(crate::notch::Lent { shape, round, open, .. })) = (&mut self.notch, lent) {
             let (s, (x, y)) = (self.canvas.scale(), self.rest);
             let own = |r: RECT| rect((r.left - x) as f32 / s, (r.top - y) as f32 / s, (r.right - x) as f32 / s, (r.bottom - y) as f32 / s);
             let mut size = RECT::default();
@@ -1197,6 +1203,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            crate::notch::returns();
             crate::pace::begin("Start closes", 500);
             if self.notch.is_some() {
                 // What is typed from now on is for the program that was in front; a moment later, so that one that is
@@ -1341,6 +1348,11 @@ impl Find {
                 staged = None;
                 self.canvas.stage_leave();
             }
+        }
+        if self.staged.is_none()
+            && let Some(g) = self.notch
+        {
+            self.canvas.slide(&[self.slid(g)], 1.);
         }
         if self.notch.is_some() {
             self.canvas.grow_from(1., true);
@@ -1553,10 +1565,12 @@ impl Find {
         const EVERY: u64 = 8;
         let Some(mut g) = self.notch else { return };
         let (aim, swing) = if self.gone > 0 { (0., pour::SHUT) } else { (1., QUICK) };
+        let mut slides = vec![self.slid(g)];
         let mut film = vec![self.moment(g, now)];
         for n in 1..160 {
             let moves = g.way.step(now + n * EVERY, aim, swing);
             film.push(self.moment(g, now + n * EVERY));
+            slides.push(self.slid(g));
             if !moves {
                 break;
             }
@@ -1564,7 +1578,15 @@ impl Find {
         if !self.canvas.stage_play(&film, EVERY as f32) {
             self.staged = None;
             self.redraw();
+        } else {
+            self.canvas.slide(&slides, EVERY as f32);
         }
+    }
+
+    /// How far above its place all of it stands: on a screen without a clock it comes from behind the edge, and out of
+    /// the open board it does not come but only goes.
+    fn slid(&self, g: Grown) -> f32 {
+        if g.hangs && (g.since == 0 || self.gone > 0) { crate::notch::above(pour::soft(g.way.at, 0., 0.35)) } else { 0. }
     }
 
     fn moment(&self, g: Grown, now: u64) -> Moment {

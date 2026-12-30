@@ -58,6 +58,8 @@ $paper = New-Object Drawing.Bitmap 1920, 1080; $g = [Drawing.Graphics]::FromImag
 foreach ($x in 0..31) { foreach ($y in 0..17) { $odd = ($x + $y) % 2; $c = [Drawing.Color]::FromArgb(40 + $x * 6, 60 + $y * 9, $(if ($odd) { 220 } else { 110 })); $brush = New-Object Drawing.SolidBrush $c; $g.FillRectangle($brush, $x * 60, $y * 60, 60, 60); $brush.Dispose() } }
 $g.Dispose(); $paper.Save("$PWD\tiles.bmp", [Drawing.Imaging.ImageFormat]::Bmp); Set-ItemProperty "HKCU:\Control Panel\Desktop" WallpaperStyle 10; [L]::SystemParametersInfoW(20, 0, "$PWD\tiles.bmp", 3) | Out-Null
 $jobs = @(); $script:fails = 0
+# The runner's own terminal lies on the first screen: away with it.
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 function Program($code) { $script:files++; $f = "$PWD\ground$($script:files).ps1"; [IO.File]::WriteAllText($f, "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $code"); Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru }
 function WinD { [L]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 0, [UIntPtr]::Zero); [L]::keybd_event(0x44, 0, 2, [UIntPtr]::Zero); [L]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero) }
 function Say($name, $p) { $s = New-Object Drawing.Bitmap $p, 1600, ([int](1600 * $p.Height / $p.Width)); $m = New-Object IO.MemoryStream; $s.Save($m, $jpeg, $null); "LOOK $($name -replace '\W+', '-') " + ([Convert]::ToBase64String($m.ToArray()) -replace "(.{40})", '$1.'); $s.Dispose() }

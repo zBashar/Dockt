@@ -937,7 +937,7 @@ impl Tiles {
             }
             // A new window gets its last size at once and only its picture grows: so it is drawn before it is seen.
             // One that gets larger is asked for its last size at once too: its contents are laid out anew one time, early,
-            // and the frame grows over them. One that gets smaller follows its frame. Under the pictures each lies at its
+            // and the frame grows over them. One that gets smaller is so when most of the way is done. Under the pictures each lies at its
             // own new place from the start: one that another covers wholly on the way (a browser's) stops drawing itself.
             let to = if t.new {
                 aim
@@ -945,7 +945,8 @@ impl Tiles {
                 let all = monitor(t.screen).0;
                 let mut to = aim;
                 for i in [0, 1] {
-                    let long = (aim[i + 2] - aim[i]).max(t.at[i + 2] - t.at[i]);
+                    // Two sizes at the most on the whole way: every new one is much work for a browser.
+                    let long = (aim[i + 2] - aim[i]).max(if part < 0.5 { t.from[i + 2] - t.from[i] } else { 0. });
                     // Not over the edge of its screen: Windows would count it to the next one.
                     to[i] = aim[i].min(all[i + 2] - long).max(all[i].min(aim[i]));
                     to[i + 2] = to[i] + long;

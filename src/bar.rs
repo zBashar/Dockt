@@ -2361,7 +2361,7 @@ impl Bar {
                 mouse_heard(false);
             }
             // Another picture on the desktop: the clear Mac bar may need its words in the other colour.
-            if self.settings.mac() && (self.behind() - f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed))).abs() > 0.02 {
+            if self.settings.mac() && !self.settings.notched() && (self.behind() - f32::from_bits(BEHIND.load(std::sync::atomic::Ordering::Relaxed))).abs() > 0.02 {
                 self.read_look();
             }
             // A press on a pill with a panel of its own is no press elsewhere: that panel takes the place of this one.

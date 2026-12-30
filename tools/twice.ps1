@@ -20,6 +20,9 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string d, byte[] m, IntPtr h, uint f, IntPtr l);
+  public static int Size(string d, int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsExW(d, m, IntPtr.Zero, 1, IntPtr.Zero); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
@@ -48,6 +51,10 @@ public static class L {
 $nul = [NullString]::Value; $none = [IntPtr]::Zero; $script:fails = 0; $script:files = 0
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# A window in the hand is seen as a whole, as people have it, not as an empty frame; and the runner's terminal goes away.
+[L]::SystemParametersInfoW(37, 1, [NullString]::Value, 3) | Out-Null; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+"sizes: $([L]::Size($other.DeviceName, 1920, 1080)) $([L]::Size([Windows.Forms.Screen]::PrimaryScreen.DeviceName, 1920, 1080))"; Start-Sleep 5
+$code = [Windows.Forms.Screen].GetField("s_screens", "NonPublic,Static"); if ($code) { $code.SetValue($null, $null) }; $other = [Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
 $whole = [Windows.Forms.SystemInformation]::VirtualScreen; $one = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $two = $other.Bounds; "both $whole, first $one, second $two"
 $shot = New-Object Drawing.Bitmap $whole.Width, $whole.Height, ([Drawing.Imaging.PixelFormat]::Format32bppRgb); $pen = [Drawing.Graphics]::FromImage($shot); $area = New-Object Drawing.Rectangle 0, 0, $whole.Width, $whole.Height; $now = New-Object byte[] ($whole.Width * 4 * $whole.Height)
 function Take { $pen.CopyFromScreen($whole.Left, $whole.Top, 0, 0, $shot.Size); $d = $shot.LockBits($area, 1, $shot.PixelFormat); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $now, 0, $now.Length); $shot.UnlockBits($d) }
@@ -66,7 +73,7 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`nlayout=0`r`ntile_used=1`r`n"); [L]::SetCursorPos(($one.Right - 40), ($one.Top + 500)) | Out-Null
   Start-Process $turn[0]; Start-Sleep 8; $own = @(); $k = 0; foreach ($n in "Red", "Green", "Blue") { $own += Form $n $one ($k++); Start-Sleep 3 }; Page; Start-Sleep 9
   foreach ($way in @("a window in the hand", @("Red", "Green", "Blue")), @("another", @("Blue", "Red", "Pink")), @("the browser in the hand", @("Pink", "Green", "Red")), @("back again", @("Green", "Pink", "Green")), @("to the other screen", @("Red", "Blue", "other"))) {
-    $names = $way[1]; $r = Box $names[0]; $path = @(($r.l + 260), ($r.t + 16)); foreach ($n in $names[1..9]) { if ($n -eq "other") { $path += ($two.Left + 900), ($two.Top + 500) } else { $path += Middle $n } }
+    $names = $way[1]; $r = Box $names[0]; $path = @(($r.l + [int][Math]::Min(260, ($r.r - $r.l) / 2)), ($r.t + 16)); foreach ($n in $names[1..9]) { if ($n -eq "other") { $path += ($two.Left + 900), ($two.Top + 500) } else { $path += Middle $n } }
     $twice = @{}; $looks = 0; $kept = $null; $order = $null; $lost = 0; $after = 0
     [L]::Carry([int[]]$path)
     while ([L]::Up -eq 0 -or [L]::Clock.ElapsedMilliseconds -lt [L]::Up + 1600) {

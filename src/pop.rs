@@ -70,9 +70,11 @@ pub fn press(what: usize) {
 /// programs change it without telling anybody. Another window with a language of its own is not a change.
 fn listen() {
     let mut was = (0isize, 0isize, 0u64);
+    let mut lost = 0u64;
     loop {
         std::thread::sleep(std::time::Duration::from_millis(80));
         let front = unsafe { GetForegroundWindow() }.0 as isize;
+        crate::tasks::find_front(&mut lost);
         let now = crate::system::keyboard_of_front();
         if front != was.0 {
             was = (front, now, ticks());
