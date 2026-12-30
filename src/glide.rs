@@ -148,6 +148,10 @@ pub struct Host {
     edge: Four,
     dots: f32,
     drawn: Option<(RECT, [Piece; 4], u8)>,
+    /// What it showed last, as a still picture over it; 0: none. And how far in it lies from
+    /// the corner of the whole picture.
+    still: isize,
+    into: [f32; 2],
 }
 
 impl Host {
@@ -209,10 +213,58 @@ impl Host {
         if larger {
             place();
         }
+        if self.still != 0 {
+            let to = [self.at[0] + self.into[0], self.at[1] + self.into[1]].map(|v| v.round() as i32);
+            unsafe { _ = SetWindowPos(hwnd(self.still), None, to[0], to[1], 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+        }
         self.drawn = next;
     }
 
+    /// Takes what the screen shows of it now as a still picture and lays that over it. A browser gives up its picture some
+    /// time after it was put away, and what is left of it at the edge would turn black.
+    fn freeze(&mut self) {
+        let Some((r, ..)) = self.drawn else { return };
+        let (wide, tall) = (r.right - r.left, r.bottom - r.top);
+        let mut kept = 0u32;
+        unsafe {
+            // What may not be photographed would be black in the still picture.
+            _ = GetWindowDisplayAffinity(hwnd(self.window), &mut kept);
+            if self.still != 0 || kept != 0 || wide < 1 || tall < 1 || wide > 200 {
+                return;
+            }
+            let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            let Ok(own) = CreateWindowExW(style, CLASS, w!("Dockt"), WS_POPUP, r.left, r.top, wide, tall, None, None, Some(GetModuleHandleW(None).unwrap_or_default().into()), None) else { return };
+            let screen = GetDC(None);
+            let ours = CreateCompatibleDC(Some(screen));
+            let map = CreateCompatibleBitmap(screen, wide, tall);
+            let was = SelectObject(ours, map.into());
+            let taken = BitBlt(ours, 0, 0, wide, tall, Some(screen), r.left, r.top, SRCCOPY).is_ok();
+            let (size, at, from) = (SIZE { cx: wide, cy: tall }, POINT { x: r.left, y: r.top }, POINT::default());
+            let shown = taken && UpdateLayeredWindow(own, Some(screen), Some(&at), Some(&size), Some(ours), Some(&from), COLORREF(0), None, ULW_OPAQUE).is_ok();
+            SelectObject(ours, was);
+            _ = DeleteObject(map.into());
+            _ = DeleteDC(ours);
+            ReleaseDC(None, screen);
+            if !shown {
+                _ = DestroyWindow(own);
+                return;
+            }
+            let yes: BOOL = true.into();
+            _ = DwmSetWindowAttribute(own, DWMWA_TRANSITIONS_FORCEDISABLED, &yes as *const _ as *const _, 4);
+            self.still = own.0 as isize;
+            self.into = [r.left as f32 - self.at[0], r.top as f32 - self.at[1]];
+        }
+    }
+
+    fn thaw(&mut self) {
+        let own = std::mem::take(&mut self.still);
+        if own != 0 {
+            unsafe { _ = DestroyWindow(hwnd(own)) };
+        }
+    }
+
     fn free(&mut self) {
+        self.thaw();
         unsafe {
             _ = ShowWindow(hwnd(self.own), SW_HIDE);
             for t in std::mem::take(&mut self.thumbs).into_iter().filter(|t| *t != 0) {
@@ -273,7 +325,66 @@ fn usual(window: HWND) -> bool {
         if cloaked != 0 || r.right - r.left < 2 || r.bottom - r.top < 2 {
             return false;
         }
-        !matches!(crate::tasks::class_of(window).as_str(), "Progman" | "WorkerW" | "DocktGlide" | "DocktDesk" | "DocktLive")
+        !matches!(crate::tasks::class_of(window).as_str(), "Progman" | "WorkerW" | "DocktGlide" | "DocktDesk" | "DocktLive") && !unseen(window, more, &r)
+    }
+}
+
+/// A window that is there for Windows but not for the eye: some programs lay an empty one over all screens, to draw on it
+/// now and then. Its live picture is not empty but BLACK, and hid the wallpaper and every window under it.
+fn unseen(window: HWND, more: WINDOW_EX_STYLE, r: &RECT) -> bool {
+    unsafe {
+        if more.contains(WS_EX_TRANSPARENT) {
+            return true;
+        }
+        if more.contains(WS_EX_LAYERED) {
+            let (mut alpha, mut how) = (255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            if GetLayeredWindowAttributes(window, None, Some(&mut alpha), Some(&mut how)).is_ok() && how.contains(LWA_ALPHA) && alpha < 8 {
+                return true;
+            }
+        }
+        let screens = whole_screens(r);
+        // What fills a screen is a program one can switch to, and what fills several at once is one that is being used.
+        screens > 0 && !crate::tasks::on_taskbar(window) || screens > 1 && GetForegroundWindow() != window
+    }
+}
+
+/// How many screens this covers wholly.
+fn whole_screens(r: &RECT) -> usize {
+    unsafe extern "system" fn each(_: HMONITOR, _: HDC, at: *mut RECT, l: LPARAM) -> BOOL {
+        let (r, n) = unsafe { &mut *(l.0 as *mut (RECT, usize)) };
+        let m = unsafe { *at };
+        *n += (r.left <= m.left + 2 && r.top <= m.top + 2 && r.right >= m.right - 2 && r.bottom >= m.bottom - 2) as usize;
+        true.into()
+    }
+    let mut about = (*r, 0usize);
+    unsafe { _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut about as *mut _ as isize)) };
+    about.1
+}
+
+/// A window that forbids pictures of itself: a live one of it would be black.
+fn shy(window: isize) -> bool {
+    let mut kept = 0u32;
+    unsafe { GetWindowDisplayAffinity(hwnd(window), &mut kept) }.is_ok() && kept != 0
+}
+
+/// Puts these windows over each other again as they were, the front one first.
+pub fn in_order(windows: &[isize]) {
+    let there: Vec<HWND> = windows.iter().map(|w| hwnd(*w)).filter(|w| unsafe { IsWindowVisible(*w).as_bool() && !IsIconic(*w).as_bool() && !IsHungAppWindow(*w).as_bool() }).collect();
+    let mut is = Vec::new();
+    unsafe {
+        let mut at = GetTopWindow(None).ok();
+        while let Some(w) = at.filter(|w| !w.is_invalid()) {
+            if there.contains(&w) {
+                is.push(w);
+            }
+            at = GetWindow(w, GW_HWNDNEXT).ok();
+        }
+        if is == there {
+            return;
+        }
+        for pair in there.windows(2) {
+            _ = SetWindowPos(pair[1], Some(pair[0]), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+        }
     }
 }
 
@@ -323,6 +434,12 @@ fn raise(own: isize, over: bool) {
     }
 }
 
+/// There for Windows, but not on the screen.
+fn cloak(own: isize, on: bool) {
+    let on: BOOL = on.into();
+    unsafe { _ = DwmSetWindowAttribute(hwnd(own), DWMWA_CLOAK, &on as *const _ as *const _, 4) };
+}
+
 impl Stage {
     pub fn up(&self) -> bool {
         self.since > 0
@@ -369,7 +486,7 @@ impl Stage {
         .unwrap_or_default();
         let dots = if size.cx > 0 && whole.right - whole.left > 200 { size.cx as f32 / (whole.right - whole.left) as f32 } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
-        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None });
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0, into: [0.; 2] });
         self.hosts.last_mut()
     }
 
@@ -378,6 +495,10 @@ impl Stage {
     pub fn cover(&mut self, screens: &[isize]) -> bool {
         let rects: Vec<Four> = screens.iter().map(|s| monitor(*s).0).collect();
         let order = ordinary(&rects);
+        if order.iter().any(|w| shy(*w)) {
+            self.down();
+            return false;
+        }
         for w in &order {
             if self.add(*w).is_none() && !unsafe { IsWindow(Some(hwnd(*w))) }.as_bool() {
                 continue;
@@ -421,9 +542,22 @@ impl Stage {
         }
         unsafe {
             // Under the dock the last one put there lies highest, as on top of all.
-            for own in self.backs.iter().map(|b| b.own).chain(self.hosts.iter().map(|h| h.own)) {
-                raise(own, self.over);
-                _ = ShowWindow(hwnd(own), SW_SHOWNOACTIVATE);
+            let backs: Vec<isize> = self.backs.iter().map(|b| b.own).collect();
+            let hosts: Vec<isize> = self.hosts.iter().flat_map(|h| [h.own, h.still]).filter(|w| *w != 0).collect();
+            for own in backs.iter().chain(&hosts) {
+                raise(*own, self.over);
+            }
+            // The pictures of the windows are seen first, where the windows are, and only then what covers the windows
+            // themselves: the other way round the screen would be empty for a moment. The covers are made ready unseen,
+            // so that their picture of the desktop is there when they are.
+            let hidden = |own: &&isize| !IsWindowVisible(hwnd(**own)).as_bool();
+            let (new, covers): (Vec<isize>, Vec<isize>) = (hosts.iter().filter(hidden).copied().collect(), backs.iter().filter(hidden).copied().collect());
+            covers.iter().for_each(|own| cloak(*own, true));
+            new.iter().chain(&covers).for_each(|own| _ = ShowWindow(hwnd(*own), SW_SHOWNOACTIVATE));
+            if !covers.is_empty() {
+                _ = DwmFlush();
+                _ = DwmFlush();
+                covers.iter().for_each(|own| cloak(*own, false));
             }
         }
     }
@@ -480,6 +614,18 @@ impl Stage {
         if let Some(i) = self.hosts.iter().position(|h| h.window == window) {
             self.remove(i);
         }
+    }
+
+    /// Still pictures over those that stay at the edge, for as long as the windows themselves are put away.
+    pub fn freeze(&mut self) {
+        self.hosts.iter_mut().for_each(Host::freeze);
+        self.lift();
+        // They are on the screen before anything beneath them changes.
+        unsafe { _ = DwmFlush() };
+    }
+
+    pub fn thaw(&mut self) {
+        self.hosts.iter_mut().for_each(Host::thaw);
     }
 
     /// The covers go, the pictures stay: for windows that were moved aside.

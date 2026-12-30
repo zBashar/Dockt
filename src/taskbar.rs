@@ -19,8 +19,16 @@ fn note() -> String {
 fn bars() -> Vec<HWND> {
     let mut all = Vec::new();
     unsafe {
-        if let Ok(main) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            all.push(main);
+        // For a moment there can be one of ours in its place (tray.rs).
+        let mut last = None;
+        while let Ok(main) = FindWindowExW(None, last, w!("Shell_TrayWnd"), None) {
+            let mut id = 0;
+            GetWindowThreadProcessId(main, Some(&mut id));
+            if id != GetCurrentProcessId() {
+                all.push(main);
+                break;
+            }
+            last = Some(main);
         }
         let mut last = None;
         while let Ok(next) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
@@ -29,6 +37,11 @@ fn bars() -> Vec<HWND> {
         }
     }
     all
+}
+
+/// The taskbar of Windows itself; 0: there is none.
+pub fn main() -> isize {
+    bars().first().map_or(0, |b| b.0 as isize)
 }
 
 fn state() -> u32 {

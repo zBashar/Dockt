@@ -1347,6 +1347,28 @@ impl Canvas {
         true
     }
 
+    /// Everything drawn from now until `whole_again` fades out towards the upper and the lower edge of this place.
+    pub fn fading(&self, r: Rect, above: bool, below: bool) -> bool {
+        let (h, t) = (r.h().max(1.), self.t());
+        let (ink, none) = (rgb(0, 1.), rgb(0, 0.));
+        let Some(brush) = self.run(dot(r.l, r.t), dot(r.l, r.b), &[(0., if above { none } else { ink }), (22. / h, ink), (1. - 34. / h, ink), (1. - 6. / h, if below { none } else { ink })]) else { return false };
+        unsafe {
+            let Ok(layer) = t.CreateLayer(None) else { return false };
+            let mut about = D2D1_LAYER_PARAMETERS {
+                contentBounds: D2D_RECT_F { left: -1.0e6, top: -1.0e6, right: 1.0e6, bottom: 1.0e6 },
+                geometricMask: std::mem::ManuallyDrop::new(None),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.,
+                opacityBrush: std::mem::ManuallyDrop::new(brush.cast().ok()),
+                layerOptions: D2D1_LAYER_OPTIONS_NONE,
+            };
+            t.PushLayer(&about, &layer);
+            std::mem::ManuallyDrop::drop(&mut about.opacityBrush);
+        }
+        true
+    }
+
     /// Ends what `faint` began.
     pub fn whole_again(&self, begun: bool) {
         if begun {
@@ -2023,6 +2045,8 @@ impl Canvas {
         }
         if let Some(seen) = taken.seen {
             let mut panes = self.panes.borrow_mut();
+            // Panes over an older picture never come again: kept, they were megabytes more with every opening.
+            panes.retain(|p| p.0.6 == seen.id);
             for (key, picture) in taken.panes {
                 if let Some(b) = self.bitmap(&picture) {
                     panes.push((key, b));

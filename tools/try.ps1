@@ -632,7 +632,7 @@ if (-not $env:DOCKT_COVERED) {
       if ($i -eq 6) { Shot "drag-midway" }
     }
     # Resting there with the file in the hand opens the bin's own panel.
-    Start-Sleep -Milliseconds 1500; Shot "drag-sprung"; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
+    Start-Sleep -Milliseconds 1500; Shot "drag-sprung"; [W]::mouse_event(4,0,0,0,0); Wait { -not (Test-Path (Join-Path $down "notes.txt")) } 10 | Out-Null; Start-Sleep 1
     Check (-not (Test-Path (Join-Path $down "notes.txt"))) "a file carried from the panel to the bin of the dock leaves its folder"
     Remove-Item "$env:DOCKT_FOLDER\stack.txt" -ErrorAction SilentlyContinue
     [W]::PostMessageW($stack, 0x8070, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\stack.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
@@ -792,9 +792,9 @@ if (-not $env:DOCKT_COVERED) {
   # Once round first, so that what is made once (fonts, pictures of icons) is not counted as growth.
   foreach ($round in 1..3) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Tap 0x5B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 400; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 300 }
   $before = Mem
-  foreach ($round in 1..25) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Tap 0x5B; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 350; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 250 }
+  $steps = @(); foreach ($round in 1..25) { if ($round % 5 -eq 0) { $steps += Mem }; Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Tap 0x5B; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 350; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 250 }
   Start-Sleep 2; $after = Mem
-  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $after MB after"
+  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $after MB after, on the way $($steps -join ' ')"
   if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
 }
 # ---- an update from the last published version: its settings file, pins and lists as that version wrote them all stay.
@@ -1060,6 +1060,17 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     # The widget may still be settling on its line: the place is read again until what is kept says the same.
     $kept = Wait { $script:d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "; (Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1 } 6
     Check $kept "and its place is kept"
+    # Again and again: once in many times it was left lying where the mouse let go of it.
+    $lost = 0
+    foreach ($round in 1..8) {
+      $side = if ($round % 2) { -1 } else { 1 }
+      $cx = ([int]$script:d[2] + [int]$script:d[4]) / 2; $cy = ([int]$script:d[3] + [int]$script:d[5]) / 2
+      [W]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 200; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 100
+      foreach ($n in 1..9) { [W]::mouse_event(1, (3 * $side), (5 * $side), 0, 0); Start-Sleep -Milliseconds 15 }
+      [W]::mouse_event(4,0,0,0,0); Start-Sleep -Milliseconds 900
+      if (-not (Wait { $script:d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "; (Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1 } 4)) { $lost++ }
+    }
+    Check ($lost -eq 0) "carried eight times more it always glides to its place: $lost left beside it"
     Snap "desk-carried"
   }
   # A window opened over them lies above them.

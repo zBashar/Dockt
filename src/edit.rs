@@ -1764,7 +1764,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     (ticks().saturating_sub(e.born) < ARRIVED || ticks().saturating_sub(e.turned) < 260 || (e.slid - e.slide_to).abs() > 0.5 || e.page == cursors_page::PAGE && e.shown.plays() || matches!(crate::update::stand(), Stand::Looking | Stand::Found(What::Ready, _))) && IsWindowVisible(e.hwnd).as_bool()
                 });
-                if still != Some(true) {
+                if still == Some(false) {
                     crate::beat::off(hwnd, 5);
                 }
             }

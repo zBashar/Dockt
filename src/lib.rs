@@ -53,6 +53,7 @@ pub mod sheet;
 pub mod switch;
 pub mod system;
 pub mod taskbar;
+mod tray;
 pub mod tasks;
 pub mod tile;
 pub mod layout;

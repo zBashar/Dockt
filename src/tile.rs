@@ -480,6 +480,8 @@ struct Flight {
     down: bool,
     /// The window itself has been told.
     told: u64,
+    /// When it was told once more to come back.
+    again: u64,
 }
 
 #[derive(Default)]
@@ -1558,6 +1560,14 @@ impl Tiles {
         }
         if std::mem::take(&mut g.shown) && desktop_is_up() {
             std::thread::spawn(toggle_desktop);
+            return;
+        }
+        // Under the covers the windows are open again from the beginning, so that the pictures coming back are alive.
+        for (window, ..) in g.all.iter().rev() {
+            if unsafe { IsIconic(hwnd(*window)) }.as_bool() && !g.iconic.contains(window) {
+                plain(*window, true);
+                unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWNOACTIVATE) };
+            }
         }
     }
 
@@ -1574,10 +1584,17 @@ impl Tiles {
                 h.at = if part >= 1. { *to } else { [0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * swing(part) + speed[i] * ASIDE * part * (1. - part).powi(4)) };
             }
         }
-        if g.out && !g.down {
-            // The pictures are over them: the windows go away beneath, the hindmost first. Windows' own way of showing
-            // the desktop is not used, since it forgets some of them when others come back in between.
+        // Coming back, the live pictures take over once the windows had a moment to draw themselves.
+        if !g.out && now - g.since > 50 {
+            self.stage.thaw();
+        }
+        // A moment later than the last step, so that the screen has it when the still pictures are taken.
+        if g.out && !g.down && now - g.since > ASIDE as u64 + 60 {
+            // The pictures are aside and the covers still over them: only now the windows go away beneath, the hindmost
+            // first, since a browser stops drawing at once when it is put away and its picture went black on the way.
+            // Windows' own way of showing the desktop is not used: it forgets some of them when others come back in between.
             g.down = true;
+            self.stage.freeze();
             if let Ok(mut gone) = GONE.lock() {
                 *gone = g.all.iter().rev().map(|a| a.0).filter(|w| !g.iconic.contains(w)).collect();
             }
@@ -1588,13 +1605,13 @@ impl Tiles {
                 }
             }
         }
-        if g.out && !g.shown && now - g.since > 700 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
+        if g.out && !g.shown && now - g.since > 700 + ASIDE as u64 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
             // One belongs to a program with more rights than ours: Windows puts that away.
             g.shown = true;
             std::thread::spawn(toggle_desktop);
         }
         // Windows puts the desktop over everything a moment after it was asked to.
-        if g.out && now - g.since < 900 && desktop_is_up() && self.stage.over {
+        if g.out && now - g.since < 900 + ASIDE as u64 && desktop_is_up() && self.stage.over {
             self.stage.lift();
         }
         self.stage.draw();
@@ -1603,7 +1620,7 @@ impl Tiles {
         }
         if g.out {
             // The desktop itself is there now, to be used; only the strips stay. It must really be there first.
-            if desktop_is_up() || now - g.since > 1500 {
+            if desktop_is_up() || now - g.since > 1500 + ASIDE as u64 {
                 g.moving = false;
                 self.stage.uncover();
                 self.stage.lift();
@@ -1623,6 +1640,11 @@ impl Tiles {
             let g = self.gone.take();
             if let Ok(mut gone) = GONE.lock() {
                 gone.clear();
+            }
+            // Each program opens its windows again in its own time: the last one would lie on top.
+            if let Some(g) = &g {
+                crate::glide::in_order(&g.all.iter().map(|a| a.0).collect::<Vec<_>>());
+                unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
             }
             self.stage.over = false;
             self.stage.down();
@@ -1660,19 +1682,25 @@ impl Tiles {
     // ---------------------------------------------------------------- into the icon and out of it
 
     fn fly(&mut self, window: isize, icon: Four, down: bool) {
+        if let Some(f) = self.flights.iter_mut().find(|f| f.window == window) {
+            // Pressed again on the way: it turns round. While it goes down the window itself is still open, and for a moment
+            // after it was told to go, so that the same press asks for the same again.
+            if f.down != down || down {
+                let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
+                f.since = ticks() - ((1. - p) * DOWN) as u64;
+                (f.from, f.to, f.down, f.told) = (f.to, f.from, !f.down, 0);
+                if !f.down {
+                    crate::tasks::stays(window);
+                }
+            }
+            return;
+        }
         let iconic = unsafe { IsIconic(hwnd(window)) }.as_bool();
+        // The press came while the window was still going: it has arrived meanwhile, and is to come back.
+        let down = down && !iconic;
         let simple = |w| if down { crate::tasks::minimize(w) } else { crate::tasks::show(w) };
         if iconic == down || crate::rules::still() || bare() || self.gone.is_some() {
             return simple(window);
-        }
-        if let Some(f) = self.flights.iter_mut().find(|f| f.window == window) {
-            // Pressed again on the way: it turns round.
-            if f.down != down {
-                let p = (ticks().saturating_sub(f.since) as f32 / DOWN).min(1.);
-                f.since = ticks() - ((1. - p) * DOWN) as u64;
-                (f.from, f.to, f.down, f.told) = (f.to, f.from, down, 0);
-            }
-            return;
         }
         // In a layout it comes up from the icon by itself, and its place is made at the same time.
         if !down && self.plan.on && self.rule(screen_of(window)).is_some() && self.all.iter().any(|t| t.window == window && !t.float) {
@@ -1683,21 +1711,33 @@ impl Tiles {
             return crate::tasks::show(window);
         }
         let open = if down { seen(window).0 } else { place_of(window) };
+        // The screens the window stands on are covered with their own picture, so that the window can stay open beneath
+        // while its picture is on the way: a browser stops drawing at once when it is put away, and its picture went black.
+        let screens: Vec<isize> = screens().iter().filter(|s| open[0] < s.2[2] && open[2] > s.2[0] && open[1] < s.2[3] && open[3] > s.2[1]).map(|s| s.0).collect();
+        self.air.over = true;
+        let covered = !self.stage.up() && self.air.cover(&screens);
         if self.air.add(window).is_none() {
+            if self.flights.is_empty() {
+                self.air.down();
+            }
             return simple(window);
         }
         let (from, to) = if down { (open, icon) } else { (icon, open) };
         if let Some(h) = self.air.host(window) {
             (h.at, h.there) = (from, if down { 1. } else { 0. });
         }
-        self.air.over = true;
+        self.air.front(window);
         self.air.lift();
         plain(window, true);
         let now = ticks();
-        if down {
-            crate::tasks::minimize(window);
+        // Coming up, the window opens under the cover at once and its picture is alive on the way.
+        if covered && !down {
+            // Beside the drawing: a program may take its time to open its window again.
+            std::thread::spawn(move || crate::tasks::show(window));
+        } else if !covered && down {
+            simple(window);
         }
-        self.flights.push(Flight { window, from, to, since: now, down, told: if down { now } else { 0 } });
+        self.flights.push(Flight { window, from, to, since: now, down, told: if covered != down { now } else { 0 }, again: 0 });
     }
 
     fn fall(&mut self, window: isize) {
@@ -1712,7 +1752,7 @@ impl Tiles {
         self.air.over = true;
         self.air.lift();
         let now = ticks();
-        self.flights.push(Flight { window, from, to: icon, since: now, down: true, told: now });
+        self.flights.push(Flight { window, from, to: icon, since: now, down: true, told: now, again: 0 });
     }
 
     fn flying(&mut self) {
@@ -1731,19 +1771,31 @@ impl Tiles {
                 h.there = if f.down { ((1. - part) * 3.2).min(1.) } else { (part * 3.2).min(1.) };
             }
             if part >= 1. {
-                if !f.down && f.told == 0 {
+                if f.told == 0 {
                     f.told = now.max(1);
+                    if f.down { crate::tasks::minimize(f.window) } else { crate::tasks::show(f.window) }
+                }
+                let iconic = unsafe { IsIconic(hwnd(f.window)) }.as_bool();
+                // A slow program may obey the press before only now, after it was told to come back.
+                if iconic && !f.down && now - f.told > 200 && now - f.again > 150 {
+                    f.again = now;
                     crate::tasks::show(f.window);
                 }
-                if f.down || now - f.told > 120 {
-                    done.push(f.window);
+                if iconic == f.down && now - f.told > if f.down { 30 } else { 120 } || now - f.told > 600 {
+                    done.push((f.window, f.down));
                 }
             }
         }
         self.air.draw();
-        for w in done {
+        for (w, down) in done {
             self.flights.retain(|f| f.window != w);
-            self.air.drop_host(w);
+            // One that came up stays in the picture as long as the cover lies over it for another.
+            if down || !self.air.up() {
+                self.air.drop_host(w);
+            }
+            if self.flights.is_empty() {
+                self.air.down();
+            }
             plain(w, self.plan.on && self.all.iter().any(|t| t.window == w && t.tiled && !t.float));
             if self.flights.is_empty() {
                 self.count("icon");

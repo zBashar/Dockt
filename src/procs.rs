@@ -21,6 +21,10 @@ pub struct App {
     pub ids: Vec<u32>,
     /// It has a window people can go to.
     pub window: bool,
+    /// There is something to open: a sign by Windows' clock, or it stands in Start.
+    pub opens: bool,
+    /// The names of all files it runs as, in small letters.
+    files: Vec<String>,
     /// Time of the processor it has used so far, in Windows' own units, for the next look.
     used: u64,
 }
@@ -53,12 +57,18 @@ fn described(path: &str) -> Option<String> {
             return None;
         }
         let pair = std::slice::from_raw_parts(at as *const u16, 2);
-        let key = crate::base::h(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", pair[0], pair[1]));
-        if !VerQueryValueW(data.as_ptr() as *const _, &key, &mut at, &mut len).as_bool() || len < 2 {
-            return None;
-        }
-        let name = String::from_utf16_lossy(std::slice::from_raw_parts(at as *const u16, len as usize - 1)).trim().to_string();
-        (name.len() > 1).then_some(name)
+        let mut said = |what: &str| {
+            let key = crate::base::h(&format!("\\StringFileInfo\\{:04x}{:04x}\\{what}", pair[0], pair[1]));
+            if !VerQueryValueW(data.as_ptr() as *const _, &key, &mut at, &mut len).as_bool() || len < 2 {
+                return None;
+            }
+            let name = String::from_utf16_lossy(std::slice::from_raw_parts(at as *const u16, len as usize - 1)).trim_matches(['\0', ' ']).to_string();
+            (name.len() > 1).then_some(name)
+        };
+        let name = said("FileDescription");
+        // Some write only the bare name of a part there ("PowerToys.Runner"): the product has the name people know.
+        let bare = name.as_ref().is_none_or(|n| !n.contains(' ') && n.contains('.'));
+        if bare { said("ProductName").or(name) } else { name }
     };
     let found = read();
     known.insert(path.to_string(), found.clone());
@@ -144,10 +154,16 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
         // Dockt starts programs for people: they are not its helpers.
         let own = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
         let of = |id: u32| all.iter().find(|p| p.0 == id);
+        // One with a sign of its own by the clock is a program of its own, whoever started it.
+        let signs = crate::tray::with_signs();
+        let signed = |path: &str| signs.as_ref().is_some_and(|s| s.contains(&leaf(path).to_lowercase()));
         for (id, parent, path, memory, used) in &all {
             let mut top = path.clone();
             let mut above = *parent;
             for _ in 0..8 {
+                if signed(&top) {
+                    break;
+                }
                 match of(above) {
                     Some(p) if p.0 != *id && !p.2.to_lowercase().starts_with(&system) && p.2.to_lowercase() != own => {
                         top = p.2.clone();
@@ -158,17 +174,26 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
             }
             // A part of Windows that someone's program started stays its own line.
             let top = if path.to_lowercase().starts_with(&system) { path.clone() } else { top };
-            let app = apps.entry(top.to_lowercase()).or_insert_with(|| App { name: named(&top), window: windows.contains(&top.to_lowercase()), path: top.clone(), ..Default::default() });
+            let app = apps.entry(top.to_lowercase()).or_insert_with(|| App { name: crate::tasks::known_as(&top), window: windows.contains(&top.to_lowercase()), path: top.clone(), ..Default::default() });
             app.window |= windows.contains(&path.to_lowercase());
             app.memory += memory;
             app.used += used;
             app.ids.push(*id);
+            let file = leaf(path).to_lowercase();
+            if !app.files.contains(&file) {
+                app.files.push(file);
+            }
         }
         let mut info = SYSTEM_INFO::default();
         GetSystemInfo(&mut info);
         let cores = info.dwNumberOfProcessors.max(1) as f32;
         let mut apps: Vec<App> = apps.into_values().collect();
+        // Start's list is read once; it only says whether a press can open anything.
+        static START: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+        let start = START.get_or_init(|| crate::find::programs().into_iter().map(|p| (p.lower, p.id.to_lowercase())).collect());
         for app in &mut apps {
+            let (name, file) = (app.name.to_lowercase(), leaf(&app.path).to_lowercase());
+            app.opens = app.window || signs.as_ref().is_none_or(|s| app.files.iter().any(|f| s.contains(f))) || start.iter().any(|p| p.0 == name || p.1.ends_with(&file));
             if let Some(was) = before.iter().find(|b| b.path == app.path).filter(|_| passed > 0) {
                 // Windows counts in ten-millionths of a second.
                 app.cpu = (app.used.saturating_sub(was.used) as f32 / 10_000. / passed as f32 / cores * 100.).clamp(0., 100.);

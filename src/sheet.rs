@@ -45,6 +45,7 @@ const WM_TRIAL: u32 = WM_APP + 88;
 const APPS: usize = 10;
 const SCREEN_ROWS: usize = 8;
 const SKY_ROWS: usize = 6;
+const WEATHER_DAYS: usize = 5;
 const APP: f32 = 40.;
 
 const WIDE: f32 = 380.;
@@ -97,6 +98,8 @@ struct Facts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Mute,
+    /// On the page of the weather: a city to choose.
+    Town(usize),
     /// Dark mode on or off.
     Darken,
     /// How warm the night light is: 1 to 3.
@@ -672,6 +675,9 @@ impl Sheet {
         if self.kind == 5 {
             return 2. * PAD + 132. + gap + 92. + gap + 2. * crate::rules::CARD_PAD - 8. + 30. + SKY_ROWS as f32 * 32.;
         }
+        if self.kind == 6 {
+            return 2. * PAD + 104. + 92. + 96. + WEATHER_DAYS as f32 * 28. + 12. + 3. * gap;
+        }
         if self.kind >= 2 {
             let rows = self.listed().len();
             return 2. * PAD + if self.kind == 3 { 74. } else { 30. } + 2. * crate::rules::CARD_PAD - 8. + rows.max(1) as f32 * APP + if self.kind == 3 { gap + 36. } else { 0. };
@@ -1095,6 +1101,8 @@ impl Sheet {
         let head = if self.kind == 0 { 0. } else { 44. };
         let need = (self.needed() + head).max(tall);
         let push = h.push.clamp(0., need - tall);
+        // What goes on beyond the edge fades out there instead of being cut.
+        let fades = need > tall + 1. && self.canvas.fading(shape, push > 1., push < need - tall - 1.);
         self.canvas.nudge(0., -push);
         self.canvas.part(1., 0.);
         self.zones.clear();
@@ -1112,6 +1120,7 @@ impl Sheet {
         }
         self.canvas.nudge(0., 0.);
         self.canvas.part(1., 0.);
+        self.canvas.whole_again(fades);
         // Longer than there is room for: a thin mark says how far one is.
         if need > tall + 1. {
             let (long, from) = ((tall - 24.) * tall / need, (tall - 24.) * push / need);
@@ -1138,6 +1147,7 @@ impl Sheet {
             1 => self.day(whole),
             4 => self.screen(whole),
             5 => self.sky(whole),
+            6 => self.weather(whole),
             _ => self.running(whole),
         }
     }
@@ -1159,7 +1169,8 @@ impl Sheet {
     /// The programs the open list shows: the ones in the background, or the ones that take most.
     fn listed(&self) -> Vec<crate::procs::App> {
         let mut all = if self.kind == 2 { crate::procs::background(&self.apps) } else { self.apps.clone() };
-        all.truncate(APPS);
+        // Within the notch the list can be scrolled, so there it is whole.
+        all.truncate(if self.host.is_some() && self.kind == 2 { 60 } else { APPS });
         all
     }
 
@@ -1281,7 +1292,7 @@ impl Sheet {
         self.canvas.text("Moon tonight", rect(x, card.t + 14., card.r - 8., card.t + 32.), Font::Small, label);
         self.canvas.text(name, rect(x, card.t + 32., card.r - 8., card.t + 62.), Font::Title, look.text);
         self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
-        let to = |aim: f64| (((aim - turn).rem_euclid(1.)) * 29.530588).round() as i64;
+        let to = crate::bar::moon_in;
         self.canvas.text(&crate::words::with("Full moon  {}", &[&on(to(0.5), w!("ddd d MMM"))]), rect(x, card.t + 86., card.r - 8., card.t + 104.), Font::Small, look.text);
         self.canvas.text(&crate::words::with("New moon  {}", &[&on(to(0.), w!("ddd d MMM"))]), rect(x, card.t + 104., card.r - 8., card.t + 122.), Font::Small, look.text);
         y = card.b + gap;
@@ -1328,6 +1339,134 @@ impl Sheet {
             let w = self.canvas.measure(&when, Font::Small);
             self.canvas.text_in(&when, rect(row.r - w - 12., row.t, row.r - 8., row.b), Font::Small, second, Align::Right, false);
             self.canvas.text(what, rect(row.l + 38., row.t, row.r - w - 16., row.b), Font::Body, look.text);
+        }
+    }
+
+    /// The weather: now, the coming hours, what the air is like, and the coming days, with the time it was read.
+    fn weather(&mut self, whole: Rect) {
+        let look = self.look;
+        let (l, r) = (PAD, whole.r - PAD);
+        let second = alpha(look.text, look.text.a * crate::rules::SECOND);
+        let label = alpha(look.text, look.text.a * crate::rules::LABEL);
+        let corner = if self.square { 0. } else { crate::rules::CARD };
+        let gap = crate::rules::GAP;
+        let w = crate::bar::glance().map(|g| g.weather).unwrap_or_default();
+        let mut y = whole.t + PAD;
+        if w.town.is_empty() {
+            self.group(0);
+            let card = rect(l, y, r, y + 104.);
+            self.canvas.fill(card, look.plate(), corner);
+            self.canvas.icon(0xE753, rect(card.l + 12., card.t, card.l + 72., card.b), 34., look.text);
+            self.canvas.text("Weather", rect(card.l + 88., card.t + 26., card.r - 8., card.t + 52.), Font::Title, look.text);
+            self.canvas.text(&crate::bar::sky_waits(), rect(card.l + 88., card.t + 54., card.r - 8., card.t + 74.), Font::Small, second);
+            // No city yet: the big ones near here are one press away.
+            self.group(1);
+            if crate::bar::glance().is_some_and(|g| g.town.is_empty()) {
+                let wide = (r - l - gap) / 2.;
+                for (n, town) in crate::weather::towns().iter().take(12).enumerate() {
+                    let (x, t) = (l + (n % 2) as f32 * (wide + gap), card.b + gap + (n / 2) as f32 * (44. + gap));
+                    let chip = rect(x, t, x + wide, t + 44.);
+                    self.canvas.fill(chip, if self.hot == Some(Hit::Town(n)) { alpha(look.text, 0.2) } else { look.plate() }, corner);
+                    self.canvas.text(&crate::words::said(town), chip.inset(14., 0.), Font::Body, look.text);
+                    self.zones.push((chip, Hit::Town(n)));
+                }
+            }
+            return;
+        }
+        let now = unsafe { GetLocalTime() };
+        // It may have been read yesterday: the days and the hours are counted from then.
+        let (age, passed) = (crate::weather::unix().saturating_sub(w.at) as i64, now.wHour as i64 * 3600 + now.wMinute as i64 * 60);
+        let days_ago = if age <= passed { 0 } else { 1 + (age - passed) / 86400 };
+        let clock = |at: &str| at.split_once(':').and_then(|(h, m)| Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?));
+        let (rise, set) = (clock(&w.sunrise).unwrap_or(360), clock(&w.sunset).unwrap_or(1080));
+        let dark = |minutes: u32| minutes < rise || minutes >= set;
+
+        // ---- now
+        self.group(0);
+        let card = rect(l, y, r, y + 104.);
+        self.canvas.fill(card, look.plate(), corner);
+        let sign = dot(card.l + 52., card.t + 50.);
+        let hour_there = w.hours.first().map_or(now.wHour as u32, |h| h.0);
+        self.canvas.sized(sign.x, sign.y, 1.5);
+        crate::notch::weather_sign(&self.canvas, sign, w.code, dark(hour_there * 60 + 30));
+        self.canvas.sized(0., 0., 1.);
+        let degrees = format!("{:.0}°", w.degrees);
+        self.canvas.large(&degrees, rect(card.l + 100., card.t + 10., card.l + 200., card.t + 64.), 42., true, look.text, Align::Left);
+        let x = card.l + 192.;
+        self.canvas.text(crate::weather::sky(w.code).0, rect(x, card.t + 14., card.r - 8., card.t + 34.), Font::Strong, look.text);
+        self.canvas.text(&crate::words::said(&w.town), rect(x, card.t + 34., card.r - 8., card.t + 52.), Font::Small, second);
+        if let Some(d) = w.days.first() {
+            self.canvas.text(&format!("{:.0}° / {:.0}°", d.0, d.1), rect(x, card.t + 52., card.r - 8., card.t + 70.), Font::Small, second);
+        }
+        let read = crate::words::with(if w.offline { "Offline, last updated {}" } else { "Updated {}" }, &[&crate::bar::weather_read(&w)]);
+        self.canvas.text(&read, rect(card.l + 104., card.t + 76., card.r - 8., card.t + 94.), Font::Small, label);
+        y = card.b + gap;
+
+        // ---- the coming hours
+        self.group(1);
+        let card = rect(l, y, r, y + 92.);
+        self.canvas.fill(card, look.plate(), corner);
+        let each = (card.w() - 16.) / 7.;
+        for (n, h) in w.hours.iter().skip((age / 3600) as usize).take(7).enumerate() {
+            let x = card.l + 8. + n as f32 * each;
+            let when = if n == 0 && !w.offline { crate::words::said("Now").to_string() } else { crate::bar::time_said(h.0 * 60).replace(":00", "") };
+            self.canvas.text_in(&when, rect(x, card.t + 8., x + each, card.t + 26.), Font::Small, if n == 0 { look.text } else { label }, Align::Center, false);
+            let at = dot(x + each / 2., card.t + 44.);
+            self.canvas.sized(at.x, at.y, 0.6);
+            crate::notch::weather_sign(&self.canvas, at, h.2, dark(h.0 * 60 + 30));
+            self.canvas.sized(0., 0., 1.);
+            self.canvas.text_in(&format!("{:.0}°", h.1), rect(x, card.t + 64., x + each, card.t + 84.), Font::Body, look.text, Align::Center, false);
+        }
+        y = card.b + gap;
+
+        // ---- what the air is like
+        self.group(2);
+        let card = rect(l, y, r, y + 96.);
+        self.canvas.fill(card, look.plate(), corner);
+        let each = (card.w() - 24.) / 3.;
+        let rain = w.hours.first().map(|h| h.3).unwrap_or(0.).max(w.rains.first().copied().unwrap_or(0.));
+        let facts = [
+            ("Feels like", format!("{:.0}°", w.feels)),
+            ("Wind", crate::words::with("{} km/h", &[&format!("{:.0}", w.wind)])),
+            ("Humidity", crate::words::with("{}%", &[&format!("{:.0}", w.humidity)])),
+            ("Chance of rain", crate::words::with("{}%", &[&format!("{rain:.0}")])),
+            ("Sunrise", crate::bar::hour_said(&w.sunrise)),
+            ("Sunset", crate::bar::hour_said(&w.sunset)),
+        ];
+        for (n, (what, value)) in facts.iter().enumerate() {
+            let (x, t) = (card.l + 12. + (n % 3) as f32 * each, card.t + 8. + (n / 3) as f32 * 42.);
+            self.canvas.text(what, rect(x, t, x + each - 6., t + 18.), Font::Small, label);
+            self.canvas.text(value, rect(x, t + 17., x + each - 6., t + 38.), Font::Strong, look.text);
+        }
+        y = card.b + gap;
+
+        // ---- the coming days
+        self.group(3);
+        let card = rect(l, y, r, y + WEATHER_DAYS as f32 * 28. + 12.);
+        self.canvas.fill(card, look.plate(), corner);
+        let names = if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() };
+        let today = crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
+        // Every day's line goes from its coldest to its warmest, all on one scale.
+        let coming: Vec<(i64, (f32, f32, u32), f32)> = w.days.iter().enumerate().map(|(n, d)| (n as i64 - days_ago, *d, w.rains.get(n).copied().unwrap_or(0.))).filter(|d| d.0 >= 0).take(WEATHER_DAYS).collect();
+        let (low, high) = coming.iter().fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1.1), m.1.max(d.1.0)));
+        for (n, (day, (most, least, code), rain)) in coming.iter().enumerate() {
+            let row = rect(card.l + 12., card.t + 6. + n as f32 * 28., card.r - 12., card.t + 34. + n as f32 * 28.);
+            let (y4, m, d) = crate::usage::date(today + day);
+            let name = if *day == 0 { crate::words::said("Today").to_string() } else { written(y4, m, d, names, w!("dddd")) };
+            self.canvas.text(&name, rect(row.l, row.t, row.l + 92., row.b), Font::Body, look.text);
+            let at = dot(row.l + 112., (row.t + row.b) / 2. - 1.);
+            self.canvas.sized(at.x, at.y, 0.5);
+            crate::notch::weather_sign(&self.canvas, at, *code, false);
+            self.canvas.sized(0., 0., 1.);
+            if *rain >= 10. {
+                self.canvas.text(&crate::words::with("{}%", &[&format!("{rain:.0}")]), rect(row.l + 130., row.t, row.l + 172., row.b), Font::Small, second);
+            }
+            self.canvas.text_in(&format!("{least:.0}°"), rect(row.l + 172., row.t, row.l + 206., row.b), Font::Small, second, Align::Right, false);
+            let line = rect(row.l + 216., (row.t + row.b) / 2. - 2., row.r - 42., (row.t + row.b) / 2. + 2.);
+            let on = |v: f32| line.l + line.w() * ((v - low) / (high - low).max(1.)).clamp(0., 1.);
+            self.canvas.fill(line, look.line, if self.square { 0. } else { 2. });
+            self.canvas.fill(rect(on(*least), line.t, on(*most).max(on(*least) + 4.), line.b), alpha(look.accent, 0.9), if self.square { 0. } else { 2. });
+            self.canvas.text_in(&format!("{most:.0}°"), rect(row.r - 36., row.t, row.r, row.b), Font::Strong, look.text, Align::Right, false);
         }
     }
 
@@ -1380,7 +1519,7 @@ impl Sheet {
         for (n, app) in rows.iter().enumerate() {
             let row = rect(card.l + 4., card.t + pad + n as f32 * APP, card.r - 4., card.t + pad + (n + 1) as f32 * APP);
             let hot = matches!(self.hot, Some(Hit::App(i) | Hit::End(i)) if i == n);
-            if hot {
+            if hot && app.opens {
                 self.canvas.fill(row, look.hover, round(crate::rules::ROW));
             }
             let spot = rect(row.l + 8., row.t + 8., row.l + 32., row.b - 8.);
@@ -2565,6 +2704,18 @@ impl Sheet {
 
     fn press(&mut self, hit: Hit) {
         match hit {
+            Hit::Town(n) => {
+                if let Some(town) = crate::weather::towns().get(n) {
+                    let mut settings = crate::settings::Settings::load();
+                    settings.town = town.to_string();
+                    settings.save();
+                    unsafe {
+                        if let Ok(bar) = FindWindowW(crate::bar::CLASS, None) {
+                            _ = PostMessageW(Some(bar), crate::bar::WM_READ, WPARAM(0), LPARAM(0));
+                        }
+                    }
+                }
+            }
             Hit::Mute => {
                 crate::system::toggle_mute();
                 crate::bar::look_again();
@@ -2848,10 +2999,10 @@ impl Sheet {
                             crate::notch::done();
                             crate::tasks::show(window.0);
                         }
-                        None if self.kind == 2 => {
+                        None if app.opens => {
                             self.hide();
                             crate::notch::done();
-                            open(&app.path, "");
+                            crate::tray::press(app.ids, app.path, false);
                         }
                         None => {}
                     }
@@ -2885,6 +3036,10 @@ impl Sheet {
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, self.canvas.flip_x((r.l + r.r) / 2.), (r.t + r.b) / 2.);
         }
+        if self.kind == 2 || self.kind == 3 {
+            self.listed().iter().enumerate().for_each(|(n, a)| out += &format!("app {n} {} {}\r\n", a.opens as u8, a.name));
+        }
+        out += &format!("push {:.0}\r\n", self.host.as_ref().map_or(0., |h| h.push));
         _ = std::fs::write(join(&crate::settings::folder(), "sheet.txt"), out);
     }
 }
@@ -3171,6 +3326,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_RBUTTONUP if with(|s| matches!(s.at(l).1, Some(Hit::App(_)))) == Some(true) => {
+                // The program's own menu, as its sign by Windows' clock has it.
+                with(|s| {
+                    if let Some(Hit::App(n)) = s.at(l).1
+                        && let Some(app) = s.listed().get(n).cloned().filter(|a| a.opens)
+                    {
+                        s.hide();
+                        crate::notch::done();
+                        crate::tray::press(app.ids, app.path, true);
+                    }
+                });
+            }
             WM_RBUTTONUP => {
                 // A right press on Wi-Fi, Bluetooth, the sound or a network: the way to its settings in Windows.
                 let lines = with(|s| match s.at(l).1 {
@@ -3279,6 +3446,11 @@ pub fn ask(kind: usize) {
 
 /// Whether a page lies within the notch now.
 static WITHIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Which page is open, for the checks.
+pub fn on_now() -> Option<(usize, u32)> {
+    with(|s| s.visible().then_some((s.kind, s.sub as u32))).flatten()
+}
+
 pub fn within() -> bool {
     WITHIN.load(std::sync::atomic::Ordering::Relaxed)
 }

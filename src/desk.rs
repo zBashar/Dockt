@@ -581,7 +581,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     x.redraw();
                     moving
                 })).flatten();
-                if moving != Some(true) {
+                // Only once it has arrived. A step that comes while something else is being done with the desktop finds
+                // nothing to move; when that ended the way, a card let go was left lying beside its place.
+                if moving == Some(false) {
                     crate::beat::off(hwnd, 1);
                     with(|d| d.widgets.iter().find(|x| x.hwnd == hwnd).map(|x| x.redraw()));
                 }

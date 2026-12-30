@@ -33,6 +33,7 @@ jobs:
             build/Dockt.exe
             tools/*.ps1
             tools/takes
+            tools/takes2
   notch:
     needs: build
     runs-on: windows-latest
@@ -115,6 +116,18 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/heavy.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Whether its memory levels off when things are opened again and again, when a commit asks for it.
+  grow:
+    needs: build
+    if: contains(github.event.head_commit.message, 'memory levels off')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/grow.ps1 build\Dockt.exe
   # Two windows of one program in one small place, when a commit asks for it.
   pair:
     needs: build
@@ -154,6 +167,104 @@ jobs:
           name: notch
       - shell: pwsh
         run: ./tools/bin.ps1 build\Dockt.exe
+  # A browser's picture on the way: never black, the build of the update page beside this one.
+  black:
+    needs: build
+    if: contains(github.event.head_commit.message, 'browser never black')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/black.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # What lies behind moving windows, over still and moving wallpapers, on three kinds of Windows, when a commit asks for it.
+  wall:
+    needs: build
+    if: contains(github.event.head_commit.message, 'wallpaper never black')
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - run: pip install --quiet imageio-ffmpeg
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/wall.ps1 build\Dockt.exe -Old before\Dockt.exe -Look -Only "${{ contains(github.event.head_commit.message, 'films only') && 'film,flip,copy' || 'still,scene,page,film,flip,copy' }}"
+  # An empty window over two screens, as overlays have it: nothing turns black, when a commit asks for it.
+  veil:
+    needs: build
+    if: contains(github.event.head_commit.message, 'invisible window')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/veil.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Both ends of the dock are whole, in every style, when a commit asks for it.
+  ends:
+    needs: build
+    if: contains(github.event.head_commit.message, 'dock ends')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/ends.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # Every tile of the board opens its own page, and the longest time fits, when a commit asks for it.
+  board:
+    needs: build
+    if: contains(github.event.head_commit.message, 'board pressed')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./tools/board.ps1 build\Dockt.exe
+  # Programs that live by Windows' clock open from the list of the background apps, when a commit asks for it.
+  signs:
+    needs: build
+    if: contains(github.event.head_commit.message, 'signs pressed')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/signs.ps1 build\Dockt.exe
   # Two screens, one of them 5120x1440, when a commit asks for it.
   screens:
     needs: build
@@ -235,7 +346,11 @@ jobs:
           name: notch
       - run: pip install --quiet imageio-ffmpeg
       - shell: pwsh
-        run: ./tools/takes.ps1 build\Dockt.exe -Pictures tools\takes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force before | Out-Null; curl.exe -sSL -o before\Dockt.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          ./tools/takes2.ps1 build\Dockt.exe -Pictures tools\takes2 -Signs tools\takes -Only "${{ contains(github.event.head_commit.message, 'the notch and the desktop again') && '^[1235] |8 moon|8 Win' || contains(github.event.head_commit.message, 'two of them again') && '4 tiling|7 Windows' || contains(github.event.head_commit.message, 'the desktop again') && '8 Win' || contains(github.event.head_commit.message, 'the notch again') && '^[1235] |8 moon' || '' }}" -Old before\Dockt.exe
       - uses: actions/upload-artifact@v7
         with:
           name: takes

@@ -29,6 +29,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Room under the shelf, around the signs in it, between them, and above everything for a name.
 const UNDER: f32 = 8.;
+/// Room around the shelf that belongs to it, in points.
+const SPARE: f32 = 4.;
 const AROUND: f32 = 9.;
 /// The air over the shelf that belongs to the room it keeps.
 pub const OVER: f32 = 4.;
@@ -206,7 +208,7 @@ struct Dock {
     /// Where the room it keeps from the other windows begins, from the top of the screen. 0: it keeps none.
     room_top: i32,
     /// The whole window takes the mouse, not only the shelf: while signs are grown.
-    open: (bool, usize, bool),
+    open: (bool, usize, bool, i32),
     /// A film or a game fills the screen, or the taskbar of Windows is out for its icons.
     below: bool,
     aside: bool,
@@ -556,7 +558,8 @@ impl Dock {
     /// behind. Sunk into the edge, a thin strip waits for the mouse.
     fn reach(&mut self) {
         let grown = self.mouse.is_some() || self.items.iter().any(|i| i.size > self.base() + 0.5 || i.hop > 0);
-        let now = (grown, self.items.len(), self.shown < 0.5);
+        let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * self.ends();
+        let now = (grown, self.items.len(), self.shown < 0.5, total.ceil() as i32);
         if now == self.open {
             return;
         }
@@ -569,9 +572,11 @@ impl Dock {
             } else if self.shown < 0.5 {
                 CreateRectRgn(wide / 4, high - (3. * scale) as i32, wide * 3 / 4, high)
             } else {
-                let total: f32 = self.items.iter().map(|i| self.width(i, self.base())).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.) + 2. * self.ends();
-                let (l, r) = ((wide as f32 - total * scale) / 2., (wide as f32 + total * scale) / 2.);
-                CreateRectRgn(l as i32, high - ((UNDER + self.shelf()) * scale) as i32, r as i32, high)
+                // A few points more than the shelf on every side: it lies between two pixels, and is shifted by one now and
+                // then to spare the screen. Cut exactly, its rim was missing at the right end.
+                let half = (total / 2. + SPARE) * scale;
+                let (l, r) = (wide as f32 / 2. - half, wide as f32 / 2. + half);
+                CreateRectRgn(l.floor() as i32, high - ((UNDER + self.shelf() + SPARE) * scale).ceil() as i32, r.ceil() as i32, high)
             };
             SetWindowRgn(self.hwnd, Some(part), false);
         }
@@ -1116,7 +1121,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room_top: 0, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, crate::drops::Ways { over: hung, leave: hung_away, drop: dropped, into: |_| {} });
