@@ -1052,7 +1052,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
   if ($c) {
     $cx = ([int]$c[2] + [int]$c[4]) / 2; $cy = ([int]$c[3] + [int]$c[5]) / 2
     [W]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 200
-    foreach ($n in 1..20) { [W]::mouse_event(1, 4, 9, 0, 0); Start-Sleep -Milliseconds 25 }
+    foreach ($n in 1..30) { [W]::mouse_event(1, 4, 9, 0, 0); Start-Sleep -Milliseconds 25 }
     Start-Sleep -Milliseconds 200; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
     $d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "
     "desk: clock from $($c[2]),$($c[3]) to $($d[2]),$($d[3])"
