@@ -1,7 +1,7 @@
 # An empty window of another program lies over both screens, as overlays do: nobody sees it, but its live picture is black.
 # Windows are carried about and put aside over it on two screens of 1920x1080, as Bashar has them: nothing may turn black,
 # and the windows come back in the order they had.
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("secret", "hidden"))
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("clear", "none", "drawn"))
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -52,7 +52,7 @@ function Program($code) { $script:files++; $f = "$PWD\program$($script:files).ps
 function Open($name, $x, $y, $colour) { Program "`$f = New-Object Windows.Forms.Form; `$f.Text = 'Window $name'; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $x, $y, 700, 560; `$f.BackColor = 'BACK'; [void]`$f.ShowDialog()".Replace("BACK", $colour) | Out-Null; foreach ($n in 1..80) { if ((Find $name) -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 } }
 # The empty window over both screens, which nobody can see: one that never said how it is laid over the rest (bare), one
 # without any picture of its own (none), one drawn with nothing in it (drawn), the plain see-through one (clear), and
-# two of those that forbid pictures of themselves, as programs do that draw over the screen (secret, hidden).
+# two that forbid pictures of themselves (secret, hidden: any picture of the screen is black with them, so they prove nothing).
 function Veil($kind) {
   Program @"
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @'
