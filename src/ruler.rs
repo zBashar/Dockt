@@ -25,6 +25,8 @@ pub struct Item {
 
 thread_local! {
     static ALL: RefCell<Vec<Item>> = const { RefCell::new(Vec::new()) };
+    /// What of a page that scrolls is seen: what goes beyond it is cut off and does not count.
+    static VIEW: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
 }
 
 pub fn on() -> bool {
@@ -32,8 +34,12 @@ pub fn on() -> bool {
     *ON.get_or_init(|| std::env::var("DOCKT_RULER").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
 }
 
+pub fn view(r: Option<Rect>) {
+    VIEW.set(r);
+}
+
 pub fn note(kind: Kind, r: Rect, round: f32, says: impl FnOnce() -> String) {
-    if on() && r.w() > 0.5 && r.h() > 0.5 {
+    if on() && r.w() > 0.5 && r.h() > 0.5 && VIEW.get().is_none_or(|v| within(r, v)) {
         ALL.with(|a| a.borrow_mut().push(Item { kind, r, round, says: says() }));
     }
 }

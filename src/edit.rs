@@ -949,6 +949,7 @@ impl Edit {
             self.slid_at = now;
             self.canvas.push(view);
             self.canvas.nudge(0., -self.slid);
+            crate::ruler::view(Some(rect(view.l, view.t + self.slid, view.r, view.b + self.slid)));
             self.canvas.part(turn, 6.);
         }
         self.led_at.set(None);
@@ -1039,6 +1040,7 @@ impl Edit {
             }
         }
         if long {
+            crate::ruler::view(None);
             self.canvas.nudge(0., 0.);
             self.canvas.part(turn, 6.);
             self.canvas.pop();
