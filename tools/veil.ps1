@@ -1,7 +1,7 @@
 # An empty window of another program lies over both screens, as overlays do: nobody sees it, but its live picture is black.
 # Windows are carried about and put aside over it on two screens of 1920x1080, as Bashar has them: nothing may turn black,
 # and the windows come back in the order they had.
-param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("bare", "none", "drawn"))
+param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("secret", "hidden"))
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -51,7 +51,8 @@ function Find($n) { [L]::FindWindowW([NullString]::Value, "Window $n") }
 function Program($code) { Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $code"))) -PassThru }
 function Open($name, $x, $y, $colour) { Program "`$f = New-Object Windows.Forms.Form; `$f.Text = 'Window $name'; `$f.StartPosition = 'Manual'; `$f.Bounds = New-Object Drawing.Rectangle $x, $y, 700, 560; `$f.BackColor = 'BACK'; [void]`$f.ShowDialog()".Replace("BACK", $colour) | Out-Null; foreach ($n in 1..80) { if ((Find $name) -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 250 } }
 # The empty window over both screens, which nobody can see: one that never said how it is laid over the rest (bare), one
-# without any picture of its own (none), one drawn with nothing in it (drawn), and the plain see-through one (clear).
+# without any picture of its own (none), one drawn with nothing in it (drawn), the plain see-through one (clear), and
+# two of those that forbid pictures of themselves, as programs do that draw over the screen (secret, hidden).
 function Veil($kind) {
   Program @"
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @'
@@ -61,12 +62,14 @@ public class V : NativeWindow {
   [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr d, ref P at, ref P size, IntPtr s, ref P from, int key, ref int blend, int how);
   [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte a, int how);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+  [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
   [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr d);
   [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr d, IntPtr o);
   protected override void WndProc(ref Message m) { if (m.Msg == 0x14) { m.Result = (IntPtr)1; return; } base.WndProc(ref m); }
   public static void Go(string kind, int x, int y, int w, int h) {
     var v = new V(); v.CreateHandle(new CreateParams { Caption = "Veil", X = x, Y = y, Width = w, Height = h, Style = unchecked((int)0x80000000), ExStyle = kind == "none" ? 0x200000 : 0x80000 });
-    if (kind == "clear") SetLayeredWindowAttributes(v.Handle, 0, 0, 2);
+    if (kind == "clear" || kind == "secret" || kind == "hidden") SetLayeredWindowAttributes(v.Handle, 0, 1, 2);
+    if (kind == "secret" || kind == "hidden") SetWindowDisplayAffinity(v.Handle, kind == "secret" ? 1 : 0x11);
     if (kind == "drawn") { var b = new Bitmap(w, h, PixelFormat.Format32bppPArgb); var d = CreateCompatibleDC(IntPtr.Zero); SelectObject(d, b.GetHbitmap(Color.FromArgb(0))); P at, size, zero; at.x = x; at.y = y; size.x = w; size.y = h; zero.x = zero.y = 0; int blend = 0x01FF0000; UpdateLayeredWindow(v.Handle, IntPtr.Zero, ref at, ref size, d, ref zero, 0, ref blend, 2); }
     ShowWindow(v.Handle, 4); Application.Run();
   }
