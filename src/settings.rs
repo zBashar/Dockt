@@ -156,6 +156,9 @@ pub struct Settings {
     pub tile_speed: usize,
     pub tile_join_at: usize,
     pub tile_fill: bool,
+    /// The handle in the gap between two windows; the line round the one in use: none, soft, strong.
+    pub tile_handle: bool,
+    pub tile_line: usize,
     pub tile_float: Vec<String>,
     pub tile_big: String,
     pub tile_join: bool,
@@ -236,7 +239,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, made: None, wears: [const { None }; PARTS.len()], dock_side: 0, dock_on: 0, dock_pin: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, made: None, wears: [const { None }; PARTS.len()], dock_side: 0, dock_on: 0, dock_pin: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_handle: true, tile_line: 1, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
     }
 }
 
@@ -410,6 +413,8 @@ impl Settings {
                 "tile_speed" => s.tile_speed = value.trim().parse().unwrap_or(2).min(3),
                 "tile_join_at" => s.tile_join_at = value.trim().parse().unwrap_or(0).min(2),
                 "tile_fill" => s.tile_fill = on,
+                "tile_handle" => s.tile_handle = on,
+                "tile_line" => s.tile_line = value.trim().parse().unwrap_or(1).min(2),
                 "tile_float" => s.tile_float = value.trim().split('|').filter(|p| !p.is_empty()).map(|p| p.to_lowercase()).collect(),
                 "tile_big" => s.tile_big = value.trim().to_lowercase(),
                 "tile_join" => s.tile_join = on,
@@ -614,7 +619,7 @@ impl Settings {
             , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key
             , self.corner_screens.iter().map(|(k, c)| format!("{k}:{}", c.map(|c| c.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.corner_apps.iter().map(|(id, name)| format!("{id}>{name}")).collect::<Vec<_>>().join("|"));
         let made: String = self.made.iter().map(|m| format!("made={}\r\n", m.line())).chain(self.wears.iter().zip(PARTS).filter_map(|(w, p)| Some(format!("wears_{}={}\r\n", p.0, w.as_ref()?.line())))).collect();
-        _ = std::fs::write(file(), text + &made);
+        _ = std::fs::write(file(), text + &format!("tile_handle={}\r\ntile_line={}\r\n", self.tile_handle as u8, self.tile_line) + &made);
         self.tell();
         self.look = worn;
     }
@@ -669,7 +674,7 @@ impl Settings {
     pub fn tile_reset(&mut self) {
         let first = Settings::default();
         let on = self.tiling;
-        (self.layout, self.tile_screens, self.tile_pads, self.tile_drag, self.tile_speed, self.tile_join_at, self.tile_fill) = (first.layout, first.tile_screens, first.tile_pads, first.tile_drag, first.tile_speed, first.tile_join_at, first.tile_fill);
+        (self.layout, self.tile_screens, self.tile_pads, self.tile_drag, self.tile_speed, self.tile_join_at, self.tile_fill, self.tile_handle, self.tile_line) = (first.layout, first.tile_screens, first.tile_pads, first.tile_drag, first.tile_speed, first.tile_join_at, first.tile_fill, first.tile_handle, first.tile_line);
         (self.tile_float, self.tile_big, self.tile_join, self.tile_alone, self.tile_keys, self.tile_keys_on, self.tiling) = (first.tile_float, first.tile_big, first.tile_join, first.tile_alone, first.tile_keys, first.tile_keys_on, on);
     }
 

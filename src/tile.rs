@@ -65,11 +65,24 @@ pub struct Plan {
     pub alone: bool,
     pub own: Vec<Own>,
     pub keys: Vec<(u32, u32)>,
+    /// The colour of the line round the window in use, as Windows writes it, or none.
+    pub line: Option<u32>,
+}
+
+/// The accent as strong as it was wished: a soft one lies nearer to the grey of the other windows' lines.
+fn line_of(s: &Settings) -> Option<u32> {
+    if s.tile_line == 0 || !s.tiling {
+        return None;
+    }
+    let a = crate::look::Look::read(&s.theme()).accent;
+    let much = if s.tile_line == 1 { 0.55 } else { 1. };
+    let c = |v: f32| ((v * much + 0.42 * (1. - much)) * 255.).round() as u32;
+    Some(c(a.r) | c(a.g) << 8 | c(a.b) << 16)
 }
 
 impl Plan {
     pub fn of(s: &Settings) -> Plan {
-        Plan { on: s.tiling, layout: s.layout, screens: s.tile_screens.clone(), pads: s.tile_pads.clone(), drag: s.tile_drag, speed: s.tile_speed, join_at: s.tile_join_at, fill: s.tile_fill, float: s.tile_float.clone(), big: s.tile_big.clone(), join: s.tile_join, alone: s.tile_alone, own: own_layouts(), keys: if s.tile_keys_on && s.tile_used { s.tile_keys.clone() } else { Vec::new() } }
+        Plan { on: s.tiling, layout: s.layout, screens: s.tile_screens.clone(), pads: s.tile_pads.clone(), drag: s.tile_drag, speed: s.tile_speed, join_at: s.tile_join_at, fill: s.tile_fill, float: s.tile_float.clone(), big: s.tile_big.clone(), join: s.tile_join, alone: s.tile_alone, own: own_layouts(), keys: if s.tile_keys_on && s.tile_used { s.tile_keys.clone() } else { Vec::new() }, line: line_of(s) }
     }
 
     /// The layout of a screen. None: its windows are left alone.
@@ -108,6 +121,11 @@ enum Ask {
     Up(isize, Four),
     /// The lines pulled by hand go back to where the layouts have them.
     Even,
+    /// Two windows change places.
+    Swap(isize, isize),
+    /// The line at the right (or, when it lies, at the lower) edge of a window goes here, and is let go.
+    Pull(isize, bool, f32),
+    Pulled,
 }
 
 static PLAN: Mutex<Option<Plan>> = Mutex::new(None);
@@ -205,6 +223,29 @@ pub fn desktop() {
     ask(Ask::Desktop);
 }
 
+/// These two windows change places.
+pub fn swap(one: isize, other: isize) {
+    ask(Ask::Swap(one, other));
+}
+
+/// The right or the lower edge of a window goes here, and what lies beyond it makes room. Only the newest wish counts.
+pub fn pull(window: isize, upright: bool, to: f32) {
+    if let Ok(mut a) = ASKS.lock() {
+        a.retain(|a| !matches!(a, Ask::Pull(..)));
+    }
+    ask(Ask::Pull(window, upright, to));
+}
+
+pub fn pulled() {
+    ask(Ask::Pulled);
+}
+
+/// Where that edge is meant to be now.
+pub fn edge_of(window: isize, upright: bool) -> Option<f32> {
+    EDGE.lock().ok().and_then(|e| *e).filter(|e| (e.0, e.1) == (window, upright)).map(|e| e.2)
+}
+static EDGE: Mutex<Option<(isize, bool, f32)>> = Mutex::new(None);
+
 /// Every column and row has its first share again.
 pub fn even() {
     ask(Ask::Even);
@@ -228,6 +269,7 @@ pub fn up(window: isize, icon: Four) {
 /// Dockt ends: Windows' own movements are on again for every window.
 pub fn leave() {
     sides(true);
+    crate::handle::line(0, None);
     // Those that are aside come back first, the hindmost before the others.
     for w in GONE.lock().map(|g| g.clone()).unwrap_or_default() {
         if unsafe { IsIconic(hwnd(w)) }.as_bool() {
@@ -439,7 +481,7 @@ fn least(window: isize) -> [f32; 2] {
 }
 
 /// The scale of a screen itself. A window can be older than the scale of its screen and tell another one.
-fn scale_of(screen: isize) -> f32 {
+pub fn scale_of(screen: isize) -> f32 {
     let (mut x, mut y) = (96, 96);
     unsafe { _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(HMONITOR(screen as _), windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut x, &mut y) };
     x.max(96) as f32 / 96.
@@ -505,6 +547,8 @@ struct Flight {
 
 #[derive(Default)]
 struct Tiles {
+    /// A line is being pulled by its handle.
+    pulls: bool,
     /// A line between windows was pulled, for the count of pictures.
     pulled: bool,
     plan: Plan,
@@ -948,7 +992,7 @@ impl Tiles {
         let now = ticks();
         let smooth = self.stage.up();
         // A line in the hand: programs that draw late get the time to do it, their picture goes on meanwhile.
-        let live = self.held.is_some();
+        let live = self.held.is_some() || self.pulls;
         let mut lost = Vec::new();
         for t in &mut self.all {
             let Some(aim) = t.aim.filter(|_| t.moving) else { continue };
@@ -1222,6 +1266,46 @@ impl Tiles {
             if let Some(h) = self.stage.host(window) {
                 h.at = self.all[at].at;
             }
+        }
+    }
+
+    /// Tells the handle between the windows where they lie, and which of them wears the line.
+    fn beside(&self) {
+        let calm = self.plan.on && self.gone.is_none() && self.held.is_none();
+        let still = calm && !self.busy() && self.flights.is_empty();
+        let all = || self.all.iter().filter(|t| t.here && t.tiled && !t.float && !t.large);
+        crate::handle::laid(if still { all().filter_map(|t| Some((t.window, t.screen, t.aim?))).collect() } else { Vec::new() });
+        let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }.0 as isize;
+        // Something of Dockt's own in front, or the desktop: the line stays where it was last.
+        if !self.plan.on {
+            crate::handle::line(0, None);
+        } else if let Some(t) = all().find(|t| t.window == front) {
+            // Alone on its screen it needs none.
+            let more = all().filter(|o| o.screen == t.screen).count() > 1;
+            crate::handle::line(front, self.plan.line.filter(|_| more));
+        }
+    }
+
+    /// A line pulled by its handle.
+    fn pull(&mut self, window: isize, upright: bool, to: f32) {
+        let Some(at) = self.all.iter().position(|t| t.window == window && t.here && t.tiled) else { return };
+        let screen = self.all[at].screen;
+        let Some(layout) = self.rule(screen) else { return };
+        let mine = self.on_screen(screen);
+        let Some(leaf) = mine.iter().position(|&i| i == at) else { return };
+        let (area, half) = self.room(screen);
+        let (tree, behind, _) = self.tree_of(screen, layout, &mine);
+        let leaf = self.slots(screen, mine.len())[leaf];
+        let leaf = behind.iter().find(|b| b.0 == leaf).map_or(leaf, |b| b.1);
+        let (edge, i) = if upright { (2, 0) } else { (3, 1) };
+        let Some((id, r)) = line_at(&tree, area, leaf, edge, layout_line(&self.line(screen, layout))) else { return };
+        let part = ((to + half - r[i]) / (r[i + 2] - r[i]).max(1.)).clamp(0.08, 0.92);
+        self.pulls = true;
+        if self.moved.insert((key_of(screen), layout, id), part) != Some(part) {
+            self.lay(true);
+        }
+        if let (Ok(mut e), Some(aim)) = (EDGE.lock(), self.all[at].aim) {
+            *e = Some((window, upright, aim[edge]));
         }
     }
 
@@ -2024,6 +2108,15 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                     Ask::Desktop => tiles.desktop(None),
                     Ask::Down(w, icon) => tiles.fly(w, icon, true),
                     Ask::Up(w, icon) => tiles.fly(w, icon, false),
+                    Ask::Swap(one, other) => {
+                        let place = |w: isize| tiles.all.iter().position(|t| t.window == w && t.here && t.tiled);
+                        if let (Some(a), Some(b)) = (place(one), place(other)) {
+                            tiles.all.swap(a, b);
+                            tiles.lay(false);
+                        }
+                    }
+                    Ask::Pull(w, upright, to) => tiles.pull(w, upright, to),
+                    Ask::Pulled => tiles.pulls = false,
                     Ask::Even => {
                         tiles.moved.clear();
                         if tiles.plan.on && tiles.gone.is_none() {
@@ -2081,6 +2174,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             if !tiles.flights.is_empty() {
                 tiles.flying();
             }
+            tiles.beside();
             if ticks().saturating_sub(cared) > 500 {
                 cared = ticks();
                 if tiles.plan.on && tiles.held.is_none() && tiles.gone.is_none() {

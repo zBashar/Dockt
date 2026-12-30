@@ -3004,6 +3004,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::switch::set_aside(b.settings.aside);
                     crate::tile::set(&b.settings);
                     crate::corners::set(&b.settings);
+                    crate::handle::read(&b.settings);
                     crate::pop::set(b.settings.pops);
                     b.read_look();
                     b.taskbar();
@@ -3366,6 +3367,7 @@ pub fn run() {
         crate::live::start();
         crate::desk::start();
         crate::second::start();
+        crate::handle::start(&bar.settings);
         crate::edit::start();
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::set_aside(bar.settings.aside);

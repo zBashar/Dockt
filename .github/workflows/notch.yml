@@ -377,6 +377,20 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/store.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The handle between two tiled windows, when a commit asks for it.
+  swap:
+    needs: build
+    if: contains(github.event.head_commit.message, 'neighbours swapped')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/swap.ps1 build\Dockt.exe
   # A browser is as quick beside Dockt as without it, when a commit asks for it.
   lag:
     needs: build

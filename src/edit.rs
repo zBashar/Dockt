@@ -98,7 +98,7 @@ const FIND: [(&str, usize); 102] = [
     ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
 ];
 /// The kinds of looks, and the first look of each.
-const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
+const SWITCHES: [&str; 32] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside", "Show handle between windows"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -433,6 +433,7 @@ impl Edit {
             28 => s.tile_alone,
             29 => s.tile_keys_on,
             30 => s.aside,
+            31 => s.tile_handle,
             _ => starts_with_windows(),
         }
     }
@@ -682,6 +683,7 @@ impl Edit {
                 28 => s.tile_alone = !s.tile_alone,
                 29 => s.tile_keys_on = !s.tile_keys_on,
                 30 => s.aside = !s.aside,
+                31 => s.tile_handle = !s.tile_handle,
                 // The notch hangs from the top edge, so it brings the bar there.
                 26 => {
                     s.notch = !s.notched();

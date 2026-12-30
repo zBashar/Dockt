@@ -284,6 +284,10 @@ impl Edit {
         for (n, title, words) in [(0, "When I drag a window", &DRAGS[..]), (1, "Animation speed", &SPEEDS[..])] {
             y = self.way(n, title, words, ways(self, n), y);
         }
+        // ---- between two windows, and the one in use
+        self.label("Between two windows", y + 4.);
+        y = self.switches(&[(31, 0)], y + 28.);
+        y = self.way(4, "Active window outline", &["None", "Subtle", "Accent colour"], self.settings.tile_line, y);
         // ---- the rest, when it is wanted: a search that leads there opens it
         const REST: [&str; 8] = ["Each edge", "Proportions", "New windows", "When a window closes", "Main window app", "Never tile", "Keyboard shortcuts", "Use keyboard shortcuts"];
         if self.led.is_some_and(|l| REST.contains(&l)) {
@@ -604,6 +608,7 @@ impl Edit {
                 0 => self.settings.tile_drag = i,
                 1 => self.settings.tile_speed = i,
                 2 => self.settings.tile_join_at = i,
+                4 => self.settings.tile_line = i,
                 _ => self.settings.tile_fill = i == 0,
             },
             Tap::More => {
