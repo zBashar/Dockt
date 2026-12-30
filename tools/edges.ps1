@@ -12,6 +12,8 @@ public static class L {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, uint f);
+  public static int Size(int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsW(m, 0); }
   static int Off(byte[] p, int a, int b) { return Math.Max(Math.Abs(p[a] - p[b]), Math.Max(Math.Abs(p[a + 1] - p[b + 1]), Math.Abs(p[a + 2] - p[b + 2]))); }
   // Where the shape is: its left, right and lowest row, told from the plain desktop.
   public static int[] Shape(byte[] p, int w, int h, int middle) {
@@ -37,6 +39,7 @@ public static class L {
   }
 }
 "@
+"size $([L]::Size(1920, 1080))"; Start-Sleep 3
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $middle = [int]($screen.Width / 2); "screen $screen"; $script:fails = 0; $high = [Math]::Min(760, $screen.Height - 60)
 # A plain desktop, in a colour no style has.
 $paper = New-Object Drawing.Bitmap 64, 64; $g = [Drawing.Graphics]::FromImage($paper); $g.Clear([Drawing.Color]::FromArgb(70, 120, 150)); $g.Dispose(); $paper.Save("$PWD\plain.bmp", [Drawing.Imaging.ImageFormat]::Bmp)
