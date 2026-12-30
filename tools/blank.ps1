@@ -5,7 +5,8 @@
 param([string]$Exe = ".\Dockt.exe", [string]$Old)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Common, System.Drawing.Primitives, System.Threading.Thread, System.Collections @"
+$inner = @("System.Private.Windows.Core", "System.Private.Windows.GdiPlus" | ForEach-Object { "$PSHOME\$_.dll" } | Where-Object { Test-Path $_ })
+Add-Type -ErrorAction Stop -ReferencedAssemblies (@("System.Drawing.Common", "System.Drawing.Primitives", "System.Collections", "System.Runtime", "System.Runtime.InteropServices", "System.Threading", "System.Threading.Thread", "System.Windows.Forms") + $inner) @"
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Imaging; using System.Text; using System.Threading; using System.Runtime.InteropServices;
 public static class L {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
@@ -19,7 +20,7 @@ public static class L {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  public static string Front() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { return "?"; } }
+  public static int Front() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); return (int)p; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, uint f);
   public static int Size(int w, int h) { var m = new byte[220]; m[68] = 220; BitConverter.GetBytes(0x180000).CopyTo(m, 72); BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176); return ChangeDisplaySettingsW(m, 0); }
   // Looks at the screen again and again: how much of each colour there is, and how far right the blue and the green reach.
@@ -27,13 +28,13 @@ public static class L {
   public static void Begin() { Seen = new List<string>(); Worst = null; most = 0; on = true; eye = new Thread(Look); eye.Start(); }
   public static void End() { on = false; eye.Join(); }
   static void Look() {
-    var watch = System.Diagnostics.Stopwatch.StartNew(); var b = new Bitmap(1920, 1080, PixelFormat.Format32bppArgb); var g = Graphics.FromImage(b); var row = new byte[1920 * 4];
+    var watch = Environment.TickCount64; var b = new Bitmap(1920, 1080, PixelFormat.Format32bppArgb); var g = Graphics.FromImage(b); var row = new byte[1920 * 4];
     while (on) {
-      long at = watch.ElapsedMilliseconds; g.CopyFromScreen(0, 0, 0, 0, b.Size); var k = b.LockBits(new Rectangle(0, 0, 1920, 1080), ImageLockMode.ReadOnly, b.PixelFormat);
+      long at = Environment.TickCount64 - watch; g.CopyFromScreen(0, 0, 0, 0, b.Size); var k = b.LockBits(new Rectangle(0, 0, 1920, 1080), ImageLockMode.ReadOnly, b.PixelFormat);
       int magenta = 0, blue = 0, green = 0, blueRight = -1, blueLeft = 9999, greenRight = -1;
       for (int y = 4; y < 1080; y += 8) { Marshal.Copy(k.Scan0 + y * k.Stride, row, 0, row.Length); for (int x = 0; x < 1920; x += 4) { int B = row[x * 4], G = row[x * 4 + 1], R = row[x * 4 + 2];
         if (R > 235 && G < 25 && B > 235) magenta++; else if (R < 25 && G < 25 && B > 235) { blue++; if (x > blueRight) blueRight = x; if (x < blueLeft) blueLeft = x; } else if (R < 25 && G > 190 && G < 215 && B < 25) { green++; if (x > greenRight) greenRight = x; } } }
-      b.UnlockBits(k); lock (Seen) Seen.Add(at + " " + magenta + " " + blue + " " + blueLeft + " " + blueRight + " " + green + " " + greenRight);
+      b.UnlockBits(k); Seen.Add(at + " " + magenta + " " + blue + " " + blueLeft + " " + blueRight + " " + green + " " + greenRight);
       if (magenta > most) { most = magenta; var s = new Bitmap(b, 960, 540); var m = new System.IO.MemoryStream(); s.Save(m, ImageFormat.Jpeg); Worst = m.ToArray(); }
       Thread.Sleep(4);
     }
@@ -76,7 +77,7 @@ foreach ($name in $(if ($Old) { "before", "now" } else { "now" })) {
   [L]::Begin(); WinD; Start-Sleep 2; [L]::End(); Told $name "Windows+D, back"
   $q = [L]::Where([L]::FindWindowW($nul, "Panel")); Check $name (($q -join " ") -eq ($p -join " ")) "the panel is where it was: $p, then $q"
   $theirs = @(); foreach ($wait in 350, 430, 480, 520, 560, 620, 700, 800) {
-    WinD; Start-Sleep -Milliseconds $wait; Key 0x5B; Start-Sleep -Milliseconds 90; Key 0x5B 1; Start-Sleep -Milliseconds 1100; $f = [L]::Front(); if ($f -match "StartMenu|SearchHost|ShellExperience") { $theirs += "$wait ms: $f" }
+    WinD; Start-Sleep -Milliseconds $wait; Key 0x5B; Start-Sleep -Milliseconds 90; Key 0x5B 1; Start-Sleep -Milliseconds 1100; $f = (Get-Process -Id ([L]::Front()) -ErrorAction SilentlyContinue).ProcessName; if ($f -match "StartMenu|SearchHost|ShellExperience") { $theirs += "$wait ms: $f" }
     Key 0x1B; Key 0x1B 1; Start-Sleep -Milliseconds 700; $c = [L]::Where([L]::FindWindowW($nul, "Drawer")); if ($c[0] -lt -9000) { WinD; Start-Sleep -Milliseconds 1500 } }
   Check $name ($theirs.Count -eq 0) "the Windows key right after Windows+D opened Windows' own Start $($theirs.Count) of 8 times $($theirs -join ', ')"
   $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
