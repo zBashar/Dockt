@@ -36,6 +36,8 @@ const DOWN: f32 = 320.;
 const SETTLE: u64 = 90;
 /// How much of each window still shows at the edge while the desktop is in sight, in units that grow with the screen.
 const STRIP: f32 = 12.;
+/// No place is made smaller than this, before the scale of the screen.
+const SMALL: [f32; 2] = [220., 140.];
 
 /// What the person wants of tiling.
 #[derive(Clone, PartialEq, Default)]
@@ -298,7 +300,7 @@ pub fn keep_layouts(all: &[Own]) {
 
 /// What a layout is called.
 pub fn name_of(layout: usize, own: &[Own]) -> String {
-    if layout >= OWN { own.iter().find(|o| o.id == layout - OWN).map_or_else(|| LAYOUTS[0].into(), |o| o.name.clone()) } else { LAYOUTS[layout.min(LAYOUTS.len() - 1)].into() }
+    if layout >= OWN { own.iter().find(|o| o.id == layout - OWN).map_or_else(|| LAYOUTS[GOLDEN].into(), |o| o.name.clone()) } else { LAYOUTS[layout.min(LAYOUTS.len() - 1)].into() }
 }
 
 // ---------------------------------------------------------------- the windows
@@ -325,6 +327,8 @@ struct Tile {
     learnt: Option<Four>,
     /// It was not where it was sent, and has been asked once more.
     doubt: bool,
+    /// It does not let itself be made smaller than it says it can be.
+    firm: bool,
     /// Where it should lie, and how it gets there: from where, how fast it was, since when and for how long.
     aim: Option<Four>,
     at: Four,
@@ -378,7 +382,10 @@ fn put(tile: &mut Tile, to: Four) -> bool {
     }
     tile.asked = Some((r, ticks()));
     tile.come.set(false);
-    unsafe { SetWindowPos(hwnd(tile.window), None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }.is_ok()
+    // Smaller than it says it can be: then it is not asked first whether it agrees, or Windows would hold it at that size.
+    let small = to[2] - to[0] < tile.least[0] - 0.5 || to[3] - to[1] < tile.least[1] - 0.5;
+    let how = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | if small { SWP_NOSENDCHANGING } else { SET_WINDOW_POS_FLAGS(0) };
+    unsafe { SetWindowPos(hwnd(tile.window), None, r.left, r.top, r.right - r.left, r.bottom - r.top, how) }.is_ok()
 }
 
 /// Whether what was last asked of it is done, or it had time enough for it.
@@ -685,7 +692,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program };
             if joins {
                 open_up(window);
             }
@@ -720,14 +727,48 @@ impl Tiles {
         (0..self.all.len()).filter(|&i| self.all[i].here && !self.all[i].float && self.all[i].screen == screen).collect()
     }
 
+    /// The layout of a screen as these windows need it: which place each has, and which of them share the place of
+    /// another (wholly behind it, since the screen is too small for all of them). And how small each place can be.
+    fn tree_of(&self, screen: isize, layout: usize, mine: &[usize]) -> (Node, Vec<(usize, usize)>, Vec<[f32; 2]>) {
+        let (area, half) = self.room(screen);
+        let (slots, count) = (self.slots(screen, mine.len()), self.places(screen, mine.len()));
+        let tiny = SMALL.map(|s| s * scale_of(screen));
+        let sizes = |hard: bool| -> Vec<[f32; 2]> {
+            (0..count).map(|n| slots.iter().position(|s| *s == n).map_or(tiny, |k| {
+                let t = &self.all[mine[k]];
+                [0, 1].map(|i| if hard && !t.firm { tiny[i] } else { t.least[i].max(tiny[i]) })
+            })).collect()
+        };
+        // As small as each says it can be; and only if that is not enough, smaller than that.
+        let mut need = sizes(false);
+        let (mut tree, mut behind) = arrange(layout, count, &self.plan.own, area, half, &need);
+        if !behind.is_empty() {
+            let hard = sizes(true);
+            let other = arrange(layout, count, &self.plan.own, area, half, &hard);
+            if other.1.len() < behind.len() {
+                need = hard;
+                (tree, behind) = other;
+            }
+        }
+        for (one, other) in &behind {
+            need[*other] = [0, 1].map(|i| need[*other][i].max(need[*one][i]));
+        }
+        (tree, behind, need)
+    }
+
     /// The places of the windows of a screen.
     fn plan_of(&self, screen: isize, layout: usize, mine: &[usize]) -> Vec<(usize, Four)> {
         let (area, half) = self.room(screen);
         let (slots, count) = (self.slots(screen, mine.len()), self.places(screen, mine.len()));
-        let sizes: Vec<[f32; 2]> = (0..count).map(|n| slots.iter().position(|s| *s == n).map_or([0.; 2], |k| self.all[mine[k]].least)).collect();
+        let (tree, behind, sizes) = self.tree_of(screen, layout, mine);
         let key = key_of(screen);
         let mut out = Vec::new();
-        lay(&build(layout, count, &self.plan.own), area, half, &|id, at| self.moved.get(&(key, layout, id)).copied().unwrap_or(at), &sizes, &mut out);
+        lay(&tree, area, half, &|id, at| self.moved.get(&(key, layout, id)).copied().unwrap_or(at), &sizes, &mut out);
+        for (one, other) in behind {
+            if let Some(r) = out.iter().find(|o| o.0 == other).map(|o| o.1) {
+                out.push((one, r));
+            }
+        }
         out = out.into_iter().filter_map(|(n, r)| Some((slots.iter().position(|s| *s == n)?, r))).collect();
         let (w, h) = (area[2] - area[0], area[3] - area[1]);
         if count == 1 && self.plan.alone && w / h.max(1.) > 2.2 {
@@ -983,6 +1024,14 @@ impl Tiles {
                 }
                 continue;
             }
+            // It was asked to be smaller than it says it can be, and did not take it.
+            if t.tiled && !t.firm && t.again < 3 && (w > aim[2] - aim[0] + 3. && aim[2] - aim[0] < t.least[0] - 0.5 || h > aim[3] - aim[1] + 3. && aim[3] - aim[1] < t.least[1] - 0.5) {
+                self.log += &format!("firm {} {w:.0}x{h:.0}\r\n", t.program);
+                (t.firm, t.aim, t.at) = (true, None, is);
+                t.again += 1;
+                grown = true;
+                continue;
+            }
             if t.tiled && (w > aim[2] - aim[0] + 3. && w > t.least[0] + 1. || h > aim[3] - aim[1] + 3. && h > t.least[1] + 1.) && t.again < 3 {
                 t.least = [t.least[0].max(if w > aim[2] - aim[0] + 3. { w } else { 0. }), t.least[1].max(if h > aim[3] - aim[1] + 3. { h } else { 0. })];
                 (t.aim, t.at, t.learnt) = (None, is, Some(room));
@@ -1122,8 +1171,9 @@ impl Tiles {
         let mine = self.on_screen(screen);
         let Some(leaf) = mine.iter().position(|&i| i == at) else { return };
         let (area, half) = self.room(screen);
-        let tree = build(layout, self.places(screen, mine.len()), &self.plan.own);
+        let (tree, behind, _) = self.tree_of(screen, layout, &mine);
         let leaf = self.slots(screen, mine.len())[leaf];
+        let leaf = behind.iter().find(|b| b.0 == leaf).map_or(leaf, |b| b.1);
         let (key, to) = (key_of(screen), mouse());
         let Some(held) = &mut self.held else { return };
         let time = held.seen.replace(std::time::Instant::now()).map_or(8., |t| t.elapsed().as_secs_f32() * 1000.);
@@ -1449,9 +1499,9 @@ impl Tiles {
                 self.lay(false);
             }
             9 => {
-                let mut every: Vec<usize> = (0..LAYOUTS.len()).collect();
+                let mut every: Vec<usize> = ORDER.to_vec();
                 every.extend(self.plan.own.iter().map(|o| OWN + o.id));
-                let now = self.rule(screen).unwrap_or(0);
+                let now = self.rule(screen).unwrap_or(GOLDEN);
                 let next = every[(every.iter().position(|l| *l == now).map_or(0, |p| p + 1)) % every.len()];
                 let key = key_of(screen);
                 crate::sheet::tiling(|s| s.lay_on(Some(key), Some(next)));
@@ -1466,7 +1516,7 @@ impl Tiles {
                 // The main window wider or narrower: the line beside it.
                 let Some(layout) = self.rule(screen) else { return };
                 let mine = self.on_screen(screen);
-                let tree = build(layout, self.places(screen, mine.len()), &self.plan.own);
+                let tree = self.tree_of(screen, layout, &mine).0;
                 let (area, _) = self.room(screen);
                 let by = if n == 12 { 0.04 } else { -0.04 };
                 let line = self.line(screen, layout);
