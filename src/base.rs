@@ -101,6 +101,12 @@ pub fn ticks() -> u64 {
     1_000_000 + START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 / slow
 }
 
+/// Whether the left mouse button is held: something may be carried just now.
+pub fn pressed() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
 /// For the pictures a test takes: made-up things stand in for what a test machine does not have (a song, sound,
 /// Wi-Fi, Bluetooth, notifications). Only when the test's own folder is set as well, so that a copy in use never
 /// shows them.

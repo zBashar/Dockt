@@ -145,7 +145,9 @@ fn watch() {
             4 => down(VK_LWIN) || down(VK_RWIN),
             _ => true,
         };
-        if does == 0 || !held || down(VK_LBUTTON) || down(VK_RBUTTON) || filled(p.x, p.y) {
+        // A file taken from the desktop goes back to the windows by the same corner.
+        let carries = down(VK_LBUTTON) && !(does == 1 && crate::tile::away());
+        if does == 0 || !held || carries || down(VK_RBUTTON) || filled(p.x, p.y) {
             continue;
         }
         acted = Some((x, y));

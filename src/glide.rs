@@ -174,7 +174,7 @@ fn photograph(window: isize) -> Option<Raw> {
             for y in low + 1..h {
                 all.copy_within(low * w..(low + 1) * w, y * w);
             }
-            raw = (taken && all.iter().step_by(997).any(|p| p & 0x00F0_F0F0 != 0)).then_some(made);
+            raw = (taken && !IsIconic(hwnd(window)).as_bool() && all.iter().step_by(997).any(|p| p & 0x00F0_F0F0 != 0)).then_some(made);
         }
         _ = DeleteDC(ours);
         ReleaseDC(None, screen);

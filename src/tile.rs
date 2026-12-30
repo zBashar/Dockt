@@ -537,6 +537,8 @@ struct Gone {
     shown: bool,
     /// The windows themselves have been put away, under their pictures.
     down: bool,
+    /// When they were told to go.
+    told: u64,
     /// Still pictures of them have been asked for.
     taken: bool,
     /// The window that was in front, to be there again.
@@ -640,8 +642,10 @@ fn toggle_desktop() {
     }
 }
 
-/// Whether Windows shows the desktop above the windows now.
-fn desktop_is_up() -> bool {
+/// Whether the desktop can be used now, with none of these windows over it. Only they count: others may lie there for ever
+/// that nobody sees, such as an empty one over all screens, and waiting for those kept the covers up for two seconds,
+/// in which a file on the desktop could be seen but not taken.
+fn desktop_is_up(all: &[isize]) -> bool {
     unsafe {
         let mut at = GetTopWindow(None).ok();
         while let Some(w) = at.filter(|w| !w.is_invalid()) {
@@ -650,7 +654,7 @@ fn desktop_is_up() -> bool {
                 if class == "Progman" || class == "WorkerW" {
                     return true;
                 }
-                if crate::tasks::windows().contains(&(w.0 as isize)) && !IsIconic(w).as_bool() {
+                if all.contains(&(w.0 as isize)) && crate::tasks::on_taskbar(w) && !IsIconic(w).as_bool() {
                     return false;
                 }
             }
@@ -1768,7 +1772,7 @@ impl Tiles {
         self.stage.over = true;
         self.stage.lift();
         self.pictures.clear();
-        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, taken: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
+        self.gone = Some(Gone { all, out: true, since: now, moving: true, shown: false, down: false, told: 0, taken: false, front: unsafe { GetForegroundWindow() }.0 as isize, iconic, then: None });
         AWAY.store(true, Ordering::Relaxed);
     }
 
@@ -1777,13 +1781,14 @@ impl Tiles {
         let every: Vec<isize> = screens().iter().map(|s| s.0).collect();
         self.stage.cover(&every);
         let Some(g) = &mut self.gone else { return };
+        let names: Vec<isize> = g.all.iter().map(|a| a.0).collect();
         // One that opened meanwhile stands where it is.
         for h in &mut self.stage.hosts {
             if !g.all.iter().any(|a| a.0 == h.window) {
                 h.at = seen(h.window).0;
             }
         }
-        if std::mem::take(&mut g.shown) && desktop_is_up() {
+        if std::mem::take(&mut g.shown) && desktop_is_up(&names) {
             std::thread::spawn(toggle_desktop);
             return;
         }
@@ -1804,8 +1809,8 @@ impl Tiles {
             self.order = None;
         } else {
             crate::glide::in_order(all);
-            // Nobody asked for that one: it came to the front by itself.
-            if all.contains(&front) && all[0] != front && !unsafe { IsIconic(hwnd(all[0])) }.as_bool() {
+            // Nobody asked for that one: it came to the front by itself. Not while something is carried by the mouse.
+            if !crate::base::pressed() && all.contains(&front) && all[0] != front && !unsafe { IsIconic(hwnd(all[0])) }.as_bool() {
                 crate::tasks::show(all[0]);
             }
         }
@@ -1818,6 +1823,7 @@ impl Tiles {
             return;
         }
         let part = ((now - g.since) as f32 / ASIDE).min(1.);
+        let names: Vec<isize> = g.all.iter().map(|a| a.0).collect();
         for (window, home, aside, from, speed) in &g.all {
             let to = if g.out { aside } else { home };
             if let Some(h) = self.stage.host(*window) {
@@ -1836,12 +1842,14 @@ impl Tiles {
             let front: Vec<isize> = g.all.iter().map(|a| a.0).filter(|w| !g.iconic.contains(w)).take(10).collect();
             self.stage.print(&front);
         }
-        let waits = self.stage.printing();
+        // Not for long: the desktop is wanted for something that lies on it.
+        let waits = self.stage.printing() && now - g.since < ASIDE as u64 + 300;
         if g.out && !g.down && g.taken && !waits {
             // The pictures are aside and the covers still over them: only now the windows go away beneath, the hindmost
             // first, since a browser stops drawing at once when it is put away and its picture went black on the way.
             // Windows' own way of showing the desktop is not used: it forgets some of them when others come back in between.
             g.down = true;
+            g.told = now;
             self.stage.freeze();
             if let Ok(mut gone) = GONE.lock() {
                 *gone = g.all.iter().rev().map(|a| a.0).filter(|w| !g.iconic.contains(w)).collect();
@@ -1853,13 +1861,13 @@ impl Tiles {
                 }
             }
         }
-        if g.out && !g.shown && now - g.since > 1200 + ASIDE as u64 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
-            // One belongs to a program with more rights than ours: Windows puts that away.
+        if g.out && g.down && !g.shown && now - g.told > 500 && g.all.iter().any(|a| crate::tasks::on_taskbar(hwnd(a.0)) && !unsafe { IsIconic(hwnd(a.0)) }.as_bool()) {
+            // One belongs to a program with more rights than ours, or is busy: Windows puts that away.
             g.shown = true;
             std::thread::spawn(toggle_desktop);
         }
         // Windows puts the desktop over everything a moment after it was asked to.
-        if g.out && now - g.since < 900 + ASIDE as u64 && desktop_is_up() && self.stage.over {
+        if g.out && now - g.since < 900 + ASIDE as u64 && desktop_is_up(&names) && self.stage.over {
             self.stage.lift();
         }
         self.stage.draw();
@@ -1868,7 +1876,7 @@ impl Tiles {
         }
         if g.out {
             // The desktop itself is there now, to be used; only the strips stay. It must really be there first.
-            if desktop_is_up() || now - g.since > 2000 + ASIDE as u64 {
+            if g.down && (desktop_is_up(&names) || now - g.told > 1000) {
                 g.moving = false;
                 self.stage.uncover();
                 self.stage.lift();
@@ -1883,7 +1891,7 @@ impl Tiles {
                 unsafe { _ = ShowWindowAsync(hwnd(*window), SW_SHOWNOACTIVATE) };
             }
         }
-        let there = !desktop_is_up() && g.all.iter().all(|a| unsafe { !IsWindow(Some(hwnd(a.0))).as_bool() || !IsIconic(hwnd(a.0)).as_bool() });
+        let there = !desktop_is_up(&names) && g.all.iter().all(|a| unsafe { !IsWindow(Some(hwnd(a.0))).as_bool() || !IsIconic(hwnd(a.0)).as_bool() });
         if there && now - g.since > ASIDE as u64 + SETTLE || now - g.since > 2000 {
             let g = self.gone.take();
             if let Ok(mut gone) = GONE.lock() {
@@ -1905,7 +1913,10 @@ impl Tiles {
             self.count("home");
             if let Some(g) = g {
                 g.all.iter().for_each(|a| plain(a.0, self.all.iter().any(|t| t.window == a.0 && t.tiled && !t.float)));
-                let front = g.then.unwrap_or(g.front);
+                // The desktop itself was in use, as after a file was carried from it: then the window that lay highest is.
+                let desk = matches!(crate::tasks::class_of(hwnd(g.front)).as_str(), "Progman" | "WorkerW" | "DocktDesk" | "");
+                let highest = g.all.iter().map(|a| a.0).find(|w| !g.iconic.contains(w) && crate::tasks::on_taskbar(hwnd(*w)));
+                let front = g.then.or(highest.filter(|_| desk)).unwrap_or(g.front);
                 if g.then.is_some() || g.all.iter().any(|a| a.0 == front) {
                     crate::tasks::show(front);
                 }

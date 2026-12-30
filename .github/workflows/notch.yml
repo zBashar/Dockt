@@ -543,6 +543,21 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/logos.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # A file taken from the desktop with Windows+D in the middle, when a commit asks for it.
+  grab:
+    needs: build
+    if: contains(github.event.head_commit.message, 'file on the way')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/grab.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Programs that live by Windows' clock open from the list of the background apps, when a commit asks for it.
   signs:
     needs: build

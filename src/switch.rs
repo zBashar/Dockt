@@ -247,6 +247,10 @@ fn nothing() {
     unsafe { SendInput(&[one(false), one(true)], size_of::<INPUT>() as i32) };
 }
 
+/// The key pressed last together with the Windows key, for as long as it is held.
+static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static SINCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
@@ -273,6 +277,10 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                // Let go it may be pressed again at once.
+                if !down {
+                    _ = LAST.compare_exchange(k.vkCode, 0, Ordering::Relaxed, Ordering::Relaxed);
+                }
                 if k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32 {
                     if down {
                         // A press is new when the key was up until now. What was believed does not count: the lock
@@ -286,6 +294,14 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             let front = GetForegroundWindow();
                             FRONT.store(front.0 as isize, Ordering::Relaxed);
                             FRONT_OURS.store(is_ours(front), Ordering::Relaxed);
+                            // With a file in the hand the two keys come quickly, and the D may be the first of them.
+                            if crate::base::pressed() && ASIDE.load(Ordering::Relaxed) && GetAsyncKeyState(0x44) < 0 {
+                                WIN_USED.store(true, Ordering::Relaxed);
+                                LAST.store(0x44, Ordering::Relaxed);
+                                SINCE.store(k.time, Ordering::Relaxed);
+                                nothing();
+                                tell(WM_ALONE, 10 + 31);
+                            }
                         }
                     } else if WIN.swap(false, Ordering::Relaxed) && !WIN_USED.load(Ordering::Relaxed) && (same_front() || FRONT_OURS.load(Ordering::Relaxed) || crate::tile::turned()) {
                         // Windows opens its Start when the key goes up with nothing in between. So a key that means
@@ -296,7 +312,8 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         note("alone".into());
                         // Windows+D put the windows away or brought them back just now: then another one is in front by our
                         // own doing, and the key was still pressed alone.
-                        if same_front() || crate::tile::turned() {
+                        // While something is carried by the mouse the search would only be in the way.
+                        if (same_front() || crate::tile::turned()) && !crate::base::pressed() {
                             if !crate::find::shown() {
                                 HOLD.store(ticks() + 900, Ordering::SeqCst);
                             }
@@ -323,9 +340,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     };
                     if let Some(which) = ours.filter(|_| !more) {
                         // A key held down says itself again and again: only its first time counts.
-                        static HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                        static SINCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                        let again = HELD.swap(k.vkCode, Ordering::Relaxed) == k.vkCode && k.time.wrapping_sub(SINCE.load(Ordering::Relaxed)) < 600;
+                        let again = LAST.swap(k.vkCode, Ordering::Relaxed) == k.vkCode && k.time.wrapping_sub(SINCE.load(Ordering::Relaxed)) < 600;
                         SINCE.store(k.time, Ordering::Relaxed);
                         if again {
                             return LRESULT(1);
