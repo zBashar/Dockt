@@ -63,8 +63,8 @@ class Taker : Form {
 Set-Content "$([Environment]::GetFolderPath('Desktop'))\grab me.txt" "DUNE"; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3
 $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, "grab me"); $long = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, "grab me.txt")
 $icon = $null; foreach ($c in "Progman", "WorkerW") { $h = [L]::FindWindowW($c, [NullString]::Value); if ($h -ne $none -and -not $icon) { $icon = [Windows.Automation.AutomationElement]::FromHandle($h).FindFirst("Descendants", [Windows.Automation.OrCondition]::new($name, $long)) } }
-if (-not $icon) { "FAILED  the file is not found on the desktop"; Picture "none"; exit 1 }
-$r = $icon.Current.BoundingRectangle; $fx = [int]($r.X + $r.Width / 2); $fy = [int]($r.Y + $r.Height / 3); "the file lies at $fx $fy"
+# Not every PC tells where it lies: on the one of GitHub it is the sixth in the first column.
+if ($icon) { $r = $icon.Current.BoundingRectangle; $fx = [int]($r.X + $r.Width / 2); $fy = [int]($r.Y + $r.Height / 3) } else { $fx = 39; $fy = 520 }; "the file lies at $fx $fy, told: $([bool]$icon)"
 Copy-Item "$PWD\Taker.exe" "$PWD\Other.exe"; Start-Process "$PWD\Other.exe" "Other"; Start-Process "$PWD\Taker.exe" "Taker"; Start-Sleep 3; $taker = [L]::FindWindowW([NullString]::Value, "Taker"); $mx = $screen.Width / 2; $my = $screen.Height * 0.6
 $env:DOCKT_QUIET = "1"; $env:DOCKT_DEMO = "1"; $env:KASHKOOL_STYLE = "$PWD\grab-style"; New-Item -ItemType Directory -Force $env:KASHKOOL_STYLE | Out-Null
 function Round-Of($turn, $kind) {

@@ -49,7 +49,10 @@ function Over { [L]::SetCursorPos(960, 14) | Out-Null; [L]::mouse_event(1, 1, 0,
 function End { [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, $none, $none) | Out-Null; Start-Sleep 2; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force }
 function Check($ok, $what) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:fails++ } }
 function Column($name) { $t = (State) -match "^time " | Select-Object -First 1; $n = $t -split " "; Check ($n.Count -gt 3 -and [double]$n[1] -le 257) "${name}: the time is $($n[1]) wide, $($n[2]) high: $t" }
-foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Begin ($style -replace ' ') "look=$style`r`ntown=Riyadh`r`n"; Look | Out-Null; Say "board-$($style -replace ' ')"; Column $style; End }
+foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Begin ($style -replace ' ') "look=$style`r`ntown=Riyadh`r`n"; Look | Out-Null; Say "board-$($style -replace ' ')"; Column $style
+  # The mouse on a switch: the light stays inside its shape.
+  $p = Point "Tile(0)"; [L]::SetCursorPos($p[0], $p[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 500; Look | Out-Null; Say "hover-$($style -replace ' ')"; End }
+foreach ($style in "Windows", "Liquid Glass", "Aero") { Begin "light$($style -replace ' ')" "look=$style`r`ntown=Riyadh`r`ndark=0`r`n"; Look | Out-Null; Say "light-$($style -replace ' ')"; End }
 foreach ($way in "en", "ar") {
   Begin "tiles$way" "look=Liquid Glass`r`ntown=Riyadh`r`nlanguage=$way`r`n"; Look | Out-Null; Say "board-$way"; Column $way; $seen = @{}
   foreach ($hit in "Sky", "Moon", "Part(0)", "Screen", "Clock", "Notes", "Arrow(0)", "Arrow(1)", "Arrow(4)", "Arrow(6)", "Arrow(7)") {

@@ -264,6 +264,10 @@ struct Notch {
     asked: usize,
     /// It was opened with a key and is used with the keys: the arrows go from thing to thing.
     keyed: bool,
+    /// The keys were used last, not the mouse.
+    ringed: bool,
+    /// Where the mouse was.
+    lain: (f32, f32),
     /// Another screen than the first one, while the board is open there.
     visits: Option<RECT>,
     /// How much of it is out from behind the top edge of its screen. It travels to another screen by going up behind the
@@ -1357,6 +1361,7 @@ impl Notch {
         if self.paged > 0. {
             return;
         }
+        self.ringed = true;
         let arabic = crate::words::arabic();
         let (side, down) = match key {
             VK_LEFT => (if arabic { 1. } else { -1. }, 0.),
@@ -2233,14 +2238,15 @@ impl Notch {
             let there = if paged.is_some_and(|p| r.l < p.r && r.r > p.l && r.b > p.t) { there * clear } else { there };
             self.hold(part, r, there, |n, there| n.whole(part, r, there));
         }
-        // Used with the keys, the thing they are on has a line around it.
-        if self.keyed
+        // Used with the keys, the thing they are on has a line around it, inside its own shape. The mouse needs none.
+        if self.ringed
             && self.paged == 0.
             && let Some(r) = self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h)).map(|z| z.0)
         {
             self.canvas.part(1., 0.);
-            let round = if self.square { 0. } else { 12f32.min(r.h() / 2. + 3.) };
-            self.canvas.stroke(r.inset(-3., -3.), self.look.accent, round, 2.);
+            let r = if matches!(self.hot, Some(Hit::Arrow(_))) { r.inset(3., 6.) } else { r.inset(1., 1.) };
+            let round = if self.square { 0. } else { 17f32.min(r.h() / 2.).min(r.w() / 2.) };
+            self.canvas.stroke(r, self.look.accent, round, 2.);
         }
         if self.shelf.at > 0.01 {
             self.canvas.part(pour::soft(self.shelf.at, 0.3, 1.), 10.);
@@ -2448,8 +2454,7 @@ impl Notch {
     fn way(&mut self, t: Rect, from: f32, hit: Hit, ink: Color) {
         let light = self.lit(hit);
         let at = dot(t.r - from, (t.t + t.b) / 2.);
-        self.canvas.circle(at, 10. + 2. * light, alpha(ink, 0.12 + 0.14 * light));
-        self.canvas.icon(glyph::CHEVRON_RIGHT, rect(at.x - 10., at.y - 10., at.x + 10., at.y + 10.), 11., alpha(ink, 0.9 + 0.1 * light));
+        self.canvas.icon(glyph::CHEVRON_RIGHT, rect(at.x - 10., at.y - 10., at.x + 10., at.y + 10.), 11., alpha(ink, 0.7 + 0.3 * light));
         self.zones.push((rect(t.r - from - 15., t.t, t.r, t.b), hit));
     }
 
@@ -2482,36 +2487,32 @@ impl Notch {
         for (i, (sign, name, says, is)) in tiles.into_iter().enumerate() {
             let (x, y) = (r.l + (i % 2) as f32 * (wide + gap), r.t + (i / 2) as f32 * (tall + gap));
             let t = rect(x, y, x + wide, y + tall);
-            // What is on is told in the way of the style: filled with the colour, a disc of it behind the sign, or white.
-            let disc = look.shape == Shape::Mac;
-            let filled = is && matches!(look.shape, Shape::Windows | Shape::Aero);
-            self.plate(t, Hit::Tile(i), is && !disc && !filled, 18.);
-            if filled {
-                let round = self.canvas.own_corner(t, 18.);
-                let light = self.lit(Hit::Tile(i));
-                if look.shape == Shape::Aero {
-                    let bright = crate::look::mix(look.accent, rgb(0xFFFFFF, 1.), 0.4 + 0.15 * light);
-                    self.canvas.shade(t, bright, look.accent, round);
-                } else {
-                    self.canvas.fill(t, crate::look::mix(look.accent, look.on_accent, 0.1 * light), 18.);
-                }
+            // One calm pane for each, on or off. What is on is told by the disc behind its sign alone, in the chosen colour;
+            // the mouse lights the pane inside its own shape, wherever on it it is.
+            let round = if self.square { 0. } else { 18. };
+            let light = self.lit(Hit::Tile(i)).max(self.lit(Hit::Arrow(i)));
+            let rest = if self.square { look.plate().a } else { look.plate().a.max(0.07) };
+            self.canvas.fill(t, alpha(look.text, rest + 0.09 * light), round);
+            if self.square {
+                self.canvas.stroke(t, look.line, 0., 1.);
             }
-            let (ink, dim) = if filled { (look.on_accent, alpha(look.on_accent, 0.8)) } else if is && !disc { (self.ink(), alpha(self.ink(), 0.66)) } else { (look.text, look.dim) };
-            let from = if slim { t.l + 10. } else { t.l + 16. };
-            let spot = rect(from, t.t, from + 22., t.b);
-            if disc {
-                let on = if is { look.accent } else { alpha(look.text, 0.16) };
-                self.canvas.circle(dot(from + 11., (t.t + t.b) / 2.), 15., on);
-                self.canvas.icon(sign, spot, 14., if is { look.on_accent } else { look.text });
-            } else {
-                self.canvas.icon(sign, spot, 17., ink);
+            self.zones.push((t, Hit::Tile(i)));
+            let half = if slim { 16. } else { 18. };
+            let middle = dot(t.l + if slim { 7. } else { 10. } + half, (t.t + t.b) / 2.);
+            let disc = rect(middle.x - half, middle.y - half, middle.x + half, middle.y + half);
+            self.canvas.fill(disc, if is { look.accent } else { alpha(look.text, 0.1) }, if self.square { 0. } else { half });
+            self.canvas.icon(sign, disc, 16., if is { look.on_accent } else { look.text });
+            let (words, end) = (disc.r + if slim { 7. } else { 10. }, t.r - 8.);
+            // A name that has no room is written smaller rather than cut.
+            let font = if self.canvas.measure(&crate::words::said(name), Font::Strong) > end - words { Font::Small } else { Font::Strong };
+            self.canvas.text(name, rect(words, t.t + 10., end, t.t + 29.), font, look.text);
+            // The way to its page comes with the mouse or the keys, and the line under the name makes room for it.
+            self.canvas.text(&says, rect(words, t.t + 28., end - if light > 0. { 14. } else { 0. }, t.t + 46.), Font::Small, look.dim);
+            if light > 0. {
+                let at = self.lit(Hit::Arrow(i));
+                self.canvas.icon(glyph::CHEVRON_RIGHT, rect(t.r - 23., t.t + 28., t.r - 5., t.t + 46.), 11., alpha(look.text, light * (0.7 + 0.3 * at)));
             }
-            let words = from + if slim { 25. } else { 36. };
-            let end = t.r - if slim { 25. } else { 36. };
-            self.canvas.text(name, rect(words, t.t + 10., end, t.t + 29.), Font::Strong, ink);
-            self.canvas.text(&says, rect(words, t.t + 28., end, t.t + 46.), Font::Small, dim);
-            // The way to its page is always there to see, on the narrowest one too.
-            self.way(t, if slim { 14. } else { 20. }, Hit::Arrow(i), ink);
+            self.zones.push((rect(t.r - 34., t.t, t.r, t.b), Hit::Arrow(i)));
         }
         // ---- the sound and the light of the screen
         let y = r.t + 3. * (tall + gap) + 8.;
@@ -3010,6 +3011,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ => {
                             let on = n.at(if n.full.at > 0.01 { dot(n.flip_back(p.x), p.y) } else { p });
                             n.heat(on);
+                            // Windows tells of a mouse that lies still, too.
+                            if std::mem::replace(&mut n.lain, (p.x, p.y)) != (p.x, p.y) {
+                                n.ringed = false;
+                            }
                             let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                             _ = TrackMouseEvent(&mut track);
                         }
@@ -3132,6 +3137,8 @@ pub fn start() {
             later: None,
             asked: 0,
             keyed: false,
+            ringed: false,
+            lain: (0., 0.),
             visits: None,
             come: Way::rest(1.),
             heads: None,
