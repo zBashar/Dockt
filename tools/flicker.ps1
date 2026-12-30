@@ -54,6 +54,7 @@ $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_
 "sizes: $([L]::Size($other.DeviceName, 1920, 1080)) $([L]::Size([Windows.Forms.Screen]::PrimaryScreen.DeviceName, 1920, 1080))"; Start-Sleep 5
 $code = [Windows.Forms.Screen].GetField("s_screens", "NonPublic,Static"); if ($code) { $code.SetValue($null, $null) }
 $screens = [Windows.Forms.Screen]::AllScreens | Sort-Object { -not $_.Primary } | ForEach-Object { , $_.Bounds }; $one = $screens[0]; $two = $screens[1]; $whole = [Windows.Forms.SystemInformation]::VirtualScreen; "first $one, second $two"
+Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 . "$PSScriptRoot\behind.ps1"
 function Mouse($x, $y) { [L]::SetCursorPos($x, $y) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none) }

@@ -245,6 +245,16 @@ fn file() -> String {
 }
 
 /// The parts of Dockt that can wear a style of their own: what they are called in the settings file, and in words.
+/// What all of Dockt and each of its parts would wear, while a knob of the settings is in the hand.
+static IN_HAND: std::sync::RwLock<Option<(Made, [Option<Made>; PARTS.len()])>> = std::sync::RwLock::new(None);
+
+/// A style is in the hand and not kept yet; None: it was let go.
+pub fn trying(settings: Option<&Settings>) {
+    if let Ok(mut tried) = IN_HAND.write() {
+        *tried = settings.map(|s| (s.worn(None), s.wears.clone()));
+    }
+}
+
 pub const PARTS: [(&str, &str); 5] = [("dock", "Dock"), ("notch", "Notch"), ("panels", "Search and panels"), ("desk", "Desktop widgets"), ("menus", "Menus")];
 pub const DOCK: usize = 0;
 pub const NOTCH: usize = 1;
@@ -537,9 +547,18 @@ impl Settings {
         self.made = (made != plain).then_some(made);
     }
 
-    /// The theme of one part: its own style where it has one.
+    /// The theme of one part: its own style where it has one. While a style is being made, the one in the hand.
     pub fn theme_of(&self, part: usize) -> Theme {
-        let Some(made) = &self.wears[part] else { return self.theme() };
+        if let Ok(tried) = IN_HAND.read()
+            && let Some((whole, wears)) = tried.as_ref()
+        {
+            return self.theme_made(wears[part].as_ref().unwrap_or(whole));
+        }
+        self.wears[part].as_ref().map_or_else(|| self.theme(), |made| self.theme_made(made))
+    }
+
+    /// The theme of a style someone made.
+    pub fn theme_made(&self, made: &Made) -> Theme {
         let mut own = Own { seen: self.kit_seen, ..Default::default() };
         own.chose_made(made, false);
         Theme { font: if own.style().mono { "Cascadia Mono".into() } else { String::new() }, own, ..Default::default() }

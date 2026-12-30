@@ -199,6 +199,22 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/black.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The moving wallpapers of space, on a common PC and on a real Windows 11, when a commit asks for it.
+  space:
+    needs: build
+    if: contains(github.event.head_commit.message, 'space tried')
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/space.ps1 build\Dockt.exe
   # What lies behind moving windows, over still and moving wallpapers, on three kinds of Windows, when a commit asks for it.
   wall:
     needs: build
@@ -286,6 +302,65 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tools/moved.ps1 build\Dockt.exe
+  # A style of one's own, for a part and for all, when a commit asks for it.
+  made:
+    needs: build
+    if: contains(github.event.head_commit.message, 'styles made')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/made.ps1 build\Dockt.exe
+  # The notch goes to the screen it is used on and back, when a commit asks for it.
+  travel:
+    needs: build
+    if: contains(github.event.head_commit.message, 'notch travels')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/travel.ps1 build\Dockt.exe
+  # Many windows of real programs never lie half over each other, when a commit asks for it.
+  crowd:
+    needs: build
+    if: contains(github.event.head_commit.message, 'windows crowded')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/crowd.ps1 build\Dockt.exe
+  # A browser is as quick beside Dockt as without it, when a commit asks for it.
+  lag:
+    needs: build
+    if: contains(github.event.head_commit.message, 'browser as quick')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/lag.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Nothing flickers, in every style, over a moving wallpaper, when a commit asks for it.
   flicker:
     needs: build
