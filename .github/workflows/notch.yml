@@ -528,6 +528,21 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/rows.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # A program shows Windows' own sign for it, never an older drawing, when a commit asks for it.
+  logos:
+    needs: build
+    if: contains(github.event.head_commit.message, 'logos looked at')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
+          ./tools/logos.ps1 build\Dockt.exe -Old before\Dockt.exe
   # Programs that live by Windows' clock open from the list of the background apps, when a commit asks for it.
   signs:
     needs: build

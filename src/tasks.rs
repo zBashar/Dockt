@@ -798,6 +798,8 @@ fn tidy(p: &mut Picture) -> bool {
         let same = (0..side * side).filter(|i| (0..4).all(|c| p.pixels[i * 4 + c].abs_diff(g[c]) <= 14)).count();
         same * 10 >= side * side * 7
     });
+    let framed = ground.is_some();
+    let coloured = ground.is_some_and(|g| g[..3].iter().max().zip(g[..3].iter().min()).is_some_and(|(a, b)| a - b > 24));
     // The frame's thin line lies at the rim, also where the frame is empty inside: the rim never counts.
     let rim = side / 12;
     let pixels = p.pixels.clone();
@@ -820,7 +822,9 @@ fn tidy(p: &mut Picture) -> bool {
         return false;
     }
     let (w, h) = (r - l, b - t);
-    if w.max(h) * 2 > side {
+    // Letters on a tile of one colour are the program's own sign, not a small picture in a frame of Windows: such a
+    // picture is never larger than 64 points, and its frame has no colour.
+    if w.max(h) * 2 > side || framed && (w.max(h) > 64 || coloured) {
         return false;
     }
     let by = (side * 56 / 100 / w.max(h)).max(1);
@@ -855,22 +859,6 @@ fn tidy(p: &mut Picture) -> bool {
     true
 }
 
-/// Whether a picture was blown up from a small one: every step in it is soft. Asked of large pictures only.
-fn coarse(p: &Picture) -> bool {
-    let (w, h) = (p.width.max(0) as usize, p.height.max(0) as usize);
-    if w < 128 || p.pixels.len() != w * h * 4 {
-        return false;
-    }
-    // In a picture made this large an outline goes from nothing to all within a point or two.
-    let mut most = 0u8;
-    for y in (0..h).step_by(3) {
-        for x in 1..w {
-            most = most.max((0..4).map(|c| p.pixels[(y * w + x) * 4 + c].abs_diff(p.pixels[(y * w + x - 1) * 4 + c])).max().unwrap_or(0));
-        }
-    }
-    most > 0 && most < 70
-}
-
 fn icon(path: &str, size: i32) -> Picture {
     if let Some(own) = crate::items::picture(path, size) {
         return own;
@@ -885,7 +873,8 @@ fn icon(path: &str, size: i32) -> Picture {
     let source = store_name(path).unwrap_or_else(|| path.to_string());
     let (path, wanted, size) = (source.as_str(), size, size.max(256));
     // A program file without any icon in it gets the plain sign of Windows from the shell: its window knows better.
-    if path.to_lowercase().ends_with(".exe")
+    // Only a file can be looked into: a name in the list of Windows ends the same way and never holds one.
+    if path.to_lowercase().ends_with(".exe") && !path.to_lowercase().starts_with("shell:")
         && unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } == 0
     {
         if let Some(found) = drawn(first).or_else(|| icon_of_window(path)) {
@@ -901,10 +890,8 @@ fn icon(path: &str, size: i32) -> Picture {
             _ = DeleteObject(bitmap.into());
         }
     }
-    // One that only has a small picture would be a speck or a blur: there a drawing of its logo is better.
-    if tidy(&mut p) | coarse(&p) && !plain(first) && let Some(found) = drawn(first) {
-        return found;
-    }
+    // It stays the program's own in any case: a drawing of a logo grows old, the program's sign doesn't.
+    tidy(&mut p);
     shrink(&mut p, wanted);
     p
 }

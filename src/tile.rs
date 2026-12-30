@@ -255,6 +255,13 @@ pub fn even() {
     ask(Ask::Even);
 }
 
+/// Whether somebody pressed something since the last time this was asked that may bring a window to the front.
+fn chosen() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN};
+    // Every key is asked, so that none is left over for the next time.
+    [VK_LBUTTON, VK_RBUTTON, VK_MENU, VK_LWIN, VK_RWIN].iter().filter(|k| unsafe { GetAsyncKeyState(k.0 as i32) } & 1 != 0).count() > 0
+}
+
 /// Whether the windows have just been put aside or brought back.
 pub fn turned() -> bool {
     ticks().saturating_sub(TURNED.load(Ordering::Relaxed)) < 2500
@@ -1793,10 +1800,14 @@ impl Tiles {
     fn keep_order(&mut self) {
         let Some((all, since)) = &self.order else { return };
         let front = unsafe { GetForegroundWindow() }.0 as isize;
-        if self.gone.is_some() || ticks() - since > 900 || all.contains(&front) && all[0] != front {
+        if self.gone.is_some() || ticks() - since > 900 || chosen() {
             self.order = None;
         } else {
             crate::glide::in_order(all);
+            // Nobody asked for that one: it came to the front by itself.
+            if all.contains(&front) && all[0] != front && !unsafe { IsIconic(hwnd(all[0])) }.as_bool() {
+                crate::tasks::show(all[0]);
+            }
         }
     }
 
@@ -1880,8 +1891,12 @@ impl Tiles {
             }
             // Each program opens its windows again in its own time: the last one would lie on top.
             if let Some(g) = &g {
-                let all: Vec<isize> = g.all.iter().map(|a| a.0).collect();
+                let mut all: Vec<isize> = g.all.iter().map(|a| a.0).collect();
+                if let Some(at) = g.then.and_then(|then| all.iter().position(|w| *w == then)) {
+                    all[..=at].rotate_right(1);
+                }
                 crate::glide::in_order(&all);
+                chosen();
                 self.order = Some((all, now));
                 unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
             }
