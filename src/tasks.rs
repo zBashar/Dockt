@@ -645,7 +645,8 @@ pub fn find_front(lost: &mut u64) {
             let w = HWND(*w as _);
             IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !class_of(w).starts_with("Dockt")
         };
-        let to = windows().into_iter().find(there).unwrap_or(GetShellWindow().0 as isize);
+        // While the desktop shows, it is the desktop's: a window that nobody sees would bring all the others back.
+        let to = windows().into_iter().find(there).filter(|_| !crate::tile::away()).unwrap_or(GetShellWindow().0 as isize);
         ASTRAY.fetch_add(1, Ordering::Relaxed);
         show(to);
     }

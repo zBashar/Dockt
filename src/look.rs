@@ -468,7 +468,7 @@ pub const STATUS: f32 = 28.;
 pub const HEADER: f32 = 32.;
 pub const BUTTON: f32 = 32.;
 
-fn registry(key: PCWSTR, name: PCWSTR, otherwise: u32) -> u32 {
+pub fn registry(key: PCWSTR, name: PCWSTR, otherwise: u32) -> u32 {
     let (mut value, mut size) = (0u32, 4u32);
     let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut value as *mut _ as *mut _), Some(&mut size)) };
     if got == ERROR_SUCCESS { value } else { otherwise }

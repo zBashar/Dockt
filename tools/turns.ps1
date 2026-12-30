@@ -72,7 +72,7 @@ foreach ($way in "", "1") {
   Press "Arrow(4)"; Look | Out-Null; Say "turns$way-page"; PressIn "Warm"; Check ((Is "night") -in "1", "2") "${name}: the night light goes on by the switch on the page"; Look | Out-Null; Say "turns$way-page-on"
   PressIn "Warmth(3)"; Check ((Is "night") -in "1", "2") "${name}: strong"; PressIn "Warm"; Check ((Is "night") -eq "0" -and [L]::Ramp() -eq $ramp) "${name}: and off"
   if (-not $way) {
-    foreach ($n in 1..2) { $was = (Get-ItemProperty $themes).AppsUseLightTheme; PressIn "Darken"; Start-Sleep 1; $now = (Get-ItemProperty $themes).AppsUseLightTheme; Check ("$was" -ne "$now") "dark mode: Windows had light '$was' and has '$now'" }
+    foreach ($n in 1..3) { $was = (Get-ItemProperty $themes).AppsUseLightTheme; PressIn "Darken"; Start-Sleep 1; $now = (Get-ItemProperty $themes).AppsUseLightTheme; Check ("$was" -ne "$now") "dark mode: Windows had light '$was' and has '$now'" }
     Escape; Start-Sleep 1
     foreach ($s in @(2, "quiet"), @(3, "awake"), @(5, "tiling")) { foreach ($n in 1..2) { $was = Is $s[1]; Press "Tile($($s[0]))"; if ($s[0] -eq 5) { Start-Sleep 1 }; $now = Is $s[1]; Check ("$was" -ne "$now") "$($s[1]) went from $was to $now"
       if ($s[0] -eq 3) { $asks = (powercfg /requests | Out-String) -match "Dockt"; Check ($asks -eq ($now -eq "1")) "awake is $now and Windows knows of it: $asks" } } }

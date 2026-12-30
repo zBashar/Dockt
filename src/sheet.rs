@@ -2230,7 +2230,7 @@ impl Sheet {
                             let spot = rect(l + k as f32 * (each + 8.), y, l + k as f32 * (each + 8.) + each, y + 30.);
                             let chosen = now == k as u32 + 1;
                             self.plate(spot, Some(Hit::Warmth(k as u32 + 1)), crate::rules::ROW, chosen);
-                            self.canvas.text_in(words, spot, Font::Small, if chosen { look.text } else { second }, Align::Center, false);
+                            self.canvas.text_in(words, spot, Font::Small, if chosen { look.on_accent } else { look.text }, Align::Center, false);
                             self.zones.push((spot, Hit::Warmth(k as u32 + 1)));
                         }
                         y += 38.;
@@ -2238,7 +2238,7 @@ impl Sheet {
                 }
                 // Dark or light, for Windows and for this program together.
                 {
-                    let on = look.dark;
+                    let on = crate::system::is_dark();
                     let row = rect(l, y, r, y + 36.);
                     self.plate(row.inset(0., 1.), Some(Hit::Darken), crate::rules::ROW, false);
                     self.canvas.text("Dark mode", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
@@ -3007,7 +3007,8 @@ impl Sheet {
                 crate::system::night(true);
             }
             Hit::Darken => {
-                let dark = !self.look.dark;
+                // Not what the panel looks like: some styles are dark by day too.
+                let dark = !crate::system::is_dark();
                 crate::system::darken(dark);
                 let mut settings = crate::settings::Settings::load();
                 if settings.dark.is_some() {

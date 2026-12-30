@@ -1137,6 +1137,11 @@ pub fn go_desktop(now: usize, to: usize) {
     }
 }
 
+/// Whether Windows has its programs dark.
+pub fn is_dark() -> bool {
+    crate::look::registry(windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), windows::core::w!("AppsUseLightTheme"), 1) == 0
+}
+
 /// Windows itself goes dark or light: its programs and its own surfaces, as its settings do it.
 pub fn darken(on: bool) {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
