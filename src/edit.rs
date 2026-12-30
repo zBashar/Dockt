@@ -934,7 +934,7 @@ impl Edit {
         self.canvas.text(self.page_name(self.page), rect(LEFT + 2., 16., RIGHT - 60., 48.), Font::Title, look.text);
         // A section with more than fits is one column that scrolls, softly, under its heading.
         let long = scrolls(self.page);
-        let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 10.);
+        let view = rect(SECTIONS + 1., HEAD - 10., WIDE - 2., TALL - 16.);
         let from = self.zones.len();
         if self.slid_page != self.page {
             (self.slid_page, self.slid, self.slide_to) = (self.page, 0., 0.);
