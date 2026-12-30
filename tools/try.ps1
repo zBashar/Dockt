@@ -793,8 +793,11 @@ if (-not $env:DOCKT_COVERED) {
   foreach ($round in 1..3) { Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Tap 0x5B; Start-Sleep -Milliseconds 500; Tap 0x1B; Start-Sleep -Milliseconds 300; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 400; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 300 }
   $before = Mem
   $steps = @(); foreach ($round in 1..25) { if ($round % 5 -eq 0) { $steps += Mem }; Key 0x5B; Tap 0x41; Key 0x5B $true; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Tap 0x5B; Start-Sleep -Milliseconds 400; Tap 0x1B; Start-Sleep -Milliseconds 250; Key 0x12; Tap 0x09; Start-Sleep -Milliseconds 350; Tap 0x1B; Key 0x12 $true; Start-Sleep -Milliseconds 250 }
-  Start-Sleep 2; $after = Mem
-  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $after MB after, on the way $($steps -join ' ')"
+  # What an open panel draws with is kept for some seconds after it closed and then let go, and the count before was taken
+  # at rest: so this one is too, as soon as it is let go, and after 50 seconds at the latest. What leaks stays and is seen.
+  Start-Sleep 2; $busy = Mem; $after = $busy; $wait = [Diagnostics.Stopwatch]::StartNew()
+  while (($after - $before) -ge 12 -and $wait.Elapsed.TotalSeconds -lt 50) { Start-Sleep 2; $after = Mem }
+  Check (($before -gt 0) -and (($after - $before) -lt 12)) "75 openings of panels, Start and Alt+Tab do not make it grow: $before MB before, $busy MB right after, $after MB after $([int]$wait.Elapsed.TotalSeconds) seconds of rest, on the way $($steps -join ' ')"
   if ([W]::IsWindowVisible((Finder))) { Keys "{ESC}" }
 }
 # ---- an update from the last published version: its settings file, pins and lists as that version wrote them all stay.
