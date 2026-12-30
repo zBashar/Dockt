@@ -1158,6 +1158,11 @@ impl Dock {
                 lines.push(line(40 + k, 0xE710, ["", "Add to dock 2", "Add to dock 3", "Add to dock 4"][k]));
             }
             lines.push(line(11, 0xE70F, "Customize this icon"));
+            if Settings::load().tiling && let Some(file) = file_of(task) {
+                let mut never = line(18, 0xE73F, "Never tile this app");
+                never.on = Settings::load().tile_float.contains(&file);
+                lines.push(never);
+            }
             // A program with a drawn logo can show its own icon instead, and go back.
             if crate::logos::of(&task.path).is_some() {
                 lines.push(line(9, 0xE8B9, if tasks::draws(&task.path) { "Use original icon" } else { "Use Dockt icon" }));
@@ -1294,6 +1299,11 @@ impl Dock {
                     if let Some(folder) = pick_folder(self.hwnd) {
                         add_folder(self.n, &folder);
                         self.fill();
+                    }
+                }
+                18 => {
+                    if let Some(file) = task.as_ref().and_then(file_of) {
+                        crate::sheet::tiling(|s| if s.tile_float.contains(&file) { s.tile_float.retain(|f| *f != file) } else { s.tile_float.push(file) });
                     }
                 }
                 6 if self.n > 0 => {
@@ -1784,6 +1794,12 @@ fn dropped(paths: Vec<String>, at: POINT) {
         }
         d.fill();
     });
+}
+
+/// The file of a program as the tiling knows it, in small letters.
+fn file_of(task: &Task) -> Option<String> {
+    let path = task.windows.first().map_or_else(|| task.path.clone(), |w| tasks::program_of(HWND(*w as *mut _))).to_lowercase();
+    path.ends_with(".exe").then(|| crate::base::leaf(&path).to_string())
 }
 
 /// Files hang over the dock. The sign under them lights up; resting on a folder or the bin opens its panel, so that

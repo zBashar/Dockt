@@ -202,6 +202,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Main window app", "تطبيق النافذة الرئيسية"),
     ("First opened", "الأول فتحاً"),
     ("Never tile", "تطبيقات مستثناة"),
+    ("Never tile this app", "عدم ترتيب نوافذ هذا التطبيق"),
     ("Open an app to add it", "افتح تطبيقاً لإضافته"),
     ("Keyboard shortcuts", "اختصارات لوحة المفاتيح"),
     ("Use keyboard shortcuts", "استخدام الاختصارات"),

@@ -476,7 +476,8 @@ fn fits(window: isize) -> bool {
         let mut owner = 0;
         GetWindowThreadProcessId(hwnd(window), Some(&mut owner));
         style.contains(WS_THICKFRAME | WS_MAXIMIZEBOX) && !owned && !more.contains(WS_EX_TOPMOST) && !more.contains(WS_EX_TOOLWINDOW)
-            && crate::tasks::class_of(hwnd(window)) != "OperationStatusWindow" && owner != GetCurrentProcessId()
+            // Files being copied, and the dialogs of Windows, whatever they say about themselves.
+            && !matches!(crate::tasks::class_of(hwnd(window)).as_str(), "OperationStatusWindow" | "#32770") && owner != GetCurrentProcessId()
     }
 }
 
@@ -733,12 +734,20 @@ impl Tiles {
             if here != t.here {
                 changed = true;
                 t.here = here;
+                // Its program made something else of it that no layout is for, a moment after it opened: it is as large again
+                // as it was, where it was.
+                let stays = !here && t.tiled && unsafe { IsWindowVisible(hwnd(t.window)).as_bool() && !IsIconic(hwnd(t.window)).as_bool() } && !fits(t.window);
                 // It may have come back on another screen.
                 if here {
                     t.screen = screen_of(t.window);
                 }
                 // Back from the taskbar it goes to its place from where it comes up.
                 (t.asked, t.moving, t.aim, t.at) = (None, false, None, seen(t.window).0);
+                if stays {
+                    t.tiled = false;
+                    put(t, t.before);
+                    plain(t.window, false);
+                }
             }
             if large != t.large {
                 t.large = large;
@@ -1918,7 +1927,11 @@ impl Tiles {
                 // The desktop itself was in use, as after a file was carried from it: then the window that lay highest is.
                 let desk = matches!(crate::tasks::class_of(hwnd(g.front)).as_str(), "Progman" | "WorkerW" | "DocktDesk" | "");
                 let highest = g.all.iter().map(|a| a.0).find(|w| !g.iconic.contains(w) && crate::tasks::on_taskbar(hwnd(*w)));
-                let front = g.then.or(highest.filter(|_| desk)).unwrap_or(g.front);
+                // One can have the front and yet lie under others, given it by Windows and not by anybody: it stays there.
+                let above = |w: isize| unsafe { GetWindowLongW(hwnd(w), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+                let first = g.all.iter().map(|a| a.0).find(|w| !g.iconic.contains(w) && crate::tasks::on_taskbar(hwnd(*w)) && !above(*w));
+                let under = first.filter(|_| !above(g.front) && g.all.iter().any(|a| a.0 == g.front));
+                let front = g.then.or(highest.filter(|_| desk)).or(under).unwrap_or(g.front);
                 if g.then.is_some() || g.all.iter().any(|a| a.0 == front) {
                     crate::tasks::show(front);
                 }
@@ -2170,7 +2183,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         // A window was opened or brought to the front while the others are aside: all come back.
                         if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
                             // While they go, Windows itself puts the next one to the front each time: nobody asked for that.
-                            if tiles.gone.as_ref().is_some_and(|g| !g.moving || !g.all.iter().any(|a| a.0 == window)) || chosen() {
+                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 1500) || !g.all.iter().any(|a| a.0 == window)) || chosen() {
                                 tiles.desktop(Some(window));
                             }
                             continue;
