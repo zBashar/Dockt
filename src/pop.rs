@@ -393,7 +393,7 @@ impl Pop {
         let there = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         if !there {
             let settings = Settings::load();
-            let theme = settings.theme();
+            let theme = settings.theme_of(crate::settings::NOTCH);
             self.look = Look::read(&theme);
             self.canvas.floats.set(settings.notched());
             if settings.notched() {
@@ -849,7 +849,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 320, 60, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, asked: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), spout: None, way: Way::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
         THE.with(|s| *s.borrow_mut() = Some(pop));

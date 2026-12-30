@@ -369,7 +369,7 @@ impl Desk {
     }
 
     fn theme(&self, kind: usize) -> Theme {
-        let mut theme = Settings::load().theme();
+        let mut theme = Settings::load().theme_of(crate::settings::DESK);
         let style = self.styles.of(Some(kind));
         theme.text = style.text;
         if style.colour.is_some() {

@@ -1,6 +1,7 @@
 //! A folder on the dock, opened like a fan of cards: the newest things in it, each a press away, without opening a
 //! window of the file manager first.
 use crate::base::*;
+use crate::dock::Side;
 use crate::look::*;
 use crate::pour::Way;
 use crate::settings::Settings;
@@ -48,11 +49,13 @@ const HEAD: f32 = 44.;
 /// The foot of the bin: a row of buttons and the room above it.
 const FOOT: f32 = 36.;
 
-/// Which folder, and the place on the dock it rises from: the middle and the upper edge, in pixels of the screen.
+/// Which folder, and the place on the dock it rises from: the middle of its sign at the inner edge, in pixels
+/// of the screen, and the edge of the screen the dock stands at.
 pub struct About {
     pub folder: String,
     pub name: String,
     pub from: (i32, i32),
+    pub side: Side,
 }
 
 /// One thing of the folder: name, path, picture, and whether it is a folder itself.
@@ -105,6 +108,7 @@ struct Stack {
     canvas: Canvas,
     look: Look,
     square: bool,
+    side: Side,
     folder: String,
     name: String,
     /// Name, path and picture of each thing, newest first.
@@ -596,15 +600,24 @@ impl Stack {
             let (w, h) = self.size();
             let (w, h) = ((w * scale) as i32, (h * scale) as i32);
             if let Some(from) = from {
-                let wide = GetSystemMetrics(SM_CXSCREEN);
-                self.rest = ((from.0 - w / 2).clamp(8, (wide - w - 8).max(8)), from.1 - h - (10. * scale) as i32);
+                let on = crate::peek::monitor_at(from.0, from.1);
+                let gap = (10. * scale) as i32;
+                let across = |middle: i32, long: i32, least: i32, most: i32| (middle - long / 2).clamp(least + 8, (most - long - 8).max(least + 8));
+                self.rest = match self.side {
+                    Side::Bottom => (across(from.0, w, on.left, on.right), from.1 - h - gap),
+                    Side::Left => (from.0 + gap, across(from.1, h, on.top, on.bottom)),
+                    Side::Right => (from.0 - gap - w, across(from.1, h, on.top, on.bottom)),
+                };
                 // It grows out of the folder's sign on the dock.
-                self.canvas.grow_at(Some((from.0 - self.rest.0) as f32 / scale));
+                self.canvas.grow_at((self.side == Side::Bottom).then_some((from.0 - self.rest.0) as f32 / scale));
             } else {
                 // More or fewer rows than before: it stays standing on the same line.
                 let mut at = RECT::default();
                 _ = GetWindowRect(self.hwnd, &mut at);
-                self.rest.1 += (at.bottom - at.top) - h;
+                self.rest.1 += ((at.bottom - at.top) - h) / if self.side == Side::Bottom { 1 } else { 2 };
+                if self.side == Side::Right {
+                    self.rest.0 += (at.right - at.left) - w;
+                }
             }
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), self.rest.0, self.rest.1, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
@@ -612,11 +625,12 @@ impl Stack {
     }
 
     fn show(&mut self, about: About) {
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         self.turn += 1;
+        self.side = about.side;
         (self.folder, self.name, self.hot) = (about.folder.clone(), about.name, None);
         self.things.clear();
         self.bitmaps.clear();
@@ -894,7 +908,7 @@ impl Stack {
     }
 
     fn paint(&mut self) {
-        self.canvas.carry(self.born, self.gone, 1, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW * 1.25 });
+        self.canvas.carry(self.born, self.gone, if self.side == Side::Bottom { 1 } else { 2 }, if self.gone > 0 { crate::rules::LEAVE } else { crate::rules::GROW * 1.25 });
         if !self.canvas.begin(rgb(0, 0.)) {
             return;
         }
@@ -1411,9 +1425,9 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, landed: false };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));
         crate::drops::listen(
             hwnd,

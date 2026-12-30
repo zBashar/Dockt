@@ -26,6 +26,19 @@ pub struct Way {
     stepped: u64,
 }
 
+thread_local! {
+    /// How much faster than usual everything moves that is reckoned now (`pace`).
+    static PACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+}
+
+/// What `run` reckons moves this much faster, or slower.
+pub fn at_pace<R>(pace: f32, run: impl FnOnce() -> R) -> R {
+    let was = PACE.replace(pace);
+    let out = run();
+    PACE.set(was);
+    out
+}
+
 impl Way {
     /// Resting here.
     pub fn rest(at: f32) -> Way {
@@ -41,7 +54,7 @@ impl Way {
             (self.at, self.speed) = (aim, 0.);
             return false;
         }
-        let w = std::f32::consts::TAU / swing / 1000.;
+        let w = std::f32::consts::TAU / swing / 1000. * PACE.get();
         for _ in 0..passed {
             self.speed += (aim - self.at) * w * w - 2. * calm * w * self.speed;
             self.at += self.speed;

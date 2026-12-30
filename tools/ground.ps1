@@ -44,6 +44,14 @@ public static class L {
     foreach (var h in Ground()) { IntPtr t; S s = new S(); int code = DwmRegisterThumbnail(own, h, out t); if (code == 0) { DwmQueryThumbnailSourceSize(t, out s); DwmUnregisterThumbnail(t); } o.Add(Line(h, "") + " PICTURE " + s.w + "x" + s.h + " code " + code); Under(h, "  ", o); } DestroyWindow(own); return o.ToArray(); }
   // A picture of the desktop's own window laid over one screen, from this part of it.
   public static IntPtr Over(IntPtr of, int x, int y, int w, int h, int fl, int ft, int fr, int fb) { var own = CreateWindowExW(0x08200088, "Static", "over", 0x80000000, x, y, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); IntPtr n; DwmRegisterThumbnail(own, of, out n); var a = new T(); a.f = 1 | 2 | 4 | 8 | 16; a.to.r = w; a.to.b = h; a.from.l = fl; a.from.t = ft; a.from.r = fr; a.from.b = fb; a.o = 255; a.v = 1; DwmUpdateThumbnailProperties(n, ref a); ShowWindow(own, 4); for (int i = 0; i < 12; i++) DwmFlush(); return own; }
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint how);
+  public static R At(int x, int y) { R r; GetWindowRect(GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2), out r); return r; }
+  // The hand: down here, over there and back to there, and up.
+  public static bool Holds; public static void Carry(int x, int y, int[] by) { Holds = true; new System.Threading.Thread(() => { SetCursorPos(x, y); System.Threading.Thread.Sleep(300); mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(150); int u = x, v = y; for (int k = 0; k + 1 < by.Length; k += 2) { int a = x + by[k], b = y + by[k + 1]; for (int n = 1; n <= 40; n++) { SetCursorPos(u + (a - u) * n / 40, v + (b - v) * n / 40); System.Threading.Thread.Sleep(12); } u = a; v = b; System.Threading.Thread.Sleep(500); } mouse_event(4, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(900); Holds = false; }).Start(); }
+  // Every place of the wallpaper has its own colour: how many of its points stand where they do not belong, in thousandths, and how many were known at all.
+  public static int Known; public static int Astray(byte[] b, int stride, int x, int y, int w, int h) { int n = 0, all = 0; Known = 0; for (int v = 4; v < h; v += 9) for (int u = 4; u < w; u += 9) { all++; int p = (y + v) * stride + (x + u) * 4; bool odd; if (Math.Abs(b[p] - 220) < 4) odd = true; else if (Math.Abs(b[p] - 110) < 4) odd = false; else continue; int c = (b[p + 2] - 40 + 3) / 6, d = (b[p + 1] - 60 + 4) / 9; if (c < 0 || c > 31 || d < 0 || d > 17 || Math.Abs(b[p + 2] - 40 - c * 6) > 2 || Math.Abs(b[p + 1] - 60 - d * 9) > 3 || ((c + d) % 2 == 1) != odd) continue; Known++; if (Math.Abs(c - u * 32 / w) > 1 || Math.Abs(d - v * 18 / h) > 1) n++; } return n * 1000 / all; }
   // How many of the points of two pictures differ, in thousandths, leaving out these parts ("l,t,r,b" each).
   public static int Differ(byte[] a, byte[] b, int stride, int x, int y, int w, int h, int[] not) { int n = 0, all = 0; for (int v = y + 60; v < y + h - 110; v += 9) for (int u = x + 8; u < x + w - 8; u += 9) { bool skip = false; for (int i = 0; i + 3 < not.Length; i += 4) if (u >= not[i] && v >= not[i + 1] && u < not[i + 2] && v < not[i + 3]) skip = true; if (skip) continue; all++; int p = v * stride + u * 4; if (Math.Abs(a[p] - b[p]) + Math.Abs(a[p + 1] - b[p + 1]) + Math.Abs(a[p + 2] - b[p + 2]) > 40) n++; } return all == 0 ? 0 : n * 1000 / all; }
 }
@@ -94,6 +102,17 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
         $line = "$($turn[1]), second screen $($wide -join 'x'), $kind, windows ${way}: $($worst -join ' and ') thousandths differ at worst, $looks looks"
         if (($worst | Measure-Object -Maximum).Maximum -le 30 -and $looks -gt 4) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $script:fails++ } else { "        $line" }
         if ($kept) { Say "$($turn[1]) $($wide[0]) $kind $way" $kept; $kept.Dispose() }; Start-Sleep 2
+      }
+      # The same while a tiled window is carried over the first screen: what is seen of the desktop lies where it belongs.
+      if ($wide[0] -eq 1920) {
+        [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
+        [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`nlayout=0`r`ntile_used=1`r`n"); [L]::SystemParametersInfoW(37, 1, $nul, 3) | Out-Null; Start-Process $turn[0]; Start-Sleep 10
+        $s = $screens[0]; $r = [L]::At(($s.Left + [int]($s.Width / 4)), ($s.Top + 540)); $worst = 0; $looks = 0; $seen = 0; $kept = $null
+        [L]::Carry(($r.l + 200), ($r.t + 14), [int[]]@(($s.Width / 3), 60, 0, 90, 40, 20))
+        while ([L]::Holds) { Take $now; $looks++; $d = [L]::Astray($now, $whole.Width * 4, $s.Left - $whole.Left, $s.Top - $whole.Top, $s.Width, $s.Height); $seen = [Math]::Max($seen, [L]::Known); if ($d -gt $worst) { $worst = $d; if ($kept) { $kept.Dispose() }; $kept = $shot.Clone() } }
+        $line = "$($turn[1]), $kind, a window $($r.l),$($r.t),$($r.r),$($r.b) carried on the first screen: $worst thousandths of the desktop astray at worst, $seen points of it known, $looks looks"
+        if ($worst -le 5 -and $seen -gt 1500 -and $looks -gt 10) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $script:fails++ } else { "        $line" }
+        if ($kept) { Say "$($turn[1]) $kind carried" $kept; $kept.Dispose() } else { Say "$($turn[1]) $kind carried last" $shot }
       }
       [L]::PostMessageW([L]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
     }

@@ -76,7 +76,7 @@ impl Strip {
     fn place(&mut self, top: bool) {
         unsafe {
             let scale = GetDpiForWindow(self.hwnd) as f32 / 96.;
-            let high = (if self.notch { crate::notch::STRIP } else { SLIM } * scale).round() as i32;
+            let high = (if self.notch { crate::fit::strip() } else { SLIM } * scale).round() as i32;
             // In a test it lies on the first screen, at the edge the bar does not use.
             let top = if std::env::var("DOCKT_SECOND_TEST").is_ok() { !top } else { top };
             let a = self.area;
@@ -130,7 +130,7 @@ impl Strip {
         let wide = client.right as f32 / self.canvas.scale();
         self.canvas.mirror(crate::words::arabic(), wide);
         self.canvas.veil(crate::peek::ease((ticks() - self.born) as f32 / 300.));
-        let (top, bottom) = if self.notch { (crate::notch::TOP, crate::notch::TOP + crate::notch::SMALL) } else { (3., SLIM - 3.) };
+        let (top, bottom) = if self.notch { (crate::fit::top(), crate::fit::top() + crate::fit::high()) } else { (3., SLIM - 3.) };
         let round = if square { 0. } else { (bottom - top) / 2. };
         let mut zones = Vec::new();
 
@@ -141,10 +141,10 @@ impl Strip {
         let clock = if self.notch {
             // The same small notch as on the first screen, in the same place. Reached with the mouse, the real one comes.
             let (time, w) = crate::notch::small_clock(&self.canvas);
-            let clock = rect((wide - w) / 2., crate::notch::TOP, (wide + w) / 2., crate::notch::TOP + crate::notch::SMALL);
+            let clock = rect((wide - w) / 2., crate::fit::top(), (wide + w) / 2., crate::fit::top() + crate::fit::high());
             if !crate::notch::visits(&self.area) {
-                self.canvas.surface(clock, if square { 0. } else { clock.h() / 2. }, look);
-                self.canvas.figures(&time, dot(wide / 2., (clock.t + clock.b) / 2.), 15., look.text);
+                self.canvas.surface(clock, if square { 0. } else { crate::fit::round() }, look);
+                self.canvas.figures(&time, dot(wide / 2., (clock.t + clock.b) / 2.), crate::fit::figures(), look.text);
             }
             clock
         } else {
@@ -166,7 +166,7 @@ impl Second {
     /// the switch is off.
     fn settle(&mut self) {
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         self.look = Look::read(&theme);
         if settings.notched() {
             self.look = self.look.floating();
@@ -350,7 +350,7 @@ pub fn start() {
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
     }
-    let theme = Settings::load().theme();
+    let theme = Settings::load().theme_of(crate::settings::NOTCH);
     let second = Second { look: Look::read(&theme), square: theme.square(), top: true, strips: Vec::new() };
     THE.with(|s| *s.borrow_mut() = Some(second));
     read();

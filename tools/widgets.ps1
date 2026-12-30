@@ -1,6 +1,7 @@
 # The widgets of the desktop: they stand at one distance with their edges in line, one that grows pushes the others on,
 # everything on them can be pressed and typed on, carrying one is never a press, and a picture of all in every style.
-param([string]$Exe = ".\Dockt.exe")
+# In four parts that run beside each other: column, answers, page, styles.
+param([string]$Exe = ".\Dockt.exe", [string]$Part = "column")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -58,6 +59,7 @@ function Begin($name, $more, $desk, $look) {
 function End { [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, $none, $none) | Out-Null; Start-Sleep 2; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force }
 function Window($title) { [L]::FindWindowW("DocktDesk", "Dockt $title") }
 
+if ($Part -eq "column") {
 # ---- as the person had them: a column at the right, unevenly, in the older file
 Begin "column" "look=Windows`r`n" @("clock`t1626`t60`t1", "weather`t1626`t214`t1", "song`t1626`t366`t1", "pc`t1626`t520`t1", "todo`t1626`t680`t1")
 $right = @("clock", "weather", "song", "pc", "todo"); Say "column"
@@ -71,7 +73,9 @@ $b = Boxes; $c = $b["clock"]; $page = Told "clock"; To ([int](($c[0] + $c[2]) / 
 foreach ($n in 1..30) { [L]::mouse_event(1, -2, 11, 0, $none); Start-Sleep -Milliseconds 16 }; Start-Sleep -Milliseconds 400; Say "carried"
 [L]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 1; Say "let-go"; Even 16 "let go between others"; InLine $right 2 "it joined their line"; Check ((Told "clock") -eq $page) "carrying is no press"; $now = Boxes; Check ($now["clock"][1] -gt $c[1] + 100) "it stands lower: $($now['clock'][1])"
 End
+}
 
+if ($Part -eq "answers") {
 # ---- everything answers
 Begin "answers" "look=Windows`r`nlook=Mac`r`n" @("calendar`t1572`t60`t2", "todo`t1572`t430`t2", "timer`t1220`t60`t2", "stopwatch`t1220`t244`t2", "weather`t1220`t428`t2", "pc`t1220`t612`t2", "clock`t1220`t796`t2", "notes`t868`t60`t2", "world`t868`t430`t2", "song`t868`t612`t2")
 Say "answers"; Even 16 "ten cards"
@@ -92,7 +96,9 @@ Press "pc" "Page 1"; Start-Sleep 3; Say "pc" 1140 600 420 220; Check ((State) -m
 Press "notes" "Note 0"; Type "^{END}{ENTER}Ask about lids."; Check ((File "note.txt") -match "after.`r`nAsk about lids") "a note is written: $((File 'note.txt') -replace "`r`n", ' / ')"; Say "notes" 800 40 420 420
 Press "world" "Face 0"; Press "world" "Zone 9"; Check ((File "world.txt") -match "Tokyo") "a town is chosen for the clocks"; Say "cities" 800 400 420 220; Press "world" "Back 0"
 Say "answered"; End
+}
 
+if ($Part -eq "page") {
 # ---- the page of the settings: one gap for all with a slider, and one card alone
 Begin "page" "look=Windows`r`n" @("clock`t1626`t60`t1", "weather`t1626`t214`t1", "song`t1626`t366`t1", "pc`t1626`t520`t1"); $edit = [L]::FindWindowW("DocktEdit", [NullString]::Value)
 function Page { $f = "$env:DOCKT_FOLDER\edit.txt"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW($edit, 0x803D, $none, $none) | Out-Null; foreach ($n in 1..30) { Start-Sleep -Milliseconds 50; if (Test-Path $f) { break } }; Start-Sleep -Milliseconds 40; Get-Content $f }
@@ -101,10 +107,14 @@ function On($hit) { $z = (Page) -match "$([regex]::Escape($hit))$" | Select-Obje
 if (On "Desk(Knob(0))") { [L]::mouse_event(2, 0, 0, 0, $none); foreach ($n in 1..10) { [L]::mouse_event(1, 8, 0, 0, $none); Start-Sleep -Milliseconds 20 }; Say "page-gap" 0 0 1920 1040; [L]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 1; $gap = [int](((State) -match "^gap ")[0] -split " ")[1]; Check ($gap -gt 24) "the slider changes the gap: $gap"; Even $gap "with the new gap"; InLine @("clock", "weather", "song", "pc") 2 "and in line" }
 if (On "Desk(About(4))") { Click; if (On "Desk(Knob(1))") { [L]::mouse_event(1, 60, 0, 0, $none); Click; Start-Sleep 1; Check ((File "desk-look.txt") -match "song size") "one card alone has its own size: $((File 'desk-look.txt') -replace "`r`n", ' / ')"; Even $gap "with one of its own size" }; if (On "Desk(Colour(4))") { Click }; if (On "Desk(Knob(3))") { [L]::mouse_event(1, -40, 0, 0, $none); Click }; Start-Sleep 1; Say "page-one" 0 0 1920 1040; if (On "Desk(Reset)") { Click; Check ((File "desk-look.txt") -notmatch "song ") "and goes back to be as all" } }
 End
+}
 
+if ($Part -eq "styles") {
 # ---- in every style, and in Arabic
 $all = @("calendar`t1572`t60`t2", "todo`t1572`t430`t2", "timer`t1220`t60`t2", "sky`t1220`t244`t2", "weather`t1220`t428`t2", "prayer`t1220`t612`t2", "clock`t1220`t796`t2", "notes`t868`t60`t2", "world`t868`t430`t2", "song`t868`t612`t2", "cells`t868`t796`t2")
 foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Begin ($style -replace ' ') "look=$style`r`n" $all; Say "style-$($style -replace ' ')"; End }
 Begin "arabic" "look=Mac`r`nlanguage=ar`r`n" $all; Say "style-arabic"; End
 Begin "light" "look=Mac`r`ndark=0`r`n" ($all[0..6] + "photo`t868`t430`t2" + "stopwatch`t868`t612`t2" + "pc`t868`t796`t2"); Say "style-light"; End
+}
+
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })
