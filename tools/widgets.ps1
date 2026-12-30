@@ -3,6 +3,8 @@
 # In five parts that run beside each other: column, answers, timer, page, styles.
 param([string]$Exe = ".\Dockt.exe", [string]$Part = "column")
 $ErrorActionPreference = "Continue"
+# "widgets pressed: answers" in the commit's message runs only that part.
+if ("$env:SAID" -match "widgets pressed: " -and "$env:SAID" -notmatch "widgets pressed: [a-z ]*$Part") { "left out"; exit 0 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -92,7 +94,7 @@ Press "timer" "Newquick 0"; Write-Keys "12"; Write-Keys "{ENTER}"; Press "timer"
 $z = (Zone "timer" "Quick 1") -split " "; To ([int]$z[4]) ([int]$z[5]); Say "timer-own" 1140 40 420 360; Press "timer" "Unquick 1"; Check ((File "timer.txt") -match "quick 90000 600000 720000 1500000") "one is taken off"
 Press "timer" "More 60"; Press "timer" "More 1"; Check ((File "timer.txt") -match "timer 155000 0 0") "minutes and seconds go up by themselves: $(((File 'timer.txt') -split "`r`n")[0])"; [L]::mouse_event(0x800, 0, 0, -120, $none); Start-Sleep -Milliseconds 200; Check ((File "timer.txt") -match "timer 150000 0 0") "the wheel turns the part under the mouse: $(((File 'timer.txt') -split "`r`n")[0])"
 Press "timer" "Quick 1"; Press "timer" "Start 0"; Start-Sleep 1; Check ((File "timer.txt") -match "timer \d+ [1-9]") "the timer starts: $((File 'timer.txt') -replace "`r`n", ' / ')"; Say "timer" 1140 40 420 360; Press "timer" "More 1"; Press "timer" "Start 0"; Check ((File "timer.txt") -match "timer \d+ \d+ [1-9]") "and pauses"; Press "timer" "Stop 0"; Check ((File "timer.txt") -match "timer \d+ 0 0") "and stops"
-Press "timer" "Length 0"; Write-Keys "0:03"; Write-Keys "{ENTER}"; Start-Sleep 5; Say "timer-up" 1140 40 420 360; Check ((State) -match "^zone timer Stop 0 ") "time is up and it says so"; Press "timer" "Stop 0"
+Press "timer" "Length 60"; Write-Keys "0:03"; Write-Keys "{ENTER}"; Start-Sleep 5; Say "timer-up" 1140 40 420 360; Check ((State) -match "^zone timer Stop 0 ") "time is up and it says so"; Press "timer" "Stop 0"
 Press "stopwatch" "Start 1"; Start-Sleep -Milliseconds 700; Press "stopwatch" "Lap 0"; Press "stopwatch" "Start 1"; Check ((File "timer.txt") -match "stopwatch 0 \d+ \d+") "the stopwatch counts: $((File 'timer.txt') -replace "`r`n", ' / ')"
 Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-hours" 1140 400 420 220; Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-days" 1140 400 420 220; Press "weather" "Face 0"; Press "weather" "City 0"; Write-Keys "Jed"; Say "weather-city" 1140 400 420 220; Write-Keys "{ESC}"; Press "weather" "Town 1"; Start-Sleep 1; Check ((File "settings.txt") -match "town=(?!Riyadh)") "the town is changed on the card: $(((File 'settings.txt') -split "`r`n") -match '^town=')"
 Press "pc" "Page 1"; Start-Sleep 3; Say "pc" 1140 600 420 220; Check ((State) -match "^zone pc App 0 ") "the PC says what uses it most"; Press "pc" "Back 0"

@@ -315,6 +315,8 @@ impl Card {
         match self.name() {
             "stopwatch" if timer::counted().1 => 60,
             "timer" if timer::rang() => 60,
+            // Often enough that a second changes here as it changes in the notch.
+            "timer" if timer::end().is_some() && !timer::paused() => 200,
             _ => 1000,
         }
     }

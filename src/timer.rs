@@ -183,8 +183,7 @@ pub fn more(by: u64) {
         } else if k.end > 0 {
             k.end = (k.end + by).min(now() + LONGEST);
         }
-        let left = if k.left > 0 { k.left } else { k.end.saturating_sub(now()) };
-        k.whole = k.whole.max(left.div_ceil(1000) * 1000);
+        k.whole = (k.whole + by).min(LONGEST);
     });
 }
 

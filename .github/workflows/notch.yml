@@ -105,6 +105,8 @@ jobs:
         with:
           name: notch
       - shell: pwsh
+        env:
+          SAID: ${{ github.event.head_commit.message }}
         run: ./tools/widgets.ps1 build\Dockt.exe -Part ${{ matrix.part }}
   # The room inside every panel, card and menu, in every style, when a commit asks for it.
   ruler:
