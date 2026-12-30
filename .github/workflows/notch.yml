@@ -182,6 +182,22 @@ jobs:
           curl.exe -sSL -o Before.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           New-Item -ItemType Directory -Force before | Out-Null; Move-Item Before.exe before\Dockt.exe
           ./tools/black.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # The moving wallpapers of space, on a common PC and on a real Windows 11, when a commit asks for it.
+  space:
+    needs: build
+    if: contains(github.event.head_commit.message, 'space tried')
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/space.ps1 build\Dockt.exe
   # What lies behind moving windows, over still and moving wallpapers, on three kinds of Windows, when a commit asks for it.
   wall:
     needs: build
