@@ -1170,6 +1170,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if front.0 as isize == beside || held() {
                     return LRESULT(0);
                 }
+                if front != hwnd && crate::tasks::class_of(front) == "KeptWork" {
+                    with(|s| s.beside = front.0 as isize);
+                    return LRESULT(0);
+                }
                 _ = KillTimer(Some(hwnd), 12);
                 // It has ended by itself, or somebody went on elsewhere.
                 if front != hwnd && with(|s| s.visible()) == Some(true) {
@@ -1193,8 +1197,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     // Pressed elsewhere: perhaps a file there is about to be carried here. So it waits for the button.
                     // Kept's window for what was just let go here: the panel shows how the files come in meanwhile.
                     let by_kept = GetForegroundWindow();
-                    if !held() && crate::tasks::class_of(by_kept) == "KeptWork" {
-                        with(|s| s.beside = by_kept.0 as isize);
+                    let its = crate::tasks::class_of(by_kept) == "KeptWork";
+                    if !held() && (its || crate::kept::just_now()) {
+                        with(|s| s.beside = if its { by_kept.0 as isize } else { 0 });
                         SetTimer(Some(hwnd), 12, 100, None);
                         return LRESULT(0);
                     }

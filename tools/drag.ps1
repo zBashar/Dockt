@@ -63,7 +63,8 @@ $f.Add_DragDrop({ [IO.File]::WriteAllLines("$d\got.txt", [string[]]$_.Data.GetDa
 $f.Add_MouseDown({ $o = New-Object Windows.Forms.DataObject; $o.SetData("FileDrop", [string[]](Get-Content "$d\give.txt")); $e = $f.DoDragDrop($o, "Copy, Move, Link"); Set-Content "$d\done.txt" "$e" })
 [void]$f.ShowDialog()
 '@ -creplace "FOLDER", $PWD
-Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form))); Start-Sleep 5
+Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
+foreach ($n in 1..60) { if ([L]::FindWindowW([NullString]::Value, "Other program") -ne [IntPtr]::Zero) { break }; Start-Sleep 1 }; Start-Sleep 4
 $ox = 180; $oy = 220
 function Got { foreach ($n in 1..15) { if (Test-Path "$PWD\got.txt") { break }; Start-Sleep -Milliseconds 100 }; $g = @(Get-Content "$PWD\got.txt" -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $_ -Leaf }); Remove-Item "$PWD\got.txt" -ErrorAction SilentlyContinue; $g }
 # Asked every time: the dock moves aside when a program comes or goes.
@@ -95,7 +96,7 @@ Check (Test-Path "$down\Sub\fresh.txt") "let go on a folder in the panel it goes
 # ---- in: from another program onto the open panel, at a place of its own; with Ctrl it is copied
 function Give($files) { [IO.File]::WriteAllLines("$PWD\give.txt", [string[]]($files | ForEach-Object { "$box\$_" })); Remove-Item "$PWD\done.txt" -ErrorAction SilentlyContinue }
 Open-It; $t = Spot (Names)[1]; Give "in1.txt", "in2.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 500; Check (Is "visible 1") "the panel stays while something is taken in another window"
-Go $ox $oy $t[0] $t[1] 20; Start-Sleep -Milliseconds 600; $mid = Panel; Picture "drag-in"; Check ($mid -contains "gap 1") "the others make room for files from outside"; Up; Start-Sleep 3; $now = Names; Picture "drag-in-done"
+Go $ox $oy $t[0] $t[1] 20; Start-Sleep -Milliseconds 600; $mid = Panel; Picture "drag-in"; Check ($mid -contains "gap 1") "the others make room for files from outside"; Up; Start-Sleep 3; $now = Names; Picture "drag-in-done"; Panel | Where-Object { $_ -match "^(visible|by kept)" }
 Check ((Test-Path "$down\in1.txt") -and (Test-Path "$down\in2.txt") -and -not (Test-Path "$box\in1.txt")) "files from another program move into the folder"
 Check (("$($now[1..2] | Sort-Object)" -eq "in1.txt in2.txt") -and (Is "visible 1")) "and take the place they were let go at: $($now -join ', ')"
 Open-It; $t = Spot (Names)[0]; Give "in3.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $t[0] $t[1]; Key 0x11; To ($t[0] + 3) $t[1]; Start-Sleep -Milliseconds 500; Up; Start-Sleep -Milliseconds 300; Key 0x11 $true; Start-Sleep 2
