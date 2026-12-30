@@ -47,7 +47,7 @@ const HEAD: f32 = 64.;
 /// The small pictures of what goes with a style.
 const OFFER: (f32, f32) = (92., 54.);
 const ROW: f32 = 36.;
-const ROWS: usize = 8;
+const ROWS: usize = 10;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
 const PAGES: [(&str, u16); 13] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5)];
