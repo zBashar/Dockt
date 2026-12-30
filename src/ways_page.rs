@@ -249,7 +249,7 @@ impl Edit {
             self.canvas.text("Icon", rect(LEFT, y, LEFT + 150., y + 28.), Font::Body, look.text);
             let x = self.chip(LEFT + 158., y, "Choose a picture", Hit::Way(Tap::Picture), false, false);
             let x = self.chip(x, y, "Use original icon", Hit::Way(Tap::Bare), false, own.picture.is_empty());
-            self.canvas.text("Or drop a picture on the app in the dock", rect(x + 4., y, RIGHT, y + 28.), Font::Small, look.dim);
+            self.canvas.text("Or drop a picture on the app", rect(x + 4., y, RIGHT, y + 28.), Font::Small, look.dim);
             y += 40.;
             if !command {
                 y = self.group(&[(0, "Always run as administrator", own.admin, Hit::Way(Tap::Admin)), (0, "Hide window previews", own.still, Hit::Way(Tap::Still)), (0, "Hide from the dock", own.hide, Hit::Way(Tap::Hide))], y);

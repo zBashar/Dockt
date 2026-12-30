@@ -109,7 +109,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("One icon per window", "أيقونة لكل نافذة"),
     ("Only for maximized windows", "للنوافذ المكبّرة فقط"),
     ("Open apps only", "التطبيقات المفتوحة فقط"),
-    ("Or drop a picture on the app in the dock", "أو أفلت صورة على التطبيق في شريط الإرساء"),
+    ("Or drop a picture on the app", "أو أفلت صورة على التطبيق"),
     ("Pinned apps only", "التطبيقات المثبتة فقط"),
     ("Preview size", "حجم المعاينة"),
     ("Pulse", "نبض"),

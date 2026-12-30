@@ -2058,8 +2058,13 @@ impl Find {
             if strip - y >= 40. {
                 arrive(&self.canvas, 3);
                 let each = (r - l - 5. * 8.) / 6.;
+                // All as wide as each other, unless a name needs more: then each has its own width, and the rest is shared.
+                let needs = PLACES.map(|p| 40. + self.canvas.measure(&crate::words::said(p.0), Font::Small));
+                let spare = if needs.iter().any(|n| *n > each) { Some((each * 6. - needs.iter().sum::<f32>()) / 6.) } else { None };
+                let mut from = l;
                 for (n, (name, sign, _)) in PLACES.iter().enumerate() {
-                    let chip = rect(l + n as f32 * (each + 8.), y, l + n as f32 * (each + 8.) + each, y + 34.);
+                    let chip = rect(from, y, from + spare.map_or(each, |s| needs[n] + s), y + 34.);
+                    from = chip.r + 8.;
                     self.plate(chip, Hit::Place(n), 10., 0.055);
                     zones.push((chip, Hit::Place(n)));
                     self.canvas.icon(*sign, rect(chip.l + 6., chip.t, chip.l + 32., chip.b), 14., alpha(look.text, rules::SECOND));

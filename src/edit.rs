@@ -933,9 +933,10 @@ impl Edit {
         }
         self.newer(rect(12., TALL - 92., SECTIONS - 12., TALL - 46.), false);
         let half = (SECTIONS - 24. - 6.) / 2.;
-        for (i, (words, what)) in [("Restart", crate::bar::RESTART), ("Quit", crate::bar::QUIT)].into_iter().enumerate() {
-            let l = 12. + i as f32 * (half + 6.);
-            let r = rect(l, TALL - 40., l + half, TALL - 12.);
+        // Two halves, unless the longer word needs more than its own.
+        let first = half.max(self.canvas.measure(&crate::words::said("Restart"), Font::Small) + 16.);
+        for (words, what, l, right) in [("Restart", crate::bar::RESTART, 12., 12. + first), ("Quit", crate::bar::QUIT, 18. + first, SECTIONS - 12.)] {
+            let r = rect(l, TALL - 40., right, TALL - 12.);
             self.canvas.fill(r, alpha(look.text, if self.hot == Some(Hit::Ends(what)) { 0.12 } else { 0.06 }), if self.square { 0. } else { 14. });
             self.canvas.text_in(words, r, Font::Small, look.text, Align::Center, false);
             self.zones.push((r, Hit::Ends(what)));
