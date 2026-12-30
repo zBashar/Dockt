@@ -324,7 +324,7 @@ pub fn given() -> Option<crate::notch::Given> {
         }
         crate::notch::Given {
             song: b.song.clone(),
-            shown: b.song_shown(),
+            shown: b.song_shown() && !b.settings.hides("song"),
             cover: if b.cover.pixels.is_empty() { 0 } else { b.cover_turn },
             timer: b.timer,
             rang: ticks() < b.rang,

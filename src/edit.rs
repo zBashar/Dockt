@@ -193,6 +193,8 @@ struct Edit {
     hot: Option<Hit>,
     /// The row that is being pulled.
     pulled: Option<usize>,
+    /// The last part that was asked for found no room in the notch.
+    full: bool,
     /// Rows scrolled past, when there are more than fit.
     first: usize,
     /// The colour wheel as it is drawn: for how light, how large, and the picture. And what of it is being pulled.
@@ -299,7 +301,7 @@ impl Edit {
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
         self.looks = (0..STYLES.len()).map(|i| Look::read(&Settings { look: i, ..self.settings.clone() }.theme())).collect();
-        self.first = self.first.min(self.settings.more.len().saturating_sub(ROWS));
+        self.first = self.first.min(self.rows().saturating_sub(ROWS));
     }
 
     /// Saves, tells the bar, and shows the change here too.
@@ -503,8 +505,9 @@ impl Edit {
             }
             // The board keeps itself in the settings.
             Hit::Board(part) => {
-                crate::notch::put(part);
+                self.full = !crate::notch::put(part);
                 self.settings = Settings::load();
+                self.forget_near();
                 return self.redraw();
             }
             Hit::Arrange => return crate::notch::arrange(),
@@ -573,6 +576,20 @@ impl Edit {
             Hit::Shade(i) => s.dark = [None, Some(false), Some(true)][i],
             Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
             Hit::Row(_) => return,
+            Hit::Side(i) if s.notched() => {
+                // Beside the clock at rest, or not. Two at the most: a third takes the place of the first.
+                let Some(name) = crate::board::Board::read(&s.board).parts().get(i).map(|p| crate::board::PARTS[*p].name.to_string()) else { return };
+                if s.near.contains(&name) { s.near.retain(|n| *n != name) } else { s.near.push(name) }
+                if s.near.len() > 2 {
+                    s.near.remove(0);
+                }
+            }
+            Hit::Off(i) if s.notched() => {
+                if let Some(part) = crate::board::Board::read(&s.board).parts().get(i) {
+                    self.press(Hit::Board(*part));
+                }
+                return;
+            }
             Hit::Side(i) => {
                 let Some(name) = s.more.get(i).cloned() else { return };
                 if s.left.contains(&name) { s.left.retain(|l| *l != name) } else { s.left.push(name) }
@@ -656,8 +673,18 @@ impl Edit {
     /// While a row is pulled: it takes the place the mouse is over.
     fn pull(&mut self, y: f32) {
         let Some(from) = self.pulled else { return };
-        let count = self.settings.more.len();
+        let parts = self.settings.notched().then(|| crate::board::Board::read(&self.settings.board).parts());
+        let count = parts.as_ref().map_or(self.settings.more.len(), Vec::len);
         let to = (((y - LIST) / ROW).floor().max(0.) as usize + self.first).min(count.saturating_sub(1));
+        if let Some(parts) = parts {
+            if to != from && from < count && crate::notch::shift(parts[from], parts[to]) {
+                self.settings = Settings::load();
+                // A swap of two large parts puts it where the other was, wherever that is in the list.
+                self.pulled = crate::board::Board::read(&self.settings.board).parts().iter().position(|p| *p == parts[from]);
+                self.redraw();
+            }
+            return;
+        }
         if to != from && from < count {
             let name = self.settings.more.remove(from);
             self.settings.more.insert(to, name);
@@ -698,7 +725,9 @@ impl Edit {
         if want.is_empty() {
             return Vec::new();
         }
-        FIND.iter().filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
+        // What only the bar has is not found by somebody who has the notch.
+        let bar = ["Bar at the top", "Swap left and right", "Clock on the left", "Status on the left", "Show on the bar", "CPU and RAM", "Window title", "Compact music player", "Match album colour", "Show player icon", "Lyrics (lrclib.net)", "Show timers and alerts"];
+        FIND.iter().filter(|(words, _)| !self.settings.notched() || !bar.contains(words)).filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
     }
 
     /// Goes to a setting the search found.
@@ -1252,8 +1281,8 @@ impl Edit {
     }
 
     /// The bar: a picture of it as it is set, and each of its own things to show or to take off.
-    /// The notch: how it looks when it is small, what is on it when it is open, and where it stands.
-    fn notch_page(&mut self) {
+    /// The small notch as it is with a song.
+    fn notch_picture(&mut self) -> Rect {
         let look = self.look;
         let round = if self.square { 0. } else { rules::CARD };
         let card = rect(LEFT, HEAD, RIGHT, HEAD + 72.);
@@ -1271,7 +1300,12 @@ impl Edit {
             let x = whole.r - 28. + k as f32 * 5.;
             self.canvas.fill(rect(x, (t + b) / 2. - tall, x + 3., (t + b) / 2. + tall), look.text, own(1.5));
         }
+        card
+    }
 
+    /// The notch: how it looks when it is small, what is on it when it is open, and where it stands.
+    fn notch_page(&mut self) {
+        let card = self.notch_picture();
         self.label("Notch content", card.b + 14.);
         let board = crate::board::Board::read(&self.settings.board);
         let (mut x, mut y) = (LEFT, card.b + 38.);
@@ -1489,6 +1523,18 @@ impl Edit {
     fn song_page(&mut self) {
         let look = self.look;
         let s = self.settings.clone();
+        // In the notch the song has one shape, and the rest of what can be chosen is for the bar alone.
+        if s.notched() {
+            let card = self.notch_picture();
+            self.label("Content", card.b + 12.);
+            let y = self.group(&[(0xE8D6u16, "Show music player", !s.hides("song"), Hit::Fixed(0))], card.b + 36.) + 4.;
+            self.label("Hide music player when paused", y);
+            let mut x = LEFT;
+            for (i, (seconds, words)) in REST.iter().enumerate() {
+                x = self.chip(x, y + 24., words, Hit::Rest(i), s.pill_rest == *seconds, false);
+            }
+            return;
+        }
         let round = if self.square { 0. } else { rules::CARD };
         let card = rect(LEFT, HEAD, RIGHT, HEAD + 88.);
         self.canvas.backdrop(card, round);
@@ -1535,25 +1581,89 @@ impl Edit {
         }
     }
 
-    /// The small widgets: what is on the bar, in its order, and what can be added.
+    /// How many things there are in the list of the widgets: on the bar, or in the notch.
+    fn rows(&self) -> usize {
+        if self.settings.notched() { crate::board::Board::read(&self.settings.board).parts().len() } else { self.settings.more.len() }
+    }
+
+    /// What was taken out of the notch does not stay beside its clock.
+    fn forget_near(&mut self) {
+        let board = crate::board::Board::read(&self.settings.board);
+        let near: Vec<String> = self.settings.near.iter().filter(|n| crate::board::number(n).is_some_and(|p| board.has(p))).cloned().collect();
+        if near != self.settings.near {
+            self.settings.near = near;
+            self.apply();
+        }
+    }
+
+    /// The city, the currencies and so on go by what is shown, wherever that is.
+    fn shows(&self, name: &str) -> bool {
+        if self.settings.notched() { self.settings.uses(name) } else { self.settings.has(name) }
+    }
+
     /// Something on the bar goes by the city.
     fn by_place(&self) -> bool {
-        ["weather", "sun", "prayer"].iter().any(|n| self.settings.has(n))
+        ["weather", "sun", "prayer"].iter().any(|n| self.shows(n))
     }
 
     /// The row of cities is for the world clock: it was asked for, or nothing else needs a city.
     fn of_clock(&self) -> bool {
-        self.settings.has("world") && (self.clock || !self.by_place())
+        self.shows("world") && (self.clock || !self.by_place())
     }
 
-    fn widgets_page(&mut self) {
+    /// What is in the notch, as it is read there. The pin puts one or two of them beside the clock at rest.
+    fn notch_list(&mut self, middle: f32, below: f32) {
         let look = self.look;
-        let card = if self.square { 0. } else { rules::CARD };
-        let ground = alpha(look.text, 0.06);
-        let middle = LEFT + (RIGHT - LEFT) * 0.5;
-        let below = LIST + ROWS as f32 * ROW + 28.;
-        self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
-        self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
+        self.canvas.text("In the notch  ·  drag to reorder", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
+        let parts = crate::board::Board::read(&self.settings.board).parts();
+        if parts.is_empty() {
+            self.canvas.text("Nothing added yet", rect(LEFT + 12., LIST, middle - 12., LIST + ROW), Font::Body, look.faint);
+        }
+        for (n, part) in parts.iter().enumerate().skip(self.first).take(ROWS) {
+            let (t, part) = (LIST + (n - self.first) as f32 * ROW, &crate::board::PARTS[*part]);
+            let row = rect(LEFT + 6., t, middle - 10., t + ROW - 4.);
+            let round = if self.square { 0. } else { rules::ROW };
+            let pulled = self.pulled == Some(n);
+            if pulled || matches!(self.hot, Some(Hit::Row(i) | Hit::Side(i) | Hit::Off(i)) if i == n) {
+                self.canvas.fill(row, if pulled { look.selected } else { look.hover }, round);
+            }
+            self.canvas.icon(0xE700, rect(row.l + 2., row.t, row.l + 30., row.b), 12., look.faint);
+            let off = rect(row.r - 30., row.t, row.r, row.b);
+            let mut end = off.l - 6.;
+            // Only what can say something in a word or two can stand beside the clock.
+            if MORE.iter().any(|m| m.0 == part.name) {
+                let on = self.settings.near.iter().any(|m| m == part.name);
+                let side = rect(off.l - self.canvas.measure(&crate::words::said("By the clock"), Font::Small) - 24., row.t + 4., off.l - 4., row.b - 4.);
+                self.canvas.fill(side, if on { look.accent } else if self.hot == Some(Hit::Side(n)) { look.selected } else { look.hover }, if self.square { 0. } else { 10. });
+                self.canvas.text_in("By the clock", side, Font::Small, if on { look.on_accent } else { look.dim }, Align::Center, false);
+                self.zones.push((side, Hit::Side(n)));
+                end = side.l - 6.;
+            }
+            let room = rect(row.l + 34., row.t, end, row.b);
+            let words = match part.name {
+                "world" if !self.settings.world.is_empty() => crate::words::with("{} time", &[&crate::words::said(&self.settings.world)]),
+                _ => crate::words::said(part.words).to_string(),
+            };
+            let font = if self.canvas.measure(&words, Font::Body) > room.w() - 2. { Font::Small } else { Font::Body };
+            self.canvas.text(&words, room, font, look.text);
+            self.canvas.icon(0xE711, off, 10., if self.hot == Some(Hit::Off(n)) { look.text } else { look.dim });
+            self.zones.push((off, Hit::Off(n)));
+            if part.name == "world" {
+                self.zones.push((room, Hit::Town));
+            }
+            self.zones.push((row, Hit::Row(n)));
+        }
+        let foot = rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.);
+        if self.full {
+            self.canvas.text("The notch is full. Take something out first.", foot, Font::Small, look.text);
+        } else if parts.len() > ROWS {
+            self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(parts.len()).to_string(), &parts.len().to_string()]), foot, Font::Small, look.faint);
+        }
+    }
+
+    /// What is on the bar, in its order.
+    fn bar_list(&mut self, middle: f32, below: f32) {
+        let look = self.look;
         self.canvas.text("On the bar  ·  drag to reorder", rect(LEFT + 12., HEAD + 4., middle - 12., HEAD + 26.), Font::Small, look.dim);
         let more = self.settings.more.clone();
         if more.is_empty() {
@@ -1596,6 +1706,23 @@ impl Edit {
         if more.len() > ROWS {
             self.canvas.text(&crate::words::with("{} to {} of {}  ·  scroll for more", &[&(self.first + 1).to_string(), &(self.first + ROWS).min(more.len()).to_string(), &more.len().to_string()]), rect(LEFT + 12., LIST + ROWS as f32 * ROW, middle - 12., below - 4.), Font::Small, look.faint);
         }
+    }
+
+    /// The small widgets: what is in the notch or on the bar, and what can be added.
+    fn widgets_page(&mut self) {
+        let look = self.look;
+        let card = if self.square { 0. } else { rules::CARD };
+        let ground = alpha(look.text, 0.06);
+        let middle = LEFT + (RIGHT - LEFT) * 0.5;
+        let below = LIST + ROWS as f32 * ROW + 28.;
+        self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
+        self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
+        let notched = self.settings.notched();
+        if notched {
+            self.notch_list(middle, below);
+        } else {
+            self.bar_list(middle, below);
+        }
 
         // ---- the widgets of the desktop itself: a press puts one there or takes it away
         self.canvas.text("Desktop widgets", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
@@ -1616,39 +1743,47 @@ impl Edit {
             self.zones.push((tile, Hit::Desk(i)));
         }
 
-        // ---- every widget as a tile: a press puts it on the bar or takes it off
-        self.canvas.text("Add to bar", rect(middle + 16., HEAD + 4., RIGHT, HEAD + 26.), Font::Small, look.dim);
+        // ---- every widget as a tile: a press puts it on the bar, or into the notch, or takes it off
+        self.canvas.text(if notched { "Add to the notch" } else { "Add to bar" }, rect(middle + 16., HEAD + 4., RIGHT - 12., HEAD + 26.), Font::Small, look.dim);
         let battery = unsafe {
             let mut power = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
             windows::Win32::System::Power::GetSystemPowerStatus(&mut power).is_ok() && power.BatteryFlag & 128 == 0 && power.BatteryFlag != 255
         };
-        let each = (RIGHT - middle - 4. - 24. - 12.) / 3.;
-        let mut shown = 0;
-        for (i, (name, words)) in MORE.iter().enumerate() {
+        let tiles: Vec<(u16, &str, bool, Hit)> = if notched {
+            let board = crate::board::Board::read(&self.settings.board);
+            crate::board::PARTS.iter().enumerate().filter(|(n, _)| crate::notch::knows(*n)).map(|(n, p)| (p.sign, p.words, board.has(n), Hit::Board(n))).collect()
+        } else {
             // A PC without a battery is not offered one.
-            if *name == "battery" && !battery && !self.settings.has(name) {
-                continue;
-            }
-            let (col, row) = (shown % 3, shown / 3);
-            shown += 1;
-            let l = middle + 16. + col as f32 * (each + 6.);
-            let t = LIST + row as f32 * 50.;
-            let tile = rect(l, t, l + each, t + 44.);
-            let on = self.settings.has(name);
-            let hot = self.hot == Some(Hit::Add(i));
+            MORE.iter().enumerate().filter(|(_, m)| m.0 != "battery" || battery || self.settings.has(m.0)).map(|(i, (name, words))| {
+                let sign = match *name {
+                    "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
+                    "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, "desktops" => 0xE7C4, _ => 0xE83F
+                };
+                (sign, *words, self.settings.has(name), Hit::Add(i))
+            }).collect()
+        };
+        let across = if notched { 4 } else { 3 };
+        let gap = 6.;
+        let each = (RIGHT - middle - 4. - 24. - gap * (across - 1) as f32) / across as f32;
+        let high = ((below - 12. - LIST + gap) / tiles.len().div_ceil(across) as f32 - gap).min(44.);
+        for (n, (sign, words, on, hit)) in tiles.into_iter().enumerate() {
+            let (l, t) = (middle + 16. + (n % across) as f32 * (each + gap), LIST + (n / across) as f32 * (high + gap));
+            let (tile, hot) = (rect(l, t, l + each, t + high), self.hot == Some(hit));
             let round = if self.square { 0. } else { rules::ROW };
             self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
             if on {
                 self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
             }
-            let sign = match *name {
-                "weather" => 0xE706, "rate" => 0xE8EF, "world" => 0xE909, "network" => 0xEC05, "disk" => 0xEDA2, "uptime" => 0xE823, "date" => 0xE787, "hijri" => 0xE787,
-                "year" => 0xE9D9, "address" => 0xE968, "ping" => 0xE774, "bin" => 0xE74D, "sun" => 0xE706, "prayer" => 0xE823, "moon" => 0xE708, "screen" => 0xE7F4, "keyboard" => 0xE765, "desktops" => 0xE7C4, _ => 0xE83F,
-            };
-            self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 32., tile.b), 14., if on { look.text } else { look.dim });
-            // A name of two words that is too long for one line takes two.
-            self.canvas.text_in(words, rect(tile.l + 34., tile.t, tile.r - 4., tile.b), Font::Small, look.text, Align::Left, true);
-            self.zones.push((tile, Hit::Add(i)));
+            self.canvas.icon(sign, rect(tile.l + 4., tile.t, tile.l + 28., tile.b), 14., if on { look.text } else { look.dim });
+            // On one line in the middle of the tile, beside its sign; a name of two words that is too long takes two.
+            let room = rect(tile.l + 30., tile.t, tile.r - 4., tile.b);
+            if self.canvas.measure(&crate::words::said(words), Font::Small) <= room.w() {
+                self.canvas.text(words, room, Font::Small, look.text);
+            } else {
+                let (mid, line) = ((tile.t + tile.b) / 2., 16.);
+                self.canvas.text_in(words, rect(room.l, mid - line, room.r, mid + line), Font::Small, look.text, Align::Left, true);
+            }
+            self.zones.push((tile, hit));
         }
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here
         // Under the widgets of the desktop, so that the two never lie on each other.
@@ -1667,7 +1802,7 @@ impl Edit {
             }
             y += 36.;
         }
-        if self.settings.has("rate") {
+        if self.shows("rate") {
             let mut x = LEFT;
             self.canvas.text("Currency", rect(x, y, x + 90., y + 28.), Font::Small, look.dim);
             x += self.canvas.measure("Currency", Font::Small) + 14.;
@@ -1678,7 +1813,7 @@ impl Edit {
         }
         // Any other city or pair of currencies is typed right here; Enter takes it.
         let mut x = LEFT;
-        for (n, (words, hint, shown)) in [("Other city", "Jeddah", self.settings.has("weather") || self.settings.has("sun") || self.settings.has("prayer")), ("Other currencies", "EUR / USD", self.settings.has("rate"))].into_iter().enumerate() {
+        for (n, (words, hint, shown)) in [("Other city", "Jeddah", self.shows("weather") || self.shows("sun") || self.shows("prayer")), ("Other currencies", "EUR / USD", self.shows("rate"))].into_iter().enumerate() {
             if !shown {
                 continue;
             }
@@ -2010,7 +2145,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         // The beat carries the scrolling until it has arrived.
                         crate::beat::on(e.hwnd, 5);
                     }
-                    let most = e.settings.more.len().saturating_sub(ROWS);
+                    let most = e.rows().saturating_sub(ROWS);
                     e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };
                     e.redraw();
                 });
@@ -2033,7 +2168,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

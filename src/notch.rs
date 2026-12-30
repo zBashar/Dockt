@@ -175,6 +175,8 @@ enum On {
     /// The time that is left, and the sign of the timer at the other end.
     Time(f32),
     Sign(f32),
+    /// What else stands beside the clock.
+    Near,
     /// The piece the small notch was made of.
     Pill(Rect),
     /// A part of the board, or the day; and how much of it there would be at rest.
@@ -234,6 +236,9 @@ struct Notch {
     song: Way,
     side: Way,
     tune: Way,
+    /// What the person wants beside the clock at rest: its sign and words, and how much room each side has for it.
+    near: Vec<(usize, u16, String)>,
+    near_at: Way,
     /// Where each of them is going.
     wants: bool,
     tunes: bool,
@@ -469,8 +474,37 @@ impl Notch {
         // As much at both ends, whatever stands there: the clock never moves.
         let song = SONG * self.song.at.max(0.);
         let ends = song + (self.side_room() - song) * self.side.at.max(0.);
-        // What it says for a moment takes the place of both.
-        self.small().1 + 2. * mix(ends, self.note_room(), self.noted.at.max(0.))
+        // What it says for a moment takes the place of all.
+        self.small().1 + 2. * mix(ends + self.near_at.at.max(0.) * 100., self.note_room(), self.noted.at.max(0.))
+    }
+
+    /// How wide one of the things beside the clock is. The width does not change with the figures.
+    fn near_wide(&self, says: &str) -> f32 {
+        let wide: String = says.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+        (self.canvas.measure(&wide, Font::Strong).ceil() + 22.).min(150.)
+    }
+
+    /// As much room at both sides, also for one alone: the clock stays in the middle.
+    fn near_room(&self) -> f32 {
+        self.near.iter().map(|n| self.near_wide(&n.2) + 11.).fold(0., f32::max)
+    }
+
+    fn near_place(&self, n: usize) -> Rect {
+        let (m, half, wide) = (self.middle(), self.small().1 / 2. - 3., self.near.get(n).map_or(0., |n| self.near_wide(&n.2)));
+        if n == 0 { rect(m - half - wide, TOP, m - half, TOP + SMALL) } else { rect(m + half, TOP, m + half + wide, TOP + SMALL) }
+    }
+
+    fn near_there(&self) -> f32 {
+        let room = self.near_room().max(1.);
+        self.ends() * pour::soft(self.near_at.at * 100. / room, 0.5, 0.95)
+    }
+
+    fn draw_near(&self, n: usize, there: f32) {
+        let (Some((_, sign, says)), r, look) = (self.near.get(n), self.near_place(n), self.look) else { return };
+        if there > 0.01 {
+            self.canvas.icon(*sign, rect(r.l, r.t, r.l + 16., r.b), 13., alpha(look.accent_text, there));
+            self.canvas.text_in(says, rect(r.l + 22., r.t, r.r + 2., r.b), Font::Strong, alpha(look.text, look.text.a * there), Align::Left, false);
+        }
     }
 
     fn note_room(&self) -> f32 {
@@ -625,6 +659,7 @@ impl Notch {
         let lent = self.lent && self.apart.is_none();
         moves |= self.tells.step(now, to(!lent), if lent { (0.16, 1.) } else { (0.3, 1.) });
         let side = self.visits.is_none() && !self.beside().is_empty();
+        moves |= self.near_at.step(now, if self.visits.is_none() { self.near_room() / 100. } else { 0. }, pour::PULL);
         moves |= self.side.step(now, to(side), if side { pour::PULL } else { (0.34, 0.95) });
         moves |= self.tune.step(now, to(self.tunes && song), if self.tunes { (0.46, 0.88) } else { (0.38, 1.) });
         let says = self.note.is_some() && now < self.note_till && !self.wants && !self.tunes && !self.lent;
@@ -665,7 +700,7 @@ impl Notch {
             return;
         }
         self.slides = key;
-        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted);
+        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted, self.near_at);
         let mut film = vec![self.slid()];
         for n in 1..160 {
             let moves = self.glide(now + n * EVERY, false);
@@ -674,7 +709,7 @@ impl Notch {
                 break;
             }
         }
-        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted) = was;
+        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted, self.near_at) = was;
         if self.returns > now {
             // The rest of this way is known already.
             self.slides.0 = true;
@@ -901,6 +936,9 @@ impl Notch {
         if let Some(song) = self.last.as_ref().filter(|_| self.bars_much() > 0.01) {
             on.extend(self.canvas.stage_layer(Lies::Over, end(BARS), || self.bars(pill, song.playing, 1.)).map(|r| (On::Bars(pill.r), r)));
         }
+        for n in 0..self.near.len().min(2) {
+            on.extend(self.canvas.stage_layer(Lies::Over, self.near_place(n).inset(-2., 0.), || self.draw_near(n, 1.)).map(|r| (On::Near, r)));
+        }
         if self.side.at > 0.5 {
             on.extend(self.canvas.stage_layer(Lies::Over, end(self.side_wide() + 2.), || self.time_left(pill, 1.)).map(|r| (On::Time(pill.r), r)));
             if self.song.at < 0.5 {
@@ -982,6 +1020,7 @@ impl Notch {
             On::Bars(end) => Stand { x: shape.r - end, y: 0., wide: 1., high: 1., clear: self.bars_much() * self.ends() },
             On::Time(end) => Stand { x: shape.r - end, y: 0., wide: 1., high: 1., clear: self.time_much() * self.ends() },
             On::Sign(end) => Stand { x: shape.l - end, y: 0., wide: 1., high: 1., clear: self.sign_much() * self.ends() },
+            On::Near => Stand { x: 0., y: 0., wide: 1., high: 1., clear: self.near_there() },
             On::Part(part, at, there) => {
                 let there = (there * self.comes(part, at)).clamp(0., 1.);
                 Stand::low((1. - there) * 10., there)
@@ -1583,6 +1622,17 @@ impl Notch {
             self.last = given.song.clone();
         }
         self.given = given;
+        // Asked for by the person: the same words the board would say, short.
+        let near: Vec<(usize, u16, String)> = self.settings.near.iter().filter_map(|name| {
+            let part = crate::board::number(name)?;
+            let (_, _, says, _) = crate::bar::said(std::slice::from_ref(name)).into_iter().next()?;
+            let says = if name == "weather" { says.split("  ").next().unwrap_or_default().to_string() } else { crate::words::said(&says).to_string() };
+            Some((part, PARTS[part].sign, says))
+        }).collect();
+        if near != self.near {
+            self.near = near;
+            crate::beat::on(self.hwnd, 2);
+        }
         let aside = self.beside();
         if aside.is_empty() != (self.side.at < 0.5) {
             crate::beat::on(self.hwnd, 2);
@@ -1842,6 +1892,7 @@ impl Notch {
     /// The timer or a login code beside the clock: its sign at one end, unless the cover of a song is there, and what it
     /// says at the other.
     fn timer(&self, r: Rect) {
+        (0..self.near.len().min(2)).for_each(|n| self.draw_near(n, self.near_there()));
         let ends = self.ends();
         if self.time_much() * ends > 0.01 {
             self.time_left(r, self.time_much() * ends);
@@ -3010,6 +3061,8 @@ pub fn start() {
             swell: Way::default(),
             song: Way::default(),
             side: Way::default(),
+            near: Vec::new(),
+            near_at: Way::default(),
             tune: Way::default(),
             wants: false,
             tunes: false,
@@ -3327,15 +3380,25 @@ pub fn knows(part: usize) -> bool {
     with(|n| n.has(part)) != Some(false)
 }
 
-/// From the settings: a part is put on the board, where there is room, or taken off.
-pub fn put(part: usize) {
+/// From the settings: a part is put on the board, where there is room, or taken off. False: there is no room for it.
+pub fn put(part: usize) -> bool {
     with(|n| {
         let board = if n.board.has(part) { Some(n.board.without(part)) } else { n.board.somewhere(part, n.most) };
-        if let Some(board) = board {
+        board.map(|board| {
             n.board = board;
             n.keep();
-        }
-    });
+        }).is_some()
+    }) == Some(true)
+}
+
+/// From the settings: a part takes the place of another on the board. False: it has no room there.
+pub fn shift(part: usize, onto: usize) -> bool {
+    with(|n| {
+        n.board.moved(part, onto, n.most).map(|board| {
+            n.board = board;
+            n.keep();
+        }).is_some()
+    }) == Some(true)
 }
 
 /// From the settings: the board opens to be arranged.

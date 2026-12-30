@@ -175,6 +175,30 @@ impl Board {
         old.chain(fresh).find_map(|(side, column, fresh)| self.with(part, Spot { side, column, fresh, at: usize::MAX }, most))
     }
 
+    /// All that is on it, as it is read: column by column, each from the top down.
+    pub fn parts(&self) -> Vec<usize> {
+        self.left.iter().chain([&self.middle]).chain(&self.right).flatten().copied().collect()
+    }
+
+    /// The board with one part in the place of another, which steps aside. `None`: neither that nor a swap has room.
+    pub fn moved(&self, part: usize, onto: usize, most: f32) -> Option<Board> {
+        let spot_of = |b: &Board, part: usize| {
+            let find = |side: usize, all: &[Vec<usize>]| all.iter().enumerate().find_map(|(column, c)| c.iter().position(|p| *p == part).map(|at| Spot { side, column, fresh: false, at }));
+            find(0, &b.left).or_else(|| find(1, std::slice::from_ref(&b.middle))).or_else(|| find(2, &b.right))
+        };
+        let all = self.parts();
+        let down = all.iter().position(|p| *p == part)? < all.iter().position(|p| *p == onto)?;
+        let without = self.without(part);
+        let spot = spot_of(&without, onto)?;
+        without.with(part, Spot { at: spot.at + down as usize, ..spot }, most).or_else(|| {
+            let mut b = self.clone();
+            let swap = |c: &mut Vec<usize>| c.iter_mut().for_each(|p| *p = if *p == part { onto } else if *p == onto { part } else { *p });
+            b.left.iter_mut().chain([&mut b.middle]).chain(b.right.iter_mut()).for_each(swap);
+            let sound = b.left.iter().all(|c| holds(c, 0)) && holds(&b.middle, 1) && b.right.iter().all(|c| holds(c, 2)) && b.least() <= most;
+            sound.then_some(b)
+        })
+    }
+
     fn least_of(&self, side: usize) -> f32 {
         self.side(side).iter().map(|c| c.iter().map(|&p| PARTS[p].least).fold(0., f32::max) + LEAST).sum::<f32>()
     }
@@ -337,6 +361,27 @@ mod tests {
                 }
             }
             assert!(moved > 300, "{moved}");
+        }
+    }
+
+    #[test]
+    fn any_part_takes_the_place_of_any_other() {
+        for text in [USUAL, "weather+moon|calendar|music", "hijri+year/ping|notes|bin+disk+uptime"] {
+            let b = Board::read(text);
+            let all = b.parts();
+            let mut done = 0;
+            for &part in &all {
+                for &onto in all.iter().filter(|p| **p != part) {
+                    let Some(new) = b.moved(part, onto, 1240.) else { continue };
+                    sound(&new, 1240.);
+                    let (mut one, mut two) = (all.clone(), new.parts());
+                    (one.sort(), two.sort());
+                    assert_eq!(one, two);
+                    assert_ne!(b, new);
+                    done += 1;
+                }
+            }
+            assert!(done > 4, "{text} {done}");
         }
     }
 
