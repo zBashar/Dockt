@@ -261,6 +261,16 @@ struct Notch {
     keyed: bool,
     /// Another screen than the first one, while the board is open there.
     visits: Option<RECT>,
+    /// How much of it is out from behind the top edge of its screen. It travels to another screen by going up behind the
+    /// edge of this one and coming down there.
+    come: Way,
+    /// Where it is going, and what it does there.
+    heads: Option<(Option<RECT>, Then)>,
+    /// Start comes out of the top of this other screen: until it is back, the notch is behind the edge of the first one.
+    apart: Option<RECT>,
+    returns: u64,
+    /// For which way the slide was handed to the compositor.
+    slides: (bool, bool, bool),
     /// Until when it stays there though it is small: something hangs from it.
     leans: u64,
     /// Since when the mouse is on the small notch, and since when it is away.
@@ -309,6 +319,23 @@ struct Notch {
     staged: Option<Staged>,
     /// The mouse goes through the window right now.
     through: bool,
+}
+
+/// What the notch does once it has come to another screen.
+#[derive(Clone, Copy)]
+enum Then {
+    Rest,
+    Reveal(bool),
+    Call(usize),
+    Arrange,
+}
+
+/// How far up it goes to be out of sight, with its shadow.
+const UP: f32 = TOP + SMALL + 14.;
+
+/// How far above its place something stands that is out so far.
+pub fn above(out: f32) -> f32 {
+    -UP * (1. - out.min(1.))
 }
 
 thread_local! {
@@ -535,6 +562,13 @@ impl Notch {
         crate::beat::off(self.hwnd, 1);
         let mut moves = self.glide(now, waits) | waits | swings | self.staged.is_some();
         moves |= self.hidden.step(now, to(self.hides), (0.4, 1.));
+        self.slide(now);
+        if self.come.at < 0.05
+            && let Some((to, then)) = self.heads
+        {
+            self.arrive(to, then);
+            moves = true;
+        }
         if !self.given.shown && self.last.is_some() && !self.tunes && now.saturating_sub(self.gone) < 1600 {
             moves = true;
         }
@@ -586,7 +620,10 @@ impl Notch {
         // Only the first screen has the song beside its clock. Under the open board the notch keeps the width it has.
         let song = self.visits.is_none() && self.last.is_some() && (self.given.shown || self.tunes || now.saturating_sub(self.gone) < 1500);
         moves |= self.song.step(now, to(song), if song { pour::PULL } else { (0.34, 0.95) });
-        moves |= self.tells.step(now, to(!self.lent), if self.lent { (0.16, 1.) } else { (0.3, 1.) });
+        let out = self.comes_out(now);
+        moves |= self.come.step(now, to(out), if out { (0.36, 1.) } else { (0.22, 1.) }) | (self.apart.is_some() && self.returns > now);
+        let lent = self.lent && self.apart.is_none();
+        moves |= self.tells.step(now, to(!lent), if lent { (0.16, 1.) } else { (0.3, 1.) });
         let side = self.visits.is_none() && !self.beside().is_empty();
         moves |= self.side.step(now, to(side), if side { pour::PULL } else { (0.34, 0.95) });
         moves |= self.tune.step(now, to(self.tunes && song), if self.tunes { (0.46, 0.88) } else { (0.38, 1.) });
@@ -599,6 +636,110 @@ impl Notch {
         }
         moves |= self.loud.step(now, to(loud), if loud { (0.4, 0.9) } else { (0.36, 1.) });
         moves
+    }
+
+    // ------------------------------------------------------------ from screen to screen
+
+    /// Whether the small notch is to be seen on the screen it is on.
+    fn comes_out(&self, now: u64) -> bool {
+        if self.heads.is_some() {
+            return false;
+        }
+        match self.visits {
+            // Where the person wants no clock there is none, but for as long as something hangs from it.
+            Some(_) => self.settings.second || now < self.leans,
+            None => self.apart.is_none() || self.returns > 0 && now >= self.returns,
+        }
+    }
+
+    /// How far below its place all of it stands now: 0, or less than that on its way behind the edge.
+    fn slid(&self) -> f32 {
+        above(self.come.at.max(if self.visits.is_some() { pour::soft(self.open.at, 0., 0.35) } else { 0. }))
+    }
+
+    /// Hands the way behind the edge and back to the compositor, whenever it begins or turns.
+    fn slide(&mut self, now: u64) {
+        const EVERY: u64 = 8;
+        let key = (self.comes_out(now), self.wants, self.visits.is_some());
+        if key == self.slides && self.returns <= now {
+            return;
+        }
+        self.slides = key;
+        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted);
+        let mut film = vec![self.slid()];
+        for n in 1..160 {
+            let moves = self.glide(now + n * EVERY, false);
+            film.push(self.slid());
+            if !moves {
+                break;
+            }
+        }
+        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted) = was;
+        if self.returns > now {
+            // The rest of this way is known already.
+            self.slides.0 = true;
+            self.returns = now;
+        }
+        self.canvas.slide(&film, EVERY as f32);
+    }
+
+    /// Goes to another screen (none: the first one) and does something there.
+    fn head(&mut self, to: Option<RECT>, then: Then) {
+        if self.heads.is_some() {
+            return;
+        }
+        if to == self.visits {
+            return self.then(then);
+        }
+        // Where a clock stands in its place it only gives that way.
+        if self.visits.is_some() && self.settings.second || crate::rules::still() || self.come.at < 0.05 {
+            return self.arrive(to, then);
+        }
+        self.heads = Some((to, then));
+        self.wake();
+    }
+
+    fn arrive(&mut self, to: Option<RECT>, then: Then) {
+        self.heads = None;
+        self.come = Way::rest((to.is_some() && self.settings.second || crate::rules::still()) as u8 as f32);
+        // Nothing of it is seen before it is drawn for its new screen.
+        self.canvas.slide(&[self.slid()], 1.);
+        self.go_to(to);
+        self.slides = (!self.comes_out(ticks()), false, false);
+        self.then(then);
+        self.wake();
+        unsafe { SetTimer(Some(self.hwnd), 5, 30, None) };
+    }
+
+    fn then(&mut self, then: Then) {
+        match then {
+            Then::Rest => {}
+            Then::Reveal(stays) => self.reveal(stays),
+            Then::Arrange => {
+                self.reveal(true);
+                self.arrange(true);
+            }
+            Then::Call(what) => {
+                self.reveal(true);
+                self.keyed = true;
+                crate::away::take(self.hwnd);
+                if what > 0 {
+                    // Its place is known once the board is laid out.
+                    self.asked = what;
+                    unsafe { SetTimer(Some(self.hwnd), LISTS, if self.full.at > 0.9 { 10 } else { 420 }, None) };
+                }
+            }
+        }
+    }
+
+    /// Where the small notch is on another screen than the one it is on.
+    fn small_on(&self, on: RECT) -> RECT {
+        let (mut dpi, mut same) = (96, 96);
+        unsafe { _ = GetDpiForMonitor(MonitorFromPoint(POINT { x: (on.left + on.right) / 2, y: on.top + 1 }, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+        let s = dpi as f32 / 96.;
+        // The song stays on the first screen.
+        let (m, w) = ((on.left + on.right) as f32 / 2., self.small().1 * s);
+        RECT { left: (m - w / 2.).round() as i32, top: on.top + (TOP * s).round() as i32, right: (m + w / 2.).round() as i32, bottom: on.top + ((TOP + SMALL) * s).round() as i32 }
     }
 
     // ------------------------------------------------------------ moved by the compositor
@@ -964,7 +1105,7 @@ impl Notch {
             let free = self.barred.is_none() && !crate::menu::up() && uncovered();
             // On the song's own board the sound is set by hand: the large one does not come over it.
             let on_song = free && self.tunes && within(shape, GRACE);
-            let on_small = free && !self.tunes && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
+            let on_small = free && self.come.at > 0.5 && self.heads.is_none() && !self.tunes && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
             self.over = on_small;
             if !on_small {
                 self.rests = 0;
@@ -998,13 +1139,13 @@ impl Notch {
         }
         if self.visits.is_some() && !self.wants && self.open.at < 0.01 && !self.lent && now > self.leans {
             // Small again: it goes back to the first screen, and the clock of the other one stands there again.
-            self.go_to(None);
+            self.head(None, Then::Rest);
         }
         if self.note.is_some() && !self.says() {
             // It has been said: the notch goes back to what it was.
             self.wake();
         }
-        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 && self.barred.is_none() && self.visits.is_none() && self.note.is_none() {
+        if !self.wants && !self.tunes && !self.over && self.rests == 0 && self.open.at < 0.01 && self.barred.is_none() && self.visits.is_none() && self.heads.is_none() && self.note.is_none() {
             unsafe { _ = KillTimer(Some(self.hwnd), 5) };
         }
     }
@@ -1019,14 +1160,9 @@ impl Notch {
         crate::second::redraw();
     }
 
-    /// Goes to the screen the mouse is on, small, when it is on another one.
-    fn follow(&mut self) {
-        let to = Some(crate::base::here()).filter(|s| !s.first).map(|s| s.all);
-        if to != self.visits {
-            self.shut();
-            (self.open, self.full) = (Way::default(), Way::default());
-            self.go_to(to);
-        }
+    /// The screen the mouse is on, when it is another one than the first.
+    fn under(&self) -> Option<RECT> {
+        Some(crate::base::here()).filter(|s| !s.first).map(|s| s.all)
     }
 
     /// Opens the board. `stays`: until something else is pressed.
@@ -1408,7 +1544,8 @@ impl Notch {
 
     fn paint(&mut self) {
         // Start draws this one along with its own picture: a second one for the same moment would come too late.
-        if self.lent && self.full.at > 0.01 && !self.along {
+        let lent = self.lent && self.apart.is_none();
+        if lent && self.full.at > 0.01 && !self.along {
             return;
         }
         if let Some(s) = self.staged.as_ref().filter(|s| s.drawn.is_none()) {
@@ -1473,7 +1610,7 @@ impl Notch {
         let look = self.look;
         let (shape, round) = self.shape();
         // ---- the ground: one shape
-        if self.lent {
+        if lent {
             self.leaving();
             self.canvas.end();
             return;
@@ -2673,7 +2810,7 @@ impl Notch {
         let on = |r: Rect| format!("{} {} {} {}", at.left + (r.l * s) as i32, at.top + (r.t * s) as i32, at.left + (r.r * s) as i32, at.top + (r.b * s) as i32);
         let (shape, _) = self.shape();
         let mut out = format!("open {:.3}\r\nwants {}\r\npinned {}\r\nthrough {}\r\nshape {}\r\nsmall {}\r\nboard {}\r\n", self.open.at, self.wants as u8, self.pinned as u8, self.through as u8, on(shape), on(self.pill()), on(self.board()));
-        out += &format!("visits {}\r\nhot {:?}\r\n", self.visits.is_some() as u8, self.hot);
+        out += &format!("out {:.2} apart {}\r\nastray {}\r\nvisits {}\r\nhot {:?}\r\n", self.come.at, self.apart.is_some() as u8, crate::tasks::ASTRAY.load(std::sync::atomic::Ordering::Relaxed), self.visits.is_some() as u8, self.hot);
         out += &format!("arranges {}\r\nboard is {}\r\n", self.arranges as u8, self.board.text());
         let (time, _) = self.small();
         out += &format!("time {time_wide:.0} {size:.0} {time}\r\npage {:?}\r\nweather {} offline: {}\r\n", crate::sheet::on_now(), self.given.weather.town, self.given.weather.offline, time_wide = self.canvas.figures_wide(&time) * self.tall(), size = self.tall());
@@ -2887,6 +3024,11 @@ pub fn start() {
             asked: 0,
             keyed: false,
             visits: None,
+            come: Way::rest(1.),
+            heads: None,
+            apart: None,
+            returns: 0,
+            slides: (true, false, false),
             leans: 0,
             rests: 0,
             away: 0,
@@ -3003,20 +3145,58 @@ pub fn pressed() {
     });
 }
 
-/// Start takes the shape as it is: where it is on the screen, how round, and how far the board was open. `None`: there is
-/// no notch.
-pub fn lend() -> Option<(RECT, f32, f32)> {
+/// The shape that Start takes over: where it is on the screen, how round, and how far the board was open.
+pub struct Lent {
+    pub shape: RECT,
+    pub round: f32,
+    pub open: f32,
+    /// No clock stands there: it comes from behind the edge and goes back there.
+    pub hangs: bool,
+    /// The notch itself is on another screen.
+    pub apart: bool,
+}
+
+/// Start begins to go back: on the first screen the notch comes down again as the other one goes up.
+pub fn returns() {
+    with(|n| {
+        if n.apart.is_some() && n.returns == 0 {
+            n.returns = ticks() + 130;
+            n.wake();
+        }
+    });
+}
+
+/// Start takes the shape as it is. `None`: there is no notch.
+pub fn lend() -> Option<Lent> {
     with(|n| {
         if !n.settings.notched() {
             return None;
         }
         n.take_back();
-        n.follow();
+        // Out of the board that is open there; or, on another screen, out of its clock or from behind its edge, while
+        // the notch goes up on the first one.
+        let to = n.under();
+        let there = if n.heads.is_some() { None } else { n.visits };
+        if to != there && (there.is_some() || n.heads.is_some()) {
+            n.shut();
+            (n.open, n.full, n.heads) = (Way::default(), Way::default(), None);
+            n.arrive(None, Then::Rest);
+        }
+        if let Some(on) = to.filter(|_| to != n.visits) {
+            n.shut();
+            (n.lent, n.apart, n.returns) = (true, Some(on), 0);
+            VISITS.set(Some((on.left, on.top)));
+            crate::second::redraw();
+            n.wake();
+            return Some(Lent { shape: n.small_on(on), round: SMALL / 2., open: 0., hangs: !n.settings.second, apart: true });
+        }
         let (shape, round) = n.shape();
         let open = n.open.at;
         n.lent = true;
+        n.come = Way::rest(1.);
+        n.canvas.slide(&[0.], 1.);
         n.shut();
-        Some((n.on_screen(shape), round, open))
+        Some(Lent { shape: n.on_screen(shape), round, open, hangs: n.visits.is_some() && !n.settings.second, apart: false })
     })
     .flatten()
 }
@@ -3024,7 +3204,7 @@ pub fn lend() -> Option<(RECT, f32, f32)> {
 /// Start has drawn the shape anew: what is leaving the board stays within it.
 pub fn along() {
     with(|n| {
-        if n.lent && n.full.at > 0.01 {
+        if n.lent && n.apart.is_none() && n.full.at > 0.01 {
             n.along = true;
             n.paint();
             n.along = false;
@@ -3035,6 +3215,9 @@ pub fn along() {
 /// Start lies there now: what is leaving the board goes out over it.
 pub fn over() {
     with(|n| {
+        if n.apart.is_some() {
+            return;
+        }
         n.paint();
         unsafe { _ = SetWindowPos(n.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
     });
@@ -3042,7 +3225,10 @@ pub fn over() {
 
 /// Where the small notch is on the screen: Start goes back to there.
 pub fn home() -> Option<RECT> {
-    with(|n| n.on_screen(rect(n.middle() - n.wide() / 2., TOP, n.middle() + n.wide() / 2., TOP + SMALL)))
+    with(|n| match n.apart.or(n.heads.and_then(|h| h.0)) {
+        Some(on) => n.small_on(on),
+        None => n.on_screen(rect(n.middle() - n.wide() / 2., TOP, n.middle() + n.wide() / 2., TOP + SMALL)),
+    })
 }
 
 /// Asked for from elsewhere, by a key or by Start: the board opens and stays (0), on the list of the notifications (1),
@@ -3063,17 +3249,8 @@ pub fn called(what: usize) -> bool {
             n.wake();
             return true;
         }
-        if !n.wants {
-            n.follow();
-        }
-        n.reveal(true);
-        n.keyed = true;
-        crate::away::take(n.hwnd);
-        if what > 0 {
-            // Its place is known once the board is laid out.
-            n.asked = what;
-            unsafe { SetTimer(Some(n.hwnd), LISTS, if n.full.at > 0.9 { 10 } else { 420 }, None) };
-        }
+        let to = if n.wants { n.visits } else { n.under() };
+        n.head(to, Then::Call(what));
         true
     }) == Some(true)
 }
@@ -3164,11 +3341,8 @@ pub fn put(part: usize) {
 /// From the settings: the board opens to be arranged.
 pub fn arrange() {
     with(|n| {
-        if !n.wants {
-            n.follow();
-        }
-        n.reveal(true);
-        n.arrange(true);
+        let to = if n.wants { n.visits } else { n.under() };
+        n.head(to, Then::Arrange);
     });
 }
 
@@ -3177,8 +3351,7 @@ pub fn visit(screen: RECT, stays: bool) {
     with(|n| {
         let waits = !stays && n.barred.is_some_and(|r| under_mouse(&r));
         if n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.01 && !waits {
-            n.go_to(Some(screen));
-            n.reveal(stays);
+            n.head(Some(screen), Then::Reveal(stays));
         }
     });
 }
@@ -3189,7 +3362,7 @@ pub fn lean(screen: Option<RECT>, long: u64) {
         if n.settings.notched() && !n.hides && !n.lent && !n.wants && n.open.at < 0.05 {
             n.leans = ticks() + long;
             if n.visits != screen {
-                n.go_to(screen);
+                n.head(screen, Then::Rest);
             }
             unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };
         }
@@ -3267,6 +3440,11 @@ pub fn opened() -> bool {
 pub fn back() {
     with(|n| {
         if n.lent {
+            if n.apart.take().is_some() {
+                n.returns = 0;
+                VISITS.set(n.visits.map(|r| (r.left, r.top)));
+                crate::second::redraw();
+            }
             (n.lent, n.spent, n.open, n.full, n.swell) = (false, true, Way::default(), Way::default(), Way::default());
             unsafe { SetTimer(Some(n.hwnd), 5, 30, None) };
             n.paint();

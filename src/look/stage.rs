@@ -310,6 +310,26 @@ impl Canvas {
         played
     }
 
+    /// How far below its place all of the window's picture stands, a value for every `every` thousandths of a second from
+    /// now on (one alone: at once). What reaches over the edge of the window is cut there. False: it cannot be here.
+    pub fn slide(&self, film: &[f32], every: f32) -> bool {
+        let Surface::Composed(c) = &*self.surface.borrow() else { return false };
+        let film: Vec<f32> = film.iter().map(|v| v * self.scale()).collect();
+        let every = (every * crate::base::slowness()) as f64 / 1000.;
+        let run = || -> Result<()> {
+            let device = &c._keep.0;
+            unsafe {
+                if let [one] = film[..] {
+                    c.root.SetOffsetY2(one)?;
+                } else {
+                    runs!(device, c.root, SetOffsetY, SetOffsetY2, film, every);
+                }
+                device.Commit()
+            }
+        };
+        !film.is_empty() && run().is_ok()
+    }
+
     pub fn staged(&self) -> bool {
         matches!(&*self.surface.borrow(), Surface::Composed(c) if c.stage.borrow().is_some())
     }

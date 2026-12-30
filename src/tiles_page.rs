@@ -244,7 +244,7 @@ impl Edit {
                 continue;
             }
             let n = n - without;
-            let (id, name) = if n < LAYOUTS.len() { (n, LAYOUTS[n].to_string()) } else { let o = &own[n - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
+            let (id, name) = if n < LAYOUTS.len() { (layout::ORDER[n], LAYOUTS[layout::ORDER[n]].to_string()) } else { let o = &own[n - LAYOUTS.len()]; (OWN + o.id, o.name.clone()) };
             let on = now == Some(id);
             // The small signs for one's own lie over the card, so they come first where a press is looked up.
             if matches!(self.hot, Some(Hit::Tile(Tap::Layout(i) | Tap::Change(i) | Tap::Away(i))) if i == id) {
@@ -558,7 +558,7 @@ impl Edit {
                 tile::keep_layouts(&own.into_iter().filter(|o| OWN + o.id != n).collect::<Vec<_>>());
                 // Where it was in use the usual one comes.
                 if self.settings.layout == n {
-                    self.settings.layout = 0;
+                    self.settings.layout = layout::GOLDEN;
                 }
                 for s in &mut self.settings.tile_screens {
                     if s.1 == Some(n) {

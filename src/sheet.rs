@@ -2107,7 +2107,7 @@ impl Sheet {
                 // Each layout as a small picture of itself, drawn from the same places the windows get.
                 let gap = crate::rules::GAP;
                 let wide = (r - l - 3. * gap) / 4.;
-                let mut cards: Vec<(usize, String)> = crate::layout::LAYOUTS.iter().enumerate().map(|(i, n)| (i, n.to_string())).collect();
+                let mut cards: Vec<(usize, String)> = crate::layout::ORDER.iter().map(|&i| (i, crate::layout::LAYOUTS[i].to_string())).collect();
                 cards.extend(own.iter().map(|o| (crate::layout::OWN + o.id, o.name.clone())));
                 for (n, (id, name)) in cards.into_iter().enumerate() {
                     let (cl, ct) = (l + (n % 4) as f32 * (wide + gap), y + (n / 4) as f32 * (76. + gap));

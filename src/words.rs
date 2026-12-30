@@ -51,6 +51,7 @@ pub fn with(english: &str, fill: &[&str]) -> String {
 }
 
 const ARABIC: &[(&str, &str)] = &[
+    ("Golden spiral", "اللولب الذهبي"),
     ("Main left", "الرئيسية يساراً"),
     ("Main right", "الرئيسية يميناً"),
     ("Main centre", "الرئيسية في الوسط"),
