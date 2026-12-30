@@ -730,7 +730,7 @@ impl Sheet {
         self.ghost = 0;
         let asked = std::time::Instant::now();
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         self.steps[4] = asked.elapsed().as_millis();
         self.look = Look::read(&theme);
         // Signs drawn for the other ground (light on dark, dark on light) are made anew.
@@ -823,7 +823,7 @@ impl Sheet {
     /// One of the small pages opens within the notch: `at` is the part of the screen it may have, `from` the control.
     fn inside(&mut self, page: usize, from: RECT, at: RECT) {
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         (self.look, self.square, self.mac) = (Look::read(&theme), theme.square(), false);
         _ = self.canvas.set_fonts(&theme);
         self.icons.clear();
@@ -2919,7 +2919,7 @@ impl Sheet {
                     settings.dark = Some(dark);
                     settings.save();
                 }
-                let theme = settings.theme();
+                let theme = settings.theme_of(crate::settings::NOTCH);
                 self.look = Look::read(&theme);
                 crate::bar::reread();
             }
@@ -3415,7 +3415,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));

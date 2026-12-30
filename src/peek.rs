@@ -136,7 +136,7 @@ impl Peek {
 
     fn show(&mut self) {
         self.drop_thumbs();
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
@@ -308,7 +308,7 @@ pub fn start() -> Win {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
         let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false, side: Side::Bottom }, titles: Vec::new(), thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
         THE.with(|s| *s.borrow_mut() = Some(peek));

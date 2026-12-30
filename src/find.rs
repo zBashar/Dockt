@@ -1113,7 +1113,7 @@ impl Find {
         crate::pace::begin("Start opens", 600);
         self.take_back();
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::PANELS);
         self.look = Look::read(&theme);
         self.canvas.floats.set(settings.notched());
         if settings.notched() {
@@ -2362,7 +2362,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));

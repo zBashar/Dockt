@@ -480,7 +480,7 @@ impl Dock {
         {
             self.pictures.insert(sign_file(), picture);
         }
-        self.theme = self.settings.theme();
+        self.theme = self.settings.theme_of(crate::settings::DOCK);
         self.look = Look::read(&self.theme);
         _ = self.canvas.set_fonts(&self.theme);
         if !self.settings.dock {
@@ -642,6 +642,7 @@ impl Dock {
         // After a rest the first step is as long as one picture; a late one makes up for it, within reason.
         let passed = match now - self.stepped { 0 => 1., p if p > 200 => 16., p => (p as f32).min(50.) } / 16.67;
         self.stepped = now;
+        let passed = passed * pace(self.theme.own.style());
         let part = |of: f32| 1. - (1. - of).powf(passed);
         // Signs on their way to a new place: quick first, soft at the end.
         self.shift.retain(|_, by| {
@@ -1354,7 +1355,7 @@ pub fn start() {
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::DOCK);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let dock = Dock { opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect(), mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s.borrow_mut() = Some(dock));

@@ -272,6 +272,8 @@ struct Notch {
     returns: u64,
     /// For which way the slide was handed to the compositor.
     slides: (bool, bool, bool),
+    /// How much faster than usual its style moves.
+    pace: f32,
     /// Until when it stays there though it is small: something hangs from it.
     leans: u64,
     /// Since when the mouse is on the small notch, and since when it is away.
@@ -405,10 +407,11 @@ impl Notch {
             self.canvas.stage_leave();
         }
         self.settings = Settings::load();
-        let theme = self.settings.theme();
+        let theme = self.settings.theme_of(crate::settings::NOTCH);
         self.look = Look::read(&theme).floating();
         self.canvas.floats.set(true);
         self.square = theme.square();
+        self.pace = pace(theme.own.style());
         _ = self.canvas.set_fonts(&theme);
         unsafe {
             if !self.settings.notched() {
@@ -639,6 +642,10 @@ impl Notch {
 
     /// The board, what is on it and the ends of the notch a step further. Worked out ahead too, for the compositor.
     fn glide(&mut self, now: u64, waits: bool) -> bool {
+        pour::at_pace(self.pace, || self.glide_on(now, waits))
+    }
+
+    fn glide_on(&mut self, now: u64, waits: bool) -> bool {
         let to = |on: bool| if on { 1. } else { 0. };
         let mut moves = self.open.step(now, to(self.wants && !waits), if self.wants { pour::OPEN } else { pour::SHUT });
         // What is on the board comes when there is room for it, and is gone before the board is small.
@@ -3043,7 +3050,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         canvas.own_light.set(true);
         let mut notch = Notch {
@@ -3088,7 +3095,7 @@ pub fn start() {
             heads: None,
             apart: None,
             returns: 0,
-            slides: (true, false, false),
+            pace: 1., slides: (true, false, false),
             leans: 0,
             rests: 0,
             away: 0,

@@ -1,6 +1,6 @@
 //! Settings: one small text file. Unknown lines are ignored, so an older version can read a newer file.
 use crate::base::*;
-use crate::kit::{Own, STYLES, Shape};
+use crate::kit::{Made, Own, STYLES, Shape};
 use crate::look::Theme;
 use std::sync::OnceLock;
 use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
@@ -41,6 +41,10 @@ pub struct Settings {
     pub dock: bool,
     pub dock_zoom: bool,
     pub dock_hide: bool,
+    /// The style someone made that all of Dockt wears, over `look`, `colour` and `dark`; and what each part wears of its
+    /// own (`PARTS`). None: what all of Dockt wears.
+    pub made: Option<Made>,
+    pub wears: [Option<Made>; PARTS.len()],
     /// Where the dock stands: 0 at the bottom, 1 on the left, 2 on the right, on the screen of this key (0: the main
     /// one). Pinned, it cannot be dragged away from there.
     pub dock_side: usize,
@@ -232,13 +236,21 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, dock_side: 0, dock_on: 0, dock_pin: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, made: None, wears: [const { None }; PARTS.len()], dock_side: 0, dock_on: 0, dock_pin: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
     }
 }
 
 fn file() -> String {
     join(&folder(), "settings.txt")
 }
+
+/// The parts of Dockt that can wear a style of their own: what they are called in the settings file, and in words.
+pub const PARTS: [(&str, &str); 5] = [("dock", "Dock"), ("notch", "Notch"), ("panels", "Search and panels"), ("desk", "Desktop widgets"), ("menus", "Menus")];
+pub const DOCK: usize = 0;
+pub const NOTCH: usize = 1;
+pub const PANELS: usize = 2;
+pub const DESK: usize = 3;
+pub const MENUS: usize = 4;
 
 /// The style that is only tried on, and the chosen one it goes back to.
 static TRIED: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
@@ -292,6 +304,12 @@ impl Settings {
                 "dock" => s.dock = on,
                 "dock_zoom" => s.dock_zoom = on,
                 "dock_hide" => s.dock_hide = on,
+                "made" => s.made = Made::read(value),
+                key if key.starts_with("wears_") => {
+                    if let Some(part) = PARTS.iter().position(|p| p.0 == &key[6..]) {
+                        s.wears[part] = Made::read(value);
+                    }
+                }
                 "dock_side" => s.dock_side = value.trim().parse().unwrap_or(0).min(2),
                 "dock_on" => s.dock_on = value.trim().parse().unwrap_or(0),
                 "dock_pin" => s.dock_pin = on,
@@ -450,7 +468,7 @@ impl Settings {
 
     /// The style in the words that all the programs know.
     fn own(&self) -> Own {
-        Own { look: self.style().name.into(), colour: self.colour, dark: self.dark, follow: true, seen: self.kit_seen }
+        Own { look: self.style().name.into(), colour: self.colour, dark: self.dark, follow: true, seen: self.kit_seen, made: self.made.clone() }
     }
 
     pub fn style(&self) -> &'static crate::kit::Style {
@@ -465,10 +483,10 @@ impl Settings {
         }
         let mut own = self.own();
         match crate::kit::Shared::read() {
-            Some(s) if s.stamp != self.kit_seen || (s.look == own.look && s.colour == own.colour && s.dark == own.dark) => {}
+            Some(s) if s.stamp != self.kit_seen || (s.look == own.look && s.colour == own.colour && s.dark == own.dark && s.made.as_ref() == own.worn()) => {}
             _ => {
-                let (look, colour, dark) = (own.look.clone(), own.colour, own.dark);
-                own.chose(&look, colour, dark, true);
+                let (colour, dark) = (own.colour, own.dark);
+                own.tuned(colour, dark, true);
             }
         }
     }
@@ -483,6 +501,7 @@ impl Settings {
         own.take();
         self.kit_seen = shared.stamp;
         (self.look, self.colour, self.dark) = (crate::kit::find(&own.look).map_or(self.look, |f| f.0), own.colour, own.dark);
+        self.made = own.made;
         self.save();
         true
     }
@@ -496,6 +515,34 @@ impl Settings {
         own.universal("Dockt");
         self.kit_seen = own.seen;
         self.save();
+    }
+
+    /// What a part of Dockt wears (`PARTS`), or all of it: as a style someone made, also where it is one of the eight.
+    pub fn worn(&self, part: Option<usize>) -> Made {
+        if let Some(own) = part.and_then(|p| self.wears[p].clone()) {
+            return own;
+        }
+        let base = self.style().name;
+        Made { base: base.into(), colour: self.colour, dark: self.dark, ..self.made.clone().filter(|m| m.base == base).unwrap_or_default() }
+    }
+
+    /// Gives a part its own style, or all of Dockt another one: the parts with a style of their own keep it.
+    pub fn wear(&mut self, part: Option<usize>, made: Made) {
+        if let Some(part) = part {
+            self.wears[part] = Some(made);
+            return;
+        }
+        (self.look, self.colour, self.dark) = (crate::kit::find(&made.base).map_or(0, |f| f.0), made.colour, made.dark);
+        let plain = Made { base: made.base.clone(), colour: made.colour, dark: made.dark, ..Default::default() };
+        self.made = (made != plain).then_some(made);
+    }
+
+    /// The theme of one part: its own style where it has one.
+    pub fn theme_of(&self, part: usize) -> Theme {
+        let Some(made) = &self.wears[part] else { return self.theme() };
+        let mut own = Own { seen: self.kit_seen, ..Default::default() };
+        own.chose_made(made, false);
+        Theme { font: if own.style().mono { "Cascadia Mono".into() } else { String::new() }, own, ..Default::default() }
     }
 
     /// Puts a widget on the bar or takes it off.
@@ -547,7 +594,8 @@ impl Settings {
             , self.colour.map(|c| format!("{c:06X}")).unwrap_or_default(), b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring, self.board, self.cursor, self.cursor_colour.map(|c| format!("{c:06X}")).unwrap_or_default(), self.cursor_size
             , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key
             , self.corner_screens.iter().map(|(k, c)| format!("{k}:{}", c.map(|c| c.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.corner_apps.iter().map(|(id, name)| format!("{id}>{name}")).collect::<Vec<_>>().join("|"));
-        _ = std::fs::write(file(), text);
+        let made: String = self.made.iter().map(|m| format!("made={}\r\n", m.line())).chain(self.wears.iter().zip(PARTS).filter_map(|(w, p)| Some(format!("wears_{}={}\r\n", p.0, w.as_ref()?.line())))).collect();
+        _ = std::fs::write(file(), text + &made);
         self.tell();
         self.look = worn;
     }
@@ -683,6 +731,7 @@ impl Settings {
     }
 
     pub fn theme(&self) -> Theme {
-        Theme { own: self.own(), font: if self.style().mono { "Cascadia Mono".into() } else { String::new() }, ..Default::default() }
+        let own = self.own();
+        Theme { font: if own.style().mono { "Cascadia Mono".into() } else { String::new() }, own, ..Default::default() }
     }
 }

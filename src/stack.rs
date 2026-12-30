@@ -625,7 +625,7 @@ impl Stack {
     }
 
     fn show(&mut self, about: About) {
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
@@ -1425,7 +1425,7 @@ pub fn start() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
-        let theme = Settings::load().theme();
+        let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));

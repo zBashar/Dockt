@@ -162,7 +162,7 @@ struct Taken {
 }
 
 /// Takes a picture of a part of the screen. Knows nothing of any window, so that it can be done beside the drawing.
-fn take(at: RECT, scale: f32, own: usize, drops: bool, kept: Option<Vec<u8>>, first: &[Made]) -> Option<Taken> {
+fn take(at: RECT, scale: f32, own: usize, drops: bool, far: Option<f32>, kept: Option<Vec<u8>>, first: &[Made]) -> Option<Taken> {
     use crate::glass::{smaller, smear};
     let (w, h) = (at.right - at.left, at.bottom - at.top);
     if w <= 0 || h <= 0 || w > 8000 || h > 4000 {
@@ -209,7 +209,12 @@ fn take(at: RECT, scale: f32, own: usize, drops: bool, kept: Option<Vec<u8>>, fi
             by: ((near, near), (by as f32, by as f32)),
         });
     } else {
-        soften(&mut soft, sw, sh, ((if big { 16. } else { 7. } * scale) as usize / by).max(2), if big { 3 } else { 2 });
+        // Someone may have said themselves how far it is blurred.
+        match far {
+            Some(far) if far < 1. => {}
+            Some(far) => soften(&mut soft, sw, sh, ((far * 0.45 * scale) as usize / by).max(1), 3),
+            None => soften(&mut soft, sw, sh, ((if big { 16. } else { 7. } * scale) as usize / by).max(2), if big { 3 } else { 2 }),
+        }
     }
     let bright = |p: &[u8]| (p[2] as u64 * 3 + p[1] as u64 * 6 + p[0] as u64) / 10;
     let mean = |(sum, n): (u64, u64)| sum as f32 / n.max(1) as f32 / 255.;
@@ -367,6 +372,11 @@ pub fn mix(a: Color, b: Color, much: f32) -> Color {
     Color { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }
 }
 
+/// How much faster than its base someone made this style move: 1 for each of the eight.
+pub fn pace(style: &crate::kit::Style) -> f32 {
+    crate::kit::STYLES.iter().find(|s| s.shape == style.shape).map_or(1., |s| s.motion.open as f32 / style.motion.open.max(1) as f32).clamp(0.4, 2.5)
+}
+
 /// What someone chose: the style in the words of the kit, and what is Dockt's own beside it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Theme {
@@ -438,6 +448,11 @@ pub struct Look {
     pub row: f32,
     pub place: f32,
     pub radius: f32,
+    /// How thick someone wants the line around a panel.
+    pub thick: Option<f32>,
+    /// The colour beside the accent, and the light of the accent along the rim of a panel.
+    pub second: Color,
+    pub glow: f32,
     pub panel_radius: f32,
     /// Every number of the kit for this style, for whoever draws its material.
     pub kit: crate::kit::Tints,
@@ -488,7 +503,7 @@ impl Look {
         if self.shape == Shape::Linux { self.accent_edge } else { self.panel_line }
     }
     pub fn edge(&self) -> f32 {
-        if self.square { 2. } else { 1. }
+        self.thick.unwrap_or(if self.square { 2. } else { 1. })
     }
 
     pub fn read(theme: &Theme) -> Look {
@@ -537,6 +552,9 @@ impl Look {
             row: [26., 32., 38.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             place: [28., 32., 37.][theme.room.min(2)] + (theme.text - 1.).max(0.) * 14.,
             radius: kit.radius,
+            thick: theme.own.worn().and_then(|m| m.line),
+            second: rgb(kit.second, 1.),
+            glow: if contrast { 0. } else { kit.glow },
             panel_radius: kit.panel_radius,
             kit,
         };
@@ -864,7 +882,10 @@ pub struct Canvas {
     pub own_light: Cell<bool>,
     /// The style this canvas draws in: it says how round things are.
     shape_now: Cell<Shape>,
-    grain: Rc<RefCell<Option<ID2D1Bitmap>>>,
+    /// The style as it is worn, also one that someone made, and how far that one blurs.
+    style_now: Cell<&'static crate::kit::Style>,
+    far: Cell<Option<f32>>,
+    grain: Rc<RefCell<Option<(u32, ID2D1Bitmap)>>>,
     seen: Rc<RefCell<Option<Seen>>>,
     panes: Rc<RefCell<Vec<(Made, ID2D1Bitmap)>>>,
     shapes: Rc<RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>>,
@@ -1030,6 +1051,8 @@ impl Canvas {
                 grounds: RefCell::default(),
                 own_light: Cell::new(false),
                 shape_now: Cell::new(Shape::Windows),
+                style_now: Cell::new(&crate::kit::STYLES[0]),
+                far: Cell::new(None),
                 grain: Default::default(),
                 seen: Default::default(),
                 panes: Default::default(),
@@ -1061,6 +1084,8 @@ impl Canvas {
         // The same letters as last time: nothing to make. A panel opens at once, not a quarter of a second later.
         // On liquid glass the words and the signs are a step heavier.
         self.shape_now.set(theme.shape());
+        self.style_now.set(theme.own.style());
+        self.far.set(theme.own.worn().and_then(|m| m.blur));
         let wanted = Some((format!("{} {}", theme.font, theme.own.look), theme.text.to_bits()));
         if *self.fonts_for.borrow() == wanted {
             return Ok(());
@@ -1714,7 +1739,7 @@ impl Canvas {
         let (w, h) = self.size();
         let x = self.from_x.get().map_or(w as f32 / 2., |x| (x * self.scale()).clamp(0., w as f32));
         let y = match edge { 0 => 0., 1 => h as f32, _ => h as f32 / 2. };
-        let long = long * crate::base::slowness() / 1000.;
+        let long = long * crate::base::slowness() / 1000. / pace(self.style_now.get());
         let way = Carried { key, from, to: if gone > 0 { (1. - (1. - small) * 0.6, 0.) } else { (1., 1.) }, began: std::time::Instant::now(), long };
         self.carries.set(Some((way, (x, y))));
     }
@@ -2014,7 +2039,7 @@ impl Canvas {
         self.behind_at.set(Some((at.left, at.top)));
         *self.coming.borrow_mut() = None;
         let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
-        if let Some(taken) = take(at, self.scale(), self.own_rows.get(), self.drops.get(), kept, &[]) {
+        if let Some(taken) = take(at, self.scale(), self.own_rows.get(), self.drops.get(), self.far(), kept, &[]) {
             self.put(taken);
         }
         let took = began.elapsed().as_micros() as u64;
@@ -2026,12 +2051,12 @@ impl Canvas {
     /// The same beside the drawing, so that nothing that moves stands still for it. The panes that will be needed first
     /// (their place, how round) are made there too. `awaits` tells when it is there.
     pub fn snap_soon(&self, at: RECT, first: &[(Rect, f32)], dark: bool) {
-        let (scale, own, drops) = (self.scale(), self.own_rows.get(), self.drops.get());
+        let (scale, own, drops, far) = (self.scale(), self.own_rows.get(), self.drops.get(), self.far());
         let first: Vec<Made> = if drops { first.iter().map(|(r, round)| self.keyed(*r, *round, dark, (at.left, at.top), 0).0).collect() } else { Vec::new() };
         let (give, get) = std::sync::mpsc::channel();
         *self.coming.borrow_mut() = Some((get, ticks()));
         std::thread::spawn(move || {
-            if let Some(taken) = take(at, scale, own, drops, None, &first) {
+            if let Some(taken) = take(at, scale, own, drops, far, None, &first) {
                 _ = give.send(taken);
             }
         });
@@ -2138,12 +2163,24 @@ impl Canvas {
         true
     }
 
+    /// How far someone wants what is behind to be blurred. Liquid glass has its own way.
+    fn far(&self) -> Option<f32> {
+        self.far.get()
+    }
+
     /// The same, and for clear glass the picture that is blurred less.
     pub fn backdrop_of(&self, r: Rect, radius: f32, clear: bool) {
         if self.behind(r, radius, 0.) {
             return;
         }
-        let (id, picture) = crate::glass::wall_of(if clear { crate::glass::CLEAR } else { crate::glass::FAR });
+        let which = match self.far() {
+            Some(far) if far < 3. => crate::glass::SHARP,
+            Some(far) if far < 15. => crate::glass::CLEAR,
+            Some(_) => crate::glass::FAR,
+            None if clear => crate::glass::CLEAR,
+            None => crate::glass::FAR,
+        };
+        let (id, picture) = crate::glass::wall_of(which);
         if self.wall.borrow().as_ref().is_none_or(|w| w.0 != id) {
             *self.wall.borrow_mut() = self.bitmap(&picture).map(|b| (id, b));
         }
@@ -2346,15 +2383,15 @@ impl Canvas {
         let tall = crate::rules::ease(((short - 64.) / 80.).clamp(0., 1.));
         match look.shape {
             Shape::Windows | Shape::Mac => {
-                self.filled_box(r, solid, radius);
-                self.outlined(r, look.panel_line, radius, 1.);
+                self.stuff(r, radius, look);
+                self.outlined(r, look.panel_line, radius, look.edge());
                 if look.dark {
                     // One hair of light inside the line, as both systems have it on dark panels.
                     self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.mac { 0.09 } else { 0.04 }), (radius - 1.).max(0.), 1.);
                 }
             }
             Shape::Linux => {
-                self.filled_box(r, solid, 0.);
+                self.stuff(r, 0., look);
                 self.outlined(r, look.outline(), 0., look.edge());
             }
             Shape::Kashkool => {
@@ -2362,6 +2399,9 @@ impl Canvas {
                 let off = hard(r);
                 let side = if self.rtl.get() { -off } else { off };
                 self.filled_box(rect(body.l + side, body.t + off, body.r + side, body.b + off), ink, 0.);
+                if look.glass {
+                    self.stuff(body, 0., look);
+                }
                 self.filled_box(body, tint(look.kit.page), 0.);
                 if tall > 0. {
                     // The grid stands still on the paper while the sheet grows.
@@ -2410,13 +2450,13 @@ impl Canvas {
                     self.pop();
                     self.outlined(page, fade(look.panel_line, tall * 0.7), (radius - 4.).max(2.), 1.);
                 }
-                self.outlined(r, look.panel_line, radius, 1.);
+                self.outlined(r, look.panel_line, radius, look.edge());
                 self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.dark { 0.3 } else { 0.7 }), (radius - 1.).max(0.), 1.);
             }
             Shape::Clear => {
                 // Nothing of a pane: what is behind stays sharp, and only a thin film lies under the words.
                 self.filled_box(r, if look.glass { tint(look.kit.film) } else { solid }, radius);
-                self.outlined(r, look.panel_line, radius, 1.);
+                self.outlined(r, look.panel_line, radius, look.edge());
             }
             Shape::Frosted => {
                 if look.glass {
@@ -2424,25 +2464,55 @@ impl Canvas {
                 }
                 self.filled_box(r, alpha(tint(look.kit.pane), if look.glass { self.pane(r, look) } else { 1. }), radius);
                 self.grain(r, radius);
+                if look.thick.is_some_and(|t| t > 0.) {
+                    self.outlined(r, look.panel_line, radius, look.edge());
+                }
             }
+        }
+        if look.shape != Shape::Frosted {
+            self.grain(r, radius);
+        }
+        self.lit(r, radius, look);
+    }
+
+    /// What a solid style is made of; seen through where someone wants it so.
+    fn stuff(&self, r: Rect, radius: f32, look: &Look) {
+        if look.glass {
+            self.backdrop_of(r, radius, false);
+        }
+        self.filled_box(r, if look.glass { alpha(tint(look.kit.pane), self.pane(r, look)) } else { rgb(look.kit.ground, 1.) }, radius);
+    }
+
+    /// Light of the accent along the rim, strongest at the edge and gone a finger further in.
+    fn lit(&self, r: Rect, radius: f32, look: &Look) {
+        if look.glow <= 0. {
+            return;
+        }
+        const DEEP: usize = 9;
+        for n in 0..DEEP {
+            let part = 1. - n as f32 / DEEP as f32;
+            self.outlined(r.inset(n as f32, n as f32), alpha(look.accent, look.glow * 0.6 * part * part), (radius - n as f32).max(0.), 1.);
         }
     }
 
     /// The milk of frosted glass is never quite even: a fine grain that stays where it is on the screen.
     fn grain(&self, r: Rect, radius: f32) {
         const SIDE: usize = 256;
-        if self.grain.borrow().is_none() {
-            let much = crate::kit::STYLES.iter().fold(0., |m, s| s.grain.max(m));
+        let much = self.style_now.get().grain;
+        if much <= 0. {
+            return;
+        }
+        if self.grain.borrow().as_ref().is_none_or(|g| g.0 != much.to_bits()) {
             let mut pixels = vec![0u8; SIDE * SIDE * 4];
             for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
                 let g = crate::kit::grain((i % SIDE) as u32, (i / SIDE) as u32, much);
                 let a = g.unsigned_abs().min(255) as u8;
                 p.copy_from_slice(&if g > 0 { [a, a, a, a] } else { [0, 0, 0, a] });
             }
-            *self.grain.borrow_mut() = self.bitmap(&Picture { width: SIDE as _, height: SIDE as _, pixels, ..Default::default() });
+            *self.grain.borrow_mut() = self.bitmap(&Picture { width: SIDE as _, height: SIDE as _, pixels, ..Default::default() }).map(|b| (much.to_bits(), b));
         }
         let grain = self.grain.borrow();
-        let Some(bitmap) = grain.as_ref() else { return };
+        let Some((_, bitmap)) = grain.as_ref() else { return };
         let (t, r, scale) = (self.t(), self.flip(r), self.scale());
         unsafe {
             let mut at = RECT::default();
@@ -2584,7 +2654,7 @@ impl Canvas {
         if self.floats.get() {
             return radius.min(r.h() / 2.);
         }
-        let own = crate::kit::STYLES.iter().find(|s| s.shape == self.shape_now.get()).map_or(crate::rules::PANEL, |s| s.corners[0]);
+        let own = self.style_now.get().corners[0];
         (radius * own / crate::rules::PANEL).min(r.h() / 2.)
     }
 
@@ -2812,7 +2882,7 @@ impl Canvas {
         let color = if color.a > 0.4 && color.a < 1. { alpha(color, color.a + (1. - color.a) * 0.6 * self.warmth((r.l + r.r) / 2., (r.t + r.b) / 2.)) } else { color };
         let text = &*crate::words::said(text);
         // Kashkool writes its large headings in capitals.
-        let large = (font == Font::Title && self.shape_now.get() == Shape::Kashkool).then(|| text.to_uppercase());
+        let large = (font == Font::Title && self.style_now.get().capitals).then(|| text.to_uppercase());
         let text = large.as_deref().unwrap_or(text);
         let r = self.flip(r);
         // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,

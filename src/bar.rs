@@ -907,7 +907,7 @@ impl Bar {
     }
 
     fn read_look(&mut self) {
-        let mut theme = self.settings.theme();
+        let mut theme = self.settings.theme_of(crate::settings::NOTCH);
         if self.settings.notched() {
             // Only the notch stands there, in the look's own way.
         } else if self.settings.mac() {
@@ -3203,7 +3203,7 @@ pub fn run() {
         RegisterClassW(&class);
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 48, None, None, Some(instance.into()), None) else { return };
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         let (keys, key_end) = channel();
         let (sound, sound_end) = channel::<Sound>();

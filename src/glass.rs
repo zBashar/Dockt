@@ -327,7 +327,7 @@ pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
                     let (key, path, screen) = key_now();
                     let seen = look_again(!had.starts_with(&key));
                     let key = format!("{key} {seen}");
-                    if key != had {
+                    if key != had && calm() {
                         let picture = Arc::new(make(&path, screen, which));
                         let mut kept = KEPT[which].lock().unwrap_or_else(|e| e.into_inner());
                         let id = kept.as_ref().map_or(first, |k| k.id + 4);
@@ -339,6 +339,22 @@ pub fn wall_of(which: usize) -> (u64, Arc<Picture>) {
             (k.id, k.picture.clone())
         }
     }
+}
+
+/// A wallpaper that moves can name a new picture to Windows every few seconds, and glass made anew each time flickers.
+/// So a few changes close together are followed at once, as somebody makes them who is choosing, and then no more than
+/// one in three minutes.
+fn calm() -> bool {
+    static LAST: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = ticks();
+    last.retain(|t| now - t < 180_000);
+    // Four sizes of the picture may be in use, each of which asks for itself.
+    let free = last.len() < 4 * 4;
+    if free {
+        last.push(now);
+    }
+    free
 }
 
 /// What the pictures of the desktop take.

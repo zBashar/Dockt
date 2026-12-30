@@ -353,14 +353,14 @@ impl Canvas {
         match look.shape {
             Shape::Liquid if look.glass && self.drops.get() => self.lit_rim(r, round, look),
             Shape::Windows | Shape::Mac => {
-                self.outlined(r, look.panel_line, round, 1.);
+                self.outlined(r, look.panel_line, round, look.edge());
                 if look.dark {
                     self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.mac { 0.09 } else { 0.04 }), (round - 1.).max(0.), 1.);
                 }
             }
             Shape::Linux => self.outlined(r, look.outline(), 0., look.edge()),
             Shape::Aero => {
-                self.outlined(r, look.panel_line, round, 1.);
+                self.outlined(r, look.panel_line, round, look.edge());
                 self.outlined(r.inset(1., 1.), rgb(0xFFFFFF, if look.dark { 0.3 } else { 0.7 }), (round - 1.).max(0.), 1.);
             }
             Shape::Kashkool => {
@@ -371,8 +371,8 @@ impl Canvas {
                 self.filled_box(rect(l, body.b, right, body.b + off), look.outline(), 0.);
                 self.outlined(body, look.outline(), 0., look.edge());
             }
-            Shape::Frosted => {}
-            _ => self.outlined(r, look.panel_line, round, 1.),
+            Shape::Frosted if look.thick.is_none_or(|t| t <= 0.) => {}
+            _ => self.outlined(r, look.panel_line, round, look.edge()),
         }
     }
 
@@ -383,7 +383,7 @@ impl Canvas {
         } else if self.drops.get() && look.glass {
             Some((crate::lens::RIM * 0.3, crate::lens::RIM + 2.))
         } else {
-            (look.shape == Shape::Aero).then_some((9., 14.))
+            (look.shape == Shape::Aero || look.glow > 0.).then_some((9., 14.))
         }
     }
 
@@ -395,7 +395,7 @@ impl Canvas {
             on.extend(self.stage_layer(Lies::Within, end, draw).map(|r| (Piece::Plain, r)));
             return on;
         };
-        let glass = look.shape != Shape::Aero;
+        let glass = self.drops.get() && look.glass;
         let Some(whole) = self.stage_sheet(end, || if glass { self.bare(end, round, look) } else { self.surface(end, round, look) }) else { return on };
         let Some((picture, at)) = self.asides.borrow().get(&whole).cloned() else { return on };
         let plain = || {
@@ -463,7 +463,7 @@ impl Canvas {
     pub fn stage_rim(&self, end: Rect, round: f32, look: &Look) -> Vec<(Piece, Rect)> {
         let mut on = Vec::new();
         // The frame of Aero is wide, and is an edge as that of glass is.
-        if look.shape == Shape::Aero && self.deep(look).is_some() {
+        if !(self.drops.get() && look.glass) && self.deep(look).is_some() {
             return on;
         }
         let Some(sheet) = self.stage_sheet(end, || self.rim(end, round, look)) else { return on };

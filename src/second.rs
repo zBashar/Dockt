@@ -166,7 +166,7 @@ impl Second {
     /// the switch is off.
     fn settle(&mut self) {
         let settings = Settings::load();
-        let theme = settings.theme();
+        let theme = settings.theme_of(crate::settings::NOTCH);
         self.look = Look::read(&theme);
         if settings.notched() {
             self.look = self.look.floating();
@@ -350,7 +350,7 @@ pub fn start() {
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
     }
-    let theme = Settings::load().theme();
+    let theme = Settings::load().theme_of(crate::settings::NOTCH);
     let second = Second { look: Look::read(&theme), square: theme.square(), top: true, strips: Vec::new() };
     THE.with(|s| *s.borrow_mut() = Some(second));
     read();
