@@ -444,9 +444,11 @@ impl Notch {
             }
             let tall = (TOP_MOST + crate::board::tall() + SHELF + ROOM).min((on.bottom - on.top) as f32 / scale);
             let (w, h) = (((self.most + 2. * ROOM) * scale).round() as i32, (tall * scale).round() as i32);
+            // A page lies over it: it must not come to lie over the page, as when dark mode is switched there.
+            let over = if crate::sheet::on_now().is_some() { SWP_NOZORDER } else { SET_WINDOW_POS_FLAGS(0) };
             // An odd leftover would put it half a pixel beside the middle.
             let w = w + (screen - w).rem_euclid(2);
-            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), on.left + (screen - w) / 2, on.top, w, h, SWP_NOACTIVATE | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
+            _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), on.left + (screen - w) / 2, on.top, w, h, SWP_NOACTIVATE | over | if self.hides { SET_WINDOW_POS_FLAGS(0) } else { SWP_SHOWWINDOW });
             self.canvas.own_rows.set((fit::strip() * scale) as usize);
             self.canvas.aside.set(1);
         }
