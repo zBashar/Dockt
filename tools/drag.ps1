@@ -66,8 +66,9 @@ $f.Add_MouseDown({ $o = New-Object Windows.Forms.DataObject; $o.SetData("FileDro
 Start-Process powershell "-NoProfile", "-WindowStyle", "Hidden", "-STA", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form))); Start-Sleep 5
 $ox = 180; $oy = 220
 function Got { foreach ($n in 1..15) { if (Test-Path "$PWD\got.txt") { break }; Start-Sleep -Milliseconds 100 }; $g = @(Get-Content "$PWD\got.txt" -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $_ -Leaf }); Remove-Item "$PWD\got.txt" -ErrorAction SilentlyContinue; $g }
-$folder = (Ask "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item \d+ \d+ Downloads" }) -split " "; "on the dock: $folder"
-function Open-It { if (-not (Is "visible 1")) { To $folder[1] $folder[2]; Start-Sleep -Milliseconds 300; Down; Up; Start-Sleep 2 } }
+# Asked every time: the dock moves aside when a program comes or goes.
+function Sign { $script:folder = (Ask "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item \d+ \d+ Downloads" }) -split " " }; Sign; "on the dock: $folder"
+function Open-It { if (-not (Is "visible 1")) { Sign; To $folder[1] $folder[2]; Start-Sleep -Milliseconds 300; Down; Up; Start-Sleep 2 } }
 Open-It; $first = Names; "things: $($first -join ', ')"; Check ($first[0] -eq "one.txt" -and $first.Count -eq 9) "the panel opens, newest first"; Picture "drag-open"
 
 # ---- out: one with a single quick pull, then two chosen with Ctrl, then onto the desktop
@@ -101,9 +102,9 @@ Open-It; $t = Spot (Names)[0]; Give "in3.txt"; To $ox $oy; Start-Sleep -Millisec
 Check ((Test-Path "$down\in3.txt") -and (Test-Path "$box\in3.txt")) "with Ctrl it is copied"
 # ---- in while it is closed: resting on the folder's sign opens it; and straight onto the sign
 [L]::PostMessageW([L]::FindWindowW("DocktStack", [NullString]::Value), 0x100, [IntPtr]0x1B, [IntPtr]::Zero) | Out-Null; Start-Sleep 1; To $ox $oy; Down; Up; Start-Sleep 1
-Give "in4.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; foreach ($n in 1..15) { To ([int]$folder[1] + $n % 2) $folder[2]; Start-Sleep -Milliseconds 100 }
+Sign; Give "in4.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; foreach ($n in 1..15) { To ([int]$folder[1] + $n % 2) $folder[2]; Start-Sleep -Milliseconds 100 }
 Check (Is "visible 1") "resting on the folder's sign opens it"; $t = Spot (Names)[2]; Go $folder[1] $folder[2] $t[0] $t[1]; Start-Sleep -Milliseconds 500; Picture "drag-sprung"; Up; Start-Sleep 2; Check (Test-Path "$down\in4.txt") "and it can be let go in it"
-Give "in5.txt"; To $ox $oy; Down; Up; Start-Sleep 1; Give "in5.txt"; To $ox $oy; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; Start-Sleep -Milliseconds 200; Up; Start-Sleep 2; Check (Test-Path "$down\in5.txt") "let go on the sign itself it goes into the folder"
+Give "in5.txt"; To $ox $oy; Down; Up; Start-Sleep 1; Sign; Give "in5.txt"; To $ox $oy; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; Start-Sleep -Milliseconds 200; Up; Start-Sleep 2; Check (Test-Path "$down\in5.txt") "let go on the sign itself it goes into the folder"
 # ---- let go on nothing, the panel that opened for it goes again; Escape leaves all as it was
 Open-It; $before = Names; $s = Spot $before[0]; $t = Spot $before[3]; To $s[0] $s[1]; Down; Go $s[0] $s[1] $t[0] $t[1]; Start-Sleep -Milliseconds 500; Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 300; Up; Start-Sleep 1
 Open-It; $now = Names; Check ("$now" -eq "$before") "Escape leaves the order as it was"

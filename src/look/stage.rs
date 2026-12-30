@@ -307,6 +307,10 @@ impl Canvas {
         if !played {
             self.stage_leave();
         }
+        if self.shaded.get() && let Some(end) = film.last() {
+            let gone = end.shape.w() < 2. || end.shape.h() < 2. || end.shape.b <= 0.;
+            self.under(if gone { Vec::new() } else { vec![(self.flip(end.shape), end.round)] }, (film.len() as f32 * every * crate::base::slowness()) as u64);
+        }
         played
     }
 

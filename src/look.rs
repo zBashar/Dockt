@@ -884,6 +884,9 @@ pub struct Canvas {
     shape_now: Cell<Shape>,
     /// The style as it is worn, also one that someone made, and how far that one blurs.
     style_now: Cell<&'static crate::kit::Style>,
+    /// Whether someone wants a shadow under this window, and the grounds of this picture it lies under.
+    shaded: Cell<bool>,
+    lying: RefCell<Vec<(Rect, f32)>>,
     far: Cell<Option<f32>>,
     grain: Rc<RefCell<Option<(u32, ID2D1Bitmap)>>>,
     seen: Rc<RefCell<Option<Seen>>>,
@@ -1052,6 +1055,8 @@ impl Canvas {
                 own_light: Cell::new(false),
                 shape_now: Cell::new(Shape::Windows),
                 style_now: Cell::new(&crate::kit::STYLES[0]),
+                shaded: Cell::new(false),
+                lying: RefCell::default(),
                 far: Cell::new(None),
                 grain: Default::default(),
                 seen: Default::default(),
@@ -1085,6 +1090,7 @@ impl Canvas {
         // On liquid glass the words and the signs are a step heavier.
         self.shape_now.set(theme.shape());
         self.style_now.set(theme.own.style());
+        self.shaded.set(theme.own.worn().is_some_and(|m| m.shadow.is_some_and(|s| s > 0.)));
         self.far.set(theme.own.worn().and_then(|m| m.blur));
         let wanted = Some((format!("{} {}", theme.font, theme.own.look), theme.text.to_bits()));
         if *self.fonts_for.borrow() == wanted {
@@ -1307,6 +1313,7 @@ impl Canvas {
             }
         }
         ruler::begin();
+        self.lying.borrow_mut().clear();
         self.begun.set(Some(std::time::Instant::now()));
         let no = self.picture_no.get().wrapping_add(1);
         self.picture_no.set(no);
@@ -1503,7 +1510,11 @@ impl Canvas {
         if let Surface::Composed(c) = &*self.surface.borrow() {
             ok = ok && unsafe { // The beat has waited for the screen already: waiting here once more would hold up every other window.
                 c.swap.Present(0, DXGI_PRESENT(0)) }.is_ok();
-            if let Some((way, at)) = self.carries.take().filter(|_| ok) {
+            let way = self.carries.take().filter(|_| ok);
+            let still = way.map_or(0, |(way, _)| (way.long * 1000.) as u64);
+            let leaves = self.carried.get().filter(|_| way.is_none()).or(way.map(|w| w.0)).is_some_and(|w| w.to.1 <= 0.);
+            self.under(if leaves { Vec::new() } else { self.lying.take() }, still);
+            if let Some((way, at)) = way {
                 self.carried.set(Some(way));
                 _ = set_off(c, &way, at);
             }
@@ -2370,6 +2381,7 @@ impl Canvas {
 
     /// The ground of a card, a bar or a shelf, in the material of the style.
     pub fn surface(&self, r: Rect, radius: f32, look: &Look) {
+        self.lies(r, radius, look);
         // A dock that stands upright is as much a bar as one that lies.
         let short = r.h().min(r.w());
         let radius = look.corner(radius, short);
@@ -2475,6 +2487,30 @@ impl Canvas {
         self.lit(r, radius, look);
     }
 
+    /// This ground has a shadow, when someone wants one. What lies on another has none of its own.
+    fn lies(&self, r: Rect, radius: f32, look: &Look) {
+        if self.shaded.get() && !look.contrast && self.away.get() == (0., 0.) {
+            let (r, mut lying) = (self.flip(r), self.lying.borrow_mut());
+            if !lying.iter().any(|(o, _)| r.l >= o.l - 0.5 && r.t >= o.t - 0.5 && r.r <= o.r + 0.5 && r.b <= o.b + 0.5) {
+                lying.push((r, self.corner_now(r, radius, look)));
+            }
+        }
+    }
+
+    /// Hands the grounds of this window over to their shadow, which comes after so many thousandths of a second.
+    fn under(&self, lying: Vec<(Rect, f32)>, wait: u64) {
+        let mut name = [0u16; 64];
+        let n = unsafe { GetClassNameW(self.window, &mut name) }.max(0) as usize;
+        let name = String::from_utf16_lossy(&name[..n]);
+        // The settings show styles in small, widgets lie on the desktop itself, and a page within the notch is part of it.
+        let none = !self.shaded.get() || matches!(name.as_str(), "DocktEdit" | "DocktDesk" | "DocktWalls" | "DocktHandle" | "DocktGlide") || name == "DocktSheet" && crate::sheet::within();
+        let (k, s) = (self.scale(), self.style_now.get().shadow);
+        // The room under a bar at the edge of the screen is small: neither far down nor wider than a finger.
+        let soft = crate::shade::Soft { y: s.y.min(8.) * k, blur: s.blur.clamp(10., 30.) * k, a: s.a };
+        let shapes = if none { Vec::new() } else { lying.into_iter().map(|(r, round)| [r.l * k, r.t * k, r.r * k, r.b * k, round * k]).collect() };
+        crate::shade::lies(self.window, shapes, soft, wait);
+    }
+
     /// What a solid style is made of; seen through where someone wants it so.
     fn stuff(&self, r: Rect, radius: f32, look: &Look) {
         if look.glass {
@@ -2547,6 +2583,7 @@ impl Canvas {
     /// A shape on its way to `whole`. Liquid glass is made once, for the whole, and seen through the shape: making it
     /// anew for every size on the way would cost far more time than a picture of the screen has.
     pub fn through(&self, r: Rect, radius: f32, whole: Rect, round: f32, look: &Look) {
+        self.lies(r, radius, look);
         self.through_to(r, radius, whole, round, look, true);
     }
 

@@ -143,6 +143,8 @@ struct Stack {
     ordered: bool,
     /// Open without having the keyboard, because the mouse holds something; and something was let go on it.
     lent: bool,
+    /// The window of Kept that works on what was let go here.
+    beside: isize,
     landed: bool,
     /// Until when the button to empty the Recycle Bin asks whether one is sure, and the one to delete what is chosen.
     sure: u64,
@@ -1163,6 +1165,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     to_front(hwnd);
                 }
             }
+            WM_TIMER if w.0 == 12 => {
+                let (front, beside) = (GetForegroundWindow(), with(|s| s.beside).unwrap_or(0));
+                if front.0 as isize == beside || held() {
+                    return LRESULT(0);
+                }
+                _ = KillTimer(Some(hwnd), 12);
+                // It has ended by itself, or somebody went on elsewhere.
+                if front != hwnd && with(|s| s.visible()) == Some(true) {
+                    if IsWindowVisible(HWND(beside as *mut _)).as_bool() { with(|s| s.hide()); } else { to_front(hwnd) }
+                }
+            }
             WM_TIMER if w.0 == 9 => {
                 _ = KillTimer(Some(hwnd), 9);
                 with(|s| s.redraw());
@@ -1178,6 +1191,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let n = GetClassNameW(HWND(l.0 as *mut _), &mut class) as usize;
                 if w.0 & 0xFFFF == 0 && String::from_utf16_lossy(&class[..n]) != "DocktMenu" && !CARRIED.load(Ordering::Relaxed) {
                     // Pressed elsewhere: perhaps a file there is about to be carried here. So it waits for the button.
+                    // Kept's window for what was just let go here: the panel shows how the files come in meanwhile.
+                    let by_kept = GetForegroundWindow();
+                    if !held() && crate::tasks::class_of(by_kept) == "KeptWork" {
+                        with(|s| s.beside = by_kept.0 as isize);
+                        SetTimer(Some(hwnd), 12, 100, None);
+                        return LRESULT(0);
+                    }
                     with(|s| if held() { s.lend() } else if !s.lent { s.hide() });
                 }
                 if w.0 & 0xFFFF != 0 {
@@ -1437,7 +1457,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, landed: false };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));
         crate::drops::listen(
             hwnd,

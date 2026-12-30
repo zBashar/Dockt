@@ -8,7 +8,7 @@ use crate::settings::PARTS;
 /// The colours that can be chosen, in the order of `Edit::pick`.
 const COLOURS: [&str; 5] = ["Accent", "Second colour", "Background", "Text", "Lines"];
 /// The knobs: which number of `LIMITS`, its words, and what stands behind it.
-const KNOBS: [(usize, &str, &str); 8] = [(0, "See-through", "%"), (1, "Blur", " px"), (2, "Grain", "%"), (3, "Shine", "%"), (8, "Glow", "%"), (4, "Corner roundness", " px"), (5, "Line width", " px"), (7, "Motion speed", "%")];
+const KNOBS: [(usize, &str, &str); 9] = [(0, "See-through", "%"), (1, "Blur", " px"), (2, "Grain", "%"), (3, "Shine", "%"), (8, "Glow", "%"), (6, "Shadow", "%"), (4, "Corner roundness", " px"), (5, "Line width", " px"), (7, "Motion speed", "%")];
 const FLAGS: [&str; 4] = ["Bold text", "Monospace text", "Titles in capitals", "Keep text readable"];
 /// The line the name is written into.
 const NAME: usize = 4;
@@ -37,7 +37,9 @@ fn usual(m: &Made, n: usize) -> f32 {
         3 => if base.back == 3 { 0.5 } else { 0. },
         4 => base.corners[0],
         5 => base.edge,
-        6 | 7 => 1.,
+        // A shadow only lies there for whoever asks for one.
+        6 => 0.,
+        7 => 1.,
         _ => 0.,
     }
 }

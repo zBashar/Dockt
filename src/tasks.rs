@@ -143,7 +143,8 @@ pub fn launch(task: &Task) {
         // A pin can be a shortcut: then its key is the file it leads to.
         let file = leaf(if path.to_lowercase().ends_with(".lnk") { &key } else { &path }).to_lowercase();
         let there = || windows().into_iter().any(|w| leaf(&program_of(HWND(w as _))).to_lowercase() == file);
-        let runs = if file.ends_with(".exe") && !there() { crate::procs::ids_of(&file) } else { Vec::new() };
+        // The File Explorer always runs, as the desktop too: its sign by the clock is the one for pulling out drives.
+        let runs = if file.ends_with(".exe") && file != "explorer.exe" && !there() { crate::procs::ids_of(&file) } else { Vec::new() };
         let shown = crate::tray::seen_of(&runs).len();
         if !start(&path) || runs.is_empty() {
             return;
