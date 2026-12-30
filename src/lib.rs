@@ -9,6 +9,7 @@ pub mod away;
 pub mod colour;
 pub mod cursor;
 pub mod bar;
+pub mod began;
 mod board;
 pub mod beat;
 pub mod pace;

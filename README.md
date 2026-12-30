@@ -63,6 +63,7 @@ and tried on real Windows by `.github/workflows/build.yml` and `tools/try.ps1`.
 - `src/look.rs` colours, shapes and drawing, shared with Kept
 - `src/settings.rs` the settings file and the list of looks
 - `src/update.rs` updates from the releases page
+- `src/began.rs` how each start went, step by step, in `%LOCALAPPDATA%\Dockt\start.txt`
 - `src/base.rs` small things the rest uses
 
 ## More tools
