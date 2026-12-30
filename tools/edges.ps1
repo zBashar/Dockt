@@ -32,6 +32,12 @@ public static class L {
     return all;
   }
   static double[] Usual(byte[] p, List<int[]> all, int deep) { var o = new double[deep * 3]; for (int d = 0; d < deep; d++) for (int c = 0; c < 3; c++) { var v = new List<int>(); foreach (var one in all) v.Add(p[one[d] + c]); v.Sort(); o[d * 3 + c] = v.Count == 0 ? 0 : v[v.Count / 2]; } return o; }
+  // The line at the rim: the brightest of the outermost four rows of points. Half way between two rows it is spread over
+  // both; the plain desktop shining through a missing one gives 113 at the most.
+  public static double Rim(byte[] p, int[] s, int w, bool foot) {
+    const int deep = 4; var a = Usual(p, Edge(p, w, s, foot, deep), deep); double best = 0;
+    for (int d = 0; d < deep; d++) best = Math.Max(best, (a[d * 3] + a[d * 3 + 1] + a[d * 3 + 2]) / 3); return best;
+  }
   // How far the edge of a picture is from the one at rest, in brightness: the mean over its depth of what most of it shows.
   public static double Far(byte[] now, int[] s, byte[] rest, int[] r, int w, bool foot) {
     const int deep = 12; var a = Usual(now, Edge(now, w, s, foot, deep), deep); var b = Usual(rest, Edge(rest, w, r, foot, deep), deep);
@@ -54,16 +60,23 @@ function Mouse($x, $y) { [L]::SetCursorPos($x, $y) | Out-Null; [L]::mouse_event(
 function Win { [L]::keybd_event(0x5B, 0, 1, [IntPtr]::Zero); [L]::keybd_event(0x5B, 0, 3, [IntPtr]::Zero) }
 # Follows a way of the panel and answers how far its edge was from the one at rest, at the worst of its middle part.
 function Follow($what, $rest, $r, $name) {
-  $foot = 0; $side = 0; $n = 0; $said = $false; $clock = [Diagnostics.Stopwatch]::StartNew()
+  $foot = 0; $side = 0; $n = 0; $lost = 0; $full = @([L]::Rim($rest, $r, $screen.Width, $true), [L]::Rim($rest, $r, $screen.Width, $false)); $worst = @($full[0], $full[1]); $said = $false; $clock = [Diagnostics.Stopwatch]::StartNew()
   while ($clock.ElapsedMilliseconds -lt 4200) {
     $p = Take; $s = [L]::Shape($p, $screen.Width, $high, $middle); $part = $s[2] / $r[2]
     if ($s[2] -lt 190 -or $part -gt 0.93 -or $s[1] - $s[0] -lt 300) { continue }
     $n++; $foot = [Math]::Max($foot, [L]::Far($p, $s, $rest, $r, $screen.Width, $true)); $side = [Math]::Max($side, [L]::Far($p, $s, $rest, $r, $screen.Width, $false))
+    $bad = $false
+    foreach ($i in 0, 1) {
+      $rim = [L]::Rim($p, $s, $screen.Width, ($i -eq 0)); if ([Math]::Abs($rim - $full[$i]) -gt [Math]::Abs($worst[$i] - $full[$i])) { $worst[$i] = $rim }
+      # A bright line has to be there with nearly half of its strength; without one the rim stays as dark as it is.
+      if ($full[$i] -gt 140) { if ($rim -lt 113 + 0.45 * ($full[$i] - 113)) { $bad = $true } } elseif ($rim -gt $full[$i] + 45) { $bad = $true }
+    }
+    if ($bad) { $lost++ }
     if (-not $said -and $part -gt 0.5 -and $part -lt 0.85) { $said = $true; $script:look = Say "$name $what" }
   }
-  $script:line = "{0,-13} {1,-6} foot {2,5:0.0}  side {3,5:0.0}  in {4} pictures" -f $name, $what, $foot, $side, $n
+  $script:line = "{0,-13} {1,-6} rim at the foot {2:0} of {3:0}, at the side {4:0} of {5:0}, missing in {6} of {7} pictures; foot {8:0.0} side {9:0.0}" -f $name, $what, $worst[0], $full[0], $worst[1], $full[1], $lost, $n, $foot, $side
   if ($n -lt 2) { $script:line += "  (too few)" }
-  $foot -le 5 -and $side -le 5 -and $n -ge 2
+  $lost -eq 0 -and $n -ge 8
 }
 foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
   foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") {
