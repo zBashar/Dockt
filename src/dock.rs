@@ -332,6 +332,9 @@ impl Dock {
 
     /// How big a sign is at rest: as it was set, and smaller where so many would not fit along the edge.
     fn base(&self) -> f32 {
+        if let Some(h) = self.haul.as_ref().filter(|h| h.base > 0.) {
+            return h.base;
+        }
         let size = crate::fit::px(crate::fit::SIZE);
         let signs = self.items.iter().filter(|i| i.what != What::Line).count() as f32;
         if signs < 1. || self.at.right <= self.at.left {
@@ -788,7 +791,7 @@ impl Dock {
                 let in_front = task.windows.contains(&self.front);
                 let half = if way == Way::Tiling || crate::fit::get(crate::fit::DOT) == 1 { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
                 let (cx, y) = (x + dx + size / 2., floor - (around() / 2. + 1.75).min(6.));
-                self.canvas.fill(self.lay(rect(cx - half, y, cx + half, y + 3.5)), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
+                self.canvas.fill(self.lay(rect(cx - half, y, cx + half, y + 3.5)), if in_front { look.second } else { look.dim }, if kashkool { 0. } else { 1.75 });
             }
             if self.hot == Some(n) && self.mouse.is_some() && self.opened != Some(n) {
                 name = Some((self.items[n].name.clone(), spot));
@@ -1404,6 +1407,23 @@ pub fn set(tasks: &[Task], front: isize) {
 /// The settings have changed.
 pub fn read() {
     with(|d| d.read());
+}
+
+/// A style is being made in the settings: the dock wears it while the knob is still in the hand.
+pub fn dress() {
+    with(|d| {
+        if !d.settings.dock || d.haul.is_some() {
+            return;
+        }
+        let dark = d.look.dark;
+        d.theme = d.settings.theme_of(crate::settings::DOCK);
+        d.look = Look::read(&d.theme);
+        _ = d.canvas.set_fonts(&d.theme);
+        if dark != d.look.dark {
+            d.icons.clear();
+        }
+        d.refit();
+    });
 }
 
 pub fn refit() {

@@ -41,6 +41,7 @@ $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $middle = [int]($screen.
 # A plain desktop, in a colour no style has.
 $paper = New-Object Drawing.Bitmap 64, 64; $g = [Drawing.Graphics]::FromImage($paper); $g.Clear([Drawing.Color]::FromArgb(70, 120, 150)); $g.Dispose(); $paper.Save("$PWD\plain.bmp", [Drawing.Imaging.ImageFormat]::Bmp)
 Set-ItemProperty "HKCU:\Control Panel\Desktop" WallpaperStyle 2; [L]::SystemParametersInfoW(20, 0, "$PWD\plain.bmp", 3) | Out-Null
+Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 $shot = New-Object Drawing.Bitmap $screen.Width, $high, ([Drawing.Imaging.PixelFormat]::Format32bppRgb); $pen = [Drawing.Graphics]::FromImage($shot); $area = New-Object Drawing.Rectangle 0, 0, $screen.Width, $high
