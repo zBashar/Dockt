@@ -143,7 +143,7 @@ Away @("B"); Lie @("C") $on "one goes on the first screen"; Again @("B"); Lie @(
 [L]::PostMessageW([L]::FindWindowW("Dockt", [NullString]::Value), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 4; Start-Process $Exe; Start-Sleep 10; Lie @("B", "C") $on "Dockt started again"; Picture "started-again"
 Carry "A" ($one.Left + 300) ($one.Top + 300); Let-Go; Again @("F", "G"); Lie $first $second "all as before"
 # ---- a moving wallpaper lies on every screen, each as large as it is
-Set-It "live=nebula"; Start-Sleep 3; State | Out-Null; Start-Sleep 1
+Set-It "live=moon"; Start-Sleep 3; State | Out-Null; Start-Sleep 1
 $live = @(Get-Content "$env:DOCKT_FOLDER\live.txt" -ErrorAction SilentlyContinue); "live: " + ($live -join "; ")
 Check (@($live | Where-Object { $_ -eq "behind 1" }).Count -eq 2 -and ($live -contains "on $($one.Left) $($one.Top) $($one.Right) $($one.Bottom)") -and ($live -contains "on $($two.Left) $($two.Top) $($two.Right) $($two.Bottom)")) "the moving wallpaper is on both screens"
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 3; Picture "live"; (New-Object -ComObject Shell.Application).UndoMinimizeAll(); Start-Sleep 3; Set-It "live="

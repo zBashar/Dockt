@@ -49,6 +49,7 @@ pub mod second;
 pub mod scenes;
 pub mod seen;
 pub mod settings;
+pub mod space;
 pub mod stack;
 pub mod sheet;
 pub mod switch;
