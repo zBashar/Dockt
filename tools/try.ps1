@@ -1056,7 +1056,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
     Start-Sleep -Milliseconds 200; [W]::mouse_event(4,0,0,0,0); Start-Sleep 2
     $d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "
     "desk: clock from $($c[2]),$($c[3]) to $($d[2]),$($d[3])"
-    Check (([int]$d[3] - [int]$c[3]) -gt 100 -and (([int]$d[3] - 0) % 12) -le 12) "a widget of the desktop is carried to a new place and stays there"
+    Check (([int]$d[3] - [int]$c[3]) -gt 100) "a widget of the desktop is carried to a new place and stays there"
     # The widget may still be settling on its line: the place is read again until what is kept says the same.
     $kept = Wait { $script:d = (DeskState | Where-Object { $_ -match "^widget clock " }) -split " "; (Get-Content "$env:DOCKT_FOLDER\desk.txt" | Where-Object { $_ -match "^clock`t$($d[2])`t$($d[3])`t" }).Count -eq 1 } 6
     Check $kept "and its place is kept"

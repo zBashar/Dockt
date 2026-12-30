@@ -55,12 +55,14 @@ const DONE: usize = 1000;
 /// The line for a new task.
 const FIELD: usize = 900;
 const OPEN: usize = 2000;
+/// All that is crossed out goes from the list.
+const CROSSED: usize = OPEN - 1;
 const OFF: usize = 3000;
 /// No more lines than this of the shelf are shown, and no more than this of the things to do.
 const LINES: usize = 6;
 const FEW: usize = 3;
 const LINE: f32 = 30.;
-/// Above this: a timer of so many minutes more than it.
+/// Above this: the timer, with one of the lengths the person keeps.
 pub const MINUTES: usize = 100;
 /// This window's own business, never told to the bar: open card 1 to 5 (timer, to do, calendar, notifications,
 /// weather), back, the month before and after, clear the notifications, choose a city.
@@ -111,7 +113,7 @@ struct Panel {
     bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, usize)>,
     hot: Option<usize>,
-    todo: Vec<String>,
+    todo: Vec<lists::Thing>,
     /// The line for a new task in the to-do card: what is typed, its field, where it lies.
     typed: String,
     line: crate::field::Field,
@@ -268,7 +270,7 @@ impl Panel {
         let round = if self.square { 0. } else { crate::rules::ROW };
         for (i, line) in lines.iter().take(most).enumerate() {
             let row = rect(card.l + p - 6., y, card.r - p + 6., y + LINE - 2.);
-            let (main, side) = if shelf { (OPEN + i, OFF + i) } else { (DONE + i, DONE + i) };
+            let (main, side) = if shelf { (OPEN + i, OFF + i) } else { let id = DONE + self.todo.get(i).map_or(0, |t| t.line); (id, id) };
             if self.hot == Some(main) || self.hot == Some(side) {
                 self.canvas.fill(row, look.hover, round);
             }
@@ -279,10 +281,12 @@ impl Panel {
                 self.canvas.icon(0xE711, off, 11., if self.hot == Some(side) { look.text } else { look.dim });
                 self.zones.push((off, side));
             } else {
-                self.canvas.icon(if self.hot == Some(main) { 0xE73A } else { 0xE739 }, mark, 15., look.accent_text);
+                let done = self.todo.get(i).is_some_and(|t| t.done);
+                self.canvas.icon(if done || self.hot == Some(main) { 0xE73A } else { 0xE739 }, mark, 15., look.accent_text);
             }
             let words = if shelf { leaf(line) } else { line.as_str() };
-            self.canvas.text(words, rect(mark.r + 4., row.t, row.r - if shelf { 32. } else { 6. }, row.b), Font::Body, look.text);
+            let done = !shelf && self.todo.get(i).is_some_and(|t| t.done);
+            self.canvas.crossed(words, rect(mark.r + 4., row.t, row.r - if shelf { 32. } else { 6. }, row.b), Font::Body, look, done, if shelf { u64::MAX } else { lists::crossed(words) });
             self.zones.push((row, main));
             y += LINE;
         }
@@ -291,7 +295,8 @@ impl Panel {
     /// Does what a line of a list was pressed for. True: the lists changed.
     fn press(&mut self, id: usize) -> bool {
         match id {
-            DONE..OPEN => lists::remove(lists::TODO, id - DONE),
+            CROSSED => lists::clear_done(),
+            DONE..OPEN => lists::cross(id - DONE),
             OPEN..OFF => {
                 if let Some(file) = self.shelf.get(id - OPEN) {
                     open(file, "");
@@ -342,7 +347,7 @@ impl Panel {
     fn show(&mut self) {
         self.had_words = self.words().is_some();
         self.noted();
-        self.todo = lists::read(lists::TODO);
+        self.todo = lists::things();
         self.shelf = lists::read(lists::SHELF);
         self.today();
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
@@ -560,28 +565,29 @@ impl Panel {
         let low = rect(timer.l + p, timer.b - p - 26., timer.r - p, timer.b - p + 2.);
         if let Some(end) = self.about.timer {
             let left = end.saturating_sub(ticks()).div_ceil(1000);
-            self.canvas.text(&format!("{:02}:{:02}", left / 60, left % 60), rect(low.l, low.t, low.r - 60., low.b), Font::Strong, look.text);
+            self.canvas.text(&crate::timer::said(left), rect(low.l, low.t, low.r - 60., low.b), Font::Strong, look.text);
             self.button(rect(low.r - 54., low.t + 1., low.r, low.b - 1.), STOP, 0, "Stop", look);
         } else {
             let each = (low.w() - 6.) / 2.;
-            for (i, minutes) in [10usize, 25].into_iter().enumerate() {
+            for (i, long) in crate::timer::quick().into_iter().enumerate().take(2) {
                 let l = low.l + i as f32 * (each + 6.);
-                self.button(rect(l, low.t + 1., l + each, low.b - 1.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]), look);
+                self.button(rect(l, low.t + 1., l + each, low.b - 1.), MINUTES + 1 + i, 0, &crate::timer::spoken(long), look);
             }
         }
         let low = rect(todo.l + p, todo.b - p - 26., todo.r - p, todo.b - p + 2.);
         match self.todo.first() {
             Some(first) => {
-                let left = crate::words::with("{} left", &[&self.todo.len().to_string()]);
+                let left = crate::words::with("{} left", &[&self.todo.iter().filter(|t| !t.done).count().to_string()]);
                 self.canvas.text_in(&left, rect(todo.l + 70., todo.t + p - 5., todo.r - p, todo.t + p + 15.), Font::Small, look.faint, Align::Right, false);
                 if self.todo.len() == 1 {
                     // The only one has no line below, so it is ticked off here.
                     let mark = rect(low.l - 4., low.t, low.l + 20., low.b);
-                    self.canvas.icon(if self.hot == Some(DONE) { 0xE73A } else { 0xE739 }, mark, 15., look.accent_text);
-                    self.canvas.text(first, rect(mark.r + 4., low.t, low.r, low.b), Font::Strong, look.text);
-                    self.zones.push((low, DONE));
+                    let (id, done, words) = (DONE + first.line, first.done, first.words.clone());
+                    self.canvas.icon(if done || self.hot == Some(id) { 0xE73A } else { 0xE739 }, mark, 15., look.accent_text);
+                    self.canvas.crossed(&words, rect(mark.r + 4., low.t, low.r, low.b), Font::Strong, look, done, lists::crossed(&words));
+                    self.zones.push((low, id));
                 } else {
-                    self.canvas.text(first, low, Font::Strong, look.text);
+                    self.canvas.crossed(&first.words, low, Font::Strong, look, first.done, lists::crossed(&first.words));
                 }
             }
             None => self.canvas.text("No tasks", low, Font::Body, look.faint),
@@ -733,14 +739,14 @@ impl Panel {
             1 => {
                 if let Some(end) = self.about.timer {
                     let left = end.saturating_sub(ticks()).div_ceil(1000);
-                    self.canvas.text_in(&format!("{:02}:{:02}", left / 60, left % 60), rect(l, y, r, y + 46.), Font::Title, look.text, Align::Center, false);
+                    self.canvas.text_in(&crate::timer::said(left), rect(l, y, r, y + 46.), Font::Title, look.text, Align::Center, false);
                     self.button(rect((l + r) / 2. - 50., y + 52., (l + r) / 2. + 50., y + 82.), STOP, 0, "Stop", look);
                 } else {
-                    // Six lengths to start with one press.
+                    // The person's own lengths, started with one press.
                     let each = (r - l - 2. * 6.) / 3.;
-                    for (i, minutes) in [5usize, 10, 15, 25, 45, 60].into_iter().enumerate() {
+                    for (i, long) in crate::timer::quick().into_iter().enumerate() {
                         let (x, top) = (l + (i % 3) as f32 * (each + 6.), y + (i / 3) as f32 * 44.);
-                        self.button(rect(x, top, x + each, top + 38.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]), look);
+                        self.button(rect(x, top, x + each, top + 38.), MINUTES + 1 + i, 0, &crate::timer::spoken(long), look);
                     }
                 }
             }
@@ -750,19 +756,24 @@ impl Panel {
                     self.canvas.text("No tasks", rect(l, y, r, y + LINE), Font::Body, look.faint);
                     y += LINE;
                 }
-                for (i, line) in todo.iter().take(8).enumerate() {
+                for thing in todo.iter().take(8) {
                     let row = rect(l - 4., y, r + 4., y + LINE);
-                    let id = DONE + i;
+                    let id = DONE + thing.line;
                     if self.hot == Some(id) {
                         self.canvas.fill(row, look.hover, if self.square { 0. } else { crate::rules::ROW });
                     }
-                    self.canvas.icon(if self.hot == Some(id) { 0xE73A } else { 0xE739 }, rect(row.l, y, row.l + 28., y + LINE), 15., look.accent_text);
-                    self.canvas.text(line, rect(row.l + 32., y, r, y + LINE), Font::Body, look.text);
+                    self.canvas.icon(if thing.done || self.hot == Some(id) { 0xE73A } else { 0xE739 }, rect(row.l, y, row.l + 28., y + LINE), 15., look.accent_text);
+                    self.canvas.crossed(&thing.words, rect(row.l + 32., y, r, y + LINE), Font::Body, &look, thing.done, lists::crossed(&thing.words));
                     self.zones.push((row, id));
                     y += LINE;
                 }
                 // A new task is typed right here; Enter adds it.
-                let field = rect(l - 4., y + 8., r + 4., y + 40.);
+                let mut field = rect(l - 4., y + 8., r + 4., y + 40.);
+                if todo.iter().any(|t| t.done) {
+                    let wide = self.canvas.measure("Clear completed", Font::Small) + 24.;
+                    self.button(rect(field.r - wide, field.t, field.r, field.b), CROSSED, 0, "Clear completed", look);
+                    field.r -= wide + 8.;
+                }
                 self.canvas.fill(field, alpha(look.text, 0.08), if self.square { 0. } else { crate::rules::ROW });
                 self.canvas.icon(0xE710, rect(field.l + 2., field.t, field.l + 30., field.b), 12., look.dim);
                 self.line_at = rect(field.l + 32., field.t, field.r - 8., field.b);
@@ -879,6 +890,10 @@ impl Panel {
             self.badge = None;
         }
         self.zones.clear();
+        // One that was crossed out a moment ago goes below the others by itself.
+        if self.todo.iter().any(|t| t.done) {
+            self.todo = lists::things();
+        }
         self.canvas.mirror(crate::words::arabic(), WIDTH);
         let look = self.look;
         // The surface follows the height its parts need.
@@ -906,7 +921,7 @@ impl Panel {
         let (l, r) = (PAD - 4., WIDTH - PAD + 4.);
         let mut y = full.t + PAD - 4.;
         let song = self.about.song.clone();
-        let (todo, shelf) = (self.todo.clone(), self.shelf.clone());
+        let (todo, shelf): (Vec<String>, _) = (self.todo.iter().map(|t| t.words.clone()).collect(), self.shelf.clone());
         for (place, (part, tall)) in self.parts().into_iter().enumerate() {
             let there = self.there(place);
             if there > 0.01 {
@@ -1084,7 +1099,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             return false;
                         }
                         lists::add(lists::TODO, &task);
-                        p.todo = lists::read(lists::TODO);
+                        p.todo = lists::things();
                         p.typed.clear();
                         p.line.end();
                         p.show();

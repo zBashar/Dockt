@@ -1274,7 +1274,7 @@ impl Canvas {
 
     /// Draws all smaller by this much from the next `resize` on: 1 is as the screen says.
     pub fn fit(&self, by: f32) {
-        self.fit.set(by.clamp(0.5, 1.));
+        self.fit.set(by.clamp(0.25, 3.));
     }
 
     pub fn resize(&self) {
@@ -2935,6 +2935,22 @@ impl Canvas {
 
     pub fn text(&self, text: &str, r: Rect, font: Font, color: Color) {
         self.text_in(text, r, font, color, Align::Left, false);
+    }
+
+    /// A thing to do: once it is `done` it is paler and a line goes through it, drawn from its first letter on. `since`:
+    /// how long ago that was.
+    pub fn crossed(&self, text: &str, r: Rect, font: Font, look: &Look, done: bool, since: u64) {
+        let much = if !done { 0. } else if crate::rules::still() { 1. } else { crate::rules::ease(since.min(100_000) as f32 / 260.) };
+        self.text(text, r, font, mix(look.text, look.dim, much));
+        if much > 0. {
+            let (wide, y) = (self.measure(text, font).min(r.w()), ((r.t + r.b) / 2.).round() + 0.5);
+            let plain = self.mirrored() && !text.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}'));
+            // English words in a mirrored window begin at their other end.
+            if plain { self.line(dot(r.l + wide, y), dot(r.l + wide * (1. - much), y), look.dim, 1.5) } else { self.line(dot(r.l, y), dot(r.l + wide * much, y), look.dim, 1.5) }
+        }
+        if much > 0. && much < 1. {
+            later(self.window);
+        }
     }
 
     /// In the middle of the box.

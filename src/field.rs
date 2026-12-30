@@ -64,6 +64,22 @@ impl Field {
         (a.min(b), a.max(b))
     }
 
+    /// What is selected, from one letter to another, and where the caret stands.
+    pub fn span(&self, text: &str) -> (usize, usize) {
+        self.ends(text)
+    }
+    pub fn caret(&self, text: &str) -> usize {
+        self.caret.min(text.chars().count())
+    }
+
+    /// The caret goes to this letter. `keep`: the selection reaches there.
+    pub fn go(&mut self, to: usize, keep: bool) {
+        self.caret = to;
+        if !keep {
+            self.anchor = to;
+        }
+    }
+
     fn byte(text: &str, at: usize) -> usize {
         text.char_indices().nth(at).map_or(text.len(), |c| c.0)
     }

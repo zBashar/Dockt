@@ -25,6 +25,8 @@ mod fit_page;
 mod style_page;
 #[path = "papers_page.rs"]
 pub mod papers_page;
+#[path = "desk_page.rs"]
+pub mod desk_page;
 
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
@@ -48,9 +50,9 @@ const ROW: f32 = 36.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 12] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9)];
+const PAGES: [(&str, u16); 13] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5)];
 /// The order they stand in on the left.
-const ORDER: [usize; 12] = [0, 8, 11, 1, 2, 9, 10, 3, 4, 5, 6, 7];
+const ORDER: [usize; 13] = [0, 8, 11, 12, 1, 2, 9, 10, 3, 4, 5, 6, 7];
 
 impl Edit {
     /// What a section is called: the one of the bar goes by what stands at the top now.
@@ -74,7 +76,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 98] = [
+const FIND: [(&str, usize); 102] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -91,7 +93,7 @@ const FIND: [(&str, usize); 98] = [
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Pin here", 2), ("Move to the left", 2), ("Move to the right", 2),
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
-    ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
+    ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 12), ("Widget spacing", 12), ("Widget size", 12), ("Timer", 12), ("Notes", 12),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
     ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
 ];
@@ -186,8 +188,8 @@ enum Hit {
     /// Looks for a new version: the line on the page about Dockt (true), or the one under the sections.
     Newer(bool),
     Bring,
-    /// A widget on the desktop itself, there or not.
-    Desk(usize),
+    /// The page of the widgets on the desktop itself.
+    Desk(desk_page::Tap),
     /// How long a paused song keeps its pill.
     Rest(usize),
     /// The style of the dock's icons.
@@ -269,6 +271,7 @@ struct Edit {
     other_line: [crate::field::Field; 5],
     tiles: tiles_page::Tiling,
     papers: papers_page::Papers,
+    cards: desk_page::Cards,
     /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
     paper: usize,
     /// The small pictures of the style's wallpaper and cursor, and for what they were made.
@@ -632,11 +635,7 @@ impl Edit {
                 self.redraw();
                 return;
             }
-            Hit::Desk(i) => {
-                crate::desk::toggle(crate::desk::KINDS[i].0);
-                self.redraw();
-                return;
-            }
+            Hit::Desk(tap) => return self.desk_tap(tap),
             Hit::Add(i) => {
                 let name = MORE[i].0;
                 let on = !s.has(name);
@@ -894,7 +893,7 @@ impl Edit {
         }
         for (place, n) in ORDER.into_iter().enumerate().filter(|_| typed.trim().is_empty()) {
             let (words, sign) = (self.page_name(n), &PAGES[n].1);
-            let r = rect(12., HEAD + 36. + place as f32 * 37., SECTIONS - 12., HEAD + 36. + place as f32 * 37. + ROW);
+            let r = rect(12., HEAD + 36. + place as f32 * 34., SECTIONS - 12., HEAD + 36. + place as f32 * 34. + 33.);
             let on = self.page == n;
             let hot = self.hot == Some(Hit::Section(n));
             if on || hot {
@@ -963,6 +962,7 @@ impl Edit {
             tiles_page::PAGE => self.tiles_page(),
             tiles_page::CORNERS => self.corners_page(),
             papers_page::PAGE => self.papers_page(),
+            desk_page::PAGE => self.desk_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
@@ -1676,25 +1676,6 @@ impl Edit {
             self.bar_list(middle, below);
         }
 
-        // ---- the widgets of the desktop itself: a press puts one there or takes it away
-        self.canvas.text("Desktop widgets", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
-        let on_desk = crate::desk::shown();
-        let wide = (RIGHT - LEFT - 5. * 8.) / 6.;
-        for (i, kind) in crate::desk::KINDS.iter().enumerate() {
-            let l = LEFT + i as f32 * (wide + 8.);
-            let tile = rect(l, below + 40., l + wide, below + 40. + 64.);
-            let (on, hot) = (on_desk.contains(&kind.0), self.hot == Some(Hit::Desk(i)));
-            let round = if self.square { 0. } else { rules::ROW + 2. };
-            self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
-            if on {
-                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
-            }
-            let sign = [0xE823u16, 0xE787, 0xE706, 0xE8D6, 0xE7F4, 0xE73A][i];
-            self.canvas.icon(sign, rect(tile.l, tile.t + 6., tile.r, tile.t + 36.), 18., look.text);
-            self.canvas.text_in(kind.1, rect(tile.l + 4., tile.t + 36., tile.r - 4., tile.b - 4.), Font::Small, look.text, Align::Center, false);
-            self.zones.push((tile, Hit::Desk(i)));
-        }
-
         // ---- every widget as a tile: a press puts it on the bar, or into the notch, or takes it off
         self.canvas.text(if notched { "Add to the notch" } else { "Add to bar" }, rect(middle + 16., HEAD + 4., RIGHT - 12., HEAD + 26.), Font::Small, look.dim);
         let battery = unsafe {
@@ -1738,8 +1719,7 @@ impl Edit {
             self.zones.push((tile, hit));
         }
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here
-        // Under the widgets of the desktop, so that the two never lie on each other.
-        let mut y = below + 40. + 64. + 12.;
+        let mut y = below + 12.;
         let clock = self.of_clock();
         if clock || self.by_place() {
             let mut x = LEFT;
@@ -1879,6 +1859,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.tiles.pad.is_some() {
                         let p = e.spot(l);
                         return e.pull_pad(p.x);
+                    }
+                    if e.cards.knob.is_some() {
+                        let p = e.spot(l);
+                        return e.pull_knob(p.x);
                     }
                     if let Some(hit) = e.slide {
                         let p = e.spot(l);
@@ -2028,6 +2012,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.pull_pad(p.x);
                         return e.redraw();
                     }
+                    if let Some(Hit::Desk(desk_page::Tap::Knob(i))) = e.at(l) {
+                        e.cards.knob = Some(i);
+                        SetCapture(hwnd);
+                        let p = e.spot(l);
+                        return e.pull_knob(p.x);
+                    }
                     if let Some(hit) = e.at(l).filter(|h| e.slides.iter().any(|s| s.0 == *h)) {
                         if e.page == 0 {
                             e.note(false);
@@ -2059,6 +2049,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.tiles.pad.take().is_some() {
                         _ = ReleaseCapture();
                         return e.apply();
+                    }
+                    if e.cards.knob.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.redraw();
                     }
                     if let Some(hit) = e.slide.take() {
                         _ = ReleaseCapture();
@@ -2139,7 +2133,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
@@ -2185,7 +2179,7 @@ fn sample_sign() -> Picture {
     Picture { key: "sample".into(), width: side, height: side, pixels }
 }
 
-fn pick_image(owner: HWND) -> Option<String> {
+pub fn pick_image(owner: HWND) -> Option<String> {
     pick_file(owner, w!("Pictures"), w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"))
 }
 
