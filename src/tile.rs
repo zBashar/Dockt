@@ -477,7 +477,7 @@ fn fits(window: isize) -> bool {
         GetWindowThreadProcessId(hwnd(window), Some(&mut owner));
         style.contains(WS_THICKFRAME | WS_MAXIMIZEBOX) && !owned && !more.contains(WS_EX_TOPMOST) && !more.contains(WS_EX_TOOLWINDOW)
             // Files being copied, and the dialogs of Windows, whatever they say about themselves.
-            && !matches!(crate::tasks::class_of(hwnd(window)).as_str(), "OperationStatusWindow" | "#32770") && owner != GetCurrentProcessId()
+            && !matches!(crate::tasks::class_of(hwnd(window)).as_str(), "OperationStatusWindow" | "#32770" | "KeptWork") && GetPropW(hwnd(window), windows::core::w!("KeptPick")).is_invalid() && owner != GetCurrentProcessId()
     }
 }
 
@@ -2191,7 +2191,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         // A window was opened or brought to the front while the others are aside: all come back.
                         if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
                             // While they go, Windows itself puts the next one to the front each time: nobody asked for that.
-                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 3000) || !g.known.contains(&window)) || chosen() {
+                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 3000) || !g.known.contains(&window) || crate::tasks::shown_since(window, g.since)) || chosen() {
                                 tiles.desktop(Some(window));
                             }
                             continue;

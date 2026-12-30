@@ -61,7 +61,7 @@ function Dot { $g.CopyFromScreen($X, 500, 0, 0, (New-Object Drawing.Size 4, 4));
 $themes = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 foreach ($way in "", "1") {
   $env:DOCKT_WARM = $way; if (-not $way) { Remove-Item Env:DOCKT_WARM -ErrorAction SilentlyContinue }; $name = if ($way) { "as with HDR" } else { "plain" }
-  Begin "turns$way" "look=Frosted`r`n"; Look | Out-Null; Say "turns$way-before"; $ramp = [L]::Ramp(); "ramp at rest $ramp, a point $(Dot)"
+  Begin "turns$way" "look=Frosted`r`nboard=music+switches|calendar+notes|weather+moon/timer`r`n"; Look | Out-Null; Say "turns$way-before"; $ramp = [L]::Ramp(); "ramp at rest $ramp, a point $(Dot)"
   Press "Tile(4)"; $n = Is "night"; "${name}: way $n, ramp $([L]::Ramp()), a point $(Dot)"; Look | Out-Null; Say "turns$way-on"
   Check ($n -in "1", "2") "${name}: the night light goes on by its tile"; if ($way) { Check ($n -eq "2") "it is made with the colours of the whole picture" } elseif ($n -eq "1") { Check ([L]::Ramp() -ne $ramp) "the screen has other colours" }
   # A new start: as it was left.
