@@ -114,6 +114,10 @@ pub fn start(path: &str) -> bool {
     if crate::items::start(path) {
         return true;
     }
+    // A name in Windows' own list of programs, even where it ends like a file.
+    if path.to_lowercase().starts_with("shell:") {
+        return open(path, "");
+    }
     // A program from the Store is started by the name Windows knows it by. Its file alone starts without the rights
     // that belong to it, and many of them then end again without a word.
     if let Some((name, maker, _)) = package_of(path) {

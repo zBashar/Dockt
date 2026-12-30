@@ -27,6 +27,8 @@ mod ways_page;
 mod style_page;
 #[path = "papers_page.rs"]
 pub mod papers_page;
+#[path = "desk_page.rs"]
+pub mod desk_page;
 
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
@@ -50,9 +52,9 @@ const ROW: f32 = 30.;
 const ROWS: usize = 8;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 17] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
+const PAGES: [(&str, u16); 18] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
 /// The order they stand in on the left.
-const ORDER: [usize; 14] = [0, 8, 11, 1, 2, 9, 10, 3, 4, ways_page::ALARMS, 5, ways_page::BACKUP, 6, 7];
+const ORDER: [usize; 15] = [0, 8, 11, 12, 1, 2, 9, 10, 3, 4, ways_page::ALARMS, 5, ways_page::BACKUP, 6, 7];
 
 impl Edit {
     /// What a section is called: the one of the bar goes by what stands at the top now.
@@ -63,7 +65,7 @@ impl Edit {
 
 /// Whether a section is one column that scrolls.
 fn scrolls(page: usize) -> bool {
-    matches!(page, 0 | 1 | 2 | 3 | 5 | 8 | 9 | 11..=16)
+    matches!(page, 0 | 1 | 2 | 3 | 5 | 8 | 9 | 11..=17)
 }
 
 /// After how many seconds the song goes small.
@@ -76,7 +78,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 141] = [
+const FIND: [(&str, usize); 145] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -93,15 +95,15 @@ const FIND: [(&str, usize); 141] = [
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Pin here", 2), ("Move to the left", 2), ("Move to the right", 2),
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
-    ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 4),
+    ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 12), ("Widget spacing", 12), ("Widget size", 12), ("Timer", 12), ("Notes", 12),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
     ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
-    ("Left click", 12), ("Middle click", 12), ("Right click", 12), ("Double click", 12), ("Show", 12), ("One icon per window", 12), ("Lock icons", 12), ("Icon opacity", 12), ("Shadow", 12), ("Reflection", 12),
-    ("Show names on hover", 12), ("Text size", 12), ("Show previews on hover", 12), ("Preview size", 12), ("Alignment", 12), ("Offset", 12), ("Layer", 12), ("Keep windows off the dock", 12), ("Show or hide shortcut", 12),
-    ("Delay before hiding", 12), ("Delay before showing", 12), ("Effect", 12), ("Only for maximized windows", 12), ("Hide after opening an app", 12), ("Show when an app needs attention", 12), ("When an app starts", 12), ("When an app needs attention", 12), ("Menu size", 12),
-    ("Choose an icon", 13), ("Launch options", 13), ("Always run as administrator", 13), ("Hide from the dock", 13), ("Commands on the dock", 13),
-    ("Alarms", 14), ("Repeat", 14), ("Backup", 15), ("Restore from a backup", 15), ("Reset", 15), ("Reset everything", 15), ("Battery saver", 5),
-    ("Add another dock", 16), ("Apps on this dock", 16), ("Show the background", 16),
+    ("Left click", 13), ("Middle click", 13), ("Right click", 13), ("Double click", 13), ("Show", 13), ("One icon per window", 13), ("Lock icons", 13), ("Icon opacity", 13), ("Shadow", 13), ("Reflection", 13),
+    ("Show names on hover", 13), ("Text size", 13), ("Show previews on hover", 13), ("Preview size", 13), ("Alignment", 13), ("Offset", 13), ("Layer", 13), ("Keep windows off the dock", 13), ("Show or hide shortcut", 13),
+    ("Delay before hiding", 13), ("Delay before showing", 13), ("Effect", 13), ("Only for maximized windows", 13), ("Hide after opening an app", 13), ("Show when an app needs attention", 13), ("When an app starts", 13), ("When an app needs attention", 13), ("Menu size", 13),
+    ("Choose an icon", 14), ("Launch options", 14), ("Always run as administrator", 14), ("Hide from the dock", 14), ("Commands on the dock", 14),
+    ("Alarms", 15), ("Repeat", 15), ("Backup", 16), ("Restore from a backup", 16), ("Reset", 16), ("Reset everything", 16), ("Battery saver", 5),
+    ("Add another dock", 17), ("Apps on this dock", 17), ("Show the background", 17),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 31] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside"];
@@ -196,8 +198,8 @@ enum Hit {
     /// Looks for a new version: the line on the page about Dockt (true), or the one under the sections.
     Newer(bool),
     Bring,
-    /// A widget on the desktop itself, there or not.
-    Desk(usize),
+    /// The page of the widgets on the desktop itself.
+    Desk(desk_page::Tap),
     /// How long a paused song keeps its pill.
     Rest(usize),
     /// The style of the dock's icons.
@@ -280,6 +282,7 @@ struct Edit {
     tiles: tiles_page::Tiling,
     ways: ways_page::Ways,
     papers: papers_page::Papers,
+    cards: desk_page::Cards,
     /// The style's wallpaper: 0 offered, 1 being drawn, 2 on the desktop.
     paper: usize,
     /// The small pictures of the style's wallpaper and cursor, and for what they were made.
@@ -644,11 +647,7 @@ impl Edit {
                 self.redraw();
                 return;
             }
-            Hit::Desk(i) => {
-                crate::desk::toggle(crate::desk::KINDS[i].0);
-                self.redraw();
-                return;
-            }
+            Hit::Desk(tap) => return self.desk_tap(tap),
             Hit::Add(i) => {
                 let name = MORE[i].0;
                 let on = !s.has(name);
@@ -906,7 +905,7 @@ impl Edit {
         }
         for (place, n) in ORDER.into_iter().enumerate().filter(|_| typed.trim().is_empty()) {
             let (words, sign) = (self.page_name(n), &PAGES[n].1);
-            let r = rect(12., HEAD + 36. + place as f32 * 32., SECTIONS - 12., HEAD + 36. + place as f32 * 32. + ROW);
+            let r = rect(12., HEAD + 36. + place as f32 * 30., SECTIONS - 12., HEAD + 36. + place as f32 * 30. + 29.);
             let on = ways_page::parent(self.page) == n;
             let hot = self.hot == Some(Hit::Section(n));
             if on || hot {
@@ -982,6 +981,7 @@ impl Edit {
             ways_page::DOCKS => self.docks_page(),
             ways_page::ALARMS => self.alarms_page(),
             ways_page::BACKUP => self.backup_page(),
+            desk_page::PAGE => self.desk_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
                 let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
@@ -1685,7 +1685,8 @@ impl Edit {
         let look = self.look;
         let card = if self.square { 0. } else { rules::CARD };
         let ground = alpha(look.text, 0.06);
-        let middle = LEFT + (RIGHT - LEFT) * 0.5;
+        // Every name on the tiles stands whole: they have the larger half.
+        let middle = LEFT + (RIGHT - LEFT) * if self.settings.notched() { 0.42 } else { 0.5 };
         let below = LIST + ROWS as f32 * ROW + 28.;
         self.canvas.fill(rect(LEFT, HEAD, middle - 4., below), ground, card);
         self.canvas.fill(rect(middle + 4., HEAD, RIGHT, below), ground, card);
@@ -1694,25 +1695,6 @@ impl Edit {
             self.notch_list(middle, below);
         } else {
             self.bar_list(middle, below);
-        }
-
-        // ---- the widgets of the desktop itself: a press puts one there or takes it away
-        self.canvas.text("Desktop widgets", rect(LEFT + 12., below + 12., RIGHT, below + 34.), Font::Small, look.dim);
-        let on_desk = crate::desk::shown();
-        let wide = (RIGHT - LEFT - 5. * 8.) / 6.;
-        for (i, kind) in crate::desk::KINDS.iter().enumerate() {
-            let l = LEFT + i as f32 * (wide + 8.);
-            let tile = rect(l, below + 40., l + wide, below + 40. + 64.);
-            let (on, hot) = (on_desk.contains(&kind.0), self.hot == Some(Hit::Desk(i)));
-            let round = if self.square { 0. } else { rules::ROW + 2. };
-            self.canvas.fill(tile, if on { alpha(look.accent, if hot { 0.34 } else { 0.24 }) } else { alpha(look.text, if hot { 0.14 } else { 0.07 }) }, round);
-            if on {
-                self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
-            }
-            let sign = [0xE823u16, 0xE787, 0xE706, 0xE8D6, 0xE7F4, 0xE73A][i];
-            self.canvas.icon(sign, rect(tile.l, tile.t + 6., tile.r, tile.t + 36.), 18., look.text);
-            self.canvas.text_in(kind.1, rect(tile.l + 4., tile.t + 36., tile.r - 4., tile.b - 4.), Font::Small, look.text, Align::Center, false);
-            self.zones.push((tile, Hit::Desk(i)));
         }
 
         // ---- every widget as a tile: a press puts it on the bar, or into the notch, or takes it off
@@ -1734,7 +1716,7 @@ impl Edit {
                 (sign, *words, self.settings.has(name), Hit::Add(i))
             }).collect()
         };
-        let across = if notched { 4 } else { 3 };
+        let across = 3;
         let gap = 6.;
         let each = (RIGHT - middle - 4. - 24. - gap * (across - 1) as f32) / across as f32;
         let high = ((below - 12. - LIST + gap) / tiles.len().div_ceil(across) as f32 - gap).min(44.);
@@ -1758,8 +1740,7 @@ impl Edit {
             self.zones.push((tile, hit));
         }
         // ---- what the weather, the sun, the prayers and the currency need, chosen right here
-        // Under the widgets of the desktop, so that the two never lie on each other.
-        let mut y = below + 40. + 64. + 12.;
+        let mut y = below + 12.;
         let clock = self.of_clock();
         if clock || self.by_place() {
             let mut x = LEFT;
@@ -1903,6 +1884,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.tiles.pad.is_some() {
                         let p = e.spot(l);
                         return e.pull_pad(p.x);
+                    }
+                    if e.cards.knob.is_some() {
+                        let p = e.spot(l);
+                        return e.pull_knob(p.x);
                     }
                     if let Some(hit) = e.slide {
                         let p = e.spot(l);
@@ -2058,6 +2043,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.pull_pad(p.x);
                         return e.redraw();
                     }
+                    if let Some(Hit::Desk(desk_page::Tap::Knob(i))) = e.at(l) {
+                        e.cards.knob = Some(i);
+                        SetCapture(hwnd);
+                        let p = e.spot(l);
+                        return e.pull_knob(p.x);
+                    }
                     if let Some(hit) = e.at(l).filter(|h| e.slides.iter().any(|s| s.0 == *h)) {
                         if e.page == 0 {
                             e.note(false);
@@ -2089,6 +2080,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.tiles.pad.take().is_some() {
                         _ = ReleaseCapture();
                         return e.apply();
+                    }
+                    if e.cards.knob.take().is_some() {
+                        _ = ReleaseCapture();
+                        return e.redraw();
                     }
                     if let Some(hit) = e.slide.take() {
                         _ = ReleaseCapture();
@@ -2169,7 +2164,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }
@@ -2237,7 +2232,7 @@ fn sample_sign() -> Picture {
     Picture { key: "sample".into(), width: side, height: side, pixels }
 }
 
-fn pick_image(owner: HWND) -> Option<String> {
+pub fn pick_image(owner: HWND) -> Option<String> {
     pick_file(owner, w!("Pictures"), w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"))
 }
 

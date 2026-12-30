@@ -7,11 +7,11 @@ use crate::docks;
 use crate::{alarms, items};
 
 /// The two further pages of the dock are reached from its own, and stand under it on the left.
-pub(super) const BEHAVES: usize = 12;
-pub(super) const APPS: usize = 13;
-pub(super) const ALARMS: usize = 14;
-pub(super) const BACKUP: usize = 15;
-pub(super) const DOCKS: usize = 16;
+pub(super) const BEHAVES: usize = 13;
+pub(super) const APPS: usize = 14;
+pub(super) const ALARMS: usize = 15;
+pub(super) const BACKUP: usize = 16;
+pub(super) const DOCKS: usize = 17;
 const DOCK: usize = 2;
 const TABS: [(usize, &str); 4] = [(DOCK, "Appearance"), (BEHAVES, "Behavior"), (APPS, "Apps and commands"), (DOCKS, "More docks")];
 /// Which of the lines one types into belong to these pages.

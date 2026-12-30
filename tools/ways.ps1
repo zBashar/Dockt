@@ -68,7 +68,7 @@ Mouse $two[0].x $two[0].y; Start-Sleep -Milliseconds 700; Look "docks" 0 0 $scre
 $three = @(Items-Of 3); Check ($three.Count -eq 1 -and $three[0].what -eq "Add") "an empty dock offers to add apps"
 On "DUNE"; Look-Foot "own-icon"
 Away
-foreach ($p in @(13, "behavior"), @(14, "apps"), @(15, "alarms"), @(16, "backup"), @(17, "docks"), @(3, "dock")) { Page $p[0]; Look-Window "$($p[1])" "DocktEdit"; if ($p[0] -in 13, 14, 15, 17) { foreach ($more in 1..$(if ($p[0] -eq 13) { 4 } else { 1 })) { Wheel 5; Look-Window "$($p[1])-$more" "DocktEdit" } } }
+foreach ($p in @(14, "behavior"), @(15, "apps"), @(16, "alarms"), @(17, "backup"), @(18, "docks"), @(3, "dock")) { Page $p[0]; Look-Window "$($p[1])" "DocktEdit"; if ($p[0] -in 14, 15, 16, 18) { foreach ($more in 1..$(if ($p[0] -eq 14) { 4 } else { 1 })) { Wheel 5; Look-Window "$($p[1])-$more" "DocktEdit" } } }
 # ---- Start: resting on an app says what the other mouse button does, and that is what it does
 Key @(0x1B); Start-Sleep 1; [W]::PostMessageW((Window "DocktFind"), 0x801E, $none, $none) | Out-Null; Start-Sleep 2
 function Start-State { [W]::PostMessageW((Window "DocktFind"), 0x8022, $none, $none) | Out-Null; Start-Sleep -Milliseconds 450; Get-Content "$f\find.txt" }
@@ -82,11 +82,11 @@ if ($z -match '^zone Grid\(2\) (\d+) (\d+)') {
 Key @(0x1B); Start-Sleep 1
 if ($OnlyPages) { Page 6; Wheel 4; Look-Window "windows" "DocktEdit"; Quit; "$fails failed"; if ($fails) { exit 1 }; exit 0 }
 # ---- the page of the behaviour changes the dock
-Page 13; Press "Way(To(1, 1))"; Check ((Get-Content "$f\ways.txt") -contains "middle=1") "a middle click brings to the front now"
+Page 14; Press "Way(To(1, 1))"; Check ((Get-Content "$f\ways.txt") -contains "middle=1") "a middle click brings to the front now"
 Wheel 60; Press "Way(Usual)"
 # ---- the further docks: taken away, one app less, and carried to another place by hand
-Page 17; Press "Way(DockOf(2))"; Wheel 40; Press "Way(DockGone)"; Check ((Get-Content "$f\dock-3.txt") -contains "on=0") "the third dock is gone"
-Page 17; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 3) "an app less on the second dock"; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 4) "and there again"
+Page 18; Press "Way(DockOf(2))"; Wheel 40; Press "Way(DockGone)"; Check ((Get-Content "$f\dock-3.txt") -contains "on=0") "the third dock is gone"
+Page 18; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 3) "an app less on the second dock"; Press "Way(DockApp(0))"; Check (@(Items-Of 2).Count -eq 4) "and there again"
 Key @(0x1B); Start-Sleep 1; $s = State-Of 2 | Where-Object { $_ -like "shelf *" }; $r = $s.Substring(6).Split(" ") | ForEach-Object { [int]$_ }
 function Between-Of { $i = @(Items-Of 2); [int]$i[1].x; [int](($i[1].y + $i[2].y) / 2) }
 $b = Between-Of; Mouse $b[0] $b[1]; $b = Between-Of; Mouse $b[0] $b[1]; [W]::mouse_event(2, 0, 0, 0, $none); foreach ($k in 1..20) { [W]::SetCursorPos($b[0] - $k * 12, $b[1] + $k * 2) | Out-Null; [W]::mouse_event(1, 1, 0, 0, $none); Start-Sleep -Milliseconds 30 }; Start-Sleep -Milliseconds 900; Look "docks-carried" 0 0 $screen.Width $screen.Height; [W]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Away
@@ -118,10 +118,10 @@ Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force
 while ((Get-Date) -lt $soon.AddSeconds(4 - $soon.Second)) { Start-Sleep 1 }
 Look "alarm" 0 0 $screen.Width 260; Start-Sleep 2; Check ((Apps).Count -ge 1) "the alarm opened its app"; Check ((Get-Content "$f\alarms.txt" | Select-Object -First 1) -like "0*") "an alarm that rings once is off afterwards"
 # ---- reset and back
-Page 16; Press "Way(Reset(0))"; Check ((Get-Process Dockt).Count -ge 1 -and (Test-Path "$f\ways.txt")) "one press resets nothing"; Look-Window "sure" "DocktEdit"
+Page 17; Press "Way(Reset(0))"; Check ((Get-Process Dockt).Count -ge 1 -and (Test-Path "$f\ways.txt")) "one press resets nothing"; Look-Window "sure" "DocktEdit"
 Press "Way(Reset(0))"; Start-Sleep 9; Check (-not (Test-Path "$f\ways.txt") -and -not (Test-Path "$f\own.txt")) "the second press resets the dock"; $made = @(Get-ChildItem "$f\backups" -ErrorAction SilentlyContinue); Check ($made.Count -eq 1) "a backup was made before: $($made.Name)"
 Check ((Get-Content "$f\settings.txt") -match "^language=$Language") "the rest of the settings stayed"
-Page 16; Press "Way(Own(0))"; Press "Way(Own(0))"; Start-Sleep 9; Check ((Get-Content "$f\ways.txt" -ErrorAction SilentlyContinue) -contains "hide-how=2" -and (Test-Path "$f\icons\00aa.img")) "the backup brings all of it back"
+Page 17; Press "Way(Own(0))"; Press "Way(Own(0))"; Start-Sleep 9; Check ((Get-Content "$f\ways.txt" -ErrorAction SilentlyContinue) -contains "hide-how=2" -and (Test-Path "$f\icons\00aa.img")) "the backup brings all of it back"
 Check (Get-Process Dockt -ErrorAction SilentlyContinue) "Dockt runs again"
 if (Test-Path "$f\crash.txt") { "FAILED  it stopped: $(Get-Content "$f\crash.txt")"; $script:fails++ }
 Quit; "$fails failed"; if ($fails) { exit 1 }

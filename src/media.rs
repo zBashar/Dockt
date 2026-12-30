@@ -19,6 +19,8 @@ pub enum Key {
     PlayPause,
     Next,
     Previous,
+    /// To this place in the song, in thousandths of a second.
+    Seek(u64),
 }
 
 /// The cover as pixels, at most `side` wide and high.
@@ -268,6 +270,12 @@ pub fn watch(window: Win, song: u32, picture: u32, keys: Receiver<Key>) {
                             Key::PlayPause => s.TryTogglePlayPauseAsync(),
                             Key::Next => s.TrySkipNextAsync(),
                             Key::Previous => s.TrySkipPreviousAsync(),
+                            Key::Seek(at) => {
+                                if let Ok(mut place) = PLACE.lock() {
+                                    (place.0, place.1) = (at, ticks());
+                                }
+                                s.TryChangePlaybackPositionAsync(at as i64 * 10_000)
+                            }
                         };
                     }
                     std::thread::sleep(std::time::Duration::from_millis(150));

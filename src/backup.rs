@@ -8,8 +8,8 @@ use crate::base::*;
 use std::io::{Read, Write};
 
 /// The files that go along, and the folders with pictures of one's own.
-const FILES: [&str; 27] = [
-    "settings.txt", "ways.txt", "pins.txt", "folders.txt", "order.txt", "plain.txt", "drawn.txt", "sign.img", "own.txt", "layouts.txt", "cursors.txt", "shortcuts.txt", "panel-order.txt", "desk.txt", "desk-look.txt",
+const FILES: [&str; 28] = [
+    "settings.txt", "ways.txt", "pins.txt", "menu.txt", "folders.txt", "order.txt", "plain.txt", "drawn.txt", "sign.img", "own.txt", "layouts.txt", "cursors.txt", "shortcuts.txt", "panel-order.txt", "desk.txt", "desk-look.txt",
     "note.txt", "world.txt", "photo.txt", "player.txt", "timer.txt", "todo.txt", "days.txt", "alarms.txt", "docks.txt", "dock-2.txt", "dock-3.txt", "dock-4.txt",
 ];
 const FOLDERS: [&str; 2] = ["icons", "own-cursors"];
