@@ -458,31 +458,23 @@ fn ready(tile: &Tile) -> bool {
     now == asked || took > 400
 }
 
-/// Whether a window is an ordinary one that has a single size. It gets a place too, or it would lie over the others, and
-/// stands in the middle of it.
-fn fixed(window: isize) -> bool {
-    let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd(window), GWL_STYLE) } as u32);
-    !style.contains(WS_THICKFRAME) && style.contains(WS_CAPTION | WS_MINIMIZEBOX)
-}
-
-/// Windows that can lie in a layout: the ordinary ones.
+/// Windows that can lie in a layout: those of programs, which can be pulled larger and fill the screen. Small ones that come
+/// and go (files being copied, questions, tools, all of one size) stay where their program puts them, as large as they are,
+/// and nothing makes room for them.
 fn fits(window: isize) -> bool {
     unsafe {
         let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd(window), GWL_STYLE) as u32);
-        let sized = style.contains(WS_THICKFRAME) || fixed(window);
         let more = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd(window), GWL_EXSTYLE) as u32);
+        let owned = GetWindow(hwnd(window), GW_OWNER).is_ok_and(|o| !o.is_invalid() && IsWindowVisible(o).as_bool());
         let mut owner = 0;
         GetWindowThreadProcessId(hwnd(window), Some(&mut owner));
-        sized && !more.contains(WS_EX_TOPMOST) && owner != GetCurrentProcessId()
+        style.contains(WS_THICKFRAME | WS_MAXIMIZEBOX) && !owned && !more.contains(WS_EX_TOPMOST) && !more.contains(WS_EX_TOOLWINDOW)
+            && crate::tasks::class_of(hwnd(window)) != "OperationStatusWindow" && owner != GetCurrentProcessId()
     }
 }
 
 /// The smallest a window says it can be, without its unseen edges.
 fn least(window: isize) -> [f32; 2] {
-    if fixed(window) {
-        let at = seen(window).0;
-        return [at[2] - at[0], at[3] - at[1]];
-    }
     let mut about = MINMAXINFO::default();
     unsafe {
         let mut out = 0usize;
@@ -563,6 +555,8 @@ struct Flight {
 
 #[derive(Default)]
 struct Tiles {
+    /// The order the windows came back in, and when: it is kept for a moment.
+    order: Option<(Vec<isize>, u64)>,
     /// A line is being pulled by its handle.
     pulls: bool,
     /// A line between windows was pulled, for the count of pictures.
@@ -767,7 +761,7 @@ impl Tiles {
             let float = self.float(&program) || (self.settled && !self.plan.join);
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: fixed(window), aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program, blank, owed: false };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program, blank, owed: false };
             if joins {
                 open_up(window);
             }
@@ -858,15 +852,6 @@ impl Tiles {
                 (r[i], r[i + 2]) = (r[i] - over, r[i + 2] - over);
             }
         }
-        for (n, r) in &mut out {
-            let t = &self.all[mine[*n]];
-            if fixed(t.window) {
-                for i in 0..2 {
-                    let spare = ((r[i + 2] - r[i] - t.least[i]) / 2.).max(0.).floor();
-                    (r[i], r[i + 2]) = (r[i] + spare, r[i] + spare + t.least[i]);
-                }
-            }
-        }
         out.sort_by_key(|o| o.0);
         out
     }
@@ -930,10 +915,6 @@ impl Tiles {
             let room = self.room(screen).0;
             for t in self.all.iter_mut().filter(|t| t.here && t.screen == screen && t.learnt.is_some_and(|r| r != room)) {
                 (t.least, t.learnt) = (least(t.window), None);
-            }
-            // Its one size is another one on a screen of another scale.
-            for t in self.all.iter_mut().filter(|t| t.here && t.screen == screen && !t.moving && fixed(t.window)) {
-                t.least = least(t.window);
             }
             self.rooms.push((screen, room));
             let Some(layout) = self.rule(screen) else {
@@ -1808,6 +1789,17 @@ impl Tiles {
         }
     }
 
+    /// Some programs, and Windows itself, bring a window to the front once more a moment after all are back.
+    fn keep_order(&mut self) {
+        let Some((all, since)) = &self.order else { return };
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        if self.gone.is_some() || ticks() - since > 900 || all.contains(&front) && all[0] != front {
+            self.order = None;
+        } else {
+            crate::glide::in_order(all);
+        }
+    }
+
     fn aside(&mut self) {
         let now = ticks();
         let Some(g) = &mut self.gone else { return };
@@ -1888,7 +1880,9 @@ impl Tiles {
             }
             // Each program opens its windows again in its own time: the last one would lie on top.
             if let Some(g) = &g {
-                crate::glide::in_order(&g.all.iter().map(|a| a.0).collect::<Vec<_>>());
+                let all: Vec<isize> = g.all.iter().map(|a| a.0).collect();
+                crate::glide::in_order(&all);
+                self.order = Some((all, now));
                 unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
             }
             self.stage.over = false;
@@ -2138,7 +2132,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                 }
             } else {
                 tiles.before = None;
-                let wait = if due > 0 { due.saturating_sub(ticks()).clamp(1, 500) as u32 } else if tiles.plan.on || tiles.gone.is_some() { 500 } else { u32::MAX };
+                let wait = if due > 0 { due.saturating_sub(ticks()).clamp(1, 500) as u32 } else if tiles.order.is_some() { 120 } else if tiles.plan.on || tiles.gone.is_some() { 500 } else { u32::MAX };
                 MsgWaitForMultipleObjects(None, false, wait, QS_ALLINPUT);
             }
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
@@ -2259,6 +2253,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                 tiles.flying();
             }
             tiles.beside();
+            tiles.keep_order();
             if ticks().saturating_sub(cared) > 500 {
                 cared = ticks();
                 if tiles.plan.on && tiles.held.is_none() && tiles.gone.is_none() {

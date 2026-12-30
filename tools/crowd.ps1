@@ -45,7 +45,7 @@ foreach ($size in @(1920, 1080), @(2560, 1440), @(5120, 1440)) {
   foreach ($step in $steps) { [M]::SetCursorPos($at.Left + 900, $at.Top + 500) | Out-Null; $p = & $step; if ($p) { $own += $p }; Start-Sleep 5; $count++
     # A program can take long to open: what lies wrong has to lie so once more a little later.
     foreach ($look in 1..3) {
-    $all = [M]::All($at.Left, $at.Top, $at.Right, $at.Bottom) | ForEach-Object { $v = $_ -split ' ', 5; [pscustomobject]@{ l = [int]$v[0]; t = [int]$v[1]; r = [int]$v[2]; b = [int]$v[3]; name = $v[4] } }; $all = @($all); $half = @(); $shared = @()
+    $all = [M]::All($at.Left, $at.Top, $at.Right, $at.Bottom) | ForEach-Object { $v = $_ -split ' ', 5; [pscustomobject]@{ l = [int]$v[0]; t = [int]$v[1]; r = [int]$v[2]; b = [int]$v[3]; name = $v[4] } }; $all = @($all | Where-Object { $_.name -ne "Fixed" }); $half = @(); $shared = @()
     for ($i = 0; $i -lt $all.Count; $i++) { for ($k = $i + 1; $k -lt $all.Count; $k++) { $a = $all[$i]; $b = $all[$k]; $w = [Math]::Min($a.r, $b.r) - [Math]::Max($a.l, $b.l); $h = [Math]::Min($a.b, $b.b) - [Math]::Max($a.t, $b.t); if ($w -le 2 -or $h -le 2) { continue }
       # The front one comes first: what lies behind it is covered wholly, or it is not a shared place.
       if ($b.l -ge $a.l - 2 -and $b.t -ge $a.t - 2 -and $b.r -le $a.r + 2 -and $b.b -le $a.b + 2) { $shared += "$($b.name) behind $($a.name)" } else { $half += "$($a.name) over $($b.name) by ${w}x$h" } } }

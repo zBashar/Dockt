@@ -161,7 +161,19 @@ fn photograph(window: isize) -> Option<Raw> {
             _ = GdiFlush();
             SelectObject(ours, was);
             // Nothing but black: it was not drawn for us.
-            let all = std::slice::from_raw_parts(bits as *const u32, wide as usize * tall as usize);
+            let all = std::slice::from_raw_parts_mut(bits as *mut u32, wide as usize * tall as usize);
+            // Its thin line and what is unseen around it come out black: they take on what lies beside them.
+            let (w, h) = (wide as usize, tall as usize);
+            let rim = |e: f32| (e.abs().round() as usize + 2).min(w.min(h) / 4);
+            let (l, right, low) = (rim(made.edge[0]), w - 1 - rim(made.edge[2]), h - 1 - rim(made.edge[3]));
+            for row in all.chunks_exact_mut(w) {
+                let (a, b) = (row[l], row[right]);
+                row[..l].fill(a);
+                row[right + 1..].fill(b);
+            }
+            for y in low + 1..h {
+                all.copy_within(low * w..(low + 1) * w, y * w);
+            }
             raw = (taken && all.iter().step_by(997).any(|p| p & 0x00F0_F0F0 != 0)).then_some(made);
         }
         _ = DeleteDC(ours);

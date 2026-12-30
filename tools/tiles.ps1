@@ -269,12 +269,13 @@ $f1 = Find "One"
 foreach ($n in $names) { Get-Process | Where-Object { $_.MainWindowTitle -eq "Window $n" } | Stop-Process -Force }; Start-Sleep 1
 $plain = $form
 $form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.MinimumSize = New-Object Drawing.Size 900, 500;'; Window "Wide" 100 100 "Maroon"; Wait-Window "Wide"
-$form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.FormBorderStyle = "FixedSingle"; $f.MaximizeBox = $false;'; Window "Fixed" 300 200 "Olive"; Wait-Window "Fixed"
+$form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.FormBorderStyle = "FixedSingle"; $f.MaximizeBox = $false;'; Window "Fixed" 300 200 "Olive"; Wait-Window "Fixed"; Start-Sleep 1; $asked = [L]::Seen((Find "Fixed")); $asked = @(($asked[2] - $asked[0]), ($asked[3] - $asked[1]), $asked[0])
 $form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.WindowState = "Maximized";'; Window "Full" 200 150 "Navy"; Wait-Window "Full"
 $form = $plain -creplace [regex]::Escape('$f.TopMost = $false;'), '$f.Add_Resize({ [Threading.Thread]::Sleep(70) }); $f.Add_Paint({ [Threading.Thread]::Sleep(70) });'; Window "Slow" 400 250 "Purple"; Wait-Window "Slow"; $form = $plain
 Start-Sleep 3; $names = "Wide", "Fixed", "Full", "Slow"; $k = Rects; Picture "tiles-stubborn"; Tiles
 $some = [ordered]@{}; "Wide", "Full", "Slow" | ForEach-Object { $some[$_] = $k[$_] }
 Check (Clear-Apart $some) "a window that stays wide, one that filled the screen and a slow one lie side by side: $(Text $k)"
+Check ([Math]::Abs($k["Fixed"][2] - $k["Fixed"][0] - $asked[0]) -le 2 -and [Math]::Abs($k["Fixed"][3] - $k["Fixed"][1] - $asked[1]) -le 2 -and $k["Fixed"][0] -eq $asked[2]) "a small one of one size is left where it was, as large as it was: $($k["Fixed"])"
 Check ($k["Wide"][2] - $k["Wide"][0] -ge 880) "the wide one keeps its smallest size and the others make room"
 foreach ($l in 6, 3, 1, 0) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 200; if ($l -eq 6) { Picture "tiles-stubborn-half" }; Start-Sleep -Milliseconds 1600 }; "with a slow program:"; Glides
 # ---- a line pulled beside a slow program, to and fro
