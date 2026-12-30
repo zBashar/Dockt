@@ -787,6 +787,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Dark mode", "الوضع الداكن"),
     ("lit", "مضاء"),
     ("Minutes", "الدقائق"),
+    ("Quick timers", "مؤقّتات سريعة"),
+    ("Set time", "ضبط الوقت"),
     ("Until turned off", "حتى إيقافه"),
     ("14:30 Call the studio", "14:30 الاتصال بالاستوديو"),
     ("Notification settings", "إعدادات الإشعارات"),

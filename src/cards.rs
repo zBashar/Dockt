@@ -63,6 +63,8 @@ pub enum What {
     Clear,
     Length,
     Quick,
+    Unquick,
+    Newquick,
     Less,
     More,
     Start,
@@ -87,6 +89,8 @@ enum Typing {
     Entry,
     City,
     Length,
+    /// One more button of the timer.
+    Quick,
     Note,
 }
 
@@ -201,10 +205,11 @@ impl Pen<'_> {
         let size = (size * r.w() / whole).max(size * 0.72);
         let mut cut = text.to_string();
         while cut.chars().count() > 1 && wide(&cut, size) > r.w() {
-            cut.pop();
+            // The dots of the last round first: without that it would never get shorter.
             if cut.ends_with('…') {
                 cut.pop();
             }
+            cut.pop();
             cut.truncate(cut.trim_end().len());
             cut.push('…');
         }
@@ -366,7 +371,7 @@ impl Card {
         }
         let date = format!("{}, {} {}", words::said(DAYS[now.wDayOfWeek.min(6) as usize]), now.wDay, words::said(MONTHS[now.wMonth.clamp(1, 12) as usize - 1]));
         p.big(&date, rect(inner.l + 2., inner.b - 32., inner.r - 44., inner.b), 18., false, p.look.dim, Align::Left);
-        p.sign(rect(inner.r - 32., inner.b - 32., inner.r, inner.b), 0xE916, 16., (What::Timer, 0));
+        p.sign(rect(inner.r - 24., inner.b - 32., inner.r + 8., inner.b), 0xE916, 16., (What::Timer, 0));
         p.zone(whole, (What::Face, 1));
     }
 
@@ -545,10 +550,10 @@ impl Card {
             _ => {
                 let (sky, sign) = crate::weather::sky(w.code);
                 p.big(&format!("{:.0}°", w.degrees), rect(inner.l, inner.t - 4., inner.r - 84., inner.t + 84.), 72., true, p.look.text, Align::Left);
-                p.c.icon(sign, rect(inner.r - 80., inner.t, inner.r - 16., inner.t + 72.), 48., p.look.text);
+                p.c.icon(sign, rect(inner.r - 56., inner.t, inner.r + 2., inner.t + 72.), 48., p.look.text);
                 // The town is a button of its own: it can be changed right here.
                 let wide = (p.c.measure(&glance.town, Font::Body) + 36.).min(150.);
-                let town = rect(inner.r - 10. - wide, inner.b - 32., inner.r - 10., inner.b);
+                let town = rect(inner.r + 6. - wide, inner.b - 32., inner.r + 6., inner.b);
                 p.big(sky, rect(inner.l + 2., inner.b - 32., town.l - 8., inner.b), 18., false, p.look.dim, Align::Left);
                 if p.over((What::City, 0)) {
                     p.c.fill(town, p.look.hover, p.round(10.));
@@ -561,7 +566,7 @@ impl Card {
         // Which of the three pages this is.
         for n in 0..3 {
             let on = n == self.page;
-            p.c.circle(dot(whole.r - 14., (whole.t + whole.b) / 2. + (n as f32 - 1.) * 12.), if on { 3. } else { 2.5 }, if on { p.look.text } else { alpha(p.look.text, 0.3) });
+            p.c.circle(dot(whole.r - 10., (whole.t + whole.b) / 2. + (n as f32 - 1.) * 10.), if on { 3. } else { 2.5 }, if on { p.look.text } else { alpha(p.look.text, 0.3) });
         }
         p.zone(whole, (What::Face, 0));
     }
@@ -819,20 +824,37 @@ impl Card {
         } else {
             p.c.arc(mid, radius, left as f32 / whole.max(1) as f32, if paused { look.dim } else { look.accent }, thick);
         }
-        let figures = rect(mid.x - 48., mid.y - 22., mid.x + 48., mid.y + 22.);
+        let figures = rect(mid.x - 48., mid.y - 20., mid.x + 48., mid.y + 20.);
+        // Each part of the time by itself: the wheel over it, or the arrows above and under it, change only that one.
+        let shown = left.div_ceil(1000) * 1000;
+        let mut units = timer::units(shown).to_vec();
+        if p.c.mirrored() {
+            units.reverse();
+        }
+        let part = |n: usize| {
+            let (wide, half) = (if units.len() == 3 { 26. } else { 40. }, (units.len() - 1) as f32 / 2.);
+            let x = mid.x + (n as f32 - half) * wide;
+            rect(x - wide / 2., figures.t, x + wide / 2., figures.b)
+        };
         if keys && self.typing == Typing::Length {
             let typed = self.typed.clone();
             let wide = p.c.measure(if typed.is_empty() { "10:00" } else { &typed }, Font::Title).min(88.);
             let room = rect(mid.x - wide / 2., figures.t, mid.x + wide / 2. + 8., figures.b);
             self.line.draw(p.c, &typed, "10:00", room, Font::Title, look);
         } else {
-            if p.over((What::Length, 0)) {
-                p.c.fill(figures, look.hover, p.round(12.));
+            for (n, unit) in units.iter().enumerate().filter(|_| !runs && !rang) {
+                let (r, hit) = (part(n), (What::Length, *unit as usize));
+                let (up, down) = ((What::More, *unit as usize), (What::Less, *unit as usize));
+                if p.over(hit) || p.over(up) || p.over(down) {
+                    p.c.fill(r, look.hover, p.round(10.));
+                }
+                for (hit, sign, at) in [(up, 0xE70Eu16, rect(r.l, r.t - 20., r.r, r.t)), (down, 0xE70D, rect(r.l, r.b, r.r, r.b + 20.))] {
+                    p.c.icon(sign, at, 10., if p.over(hit) { look.text } else { look.dim });
+                    p.zone(at, hit);
+                }
+                p.zone(r, hit);
             }
             p.big(&if rang { "Time's up".to_string() } else { timer::said(left.div_ceil(1000)) }, figures.inset(4., 0.), if rang { 19. } else { 30. }, true, look.text, Align::Center);
-        }
-        if !runs && !rang {
-            p.zone(figures, (What::Length, 0));
         }
         let (x, r) = (inner.l + 148., inner.r);
         let rows = [(inner.t, 32.), (inner.t + 44., 32.), (inner.b - 40., 40.)];
@@ -858,15 +880,33 @@ impl Card {
             p.button(stop, "", false, (What::Stop, 0));
             p.c.icon(0xE711, stop, 13., look.text);
         } else {
+            // The person's own lengths, and after them the place for one more.
             let each = (r - x - 16.) / 3.;
-            for (n, q) in timer::quick().iter().enumerate() {
-                let chip = rect(x + n as f32 * (each + 8.), rows[0].0, x + n as f32 * (each + 8.) + each, rows[0].0 + 32.);
+            let slot = |n: usize| rect(x + (n % 3) as f32 * (each + 8.), rows[n / 3].0, x + (n % 3) as f32 * (each + 8.) + each, rows[n / 3].0 + 32.);
+            let quick = timer::quick();
+            for (n, q) in quick.iter().enumerate() {
+                let (chip, off) = (slot(n), (What::Unquick, n));
+                if p.over((What::Quick, n)) || p.over(off) {
+                    p.zone(rect(chip.r - 16., chip.t - 4., chip.r + 4., chip.t + 14.), off);
+                }
                 p.chip(chip, &timer::short(*q), *q == whole, (What::Quick, n));
+                if p.over((What::Quick, n)) || p.over(off) {
+                    let at = dot(chip.r - 5., chip.t + 5.);
+                    p.c.circle(at, 8., if p.over(off) { look.accent } else { look.text });
+                    p.c.icon(0xE711, rect(at.x - 8., at.y - 8., at.x + 8., at.y + 8.), 7., if p.over(off) { look.on_accent } else if look.text.r > 0.5 { rgb(0x202020, 1.) } else { rgb(0xFFFFFF, 1.) });
+                }
             }
-            for (n, sign) in [0xE738u16, 0xE710].into_iter().enumerate() {
-                let hit = (if n == 0 { What::Less } else { What::More }, 0);
-                p.button(place(1, n), "", false, hit);
-                p.c.icon(sign, place(1, n), 13., look.text);
+            if quick.len() < timer::QUICKS {
+                let (chip, hit) = (slot(quick.len()), (What::Newquick, 0));
+                if keys && self.typing == Typing::Quick {
+                    p.c.fill(chip, alpha(look.text, 0.08), p.round(10.));
+                    p.c.stroke(chip.inset(0.75, 0.75), look.accent_edge, p.round(10.), 1.5);
+                    let typed = self.typed.clone();
+                    self.line.draw(p.c, &typed, "15", rect(chip.l + 8., chip.t, chip.r - 4., chip.b), Font::Body, look);
+                } else {
+                    p.chip(chip, "", false, hit);
+                    p.c.icon(0xE710, chip, 12., look.text);
+                }
             }
             p.button(rect(x, rows[2].0, r, inner.b), "Start", true, (What::Start, 0));
         }
@@ -1100,7 +1140,10 @@ impl Card {
     /// The wheel over the card. True: it was meant for it.
     pub fn wheel(&mut self, by: f32) -> bool {
         match self.name() {
-            "timer" if timer::end().is_none() => self.longer(if by > 0. { 60_000 } else { -60_000 }),
+            "timer" if !timer::rang() => {
+                let unit = self.hot.filter(|h| matches!(h.0, What::Length | What::More | What::Less) && timer::end().is_none()).map_or(60, |h| h.1 as u64);
+                timer::step(unit, by > 0.);
+            }
             "calendar" if self.day == 0 => (self.month, self.turned) = (self.month - by.signum() as i32, ticks()),
             _ if self.most > 0. => self.scroll = (self.scroll - by * ROW * 1.5).clamp(0., self.most),
             _ => return false,
@@ -1108,17 +1151,10 @@ impl Card {
         true
     }
 
-    fn longer(&mut self, by: i64) {
-        let now = timer::whole() as i64;
-        // From an uneven length to the next whole minute.
-        let to = if by > 0 { now / 60_000 * 60_000 + by } else { (now + 59_999) / 60_000 * 60_000 + by };
-        timer::set(to.clamp(60_000, timer::LONGEST as i64 / 60_000 * 60_000) as u64);
-    }
-
     pub fn press(&mut self, c: &Canvas, hit: Hit, x: f32, y: f32) -> Wish {
         use crate::media::Key;
         let (what, n) = hit;
-        if !matches!(what, What::Add | What::Words | What::Length | What::Note) {
+        if !matches!(what, What::Add | What::Words | What::Length | What::Newquick | What::Note) {
             self.leave();
         }
         match what {
@@ -1194,11 +1230,13 @@ impl Card {
                 self.line.all();
                 return wish;
             }
-            What::Quick => timer::set(timer::quick()[n.min(2)]),
-            What::Less => self.longer(-60_000),
+            What::Quick => _ = timer::quick().get(n).map(|q| timer::set(*q)),
+            What::Unquick => timer::unkeep(n),
+            What::Newquick => return self.write(Typing::Quick, String::new()),
+            What::Less => timer::step(n as u64, false),
             What::More if timer::rang() => timer::start(n.max(1) as u64 * 60_000),
             What::More if timer::end().is_some() => timer::more(n.max(1) as u64 * 60_000),
-            What::More => self.longer(60_000),
+            What::More => timer::step(n as u64, true),
             What::Start if n == 1 => timer::count(),
             What::Start if timer::end().is_some() => timer::pause(),
             What::Start => timer::start(timer::whole()),
@@ -1281,9 +1319,11 @@ impl Card {
                     Typing::Task => lists::add(lists::TODO, &typed),
                     Typing::Entry => lists::for_day(&crate::sheet::day_name(self.day), &typed),
                     Typing::City if !typed.is_empty() => self.town(&typed),
-                    Typing::Length => {
+                    Typing::Length => _ = timer::read(&typed).map(timer::start),
+                    Typing::Quick => {
                         if let Some(long) = timer::read(&typed) {
-                            timer::start(long);
+                            timer::keep(long);
+                            timer::set(long);
                         }
                     }
                     _ => {}

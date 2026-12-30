@@ -147,8 +147,12 @@ enum Hit {
     Part(usize),
     /// A card, by its number among `board::PARTS`.
     Card(usize),
-    /// So many minutes on the timer; 0 stops it.
-    Minutes(u32),
+    /// Starts the timer: 0 with the length it is set to, else with one of the person's own; stops it. Its page, with the
+    /// length being typed, or one more button.
+    Quick(usize),
+    Halt,
+    Length,
+    Newquick,
     /// While the board is arranged: a whole part, the sign that takes it off, one that can be put on, and what stands
     /// beside them: done, as it was at first, all settings.
     Whole(usize),
@@ -1425,6 +1429,7 @@ impl Notch {
         let owner = match hit {
             Hit::Day(_) => CALENDAR,
             Hit::Note | Hit::Notes => NOTE,
+            Hit::Length | Hit::Newquick => TIMER,
             _ if self.place_of(SWITCHES).is_none() => TIMER,
             _ => SWITCHES,
         };
@@ -1500,7 +1505,7 @@ impl Notch {
                 }
                 None => self.page(1, hit),
             },
-            Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(self.settings.minutes as u64) }),
+            Hit::Tile(4) => crate::bar::timer(if self.given.timer.is_some() { None } else { Some(0) }),
             // The board makes way for what the windows do.
             Hit::Tile(_) => {
                 self.done();
@@ -1542,7 +1547,12 @@ impl Notch {
                 }
             }
             Hit::Whole(_) => {}
-            Hit::Minutes(m) => crate::bar::timer((m > 0).then_some(m as u64)),
+            Hit::Quick(n) => crate::bar::timer(Some(n)),
+            Hit::Halt => crate::bar::timer(None),
+            Hit::Length | Hit::Newquick => {
+                self.page(9, hit);
+                crate::sheet::type_time(hit == Hit::Newquick);
+            }
             Hit::Card(part) => match PARTS[part].name {
                 "bin" => {
                     self.done();
@@ -2359,21 +2369,41 @@ impl Notch {
             self.canvas.icon(0xE916, rect(middle.x - 14., middle.y - 14., middle.x + 14., middle.y + 14.), 16., look.text);
             self.canvas.large(&self.beside(), rect(r.l + 76., y - 20., r.r - 84., y + 20.), 26., true, look.text, Align::Left);
             let stop = rect(r.r - 76., y - 17., r.r, y + 17.);
-            self.plate(stop, Hit::Minutes(0), false, 17.);
+            self.plate(stop, Hit::Halt, false, 17.);
             return self.canvas.text_in("Stop", stop, Font::Body, look.text, Align::Center, false);
         }
-        self.canvas.icon(0xE916, rect(middle.x - 14., middle.y - 14., middle.x + 14., middle.y + 14.), 16., look.text);
-        self.canvas.text("Timer", rect(r.l + 72., r.t, r.r, r.t + 24.), Font::Strong, look.text);
-        let mut lengths: Vec<u32> = crate::timer::quick().iter().filter(|q| *q % 60_000 == 0).map(|q| (q / 60_000) as u32).chain([self.settings.minutes]).collect();
-        lengths.sort_unstable();
-        lengths.dedup();
-        let (gap, n) = (6., lengths.len() as f32);
-        let w = ((r.r - r.l - 72. + gap) / n - gap).min(56.);
-        for (i, m) in lengths.into_iter().enumerate() {
-            let x = r.l + 72. + i as f32 * (w + gap);
-            let t = rect(x, r.t + 30., x + w, r.t + 62.);
-            self.plate(t, Hit::Minutes(m), false, 16.);
-            self.canvas.text_in(&m.to_string(), t, Font::Strong, look.text, Align::Center, false);
+        // The ring starts it, the time beside it is typed over, and under that are the person's own lengths.
+        let ring = rect(middle.x - 24., middle.y - 24., middle.x + 24., middle.y + 24.);
+        let light = self.lit(Hit::Quick(0));
+        self.canvas.circle(middle, 21., alpha(look.accent, 0.16 + 0.2 * light));
+        self.canvas.icon(0xE768, ring, 16., look.text);
+        self.zones.push((ring, Hit::Quick(0)));
+        let says = crate::timer::said(crate::timer::whole() / 1000);
+        let time = rect(r.l + 72., r.t - 4., r.l + 72. + 14.5 * says.len() as f32 + 18., r.t + 26.);
+        let light = self.lit(Hit::Length);
+        if light > 0. {
+            self.canvas.fill(rect(time.l - 8., time.t, time.r, time.b), alpha(look.text, 0.1 * light), if self.square { 0. } else { 10. });
+        }
+        self.canvas.large(&says, time, 24., true, look.text, Align::Left);
+        self.zones.push((rect(time.l - 8., time.t, time.r, time.b), Hit::Length));
+        self.canvas.text_in("Set time", rect(time.r + 4., time.t, r.r, time.b), Font::Small, alpha(look.dim, light), Align::Right, false);
+        // As many as there is room for, and always the place for one more.
+        let quick = crate::timer::quick();
+        let gap = 6.;
+        let wide = r.r - r.l - 72. + gap;
+        let shown = quick.len().min((wide / 40.) as usize - 1);
+        let w = (wide / (shown + 1) as f32 - gap).min(56.);
+        for n in 0..=shown {
+            let x = r.l + 72. + n as f32 * (w + gap);
+            let t = rect(x, r.t + 32., x + w, r.t + 64.);
+            if n == shown {
+                // With all six kept it leads to where they are changed.
+                self.plate(t, Hit::Newquick, false, 16.);
+                self.canvas.icon(if quick.len() < crate::timer::QUICKS { 0xE710 } else { 0xE70F }, t, 12., look.text);
+            } else {
+                self.plate(t, Hit::Quick(n + 1), false, 16.);
+                self.canvas.text_in(&crate::timer::short(quick[n]), t, if quick[n] % 60_000 == 0 { Font::Strong } else { Font::Small }, look.text, Align::Center, false);
+            }
         }
     }
 
@@ -2431,7 +2461,7 @@ impl Notch {
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
             (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
             (0xE708, "Awake", on(self.given.awake), self.given.awake),
-            if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available with HDR").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::words::with("{} min", &[&self.settings.minutes.to_string()]), |_| self.beside()), self.given.timer.is_some()) },
+            if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available with HDR").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::timer::spoken(crate::timer::whole()), |_| self.beside()), self.given.timer.is_some()) },
             (0xF0E2, "Tiling", layout, self.settings.tiling),
         ];
         let (gap, tall) = (10., 56.);

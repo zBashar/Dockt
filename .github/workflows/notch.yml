@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [column, answers, page, styles]
+        part: [column, answers, timer, page, styles]
     steps:
       - uses: actions/download-artifact@v7
         with:

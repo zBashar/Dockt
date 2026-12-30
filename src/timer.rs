@@ -11,15 +11,16 @@ struct Kept {
     end: u64,
     /// What was left when it was paused. 0: it is not paused.
     left: u64,
-    /// The lengths one press starts, the one used last first.
-    quick: [u64; 3],
+    /// The lengths the person keeps as buttons, the shortest first.
+    quick: Vec<u64>,
     /// The stopwatch: since when it runs (0: it stands), what it had counted before, and its last lap and when that was.
     since: u64,
     counted: u64,
     laps: Vec<u64>,
 }
 
-const USUAL: Kept = Kept { whole: 600_000, end: 0, left: 0, quick: [600_000, 300_000, 1_500_000], since: 0, counted: 0, laps: Vec::new() };
+/// So many buttons at most.
+pub const QUICKS: usize = 6;
 pub const LONGEST: u64 = 24 * 3_600_000 - 1000;
 
 /// What is kept, and when it rang last (`ticks`).
@@ -39,20 +40,27 @@ fn file() -> String {
 }
 
 impl Kept {
-    fn written(&self) -> String {
-        let laps: Vec<String> = self.laps.iter().map(|l| l.to_string()).collect();
-        format!("timer {} {} {}\r\nquick {} {} {}\r\nstopwatch {} {} {}\r\n", self.whole, self.end, self.left, self.quick[0], self.quick[1], self.quick[2], self.since, self.counted, laps.join(" "))
+    fn usual(whole: u64) -> Kept {
+        Kept { whole, end: 0, left: 0, quick: vec![300_000, 600_000, 1_500_000], since: 0, counted: 0, laps: Vec::new() }
     }
 
-    fn from(text: &str, now: u64) -> Kept {
-        let mut k = USUAL;
+    fn written(&self) -> String {
+        let all = |of: &[u64]| of.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(" ");
+        format!("timer {} {} {}\r\nquick {}\r\nstopwatch {} {} {}\r\n", self.whole, self.end, self.left, all(&self.quick), self.since, self.counted, all(&self.laps))
+    }
+
+    fn from(text: &str, now: u64, whole: u64) -> Kept {
+        let mut k = Kept::usual(whole);
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let name = words.next().unwrap_or_default();
             let n: Vec<u64> = words.filter_map(|w| w.parse().ok()).collect();
             match (name, n.as_slice()) {
                 ("timer", [whole, end, left]) if (1000..=LONGEST).contains(whole) => (k.whole, k.end, k.left) = (*whole, *end, (*left).min(LONGEST)),
-                ("quick", [a, b, c]) if n.iter().all(|q| (1000..=LONGEST).contains(q)) => k.quick = [*a, *b, *c],
+                ("quick", _) => {
+                    k.quick = Vec::new();
+                    n.iter().for_each(|q| k.keep(*q));
+                }
                 ("stopwatch", [since, counted, laps @ ..]) if *since <= now => (k.since, k.counted, k.laps) = (*since, *counted, laps.to_vec()),
                 _ => {}
             }
@@ -64,17 +72,31 @@ impl Kept {
         k
     }
 
-    /// The length was used: it is among the quick ones from now on, in place of the one not used for the longest time.
-    fn learn(&mut self, length: u64) {
-        let at = self.quick.iter().position(|q| *q == length).unwrap_or(2);
-        self.quick[..=at].rotate_right(1);
-        self.quick[0] = length;
+    /// One more button, in its place among the others.
+    fn keep(&mut self, length: u64) {
+        if self.quick.len() < QUICKS && !self.quick.contains(&length) && (1000..=LONGEST).contains(&length) {
+            self.quick.push(length);
+            self.quick.sort_unstable();
+        }
+    }
+
+    /// A step up or down of one unit (in seconds: 3600, 60 or 1, which goes by five). Never under it, never to nothing.
+    fn stepped(ms: u64, unit: u64, up: bool) -> u64 {
+        let by = if unit == 1 { 5 } else { unit };
+        let now = ms / 1000;
+        let to = match (unit, up) {
+            (1, true) => (now / by + 1) * by,
+            (1, false) => now.saturating_sub(1) / by * by,
+            (_, true) => now + by,
+            _ => now.saturating_sub(by),
+        };
+        if to == 0 { ms } else { (to * 1000).min(LONGEST) }
     }
 }
 
 fn with<R>(f: impl FnOnce(&mut Kept) -> R) -> R {
     let mut the = THE.lock().unwrap_or_else(|e| e.into_inner());
-    let kept = the.get_or_insert_with(|| Kept::from(&std::fs::read_to_string(file()).unwrap_or_default(), now()));
+    let kept = the.get_or_insert_with(|| Kept::from(&std::fs::read_to_string(file()).unwrap_or_default(), now(), crate::settings::Settings::load().minutes as u64 * 60_000));
     let before = kept.clone();
     let out = f(kept);
     if *kept != before {
@@ -98,10 +120,35 @@ pub fn whole() -> u64 {
     with(|k| k.whole)
 }
 
-pub fn quick() -> [u64; 3] {
-    let mut q = with(|k| k.quick);
-    q.sort_unstable();
-    q
+/// The buttons of the person's own, the shortest first; one more; one less.
+pub fn quick() -> Vec<u64> {
+    with(|k| k.quick.clone())
+}
+
+pub fn keep(length: u64) {
+    with(|k| k.keep(length));
+}
+
+pub fn unkeep(n: usize) {
+    with(|k| if n < k.quick.len() { _ = k.quick.remove(n) });
+}
+
+/// The parts of the time that is shown, in seconds: hours only where there are some.
+pub fn units(ms: u64) -> &'static [u64] {
+    if ms >= 3_600_000 { &[3600, 60, 1] } else { &[60, 1] }
+}
+
+/// A step more or less of one part. While it runs what is left changes, else how long it is set to.
+pub fn step(unit: u64, up: bool) {
+    with(|k| {
+        if k.left == 0 && k.end == 0 {
+            return k.whole = Kept::stepped(k.whole, unit, up);
+        }
+        let left = if k.left > 0 { k.left } else { k.end.saturating_sub(now()) };
+        let to = Kept::stepped(left, unit, up);
+        if k.left > 0 { k.left = to } else { k.end = now() + to }
+        k.whole = k.whole.max(to);
+    });
 }
 
 /// Sets how long it will run; one that runs already is left alone.
@@ -114,7 +161,6 @@ pub fn start(length: u64) {
     RANG.store(0, std::sync::atomic::Ordering::Relaxed);
     with(|k| {
         (k.whole, k.end, k.left) = (length, now() + length, 0);
-        k.learn(length);
     });
 }
 
@@ -180,6 +226,11 @@ pub fn short(length: u64) -> String {
     if seconds % 60 == 0 { (seconds / 60).to_string() } else { format!("{}:{:02}", seconds / 60, seconds % 60) }
 }
 
+/// The same where there is room for a word: "10 min", "1:30".
+pub fn spoken(length: u64) -> String {
+    if length % 60_000 == 0 { crate::words::with("{} min", &[&short(length)]) } else { said(length / 1000) }
+}
+
 /// What was typed as a length: "12" minutes, "1:30", "1:00:00", "90s", "2h". None: it is no length.
 pub fn read(typed: &str) -> Option<u64> {
     let typed = typed.trim().to_lowercase();
@@ -239,14 +290,21 @@ mod tests {
     }
 
     #[test]
-    fn it_is_kept_and_learns() {
-        let mut k = Kept { end: 5_000_000, laps: vec![5, 9], since: 7, ..USUAL };
-        assert_eq!(Kept::from(&k.written(), 4_900_000), k);
-        assert_eq!(Kept::from(&k.written(), 9_900_000).end, 0);
-        k.learn(300_000);
-        assert_eq!(k.quick, [300_000, 600_000, 1_500_000]);
-        k.learn(720_000);
-        assert_eq!(k.quick, [720_000, 300_000, 600_000]);
+    fn it_is_kept_with_the_buttons_of_the_person() {
+        let mut k = Kept { end: 5_000_000, laps: vec![5, 9], since: 7, ..Kept::usual(600_000) };
+        assert_eq!(Kept::from(&k.written(), 4_900_000, 1000), k);
+        assert_eq!(Kept::from(&k.written(), 9_900_000, 1000).end, 0);
+        for more in [720_000, 90_000, 90_000, 0, 60_000, 30_000] {
+            k.keep(more);
+        }
+        assert_eq!(k.quick, [60_000, 90_000, 300_000, 600_000, 720_000, 1_500_000]);
+        k.quick.clear();
+        assert_eq!(Kept::from(&k.written(), 4_900_000, 1000), k);
+        assert_eq!(Kept::from("", 1, 420_000).whole, 420_000);
+        let steps = [(600_000, 60, true, 660_000), (90_000, 60, false, 30_000), (30_000, 60, false, 30_000), (62_000, 1, true, 65_000), (62_000, 1, false, 60_000), (5_000, 1, false, 5_000), (600_000, 3600, true, 4_200_000), (LONGEST, 60, true, LONGEST)];
+        for (from, unit, up, to) in steps {
+            assert_eq!(Kept::stepped(from, unit, up), to, "{from} {unit} {up}");
+        }
         assert_eq!((said(90), said(3725), short(90_000), short(720_000), tenths(64_320)), ("01:30".into(), "1:02:05".into(), "1:30".into(), "12".into(), "01:04.3".into()));
     }
 }

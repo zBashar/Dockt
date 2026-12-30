@@ -1,6 +1,6 @@
 # The widgets of the desktop: they stand at one distance with their edges in line, one that grows pushes the others on,
 # everything on them can be pressed and typed on, carrying one is never a press, and a picture of all in every style.
-# In four parts that run beside each other: column, answers, page, styles.
+# In five parts that run beside each other: column, answers, timer, page, styles.
 param([string]$Exe = ".\Dockt.exe", [string]$Part = "column")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -31,7 +31,7 @@ function Click { [L]::mouse_event(2, 0, 0, 0, $none); Start-Sleep -Milliseconds 
 function Zone($name, $what) { (State) -match "^zone $name $([regex]::Escape($what)) " | Select-Object -First 1 }
 # Presses what a card shows under this name. A thing that shows only under the mouse is looked for again once it is there.
 function Press($name, $what) { $z = Zone $name $what; if (-not $z) { Check $false "${name}: there is no $what"; return }; $p = $z -split " "; To ([int]$p[4]) ([int]$p[5]); Click }
-function Type($t) { [Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 300 }
+function Write-Keys($t) { [Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 300 }
 function File($name) { Get-Content "$env:DOCKT_FOLDER\$name" -Raw -Encoding utf8 -ErrorAction SilentlyContinue }
 function Clear-Way { foreach ($i in 1..2) { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 900 } }
 # No two nearer than the gap, neighbours exactly at it.
@@ -41,7 +41,7 @@ function Even($gap, $what) {
     $dx = [Math]::Max($q[0] - $p[2], $p[0] - $q[2]); $dy = [Math]::Max($q[1] - $p[3], $p[1] - $q[3])
     if ($dx -lt $gap -and $dy -lt $gap) { $bad += "$($names[$i]) and $($names[$j]): $dx, $dy" }
     if ($dx -lt 0 -and $dy -eq $gap) { $near++ } } }
-  Check ($bad.Count -eq 0) "${what}: none on another or nearer than $gap$(if ($bad) { ': ' + ($bad -join '; ') })"; "        $near stand exactly $gap under another; $(($names | ForEach-Object { "$_ $($b[$_] -join ',')" }) -join ' | ')"
+  Check ($bad.Count -eq 0 -and $names.Count -gt 1) "${what}: none on another or nearer than $gap$(if ($bad) { ': ' + ($bad -join '; ') })"; "        $near stand exactly $gap under another; $(($names | ForEach-Object { "$_ $($b[$_] -join ',')" }) -join ' | ')"
 }
 function InLine($names, $side, $what) { $b = Boxes; $v = @($names | ForEach-Object { $b[$_][$side] } | Select-Object -Unique); Check ($v.Count -eq 1) "${what}: $($v -join ', ')" }
 
@@ -81,19 +81,22 @@ Begin "answers" "look=Windows`r`nlook=Mac`r`n" @("calendar`t1572`t60`t2", "todo`
 Say "answers"; Even 16 "ten cards"
 Press "clock" "Face 1"; Check ((Told "clock") -match "page 1 ") "the clock turns to the world: $(Told 'clock')"
 Press "calendar" "Months 1"; Check ((Told "calendar") -match "month 1 ") "the calendar goes to the next month"; Press "calendar" "Now 0"; Press "calendar" "Day 15"; Check ((Told "calendar") -match "day [1-9]") "a day opens"
-Press "calendar" "Add 0"; Type "14:30 Call"; Type "{ENTER}"; Check ((File "days.txt") -match "-15`t14:30 Call") "an entry is written down: $(File 'days.txt')"; Say "day" 1500 0 420 460
-Press "todo" "Add 0"; Type "Buy milk"; Type "{ENTER}"; Check ((File "todo.txt") -match "Buy milk") "a task is typed on the card"
+Press "calendar" "Add 0"; Write-Keys "14:30 Call"; Write-Keys "{ENTER}"; Check ((File "days.txt") -match "-15`t14:30 Call") "an entry is written down: $(File 'days.txt')"; Say "day" 1500 0 420 460
+Press "todo" "Add 0"; Write-Keys "Buy milk"; Write-Keys "{ENTER}"; Check ((File "todo.txt") -match "Buy milk") "a task is typed on the card"
 Press "todo" "Ring 0"; Start-Sleep -Milliseconds 60; Say "crossing" 1500 400 420 460; Check ((File "todo.txt") -match "$([char]0x2713) Call the printer") "a press on its ring crosses it out: $((File 'todo.txt') -replace "`r`n", ' / ')"; Start-Sleep 1; Say "crossed" 1500 400 420 460
 Press "todo" "Ring 0"; Check ((File "todo.txt") -notmatch "$([char]0x2713) Call the printer") "a second one takes that back"
-Press "todo" "Words 1"; Type "{END} today"; Type "{ENTER}"; Check ((File "todo.txt") -match "DUNE menu today") "its words can be changed: $((File 'todo.txt') -replace "`r`n", ' / ')"
+Press "todo" "Words 1"; Write-Keys "{END} today"; Write-Keys "{ENTER}"; Check ((File "todo.txt") -match "DUNE menu today") "its words can be changed: $((File 'todo.txt') -replace "`r`n", ' / ')"
 Press "todo" "Clear 0"; Check ((File "todo.txt") -notmatch "Book the studio") "the finished ones are cleared"
 $z = (Zone "todo" "Words 0") -split " "; To ([int]$z[4]) ([int]$z[5]); $z = (Zone "todo" "Grip 0") -split " "; if ($z.Count -gt 5) { To ([int]$z[4]) ([int]$z[5]); [L]::mouse_event(2, 0, 0, 0, $none); foreach ($n in 1..12) { [L]::mouse_event(1, 0, 6, 0, $none); Start-Sleep -Milliseconds 16 }; Say "sorting" 1500 400 420 460; [L]::mouse_event(4, 0, 0, 0, $none); Start-Sleep -Milliseconds 500 }; $l = (File "todo.txt") -split "`r`n"; Check ($l[0] -ne "Call the printer") "a task is pulled to another place: $($l -join ' / ')"
+Press "timer" "Newquick 0"; Write-Keys "12"; Write-Keys "{ENTER}"; Press "timer" "Newquick 0"; Write-Keys "1:30"; Write-Keys "{ENTER}"; Check ((File "timer.txt") -match "quick 90000 300000 600000 720000 1500000") "two buttons of one's own: $((File 'timer.txt') -replace "`r`n", ' / ')"
+$z = (Zone "timer" "Quick 1") -split " "; To ([int]$z[4]) ([int]$z[5]); Say "timer-own" 1140 40 420 360; Press "timer" "Unquick 1"; Check ((File "timer.txt") -match "quick 90000 600000 720000 1500000") "one is taken off"
+Press "timer" "More 60"; Press "timer" "More 1"; Check ((File "timer.txt") -match "timer 155000 0 0") "minutes and seconds go up by themselves: $(((File 'timer.txt') -split "`r`n")[0])"; [L]::mouse_event(0x800, 0, 0, -120, $none); Start-Sleep -Milliseconds 200; Check ((File "timer.txt") -match "timer 150000 0 0") "the wheel turns the part under the mouse: $(((File 'timer.txt') -split "`r`n")[0])"
 Press "timer" "Quick 1"; Press "timer" "Start 0"; Start-Sleep 1; Check ((File "timer.txt") -match "timer \d+ [1-9]") "the timer starts: $((File 'timer.txt') -replace "`r`n", ' / ')"; Say "timer" 1140 40 420 360; Press "timer" "More 1"; Press "timer" "Start 0"; Check ((File "timer.txt") -match "timer \d+ \d+ [1-9]") "and pauses"; Press "timer" "Stop 0"; Check ((File "timer.txt") -match "timer \d+ 0 0") "and stops"
-Press "timer" "Length 0"; Type "0:03"; Type "{ENTER}"; Start-Sleep 5; Say "timer-up" 1140 40 420 360; Check ((State) -match "^zone timer Stop 0 ") "time is up and it says so"; Press "timer" "Stop 0"
+Press "timer" "Length 0"; Write-Keys "0:03"; Write-Keys "{ENTER}"; Start-Sleep 5; Say "timer-up" 1140 40 420 360; Check ((State) -match "^zone timer Stop 0 ") "time is up and it says so"; Press "timer" "Stop 0"
 Press "stopwatch" "Start 1"; Start-Sleep -Milliseconds 700; Press "stopwatch" "Lap 0"; Press "stopwatch" "Start 1"; Check ((File "timer.txt") -match "stopwatch 0 \d+ \d+") "the stopwatch counts: $((File 'timer.txt') -replace "`r`n", ' / ')"
-Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-hours" 1140 400 420 220; Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-days" 1140 400 420 220; Press "weather" "Face 0"; Press "weather" "City 0"; Type "Jed"; Say "weather-city" 1140 400 420 220; Type "{ESC}"; Press "weather" "Town 1"; Start-Sleep 1; Check ((File "settings.txt") -match "town=(?!Riyadh)") "the town is changed on the card: $(((File 'settings.txt') -split "`r`n") -match '^town=')"
+Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-hours" 1140 400 420 220; Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-days" 1140 400 420 220; Press "weather" "Face 0"; Press "weather" "City 0"; Write-Keys "Jed"; Say "weather-city" 1140 400 420 220; Write-Keys "{ESC}"; Press "weather" "Town 1"; Start-Sleep 1; Check ((File "settings.txt") -match "town=(?!Riyadh)") "the town is changed on the card: $(((File 'settings.txt') -split "`r`n") -match '^town=')"
 Press "pc" "Page 1"; Start-Sleep 3; Say "pc" 1140 600 420 220; Check ((State) -match "^zone pc App 0 ") "the PC says what uses it most"; Press "pc" "Back 0"
-Press "notes" "Note 0"; Type "^{END}{ENTER}Ask about lids."; Check ((File "note.txt") -match "after.`r`nAsk about lids") "a note is written: $((File 'note.txt') -replace "`r`n", ' / ')"; Say "notes" 800 40 420 420
+Press "notes" "Note 0"; Write-Keys "^{END}{ENTER}Ask about lids."; Check ((File "note.txt") -match "after.`r`nAsk about lids") "a note is written: $((File 'note.txt') -replace "`r`n", ' / ')"; Say "notes" 800 40 420 420
 Press "world" "Face 0"; Press "world" "Zone 9"; Check ((File "world.txt") -match "Tokyo") "a town is chosen for the clocks"; Say "cities" 800 400 420 220; Press "world" "Back 0"
 Say "answered"; End
 }
@@ -115,6 +118,19 @@ $all = @("calendar`t1572`t60`t2", "todo`t1572`t430`t2", "timer`t1220`t60`t2", "s
 foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Begin ($style -replace ' ') "look=$style`r`n" $all; Say "style-$($style -replace ' ')"; End }
 Begin "arabic" "look=Mac`r`nlanguage=ar`r`n" $all; Say "style-arabic"; End
 Begin "light" "look=Mac`r`ndark=0`r`n" ($all[0..6] + "photo`t868`t430`t2" + "stopwatch`t868`t612`t2" + "pc`t868`t796`t2"); Say "style-light"; End
+}
+
+if ($Part -eq "timer") {
+# ---- the same timer on the board of the notch, and its page there
+function Told-By($class, $message, $file) { $f = "$env:DOCKT_FOLDER\$file"; Remove-Item $f -ErrorAction SilentlyContinue; [L]::PostMessageW([L]::FindWindowW($class, [NullString]::Value), $message, $none, $none) | Out-Null; foreach ($n in 1..30) { Start-Sleep -Milliseconds 50; if (Test-Path $f) { break } }; Start-Sleep -Milliseconds 40; Get-Content $f -ErrorAction SilentlyContinue }
+function Notch-Press($hit) { $z = (Told-By "DocktNotch" 0x8069 "notch.txt") -match "zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if (-not $z) { Check $false "the notch has no $hit"; return }; $n = $z -split " "; To ([int](([int]$n[1] + [int]$n[3]) / 2)) ([int](([int]$n[2] + [int]$n[4]) / 2)); Click; Start-Sleep -Milliseconds 700 }
+foreach ($style in "Windows", "Liquid Glass", "Kashkool", "Arabic") {
+  $look = if ($style -eq "Arabic") { "look=Mac`r`nlanguage=ar`r`n" } else { "look=$style`r`n" }; Begin "notch-$($style -replace ' ')" "$($look)board=music+timer|calendar+notes|weather+moon`r`n" @("timer`t1572`t60`t2")
+  To 960 14; Start-Sleep 2; Say "board-$($style -replace ' ')" 380 0 1160 620
+  Notch-Press "Newquick"; Say "board-new-$($style -replace ' ')" 380 0 1160 620; Write-Keys "7"; Write-Keys "{ENTER}"; Check ((File "timer.txt") -match "quick 300000 420000 600000 1500000") "${style}: a button is typed in the notch: $((File 'timer.txt') -replace "`r`n", ' / ')"; Say "board-page-$($style -replace ' ')" 380 0 1160 620
+  Write-Keys "{ESC}"; Start-Sleep 1; Notch-Press "Length"; Write-Keys "2:05"; Say "board-typed-$($style -replace ' ')" 380 0 1160 620; Write-Keys "{ENTER}"; Check ((File "timer.txt") -match "timer 125000 [1-9]") "${style}: any time is typed and runs: $(((File 'timer.txt') -split "`r`n")[0])"
+  Write-Keys "{ESC}"; Start-Sleep 1; Say "board-runs-$($style -replace ' ')" 380 0 1530 620; Notch-Press "Halt"; Check ((File "timer.txt") -match "timer 125000 0 0") "${style}: it stops and keeps its length"; End
+}
 }
 
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

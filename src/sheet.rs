@@ -153,6 +153,12 @@ enum Hit {
     For(usize),
     Ring(u32),
     Usual(bool),
+    /// One part of the time, by its seconds: typed over, or changed with the wheel. A button of one's own taken off, a
+    /// new one. Starts the timer, or stops it.
+    Time(u64),
+    Unquick(usize),
+    Newquick,
+    Begin,
     /// On the page of a day: the field for a new line, putting it there, and taking a line away.
     Write,
     Put,
@@ -189,7 +195,6 @@ struct Host {
 
 /// The lengths offered for quiet and for staying awake, in minutes; 0 is until somebody ends it.
 const LENGTHS: [u64; 4] = [30, 60, 180, 0];
-const TIMERS: [u32; 8] = [1, 3, 5, 10, 15, 25, 45, 60];
 const RINGS: [&str; 4] = ["Bell", "Soft", "Chime", "No sound"];
 
 struct Sheet {
@@ -248,6 +253,8 @@ struct Sheet {
     /// The day whose page is open, counted from 1970, and what is being written for it.
     date: i64,
     entry: String,
+    /// On the page of the timer: 0 nothing is typed, 1 the time, 2 one more button.
+    timing: u8,
     field: crate::field::Field,
     joining: Option<&'static str>,
     sure: Option<usize>,
@@ -692,7 +699,7 @@ impl Sheet {
                 7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
                 10 => 30. + crate::lists::on_day(&day_name(self.date)).len() as f32 * 38. + 46.,
                 11 => crate::notes::grouped().len().max(1) as f32 * 50.,
-                9 => 58. + 22. + 2. * 42. + 26. + 38.,
+                9 => 54. + 48. + 22. + (crate::timer::quick().len() + 1).min(crate::timer::QUICKS).div_ceil(4) as f32 * 42. + 26. + 38.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
             return 2. * PAD + 40. + body + 10. + 36.;
@@ -2413,29 +2420,80 @@ impl Sheet {
                 }
             }
             9 => {
-                // How long one press on the timer gives, large, with a step to each side; the usual lengths; the sound.
+                // The time, large, with a minute less and more beside it; its start; the person's own lengths; the sound.
                 let settings = crate::settings::Settings::load();
                 let mid = (l + r) / 2.;
-                self.canvas.figures(&format!("{}:00", settings.minutes), dot(mid, y + 22.), 40., look.text);
+                let runs = crate::timer::end();
+                let shown = runs.map_or(crate::timer::whole(), |end| end.saturating_sub(ticks())).div_ceil(1000);
+                let (says, size) = (crate::timer::said(shown), if shown >= 3600 { 30. } else { 40. });
+                let wide = self.canvas.figures_wide(&says) * size;
+                if self.timing == 1 {
+                    let room = rect(l + 48., y + 2., r - 48., y + 42.);
+                    self.canvas.fill(room, look.plate(), if self.square { 0. } else { 12. });
+                    self.canvas.stroke(room.inset(0.75, 0.75), look.accent_edge, if self.square { 0. } else { 12. }, 1.5);
+                    let entry = self.entry.clone();
+                    self.field.draw(&self.canvas, &entry, "10:00", room.inset(12., 0.), Font::Title, &look);
+                } else {
+                    let mut units = crate::timer::units(shown * 1000).to_vec();
+                    if self.canvas.mirrored() {
+                        units.reverse();
+                    }
+                    let each = wide / units.len() as f32;
+                    for (n, unit) in units.into_iter().enumerate() {
+                        let spot = rect(mid - wide / 2. + n as f32 * each, y, mid - wide / 2. + (n + 1) as f32 * each, y + 44.);
+                        if self.hot == Some(Hit::Time(unit)) {
+                            self.canvas.fill(spot, look.hover, if self.square { 0. } else { 10. });
+                        }
+                        self.zones.push((spot, Hit::Time(unit)));
+                    }
+                    self.canvas.figures(&says, dot(mid, y + 22.), size, look.text);
+                }
                 for (back, x) in [(true, l), (false, r - 40.)] {
                     let spot = rect(x, y + 2., x + 40., y + 42.);
                     self.plate(spot, Some(Hit::Usual(back)), 20., false);
                     self.canvas.icon(if back { 0xE738 } else { 0xE710 }, spot, 13., look.text);
                     self.zones.push((spot, Hit::Usual(back)));
                 }
-                y += 58.;
-                self.canvas.text("Minutes", rect(l + 2., y, r, y + 20.), Font::Small, label);
+                y += 54.;
+                let start = rect(l, y, r, y + 36.);
+                self.plate(start, Some(Hit::Begin), 18., runs.is_none());
+                self.canvas.text_in(if runs.is_some() { "Stop" } else { "Start" }, start, Font::Strong, if runs.is_some() { look.text } else { look.on_accent }, Align::Center, false);
+                self.zones.push((start, Hit::Begin));
+                y += 48.;
+                self.canvas.text("Quick timers", rect(l + 2., y, r, y + 20.), Font::Small, label);
                 y += 22.;
                 let each = (r - l - 3. * 8.) / 4.;
-                for (n, m) in TIMERS.into_iter().enumerate() {
+                let quick = crate::timer::quick();
+                let slots = (quick.len() + 1).min(crate::timer::QUICKS);
+                for n in 0..slots {
                     let (x, top) = (l + (n % 4) as f32 * (each + 8.), y + (n / 4) as f32 * 42.);
                     let spot = rect(x, top, x + each, top + 34.);
-                    let used = m == settings.minutes;
+                    let Some(long) = quick.get(n) else {
+                        self.plate(spot, Some(Hit::Newquick), 17., false);
+                        if self.timing == 2 {
+                            self.canvas.stroke(spot.inset(0.75, 0.75), look.accent_edge, if self.square { 0. } else { 17. }, 1.5);
+                            let entry = self.entry.clone();
+                            self.field.draw(&self.canvas, &entry, "15", spot.inset(10., 0.), Font::Body, &look);
+                        } else {
+                            self.canvas.icon(0xE710, spot, 12., look.text);
+                        }
+                        self.zones.push((spot, Hit::Newquick));
+                        continue;
+                    };
+                    let (used, off) = (*long == crate::timer::whole(), rect(spot.r - 18., spot.t - 5., spot.r + 4., spot.t + 15.));
+                    let hot = matches!(self.hot, Some(Hit::For(h) | Hit::Unquick(h)) if h == n);
                     self.plate(spot, Some(Hit::For(n)), 17., used);
-                    self.canvas.text_in(&m.to_string(), spot, if used { Font::Strong } else { Font::Body }, if used { look.on_accent } else { look.text }, Align::Center, false);
+                    self.canvas.text_in(&crate::timer::short(*long), spot, if used { Font::Strong } else { Font::Body }, if used { look.on_accent } else { look.text }, Align::Center, false);
+                    if hot {
+                        // Under the mouse the button can be taken off.
+                        let (at, over) = (dot(spot.r - 7., spot.t + 5.), self.hot == Some(Hit::Unquick(n)));
+                        self.canvas.circle(at, 8., if over { look.accent } else { look.text });
+                        self.canvas.icon(0xE711, rect(at.x - 8., at.y - 8., at.x + 8., at.y + 8.), 7., if over { look.on_accent } else if look.text.r > 0.5 { rgb(0x202020, 1.) } else { rgb(0xFFFFFF, 1.) });
+                        self.zones.push((off, Hit::Unquick(n)));
+                    }
                     self.zones.push((spot, Hit::For(n)));
                 }
-                y += 2. * 42. + 4.;
+                y += slots.div_ceil(4) as f32 * 42. + 4.;
                 self.canvas.text("Sound", rect(l + 2., y, r, y + 20.), Font::Small, label);
                 y += 22.;
                 for (n, name) in RINGS.into_iter().enumerate() {
@@ -2702,8 +2760,47 @@ impl Sheet {
         self.redraw();
     }
 
+    fn type_time(&mut self, what: u8) {
+        self.entry = if what == 1 { crate::timer::said(crate::timer::whole() / 1000) } else { String::new() };
+        self.timing = if what == 2 && crate::timer::quick().len() >= crate::timer::QUICKS { 0 } else { what };
+        self.field.end();
+        if what == 1 {
+            self.field.all();
+        }
+        self.redraw();
+    }
+
+    /// Enter: the time that was typed runs, or is a button from now on. What is no time stays, to be put right.
+    fn time_typed(&mut self) {
+        match (crate::timer::read(&self.entry), self.timing) {
+            (Some(long), 1) => crate::timer::start(long),
+            (Some(long), _) => {
+                crate::timer::keep(long);
+                crate::timer::set(long);
+            }
+            (None, _) if !self.entry.trim().is_empty() => return,
+            _ => {}
+        }
+        self.timing = 0;
+        self.fit();
+        crate::notch::changed(false);
+        crate::bar::look_again();
+        self.redraw();
+    }
+
     fn press(&mut self, hit: Hit) {
+        if self.timing > 0 && !matches!(hit, Hit::Time(_) | Hit::Newquick) {
+            self.timing = 0;
+        }
         match hit {
+            Hit::Time(_) => self.type_time(1),
+            Hit::Newquick => self.type_time(2),
+            Hit::Unquick(n) => {
+                crate::timer::unkeep(n);
+                self.fit();
+                crate::notch::changed(false);
+            }
+            Hit::Begin => crate::bar::timer(if crate::timer::end().is_some() { None } else { Some(0) }),
             Hit::Town(n) => {
                 if let Some(town) = crate::weather::towns().get(n) {
                     let mut settings = crate::settings::Settings::load();
@@ -2810,11 +2907,10 @@ impl Sheet {
             Hit::For(n) => {
                 match self.sub {
                     9 => {
-                        let mut settings = crate::settings::Settings::load();
-                        settings.minutes = TIMERS[n.min(TIMERS.len() - 1)];
-                        crate::timer::set(settings.minutes as u64 * 60_000);
-                        settings.save();
-                        crate::notch::changed(true);
+                        if let Some(long) = crate::timer::quick().get(n) {
+                            crate::timer::set(*long);
+                        }
+                        crate::notch::changed(false);
                     }
                     sub => match (sub, LENGTHS.get(n)) {
                         (7, None) => crate::toast::quiet(false),
@@ -2827,12 +2923,8 @@ impl Sheet {
                 }
             }
             Hit::Usual(back) => {
-                let mut settings = crate::settings::Settings::load();
-                let step = if settings.minutes > 30 || settings.minutes == 30 && !back { 5 } else { 1 };
-                settings.minutes = if back { settings.minutes.saturating_sub(step).max(1) } else { (settings.minutes + step).min(600) };
-                crate::timer::set(settings.minutes as u64 * 60_000);
-                settings.save();
-                crate::notch::changed(true);
+                crate::timer::step(60, !back);
+                crate::notch::changed(false);
             }
             Hit::Ring(kind) => {
                 let mut settings = crate::settings::Settings::load();
@@ -2842,7 +2934,7 @@ impl Sheet {
             }
             Hit::Back if self.host.is_some() && self.asking.is_none() => self.hide(),
             Hit::Back => {
-                (self.sub, self.sounds, self.asking, self.joining) = (0, None, None, None);
+                (self.sub, self.sounds, self.asking, self.joining, self.timing) = (0, None, None, None, 0);
                 self.secret.clear();
                 self.fit();
             }
@@ -3228,6 +3320,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.entry = entry;
                         return s.redraw();
                     }
+                    if s.kind == 0 && s.sub == 9 && w.0 >= 32 {
+                        // A figure begins the time by itself.
+                        if s.timing == 0 && (48..58).contains(&w.0) {
+                            s.type_time(1);
+                        }
+                        if s.timing > 0 {
+                            let mut entry = std::mem::take(&mut s.entry);
+                            s.field.letter(&mut entry, w.0 as u32);
+                            s.entry = entry;
+                        }
+                        return s.redraw();
+                    }
                     if s.sub == 4 && s.asking.is_some() && s.joining.is_none() && w.0 >= 32 {
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.letter(&mut secret, w.0 as u32);
@@ -3248,6 +3352,26 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.field.key(&mut entry, key);
                         s.entry = entry;
                         return s.redraw();
+                    }
+                    if s.kind == 0 && s.sub == 9 {
+                        match key {
+                            VK_ESCAPE if s.timing > 0 => {
+                                s.timing = 0;
+                                return s.redraw();
+                            }
+                            VK_RETURN if s.timing > 0 => return s.time_typed(),
+                            VK_RETURN => return s.press(Hit::Begin),
+                            _ if s.timing > 0 => {
+                                let mut entry = std::mem::take(&mut s.entry);
+                                s.field.key(&mut entry, key);
+                                s.entry = entry;
+                            }
+                            VK_UP | VK_DOWN => return s.press(Hit::Usual(key == VK_DOWN)),
+                            _ => {}
+                        }
+                        if s.timing > 0 || !matches!(key, VK_ESCAPE | VK_BACK) {
+                            return s.redraw();
+                        }
                     }
                     if s.host.is_some() && key == VK_BACK && !typing {
                         return s.hide();
@@ -3386,6 +3510,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let up = (w.0 >> 16) as i16 > 0;
                     let need = s.needed();
                     let scale = s.canvas.scale();
+                    // Over the time of the timer the wheel turns that part of it.
+                    if let Some(Hit::Time(unit)) = s.hot.filter(|_| s.sub == 9 && s.timing == 0) {
+                        crate::timer::step(unit, up);
+                        crate::notch::changed(false);
+                        return s.redraw();
+                    }
                     if let Some(h) = s.host.as_mut().filter(|h| need > (h.at.bottom - h.at.top) as f32 / scale + 1.) {
                         h.push = (h.push + if up { -48. } else { 48. }).clamp(0., need - (h.at.bottom - h.at.top) as f32 / scale);
                     } else if s.kind == 1 {
@@ -3419,7 +3549,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), timing: 0, field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;
@@ -3460,6 +3590,11 @@ pub fn within() -> bool {
 /// Opens a small page within the notch: `at` is the part of the screen it may have, `from` the control it comes out of.
 pub fn inside(page: usize, from: RECT, at: RECT) {
     with(|s| s.inside(page, from, at));
+}
+
+/// On the page of the timer: the time is typed right away, or one more button.
+pub fn type_time(new: bool) {
+    with(|s| if s.sub == 9 { s.type_time(if new { 2 } else { 1 }) });
 }
 
 /// Which day the page of a day is about.

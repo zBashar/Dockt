@@ -363,10 +363,10 @@ pub fn awake_till() -> Option<u64> {
     with(|b| b.awake.then_some(b.awake_until)).flatten()
 }
 
-/// A timer of so many minutes, or none.
-pub fn timer(minutes: Option<u64>) {
+/// The timer: with the length it is set to (0), with one of the kept ones (from 1 on), or none.
+pub fn timer(which: Option<usize>) {
     with(|b| {
-        match minutes { Some(m) => crate::timer::start(m * 60_000), None => crate::timer::stop() }
+        match which { Some(0) => crate::timer::start(crate::timer::whole()), Some(n) => _ = crate::timer::quick().get(n - 1).map(|q| crate::timer::start(*q)), None => crate::timer::stop() }
         b.redraw();
     });
 }
@@ -2161,8 +2161,8 @@ impl Bar {
                     lines.push(line(312, 0xE893, "Next"));
                     lines.push(rule());
                 }
-                for (id, minutes) in [(320, 5), (321, 10), (322, 25), (323, 60)] {
-                    lines.push(line(id, 0xE916, &crate::words::with("Timer for {} minutes", &[&minutes.to_string()])));
+                for (n, long) in crate::timer::quick().into_iter().enumerate() {
+                    lines.push(line(320 + n, 0xE916, &if long % 60_000 == 0 { crate::words::with("Timer for {} minutes", &[&(long / 60_000).to_string()]) } else { crate::words::with("Timer for {}", &[&crate::timer::said(long / 1000)]) }));
                 }
                 if crate::timer::end().is_some() {
                     lines.push(line(329, 0xE71A, "Stop the timer"));
@@ -2246,7 +2246,7 @@ impl Bar {
             310 => _ = self.keys.send(Key::Previous),
             311 => _ = self.keys.send(Key::PlayPause),
             312 => _ = self.keys.send(Key::Next),
-            320..324 => crate::timer::start([5, 10, 25, 60][id - 320] * 60_000),
+            320..326 => _ = crate::timer::quick().get(id - 320).map(|q| crate::timer::start(*q)),
             329 => crate::timer::stop(),
             _ => return,
         }
@@ -2861,7 +2861,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MADE if crate::base::demo() && w.0 >= 10 => match w.0 {
                 10 => crate::pop::bright(l.0 as u32),
                 13 => crate::pop::loud(l.0 as u32),
-                14 => timer((l.0 > 0).then_some(l.0 as u64)),
+                14 if l.0 > 0 => {
+                    crate::timer::start(l.0 as u64 * 60_000);
+                    with(|b| b.redraw());
+                }
+                14 => timer(None),
                 n => {
                     let (app, title, body) = if n == 11 { ("Messages", "Sara Al-Qahtani", "The new menu cards are ready. Can you have a look before four?") } else { ("Photos", "12 pictures saved", "They are in the album Riyadh") };
                     crate::toast::made(crate::notes::Note { id: n as u32, app: app.into(), title: title.into(), body: body.into(), when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64), ..Default::default() });
@@ -2955,7 +2959,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         crate::panel::NEXT => _ = b.keys.send(Key::Next),
                         crate::panel::STOP => crate::timer::stop(),
                         crate::panel::CHANGED => b.wants(),
-                        m if m > crate::panel::MINUTES => crate::timer::start((m - crate::panel::MINUTES) as u64 * 60_000),
+                        m if m > crate::panel::MINUTES => _ = crate::timer::quick().get(m - crate::panel::MINUTES - 1).map(|q| crate::timer::start(*q)),
                         _ => {}
                     }
                     b.panel_show();

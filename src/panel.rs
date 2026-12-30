@@ -62,7 +62,7 @@ const OFF: usize = 3000;
 const LINES: usize = 6;
 const FEW: usize = 3;
 const LINE: f32 = 30.;
-/// Above this: a timer of so many minutes more than it.
+/// Above this: the timer, with one of the lengths the person keeps.
 pub const MINUTES: usize = 100;
 /// This window's own business, never told to the bar: open card 1 to 5 (timer, to do, calendar, notifications,
 /// weather), back, the month before and after, clear the notifications, choose a city.
@@ -569,9 +569,9 @@ impl Panel {
             self.button(rect(low.r - 54., low.t + 1., low.r, low.b - 1.), STOP, 0, "Stop", look);
         } else {
             let each = (low.w() - 6.) / 2.;
-            for (i, minutes) in [10usize, 25].into_iter().enumerate() {
+            for (i, long) in crate::timer::quick().into_iter().enumerate().take(2) {
                 let l = low.l + i as f32 * (each + 6.);
-                self.button(rect(l, low.t + 1., l + each, low.b - 1.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]), look);
+                self.button(rect(l, low.t + 1., l + each, low.b - 1.), MINUTES + 1 + i, 0, &crate::timer::spoken(long), look);
             }
         }
         let low = rect(todo.l + p, todo.b - p - 26., todo.r - p, todo.b - p + 2.);
@@ -742,11 +742,11 @@ impl Panel {
                     self.canvas.text_in(&crate::timer::said(left), rect(l, y, r, y + 46.), Font::Title, look.text, Align::Center, false);
                     self.button(rect((l + r) / 2. - 50., y + 52., (l + r) / 2. + 50., y + 82.), STOP, 0, "Stop", look);
                 } else {
-                    // Six lengths to start with one press.
+                    // The person's own lengths, started with one press.
                     let each = (r - l - 2. * 6.) / 3.;
-                    for (i, minutes) in [5usize, 10, 15, 25, 45, 60].into_iter().enumerate() {
+                    for (i, long) in crate::timer::quick().into_iter().enumerate() {
                         let (x, top) = (l + (i % 3) as f32 * (each + 6.), y + (i / 3) as f32 * 44.);
-                        self.button(rect(x, top, x + each, top + 38.), MINUTES + minutes, 0, &crate::words::with("{} min", &[&minutes.to_string()]), look);
+                        self.button(rect(x, top, x + each, top + 38.), MINUTES + 1 + i, 0, &crate::timer::spoken(long), look);
                     }
                 }
             }
