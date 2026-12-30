@@ -256,6 +256,11 @@ pub fn programs() -> Vec<Program> {
     found
 }
 
+/// The hint over an app in the grid: its clock, how long the mouse rests before it comes, and how long it fades in.
+const HINT: usize = 8;
+const HINT_AFTER: u64 = 450;
+const HINT_COMES: u64 = 140;
+
 /// The pages of Windows' settings people look for most, by the words they would type.
 const PAGES: [(&str, &str, &str); 22] = [
     ("Display", "ms-settings:display", "screen resolution scale brightness night light monitor"),
@@ -627,6 +632,8 @@ struct Find {
     /// Where a press does what, before anything is typed.
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
+    /// Since when the mouse rests on it: a moment later a hint says what the other button does.
+    rested: u64,
     /// All programs are shown, from this row on.
     every: bool,
     first: usize,
@@ -817,6 +824,27 @@ impl Find {
         }
         grid.truncate(self.plan().0 * COLUMNS);
         grid
+    }
+
+    /// Over the app the mouse rests on: what the other mouse button does with it.
+    fn hint(&self, zones: &[(Rect, Hit)], whole: Rect) {
+        let Some(Hit::Grid(n)) = self.hot else { return };
+        let come = ticks().saturating_sub(self.rested).saturating_sub(HINT_AFTER) as f32 / HINT_COMES as f32;
+        let (Some(what), Some(cell)) = (self.shown.get(n), zones.iter().find(|z| z.1 == Hit::Grid(n)).map(|z| z.0)) else { return };
+        if come <= 0. || self.gone > 0 {
+            return;
+        }
+        let words = if self.menu.iter().any(|p| p.eq_ignore_ascii_case(what)) { "Right-click to unpin" } else { "Right-click to pin" };
+        let (look, high) = (self.look, 26.);
+        let half = self.canvas.measure(&crate::words::said(words), Font::Small) / 2. + 12.;
+        let middle = ((cell.l + cell.r) / 2.).clamp(whole.l + PAD + half, whole.r - PAD - half);
+        let plate = rect(middle - half, cell.t - high + 2., middle + half, cell.t + 2.);
+        let round = if self.square { 0. } else { high / 2. };
+        self.canvas.part(crate::peek::ease(come.min(1.)), 0.);
+        self.canvas.fill(plate, alpha(crate::look::ground(&look), 1.), round);
+        self.canvas.stroke(plate, look.line, round, 1.);
+        self.canvas.text_in(words, plate, Font::Small, look.text, Align::Center, false);
+        self.canvas.part(1., 0.);
     }
 
     /// Keeps this among the pinned ones on the menu, or takes it from there.
@@ -2070,6 +2098,7 @@ impl Find {
         zones.push((who, Hit::Settings));
         self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);
+        self.hint(&zones, whole);
         self.zones = zones;
     }
 
@@ -2197,6 +2226,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_TIMER if w.0 == HINT => {
+                // Once to begin with, then a few steps while the hint fades in.
+                let on = with(|s| {
+                    s.redraw();
+                    matches!(s.hot, Some(Hit::Grid(_))) && ticks().saturating_sub(s.rested) < HINT_AFTER + HINT_COMES
+                });
+                if on == Some(false) {
+                    _ = KillTimer(Some(hwnd), HINT);
+                } else {
+                    SetTimer(Some(hwnd), HINT, 15, None);
+                }
+            }
             WM_TIMER if w.0 == 1 => {
                 if with(|s| s.rise()) == Some(false) {
                     crate::beat::off(hwnd, 1);
@@ -2277,7 +2318,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             s.press(hit);
                         }
                     } else if hit != s.hot {
-                        s.hot = hit;
+                        (s.hot, s.rested) = (hit, ticks());
+                        if matches!(hit, Some(Hit::Grid(_))) {
+                            SetTimer(Some(hwnd), HINT, HINT_AFTER as u32, None);
+                        }
                         s.redraw();
                     }
                 });
@@ -2364,7 +2408,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);
