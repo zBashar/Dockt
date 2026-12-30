@@ -500,8 +500,8 @@ pub fn open_windows() -> Vec<(isize, String, String, String)> {
 /// Brings a window to the front, as a click on Windows' taskbar does.
 pub fn show(window: isize) {
     stays(window);
-    FRONTED.store(window, Ordering::Relaxed);
-    FRONTED_AT.store(ticks(), Ordering::Relaxed);
+    // Asked for while the desktop shows: the others come back with it.
+    crate::tile::wanted(window);
     let window = HWND(window as *mut _);
     unsafe {
         if IsIconic(window).as_bool() {
@@ -522,13 +522,6 @@ pub fn show(window: isize) {
             _ = AttachThreadInput(own, front, false);
         }
     }
-}
-
-static FRONTED: AtomicIsize = AtomicIsize::new(0);
-static FRONTED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Whether this window was brought to the front by Dockt since then, because somebody asked for it.
-pub fn shown_since(window: isize, since: u64) -> bool {
-    FRONTED.load(Ordering::Relaxed) == window && FRONTED_AT.load(Ordering::Relaxed) > since
 }
 
 /// The window in use, as it counts for a press on the dock or the bar: a dialog or a panel of a program counts as its

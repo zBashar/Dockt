@@ -118,6 +118,8 @@ pub const KEYS: [(&str, u32, u32); 14] = [
 enum Ask {
     /// The windows go aside, or come back.
     Desktop,
+    /// This window is asked for: the others come back too, when they are aside.
+    Wanted(isize),
     /// A window into its icon, or out of it.
     Down(isize, Four),
     Up(isize, Four),
@@ -225,6 +227,13 @@ fn ask(what: Ask) {
 /// Shows the desktop, or brings the windows back.
 pub fn desktop() {
     ask(Ask::Desktop);
+}
+
+/// Dockt brings this window to the front, because somebody asked for it.
+pub fn wanted(window: isize) {
+    if away() {
+        ask(Ask::Wanted(window));
+    }
 }
 
 /// These two windows change places.
@@ -2191,7 +2200,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         // A window was opened or brought to the front while the others are aside: all come back.
                         if event == EVENT_SYSTEM_FOREGROUND && tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 500) && IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() && crate::tasks::windows().contains(&window) {
                             // While they go, Windows itself puts the next one to the front each time: nobody asked for that.
-                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 3000) || !g.known.contains(&window) || crate::tasks::shown_since(window, g.since)) || chosen() {
+                            if tiles.gone.as_ref().is_some_and(|g| (!g.moving && ticks() - g.told > 3000) || !g.known.contains(&window)) || chosen() {
                                 tiles.desktop(Some(window));
                             }
                             continue;
@@ -2236,6 +2245,11 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             for ask in ASKS.lock().map(|mut a| std::mem::take(&mut *a)).unwrap_or_default() {
                 match ask {
                     Ask::Desktop => tiles.desktop(None),
+                    Ask::Wanted(w) => {
+                        if tiles.gone.as_ref().is_some_and(|g| g.out && ticks() - g.since > 300) && crate::tasks::windows().contains(&w) {
+                            tiles.desktop(Some(w));
+                        }
+                    }
                     Ask::Down(w, icon) => tiles.fly(w, icon, true),
                     Ask::Up(w, icon) => tiles.fly(w, icon, false),
                     Ask::Swap(one, other) => {
