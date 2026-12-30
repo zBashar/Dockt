@@ -3179,8 +3179,12 @@ pub fn run() {
     // Windows itself starts the bar: at the sign-in by the task ("--signin"), and later once more by the value under
     // "Run" ("--run"). The second finds the first there and leaves.
     let early = arguments.first().is_some_and(|a| a == "--signin");
-    if early && !wanted_at_sign_in() || (early || arguments.first().is_some_and(|a| a == "--run")) && taskbar::running() {
-        return;
+    crate::began::begin(arguments.first().map_or("", String::as_str));
+    if early && !wanted_at_sign_in() {
+        return crate::began::done("left, not wanted at the sign-in");
+    }
+    if (early || arguments.first().is_some_and(|a| a == "--run")) && taskbar::running() {
+        return crate::began::done("left, a bar is there");
     }
     // Should the program ever stop on a fault of its own, the reason is left in a small file for whoever looks into it.
     std::panic::set_hook(Box::new(|what| {
@@ -3222,6 +3226,7 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 48, None, None, Some(instance.into()), None) else { return };
         let theme = settings.theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
+        crate::began::step("canvas");
         let (keys, key_end) = channel();
         let (sound, sound_end) = channel::<Sound>();
         let (towns, towns_end) = channel::<String>();
@@ -3320,9 +3325,11 @@ pub fn run() {
         _ = bar.pairs.send(bar.settings.rate.clone());
         // The glass is made ready before anything shows, so that the first picture does not wait for it.
         _ = crate::glass::wall();
+        crate::began::step("glass");
         if early {
             await_desktop();
         }
+        crate::began::step("desktop there");
         renew_start();
         // Whatever an earlier run left behind is put right first. Only then is the taskbar put away, with the guard watching.
         taskbar::restore();
@@ -3330,19 +3337,24 @@ pub fn run() {
         // Always, since what it gives back can be switched on later.
         taskbar::guard();
         bar.taskbar();
+        crate::began::step("taskbar away");
         bar.place();
+        crate::began::step("placed");
         let first = tasks::list(&bar.tasks);
         bar.refreshed(first);
         _ = bar.towns.send(bar.settings.town.clone());
         let tests = bar.settings.tests;
         // The bar's own ground decides about its words (a clear Mac strip, GNOME's black one), from the first picture on.
+        crate::began::step("programs");
         bar.read_look();
         // This thread moves what the person looks at: a program that keeps every core busy may not hold it up.
         _ = windows::Win32::System::Threading::SetThreadPriority(windows::Win32::System::Threading::GetCurrentThread(), windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST);
         // The notch is what the person sees first; the windows that only open when asked for come after it.
         crate::notch::start();
+        crate::began::step("notch");
         crate::find::start();
         crate::dock::start();
+        crate::began::step("dock");
         crate::sheet::start();
         crate::walls::start();
         crate::walls::in_desktop_menu(true);
@@ -3413,6 +3425,7 @@ pub fn run() {
         if std::env::var("DOCKT_QUIET").is_err() {
             update::look(window, WM_UPDATE, tests, false);
         }
+        crate::began::done("all");
         SetTimer(Some(hwnd), 1, 250, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {

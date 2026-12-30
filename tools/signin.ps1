@@ -60,6 +60,7 @@ foreach ($n in 1..$Times) {
   SignIn
   foreach ($t in 1..110) { if (Test-Path "$at\look.txt") { break }; if ($t -in 6, 30) { Shot "sign-in-$n-$t" }; Start-Sleep 1 }
   "== sign-in $n"; Get-Content "$at\look.txt" -ErrorAction SilentlyContinue
+  Get-Content "C:\Users\guest1\AppData\Local\Dockt\start.txt" -ErrorAction SilentlyContinue | ForEach-Object { "ok   start: $_" }
   if ($n -eq $Times -and $Early) {
     # An update writes the task anew while the program it started runs: the program must not be ended by that.
     $before = Ours; foreach ($p in $apps) { Start-Process "$at\$p-Setup.exe" "/machine","/quiet","/keep" -Wait }; Start-Sleep 25
