@@ -69,6 +69,16 @@ $three = @(Items-Of 3); Check ($three.Count -eq 1 -and $three[0].what -eq "Add")
 On "DUNE"; Look-Foot "own-icon"
 Away
 foreach ($p in @(13, "behavior"), @(14, "apps"), @(15, "alarms"), @(16, "backup"), @(17, "docks"), @(3, "dock")) { Page $p[0]; Look-Window "$($p[1])" "DocktEdit"; if ($p[0] -in 13, 14, 15, 17) { foreach ($more in 1..$(if ($p[0] -eq 13) { 4 } else { 1 })) { Wheel 5; Look-Window "$($p[1])-$more" "DocktEdit" } } }
+# ---- Start: resting on an app says what the other mouse button does, and that is what it does
+Key @(0x1B); Start-Sleep 1; [W]::PostMessageW((Window "DocktFind"), 0x801E, $none, $none) | Out-Null; Start-Sleep 2
+function Start-State { [W]::PostMessageW((Window "DocktFind"), 0x8022, $none, $none) | Out-Null; Start-Sleep -Milliseconds 450; Get-Content "$f\find.txt" }
+$r = [W]::Where((Window "DocktFind")); $z = Start-State | Where-Object { $_ -match '^zone Grid\(2\) (\d+) (\d+)' } | Select-Object -First 1
+if ($z -match '^zone Grid\(2\) (\d+) (\d+)') {
+  $x = [int]$Matches[1]; $y = [int]$Matches[2]; if ($Language -eq "ar") { $x = $r[2] - $r[0] - $x }; $x += $r[0]; $y += $r[1]
+  Mouse $x $y; Start-Sleep 1; Look-Window "start-pin" "DocktFind"; $before = (Start-State | Where-Object { $_ -like "pins *" }).Length
+  Click 8 16; Start-Sleep 1; Look-Window "start-unpin" "DocktFind"; Check ((Start-State | Where-Object { $_ -like "pins *" }).Length -gt $before) "a right click in Start pins the app"
+} else { "FAILED  no apps in Start"; $script:fails++ }
+Key @(0x1B); Start-Sleep 1
 if ($OnlyPages) { Page 6; Wheel 4; Look-Window "windows" "DocktEdit"; Quit; "$fails failed"; if ($fails) { exit 1 }; exit 0 }
 # ---- the page of the behaviour changes the dock
 Page 13; Press "Way(To(1, 1))"; Check ((Get-Content "$f\ways.txt") -contains "middle=1") "a middle click brings to the front now"
