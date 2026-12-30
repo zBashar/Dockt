@@ -172,7 +172,6 @@ enum Hit {
     Rest(usize),
     /// The style of the dock's icons.
     Pack(usize),
-    /// How much the dock's signs grow under the mouse, and the room between them.
 }
 
 struct Edit {
