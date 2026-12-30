@@ -169,6 +169,8 @@ pub struct Settings {
     pub rate: String,
     /// What stands beside the clock of the notch at rest: the first at its left, the second at its right.
     pub near: Vec<String>,
+    /// The numbers of the dock and the notch (`fit`), but for those that have a name of their own here: ask `fits`.
+    pub fit: [i32; crate::fit::ALL],
 }
 
 /// The small widgets: the name in the settings file, and what people read.
@@ -225,7 +227,7 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new() }
+        Settings { warm: 2, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: true, meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
     }
 }
 
@@ -312,8 +314,8 @@ impl Settings {
                 "motion" => s.motion = on,
                 "second" => s.second = on,
                 "warm" => s.warm = value.trim().parse().unwrap_or(2).clamp(1, 3),
-                "dock_grow" => s.dock_grow = value.trim().parse().unwrap_or(160).clamp(110, 220),
-                "dock_gap" => s.dock_gap = value.trim().parse().unwrap_or(8).clamp(2, 24),
+                "dock_grow" => s.dock_grow = value.trim().parse().unwrap_or(160).clamp(100, 220),
+                "dock_gap" => s.dock_gap = value.trim().parse().unwrap_or(8).clamp(0, 32),
                 "pack" if crate::packs::STYLES.iter().any(|p| p.0 == value.trim()) => s.pack = value.trim().into(),
                 "pill_rest" => s.pill_rest = value.trim().parse().unwrap_or(30),
                 "dock_sign" if ["windows", "search", "dockt", "none"].contains(&value.trim()) => s.dock_sign = value.trim().into(),
@@ -390,6 +392,7 @@ impl Settings {
                 "corner_screens" => s.corner_screens = value.trim().split(';').filter_map(|p| p.split_once(':')).filter_map(|(k, c)| Some((k.parse().ok()?, corners(c)))).collect(),
                 "corner_apps" => s.corner_apps = value.trim().split('|').filter_map(|a| a.split_once('>')).map(|(id, name)| (id.into(), name.into())).collect(),
                 "corner_key" => s.corner_key = value.trim().parse().unwrap_or(0).min(4),
+                "fit" => s.fit.iter_mut().zip(&crate::fit::FITS).zip(value.split(',')).for_each(|((to, f), v)| if let Ok(v) = v.trim().parse::<i32>() { *to = if v == -1 { f.usual } else { v.clamp(f.least, f.most) } }),
                 "near" => s.near = value.split(',').map(|n| n.trim().to_string()).filter(|n| MORE.iter().any(|m| m.0 == *n)).take(2).collect(),
                 "rate" => s.rate = value.trim().to_lowercase(),
                 _ => {}
@@ -531,8 +534,8 @@ impl Settings {
         let dark = match self.dark { Some(true) => "1", Some(false) => "0", None => "" };
         let b = |v: bool| v as u8;
         let text = format!(
-            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\ngolden=1\r\nrate={}\r\nnear={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\nboard={}\r\ncursor={}\r\ncursor_colour={}\r\ncursor_size={}\r\ntile_screens={}\r\ntile_pads={}\r\ntile_drag={}\r\ntile_speed={}\r\ntile_join_at={}\r\ntile_fill={}\r\ntile_float={}\r\ntile_big={}\r\ntile_join={}\r\ntile_alone={}\r\ntile_keys={}\r\ntile_keys_on={}\r\ntile_used={}\r\naside={}\r\ncorners={}\r\ncorner_key={}\r\ncorner_screens={}\r\ncorner_apps={}\r\n",
-            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), self.style().name, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate, self.near.join(",")
+            "live={}\r\ntiles={}\r\noled={}\r\ntop={}\r\ndock={}\r\ndock_zoom={}\r\ndock_hide={}\r\ndock_size={}\r\nreplace={}\r\nlook={}\r\ndark={dark}\r\ntests={}\r\nmeters={}\r\nseconds={}\r\nalt_tab={}\r\nwin_key={}\r\nlyrics={}\r\nnotes={}\r\npill_all={}\r\ntitle={}\r\nbar_flip={}\r\nhide={}\r\npill_small={}\r\npill_colour={}\r\ndock_sign={}\r\nlanguage={}\r\ntown={}\r\nworld={}\r\nmore={}\r\nleft={}\r\ngolden=1\r\nrate={}\r\nnear={}\r\nfit={}\r\ncolour={}\r\nplayer_sign={}\r\nmotion={}\r\npill_rest={}\r\nsecond={}\r\npack={}\r\ndock_grow={}\r\ndock_gap={}\r\nwarm={}\r\norder={}\r\nkit_seen={}\r\ntongue={}\r\ntiling={}\r\nlayout={}\r\npops={}\r\ncursors={}\r\nnotch={}\r\nminutes={}\r\nring={}\r\nboard={}\r\ncursor={}\r\ncursor_colour={}\r\ncursor_size={}\r\ntile_screens={}\r\ntile_pads={}\r\ntile_drag={}\r\ntile_speed={}\r\ntile_join_at={}\r\ntile_fill={}\r\ntile_float={}\r\ntile_big={}\r\ntile_join={}\r\ntile_alone={}\r\ntile_keys={}\r\ntile_keys_on={}\r\ntile_used={}\r\naside={}\r\ncorners={}\r\ncorner_key={}\r\ncorner_screens={}\r\ncorner_apps={}\r\n",
+            self.live, self.tiles.join(","), b(self.oled), b(self.top), b(self.dock), b(self.dock_zoom), b(self.dock_hide), self.dock_size, b(self.replace), self.style().name, b(self.tests), b(self.meters), b(self.seconds), b(self.alt_tab), b(self.win_key), b(self.lyrics), b(self.notes), b(self.pill_all), b(self.title), b(self.bar_flip), self.hide.join(","), self.pill_small, b(self.pill_colour), self.dock_sign, self.language, self.town, self.world, self.more.join(","), self.left.join(","), self.rate, self.near.join(","), self.fit.map(|v| v.to_string()).join(",")
             , self.colour.map(|c| format!("{c:06X}")).unwrap_or_default(), b(self.player_sign), b(self.motion), self.pill_rest, b(self.second), self.pack, self.dock_grow, self.dock_gap, self.warm, self.order.join(","), self.kit_seen, b(self.tongue), b(self.tiling), self.layout, b(self.pops), b(self.cursors), b(self.notch), self.minutes, self.ring, self.board, self.cursor, self.cursor_colour.map(|c| format!("{c:06X}")).unwrap_or_default(), self.cursor_size
             , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key
             , self.corner_screens.iter().map(|(k, c)| format!("{k}:{}", c.map(|c| c.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.corner_apps.iter().map(|(id, name)| format!("{id}>{name}")).collect::<Vec<_>>().join("|"));
@@ -618,6 +621,23 @@ impl Settings {
         if all.iter().all(|s| self.tile_screens.iter().any(|t| t.0 == s.1 && t.1.is_none())) {
             self.tiling = false;
             self.tile_screens.clear();
+        }
+    }
+
+    /// All the numbers of the dock and the notch, as `fit` counts them.
+    pub fn fits(&self) -> [i32; crate::fit::ALL] {
+        let mut all = self.fit;
+        (all[crate::fit::SIZE], all[crate::fit::GAP]) = ((self.dock_size as i32).clamp(28, 96), self.dock_gap as i32);
+        all[crate::fit::GROW] = if self.dock_zoom { self.dock_grow as i32 } else { 100 };
+        all
+    }
+
+    pub fn set_fit(&mut self, which: usize, value: i32) {
+        match which {
+            crate::fit::SIZE => self.dock_size = value as u32,
+            crate::fit::GAP => self.dock_gap = value as u32,
+            crate::fit::GROW => (self.dock_zoom, self.dock_grow) = (value > 100, value.max(100) as u32),
+            _ => self.fit[which] = value,
         }
     }
 

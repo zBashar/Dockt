@@ -27,11 +27,8 @@ const WM_APPBAR: u32 = WM_APP + 72;
 const WM_MENU: u32 = WM_APP + 73;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// Room under the shelf, around the signs in it, between them, and above everything for a name.
-const UNDER: f32 = 8.;
 /// Room around the shelf that belongs to it, in points.
 const SPARE: f32 = 4.;
-const AROUND: f32 = 9.;
 /// The air over the shelf that belongs to the room it keeps.
 pub const OVER: f32 = 4.;
 
@@ -264,37 +261,63 @@ fn with<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
     THE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
 }
 
+/// Room under the shelf, and around the signs in it.
+fn under() -> f32 {
+    crate::fit::px(crate::fit::EDGE)
+}
+
+fn around() -> f32 {
+    crate::fit::px(crate::fit::PAD)
+}
+
 impl Dock {
+    /// A slider of the settings moves: the dock follows at once. The room it keeps from the windows comes with the rest.
+    fn refit(&mut self) {
+        if !self.settings.dock {
+            return;
+        }
+        let high = (self.tall() * self.canvas.scale()).round() as i32;
+        if high != self.at.bottom - self.at.top {
+            self.at.top = self.at.bottom - high;
+            unsafe { _ = SetWindowPos(self.hwnd, None, self.at.left, self.at.top, self.at.right - self.at.left, high, SWP_NOACTIVATE | SWP_NOZORDER) };
+            self.canvas.resize();
+        }
+        self.open.1 = usize::MAX;
+        self.reach();
+        self.redraw();
+        self.animate();
+    }
+
     fn base(&self) -> f32 {
-        (self.settings.dock_size as f32).clamp(32., 72.)
+        crate::fit::px(crate::fit::SIZE)
     }
 
     fn grows(&self) -> f32 {
-        if self.settings.dock_zoom { self.settings.dock_grow as f32 / 100. } else { 1. }
+        crate::fit::px(crate::fit::GROW) / 100.
     }
 
     /// The room between two signs.
     fn gap(&self) -> f32 {
-        self.settings.dock_gap as f32
+        crate::fit::px(crate::fit::GAP)
     }
 
     fn shelf(&self) -> f32 {
-        self.base() + 2. * AROUND
+        self.base() + 2. * around()
     }
 
     /// The room at the two ends of the shelf: the same as above and under the signs. A capsule needs a little more, or
     /// its round ends would come nearer to the corner signs than its straight sides do.
     fn ends(&self) -> f32 {
         match self.theme.shape() {
-            _ if self.theme.square() => AROUND,
-            Shape::Windows | Shape::Aero | Shape::Mac => AROUND,
-            _ => AROUND + 4.,
+            _ if self.theme.square() => around(),
+            Shape::Windows | Shape::Aero | Shape::Mac => around(),
+            _ => around() + 4.,
         }
     }
 
     /// How tall the window is: the shelf, the room the signs grow into, and a name above them.
     fn tall(&self) -> f32 {
-        UNDER + self.shelf() + self.base() * (self.grows() - 1.) + NAME
+        under() + self.shelf() + self.base() * (self.grows() - 1.) + NAME
     }
 
     fn redraw(&self) {
@@ -312,7 +335,7 @@ impl Dock {
         // comes back above it.
         if self.settings.dock && !self.below && !self.aside && self.out && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             let scale = self.canvas.scale();
-            if tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((UNDER + self.shelf() / 2.) * scale) as i32) {
+            if tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((under() + self.shelf() / 2.) * scale) as i32) {
                 unsafe { _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
             }
         }
@@ -369,7 +392,7 @@ impl Dock {
                     SHAppBarMessage(ABM_NEW, &mut data);
                     self.registered = true;
                 }
-                let room = ((UNDER + self.shelf() + OVER) * scale).round() as i32;
+                let room = ((under() + self.shelf() + OVER) * scale).round() as i32;
                 data.uEdge = ABE_BOTTOM;
                 data.rc = RECT { left: 0, top: tall - room, right: wide, bottom: tall };
                 SHAppBarMessage(ABM_QUERYPOS, &mut data);
@@ -475,7 +498,12 @@ impl Dock {
     }
 
     fn width(&self, item: &Item, size: f32) -> f32 {
-        if item.what == What::Line { 9. } else { size }
+        match item.what {
+            What::Line if crate::fit::get(crate::fit::LINES) == 1 => 9.,
+            // Not there, and the room beside it neither.
+            What::Line => -self.gap(),
+            _ => size,
+        }
     }
 
     /// One step of every movement. False: all is at rest.
@@ -576,7 +604,7 @@ impl Dock {
                 // then to spare the screen. Cut exactly, its rim was missing at the right end.
                 let half = (total / 2. + SPARE) * scale;
                 let (l, r) = (wide as f32 / 2. - half, wide as f32 / 2. + half);
-                CreateRectRgn(l.floor() as i32, high - ((UNDER + self.shelf() + SPARE) * scale).ceil() as i32, r.ceil() as i32, high)
+                CreateRectRgn(l.floor() as i32, high - ((under() + self.shelf() + SPARE) * scale).ceil() as i32, r.ceil() as i32, high)
             };
             SetWindowRgn(self.hwnd, Some(part), false);
         }
@@ -605,9 +633,9 @@ impl Dock {
         self.canvas.mirror(crate::words::arabic(), wide);
         let (look, base) = (self.look, self.base());
         let kashkool = self.theme.square();
-        let sunk = (1. - self.shown) * (UNDER + self.shelf() + 6.);
+        let sunk = (1. - self.shown) * (under() + self.shelf() + 6.);
         let total: f32 = self.items.iter().map(|i| self.width(i, i.size)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
-        let floor = high - UNDER + sunk;
+        let floor = high - under() + sunk;
         let shelf = rect((wide - total) / 2. - self.ends(), floor - self.shelf(), (wide + total) / 2. + self.ends(), floor);
 
         // ---- the shelf, in the way of the look
@@ -615,6 +643,8 @@ impl Dock {
         // A full capsule where the style is round, as the bar's islands are; `Look::corner` makes the style's own of it.
         let round = match self.theme.shape() {
             _ if self.theme.square() => 0.,
+            // The person's own, whatever the style makes of its corners.
+            _ if crate::fit::get(crate::fit::ROUND) >= 0 => self.shelf() / 2. * crate::fit::px(crate::fit::ROUND) / 100. * crate::rules::PANEL / look.panel_radius.max(0.1),
             Shape::Windows | Shape::Aero | Shape::Mac => crate::rules::PANEL * 1.6,
             _ => self.shelf() / 2.,
         };
@@ -623,7 +653,7 @@ impl Dock {
         let shelf = if round == 0. { rect(shelf.l + 2., shelf.t + 2., shelf.r - 2., shelf.b) } else { shelf };
         // Its glass is made for the shelf at rest and drawn out as the icons grow: not made anew for every step.
         let still: f32 = self.items.iter().map(|i| self.width(i, base)).sum::<f32>() + self.gap() * (self.items.len() as f32 - 1.);
-        let rest = rect((wide - still) / 2. - self.ends(), high - UNDER - self.shelf(), (wide + still) / 2. + self.ends(), high - UNDER);
+        let rest = rect((wide - still) / 2. - self.ends(), high - under() - self.shelf(), (wide + still) / 2. + self.ends(), high - under());
         self.canvas.drawn_out(shelf, round, rest, &look);
         // ---- what stands on it
         let mut zones = Vec::new();
@@ -632,6 +662,10 @@ impl Dock {
         for n in 0..self.items.len() {
             let (what, size, icon, hop) = (self.items[n].what, self.items[n].size, self.items[n].icon.clone(), self.items[n].hop);
             let w = self.width(&self.items[n], size);
+            if what == What::Line && crate::fit::get(crate::fit::LINES) == 0 {
+                x += w + self.gap();
+                continue;
+            }
             if what == What::Line {
                 self.canvas.fill(rect(x + 4., shelf.t + 12., x + 5., shelf.b - 12.), look.line, 0.);
                 x += w + self.gap();
@@ -646,7 +680,7 @@ impl Dock {
                 _ => self.shift.get(&icon).copied().unwrap_or(0.),
             };
             let up = up + if lifted { 7. } else { 0. };
-            let spot = rect(x + dx, floor - AROUND - size - up, x + dx + size, floor - AROUND - up);
+            let spot = rect(x + dx, floor - around() - size - up, x + dx + size, floor - around() - up);
             zones.push((rect(x - self.gap() / 2., shelf.t - (size - base), x + size + self.gap() / 2., high), n));
             match what {
                 What::Sign => {
@@ -708,10 +742,11 @@ impl Dock {
             if let What::Task(t) = what
                 && let Some(task) = self.tasks.get(t)
                 && !task.windows.is_empty()
+                && crate::fit::get(crate::fit::DOT) < 2
             {
                 let in_front = task.windows.contains(&self.front);
-                let half = if way == Way::Tiling { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
-                let (cx, y) = ((spot.l + spot.r) / 2., floor - 6.);
+                let half = if way == Way::Tiling || crate::fit::get(crate::fit::DOT) == 1 { if in_front { size * 0.4 } else { size * 0.2 } } else if in_front { 6. } else { 2. };
+                let (cx, y) = ((spot.l + spot.r) / 2., floor - (around() / 2. + 1.75).min(6.));
                 self.canvas.fill(rect(cx - half, y, cx + half, y + 3.5), if in_front { look.accent } else { look.dim }, if kashkool { 0. } else { 1.75 });
             }
             if self.hot == Some(n) && self.mouse.is_some() && self.opened != Some(n) {
@@ -744,7 +779,7 @@ impl Dock {
     fn icon_at(&self, n: usize) -> Option<[f32; 4]> {
         let zone = self.canvas.flip(self.zones.iter().find(|z| z.1 == n)?.0);
         let (s, size) = (self.canvas.scale(), self.base());
-        let (middle, foot) = ((zone.l + zone.r) / 2., self.at.bottom as f32 - (UNDER + 8.) * s);
+        let (middle, foot) = ((zone.l + zone.r) / 2., self.at.bottom as f32 - (under() + 8.) * s);
         let x = self.at.left as f32 + middle * s;
         Some([x - size * s / 2., foot - size * s, x + size * s / 2., foot])
     }
@@ -786,7 +821,7 @@ impl Dock {
                 let (folder, name) = (item.icon.clone(), item.name.clone());
                 let s = self.canvas.scale();
                 let middle = self.zones.iter().find(|z| z.1 == n).map_or(0., |z| { let z = self.canvas.flip(z.0); (z.l + z.r) / 2. });
-                let from = (self.at.left + (middle * s) as i32, self.at.bottom - ((UNDER + self.shelf()) * s) as i32);
+                let from = (self.at.left + (middle * s) as i32, self.at.bottom - ((under() + self.shelf()) * s) as i32);
                 // Its name goes first: the panel takes a picture of what is behind it, and the name would be in it.
                 self.opened = Some(n);
                 self.paint();
@@ -813,7 +848,7 @@ impl Dock {
                 if self.peeked != Some(t) && ticks() - self.rested >= 320 {
                     let Some(zone) = self.zones.iter().find(|z| z.1 == n).map(|z| self.canvas.flip(z.0)) else { return true };
                     let s = self.canvas.scale();
-                    let top = self.at.bottom - ((UNDER + self.shelf() + 8.) * s) as i32;
+                    let top = self.at.bottom - ((under() + self.shelf() + 8.) * s) as i32;
                     let slot = [self.at.left + (zone.l * s) as i32, top, self.at.left + (zone.r * s) as i32, self.at.bottom];
                     crate::peek::show(peek, crate::peek::About { windows: self.tasks[t].windows.clone(), slot, top: false });
                     self.peeked = Some(t);
@@ -953,11 +988,11 @@ impl Dock {
         let scale = self.canvas.scale();
         let visible = unsafe { IsWindowVisible(self.hwnd).as_bool() };
         let mut out = format!("on {}\r\nvisible {}\r\nshown {:.2}\r\ntop {}\r\nbottom {}\r\n", self.settings.dock as u8, visible as u8, self.shown, self.at.top, self.at.bottom);
-        let covered = tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((UNDER + self.shelf() / 2.) * self.canvas.scale()) as i32);
+        let covered = tasks::desktop_over((self.at.left + self.at.right) / 2, self.at.bottom - ((under() + self.shelf() / 2.) * self.canvas.scale()) as i32);
         out += &format!("covered {}\r\n", covered as u8);
         for (r, n) in &self.zones {
             let i = &self.items[*n];
-            let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - UNDER - self.shelf() / 2.);
+            let (x, y) = (self.canvas.flip_x((r.l + r.r) / 2.), self.at.bottom as f32 / scale - under() - self.shelf() / 2.);
             if let What::Task(t) = i.what {
                 self.tasks.get(t).iter().flat_map(|t| &t.windows).for_each(|w| out += &format!("window {w}\r\n"));
             }
@@ -1168,6 +1203,10 @@ pub fn set(tasks: &[Task], front: isize) {
 /// The settings have changed.
 pub fn read() {
     with(|d| d.read());
+}
+
+pub fn refit() {
+    with(|d| d.refit());
 }
 
 /// How far to move and how bright to draw, for an OLED screen.

@@ -56,12 +56,32 @@ pub fn number(name: &str) -> Option<usize> {
 /// As it comes.
 pub const USUAL: &str = "music+switches|calendar+notes|weather+moon+screen/chip+memory+graphics+lines";
 
-pub const TALL: f32 = 456.;
+const TALL: f32 = 456.;
 pub const MIDDLE: f32 = 256.;
 /// What the clock with its date takes at the top of the middle column.
 const HEAD: f32 = 106.;
 /// From the rim to what stands nearest to it, the same on all four sides.
 const EDGE: f32 = 24.;
+/// What the person set instead, and how much of the usual room is between the columns.
+static OWN: [std::sync::atomic::AtomicU32; 2] = [const { std::sync::atomic::AtomicU32::new(0) }; 2];
+
+pub fn fits(edge: f32, between: f32) {
+    [edge, between].iter().zip(&OWN).for_each(|(v, own)| own.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed));
+}
+
+fn own(which: usize, usual: f32) -> f32 {
+    let v = f32::from_bits(OWN[which].load(std::sync::atomic::Ordering::Relaxed));
+    if v > 0. { v } else { usual }
+}
+
+pub fn edge() -> f32 {
+    own(0, EDGE)
+}
+
+/// How tall the board is: what stands on it needs the same height whatever the padding.
+pub fn tall() -> f32 {
+    TALL + 2. * (edge() - EDGE)
+}
 /// Between the middle and what stands beside it, between two columns, and the least of both.
 const BESIDE: f32 = 60.;
 const BETWEEN: f32 = 52.;
@@ -205,7 +225,7 @@ impl Board {
 
     /// The narrowest this board can be.
     fn least(&self) -> f32 {
-        MIDDLE + 2. * (self.least_of(0).max(self.least_of(2)) + EDGE)
+        MIDDLE + 2. * (self.least_of(0).max(self.least_of(2)) + edge())
     }
 
     /// Where everything stands on a board of at most this width. On a narrow screen what stands next to the middle
@@ -221,12 +241,12 @@ impl Board {
                 let (least, wide) = c.iter().fold((0f32, 0f32), |a, &p| (a.0.max(PARTS[p].least), a.1.max(PARTS[p].wide)));
                 least + (wide - least) * k
             }).collect();
-            let (beside, between, pad) = (LEAST + (BESIDE - LEAST) * k, LEAST + (BETWEEN - LEAST) * k, EDGE);
+            let (beside, between, pad) = (LEAST + (BESIDE * own(1, 1.) - LEAST).max(0.) * k, LEAST + (BETWEEN * own(1, 1.) - LEAST).max(0.) * k, edge());
             let gaps = if columns.is_empty() { 0. } else { beside + between * (columns.len() - 1) as f32 };
             let all = columns.iter().sum::<f32>() + gaps;
             (columns, all, between, pad)
         };
-        let whole = |k: f32| MIDDLE + 2. * (likes(0, k).1.max(likes(2, k).1) + EDGE);
+        let whole = |k: f32| MIDDLE + 2. * (likes(0, k).1.max(likes(2, k).1) + edge());
         let mut k = 1.;
         while k > 0. && whole(k) > most {
             k = f32::max(k - 0.02, 0.);
@@ -236,7 +256,7 @@ impl Board {
         let from = (wide - MIDDLE) / 2.;
         let mut stand = |side: usize, n: usize, parts: &[usize], l: f32, w: f32| {
             laid.columns.push((side, n, l, l + w));
-            let top = EDGE + if side == 1 { HEAD } else { 0. };
+            let top = edge() + if side == 1 { HEAD } else { 0. };
             let gap = if parts.len() < 2 { 0. } else { ((room(side) - heights(parts)) / (parts.len() - 1) as f32).min(FAR) };
             let mut y = top;
             for &p in parts {
