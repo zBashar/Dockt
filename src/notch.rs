@@ -535,12 +535,24 @@ impl Notch {
 
     fn pill(&self) -> Rect {
         let (m, w) = (self.middle(), self.wide() + 12. * self.swell.at);
-        rect(m - w / 2., fit::top(), m + w / 2., fit::top() + fit::high() + 3. * self.swell.at)
+        let r = rect(m - w / 2., fit::top(), m + w / 2., fit::top() + fit::high() + 3. * self.swell.at);
+        self.whole_points(r, &[&self.swell, &self.song, &self.side, &self.near_at, &self.noted])
+    }
+
+    /// Once nothing of these moves any more, a shape ends at whole points of the screen: its line is sharp there.
+    fn whole_points(&self, r: Rect, by: &[&Way]) -> Rect {
+        if by.iter().any(|w| w.speed.abs() >= 0.00002) {
+            return r;
+        }
+        let scale = self.canvas.scale();
+        let on = |v: f32| (v * scale).round() / scale;
+        rect(on(r.l), on(r.t), on(r.r), on(r.b))
     }
 
     fn board(&self) -> Rect {
         let (m, half) = (self.middle(), self.spread.at * 50.);
-        rect(m - half, fit::top(), m + half, fit::top() + crate::board::tall() + self.shelf.at.max(0.) * self.shelf_tall.at * 100.)
+        let r = rect(m - half, fit::top(), m + half, fit::top() + crate::board::tall() + self.shelf.at.max(0.) * self.shelf_tall.at * 100.);
+        self.whole_points(r, &[&self.spread, &self.shelf, &self.shelf_tall])
     }
 
     /// The one shape as it is right now, and how round.
@@ -565,7 +577,7 @@ impl Notch {
     /// The song's own small board when it is all there.
     fn tune_full(&self) -> Rect {
         let m = self.middle();
-        rect(m - TUNE.0 / 2., fit::top(), m + TUNE.0 / 2., fit::top() + TUNE.1 + LOUD * self.loud.at.clamp(0., 1.))
+        self.whole_points(rect(m - TUNE.0 / 2., fit::top(), m + TUNE.0 / 2., fit::top() + TUNE.1 + LOUD * self.loud.at.clamp(0., 1.)), &[&self.loud])
     }
 
     /// The small notch, or what of the song's own board has grown out of it.
