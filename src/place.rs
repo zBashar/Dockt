@@ -401,7 +401,7 @@ mod tests {
         }
     }
 
-    /// The column of Bashar's picture: "Now playing" was made large in a column at the right, whose gaps were uneven.
+    /// The column of a reported picture: the music player was made large in a column at the right, whose gaps were uneven.
     fn picture() -> Vec<R> {
         vec![at(1600, 22, 215, 108), at(1600, 147, 215, 224), at(1600, 388, 215, 107), at(1600, 515, 215, 108), at(1600, 639, 215, 107), at(1600, 763, 215, 224)]
     }
