@@ -721,8 +721,19 @@ impl Stage {
             // Under the dock the last one put there lies highest, as on top of all.
             let backs: Vec<isize> = self.backs.iter().map(|b| b.own).collect();
             let hosts: Vec<isize> = self.hosts.iter().flat_map(|h| [h.own, h.still]).filter(|w| *w != 0).collect();
-            for own in backs.iter().chain(&hosts) {
-                raise(*own, self.over);
+            // The highest goes up first and every other one right beneath the one before it, the covers last. From below,
+            // the covers would lie over all the pictures for a moment, and the screen showed the bare desktop. While a
+            // line is pulled this comes with every movement of the hand: nothing is touched that lies right already.
+            let order: Vec<isize> = backs.iter().chain(&hosts).rev().copied().collect();
+            let right = !self.over
+                && order.windows(2).all(|two| GetWindow(hwnd(two[0]), GW_HWNDNEXT).is_ok_and(|w| w.0 as isize == two[1]))
+                && order.first().is_none_or(|w| GetWindowLongPtrW(hwnd(*w), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0)
+                && !self.buried();
+            if !right && let Some(first) = order.first() {
+                raise(*first, self.over);
+                for two in order.windows(2) {
+                    _ = SetWindowPos(hwnd(two[1]), Some(hwnd(two[0])), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                }
             }
             // The pictures of the windows are seen first, where the windows are, and only then what covers the windows
             // themselves: the other way round the screen would be empty for a moment. The covers are made ready unseen,

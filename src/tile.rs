@@ -434,7 +434,21 @@ fn near(a: Four, b: Four, by: f32) -> bool {
 impl Tile {
     /// Its contents come from another process than its window: they follow a new size a moment later.
     fn slow(&self) -> bool {
-        *self.late_drawer.get_or_init(|| crate::tasks::class_of(hwnd(self.window)).starts_with("Chrome_WidgetWin"))
+        // The whole window can be a web page, or hold one, as WhatsApp's does.
+        unsafe extern "system" fn each(window: HWND, l: LPARAM) -> windows::core::BOOL {
+            let web = crate::tasks::class_of(window).starts_with("Chrome_WidgetWin");
+            if web {
+                unsafe { *(l.0 as *mut bool) = true };
+            }
+            (!web).into()
+        }
+        *self.late_drawer.get_or_init(|| {
+            let mut web = crate::tasks::class_of(hwnd(self.window)).starts_with("Chrome_WidgetWin");
+            if !web {
+                unsafe { _ = EnumChildWindows(Some(hwnd(self.window)), Some(each), LPARAM(&mut web as *mut _ as isize)) };
+            }
+            web
+        })
     }
 
     /// It has had the time it needs to draw itself at its last size. A heavy program (150 ms for a size) is asked as

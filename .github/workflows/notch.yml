@@ -512,6 +512,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ./tools/board.ps1 build\Dockt.exe
+  # Two windows stay in sight while the line between them is pulled, when a commit asks for it.
+  flash:
+    needs: build
+    if: contains(github.event.head_commit.message, 'line pulled')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force before | Out-Null; curl.exe -sSL -o before\Dockt.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
+          ./tools/flash.ps1 build\Dockt.exe -Old before\Dockt.exe
   # The shadow somebody asks for lies where it should, when a commit asks for it.
   shade:
     needs: build
