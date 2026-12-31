@@ -412,6 +412,12 @@ pub fn hour_said(at: &str) -> String {
     at.split_once(':').and_then(|(h, m)| Some(time_said(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?))).unwrap_or_default()
 }
 
+/// An hour without its minutes, as the clock writes it: "5 PM", or "17".
+pub fn whole_hour(hour: u32) -> String {
+    let said = time_said(hour * 60).replacen(":00", "", 1);
+    said.strip_prefix('0').filter(|s| s.starts_with(|c: char| c.is_ascii_digit())).map(String::from).unwrap_or(said)
+}
+
 /// When the weather was read, as the clock writes it.
 pub fn weather_read(w: &Weather) -> String {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };

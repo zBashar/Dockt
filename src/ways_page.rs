@@ -426,7 +426,7 @@ impl Edit {
         if self.focus != SAYS + 1 {
             self.other[SAYS] = a.words.clone();
         }
-        y = self.sliders(&[(Hit::Way(Tap::Time(0)), "Hour", (a.at / 60) as f32 / 23., format!("{}", a.at / 60)), (Hit::Way(Tap::Time(1)), "Minute", (a.at % 60) as f32 / 59., format!("{:02}", a.at % 60))], y);
+        y = self.sliders(&[(Hit::Way(Tap::Time(0)), "Hour", (a.at / 60) as f32 / 23., crate::bar::whole_hour(a.at as u32 / 60)), (Hit::Way(Tap::Time(1)), "Minute", (a.at % 60) as f32 / 59., format!("{:02}", a.at % 60))], y);
         self.label("Repeat", y + 4.);
         let rows: Vec<(&str, Hit, bool)> = DAYS.iter().enumerate().map(|(k, d)| (*d, Hit::Way(Tap::Day(k)), a.days >> k & 1 == 1)).collect();
         y = self.chips(&rows, y + 28.) + 8.;
