@@ -3128,14 +3128,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // First the part is let down: the mouse given back means to a part that it is lost.
                 let down = with(|n| {
                     n.pressed_at = None;
-                    n.let_down()
+                    (n.let_down(), n.held.take())
                 });
                 _ = ReleaseCapture();
                 with(|n| {
-                    let held = n.held.take();
-                    if down == Some(true) {
-                        return;
-                    }
+                    let Some((false, held)) = down else { return };
                     if let Some(hit) = held.filter(|h| n.hot == Some(*h)) {
                         n.press(hit);
                     }
@@ -3154,7 +3151,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::bar::notch_menu();
                 }
             }
-            WM_CAPTURECHANGED => _ = with(|n| if n.pulled.take().is_some() { n.wake() }),
+            WM_CAPTURECHANGED => {
+                with(|n| {
+                    if n.pulled.take().is_some() {
+                        n.wake();
+                    }
+                    // A slider lets go too, else it would follow a mouse that holds nothing.
+                    if matches!(n.held, Some(Hit::Sound | Hit::Light)) {
+                        n.held = None;
+                    }
+                });
+            }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             _ => return crate::speak::other(hwnd, message, w, l),
         }

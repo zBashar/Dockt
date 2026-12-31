@@ -946,7 +946,10 @@ impl Tiles {
         if count == 1 && self.plan.alone && w / h.max(1.) > 2.2 {
             // Alone on a very wide screen: in the middle, not stretched over all of it.
             let wide = (h * 1.6).max(sizes[0][0]).min(w);
-            out[0].1 = [area[0] + (w - wide) / 2., out[0].1[1], area[0] + (w + wide) / 2., out[0].1[3]];
+            // Nobody may be there: a place that is kept free counts too.
+            if let Some(one) = out.first_mut() {
+                one.1 = [area[0] + (w - wide) / 2., one.1[1], area[0] + (w + wide) / 2., one.1[3]];
+            }
         }
         // None of them reaches over the edge, even when there is not enough room for all.
         for (_, r) in &mut out {
@@ -2395,6 +2398,12 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             if tiles.gone.is_some() {
                 tiles.aside();
             } else {
+                // Its program ended while it was in the hand: nobody says any more that it was let go.
+                if tiles.held.as_ref().is_some_and(|h| !IsWindow(Some(hwnd(h.window))).as_bool()) {
+                    tiles.held = None;
+                    tiles.look();
+                    tiles.lay(false);
+                }
                 tiles.hold();
                 tiles.step();
                 if tiles.stage.up() && tiles.stage.buried() {

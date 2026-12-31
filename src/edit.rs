@@ -2236,6 +2236,17 @@ pub fn start() {
     }
 }
 
+/// The settings were changed, perhaps from the notch or by a key while this window is open: it shows them as they are.
+pub fn again() {
+    with(|e| {
+        let used = e.focus > 0 || e.tries.is_some() || e.turning.is_some() || e.slide.is_some() || e.pulled.is_some() || e.tiles.pad.is_some() || e.tiles.line.is_some() || e.cards.knob.is_some();
+        if !used && e.gone == 0 && unsafe { IsWindowVisible(e.hwnd) }.as_bool() {
+            e.read();
+            e.redraw();
+        }
+    });
+}
+
 /// Something it shows has come from elsewhere.
 pub fn told() {
     with(|e| e.redraw());

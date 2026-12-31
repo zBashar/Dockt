@@ -36,6 +36,9 @@ pub const FIXED: [(&str, &str, u16); 7] = [("song", "Music player", 0xE8D6), ("a
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// The file as it was read, and the same in the words of this program: what somebody else changes meanwhile is told
+    /// from what is changed here.
+    read: (String, String),
     /// The dock at the bottom of the screen: there at all, its signs grow under the mouse, it hides until the mouse
     /// comes, and how big a sign is.
     pub dock: bool,
@@ -243,12 +246,55 @@ pub const WORLD: [(&str, &str); 12] = [
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { language_seen: 0, warm: 2, night: false, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, made: None, wears: [const { None }; PARTS.len()], dock_side: 0, dock_on: 0, dock_pin: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: crate::VERSION.contains("-test"), meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_handle: true, tile_line: 1, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
+        Settings { read: Default::default(), language_seen: 0, warm: 2, night: false, dock_grow: 160, dock_gap: 8, pack: String::new(), second: true, pill_rest: 30, motion: true, top: true, dock: true, dock_zoom: true, dock_hide: false, made: None, wears: [const { None }; PARTS.len()], dock_side: 0, dock_on: 0, dock_pin: false, oled: false, live: String::new(), dock_size: 46, replace: true, look: 0, dark: None, tests: crate::VERSION.contains("-test"), meters: true, seconds: false, alt_tab: true, win_key: true, language: String::new(), lyrics: true, notes: true, pill_all: false, title: false, dock_sign: "windows".into(), bar_flip: false, colour: None, player_sign: false, hide: Vec::new(), pill_small: 5, pill_colour: false, town: String::new(), world: String::new(), more: Vec::new(), tiles: TILES[..4].iter().map(|t| t.to_string()).collect(), left: Vec::new(), order: Vec::new(), kit_seen: 0, tongue: false, pops: true, notch: true, board: crate::board::USUAL.into(), minutes: 10, ring: 0, cursors: false, cursor: String::new(), cursor_colour: None, cursor_size: 100, tiling: false, layout: crate::layout::GOLDEN, tile_screens: Vec::new(), tile_pads: vec![(0, [PAD_USUAL; 5])], tile_drag: 0, tile_speed: 2, tile_join_at: 0, tile_fill: true, tile_handle: true, tile_line: 1, tile_float: Vec::new(), tile_big: String::new(), tile_join: true, tile_alone: true, tile_keys: crate::tile::KEYS.iter().map(|k| (k.1, k.2)).collect(), tile_keys_on: true, tile_used: false, aside: true, corners: [0; 4], corner_key: 0, corner_screens: Vec::new(), corner_apps: Vec::new(), rate: String::new(), near: Vec::new(), fit: crate::fit::FITS.each_ref().map(|f| f.usual) }
     }
 }
 
 fn file() -> String {
     join(&folder(), "settings.txt")
+}
+
+/// What is to be written: `new`, but a line that is still as it was here (`mine`) while the file no longer is as it was
+/// read (`read`) is taken as the file has it `now`.
+fn joined(new: &str, mine: &str, read: &str, now: &str) -> String {
+    fn of<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+        text.lines().find_map(|l| l.split_once('=').filter(|l| l.0 == name)).map(|l| l.1)
+    }
+    let theirs = |name: &str| of(now, name) != of(read, name) && of(new, name) == of(mine, name);
+    let mut out = String::new();
+    for (name, value) in new.lines().filter_map(|l| l.split_once('=')) {
+        // One that is gone from the file was taken off there. All but these are always written.
+        let own = name == "made" || name.starts_with("wears_");
+        match of(now, name) {
+            Some(other) if theirs(name) => out += &format!("{name}={other}\r\n"),
+            None if own && theirs(name) => {}
+            _ => out += &format!("{name}={value}\r\n"),
+        }
+    }
+    for (name, value) in now.lines().filter_map(|l| l.split_once('=')) {
+        if of(new, name).is_none() && (name == "made" || name.starts_with("wears_")) && theirs(name) {
+            out += &format!("{name}={value}\r\n");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joined;
+
+    #[test]
+    fn what_others_changed_stays() {
+        let read = "a=1\r\nb=1\r\nc=1\r\nold=5\r\n";
+        let mine = "a=1\r\nb=1\r\nc=2\r\n";
+        // Here b was changed, there a and b: a stays theirs, b is ours, and what was only renewed at reading is written.
+        assert_eq!(joined("a=1\r\nb=3\r\nc=2\r\n", mine, read, "a=7\r\nb=8\r\nc=1\r\nold=5\r\n"), "a=7\r\nb=3\r\nc=2\r\n");
+        // A style of one's own that came or went elsewhere.
+        assert_eq!(joined("a=1\r\n", "a=1\r\n", "a=1\r\n", "a=1\r\nmade=x\r\n"), "a=1\r\nmade=x\r\n");
+        assert_eq!(joined("a=1\r\nmade=x\r\n", "a=1\r\nmade=x\r\n", "a=1\r\nmade=x\r\n", "a=1\r\n"), "a=1\r\n");
+        // Nobody else was there.
+        assert_eq!(joined("a=2\r\n", "a=1\r\n", "a=1\r\n", "a=1\r\n"), "a=2\r\n");
+    }
 }
 
 fn before_file() -> String {
@@ -322,6 +368,7 @@ impl Settings {
     pub fn load() -> Settings {
         let mut s = Settings::default();
         let mut old: Vec<String> = Vec::new();
+        s.read.1 = s.text();
         let Ok(mut bytes) = std::fs::read(file()) else {
             s.offer();
             return s;
@@ -388,7 +435,7 @@ impl Settings {
                 "dock_gap" => s.dock_gap = value.trim().parse().unwrap_or(8).clamp(0, 32),
                 "pack" if crate::packs::STYLES.iter().any(|p| p.0 == value.trim()) => s.pack = value.trim().into(),
                 "pill_rest" => s.pill_rest = value.trim().parse().unwrap_or(30),
-                "dock_sign" if ["windows", "search", "dockt", "none"].contains(&value.trim()) => s.dock_sign = value.trim().into(),
+                "dock_sign" if ["windows", "search", "dockt", "image", "none"].contains(&value.trim()) => s.dock_sign = value.trim().into(),
                 "language" => s.language = value.trim().into(),
                 // How these three were kept before there was one list.
                 "disk" | "network" | "uptime" if on => old.push(name.to_string()),
@@ -487,6 +534,7 @@ impl Settings {
         }
         (s.look, s.colour, s.dark) = (crate::kit::find(&own.look).map_or(0, |f| f.0), own.colour, dark.or(own.dark));
         s.settle();
+        s.read = (text.into_owned(), s.text());
         if moved {
             s.save();
         }
@@ -655,8 +703,20 @@ impl Settings {
         self.more.retain(|m| if seen.contains(m) { false } else { seen.push(m.clone()); true });
     }
 
+    /// What others changed in the file since it was read here, and what was not touched here, stays theirs: the settings
+    /// lie open while the notch, a key or a menu turn something.
     pub fn save(&mut self) {
         self.settle();
+        let now = std::fs::read(file()).ok().filter(|b| whole(b)).map(|b| String::from_utf8_lossy(&b).into_owned());
+        let own = self.text();
+        let all = now.map_or_else(|| own.clone(), |now| joined(&own, &self.read.1, &self.read.0, &now));
+        _ = crate::base::keep(file(), all);
+        self.read = (own.clone(), own);
+        self.tell();
+    }
+
+    /// All of it as it is written down.
+    fn text(&mut self) -> String {
         // A style that is only tried on is written nowhere.
         let worn = self.look;
         if let Some((tried, own)) = tried()
@@ -673,9 +733,8 @@ impl Settings {
             , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key
             , self.corner_screens.iter().map(|(k, c)| format!("{k}:{}", c.map(|c| c.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.corner_apps.iter().map(|(id, name)| format!("{id}>{name}")).collect::<Vec<_>>().join("|"));
         let made: String = self.made.iter().map(|m| format!("made={}\r\n", m.line())).chain(self.wears.iter().zip(PARTS).filter_map(|(w, p)| Some(format!("wears_{}={}\r\n", p.0, w.as_ref()?.line())))).collect();
-        _ = crate::base::keep(file(), text + &format!("tile_handle={}\r\ntile_line={}\r\n", self.tile_handle as u8, self.tile_line) + &made);
-        self.tell();
         self.look = worn;
+        text + &format!("tile_handle={}\r\ntile_line={}\r\n", self.tile_handle as u8, self.tile_line) + &made
     }
 
     /// What the corners of this screen do.

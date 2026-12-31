@@ -3069,6 +3069,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::dock::read();
                     return LRESULT(0);
                 }
+                crate::edit::again();
                 with(|b| {
                     let town = std::mem::replace(&mut b.settings, Settings::load()).town;
                     crate::fit::set(b.settings.fits());
