@@ -707,3 +707,17 @@ fn save_as(owner: HWND, name: &str) -> Option<String> {
         path
     }
 }
+
+/// How many steps a knob of these pages has.
+pub(super) fn steps(tap: Tap) -> f32 {
+    match tap {
+        Tap::Way(n) => match WAYS[n].kind {
+            Kind::Slide(_, least, most, step) => ((most - least) / step.max(1)) as f32,
+            _ => 1.,
+        },
+        Tap::DockSize => 68.,
+        Tap::Time(0) => 23.,
+        Tap::Time(_) => 59.,
+        _ => 20.,
+    }
+}

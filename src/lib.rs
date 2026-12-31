@@ -81,6 +81,7 @@ pub mod walls;
 pub mod docks;
 pub mod ways;
 pub mod weather;
+pub mod speak;
 pub mod weigh;
 pub mod tongue;
 pub mod words;

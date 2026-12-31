@@ -29,6 +29,9 @@ mod style_page;
 pub mod papers_page;
 #[path = "desk_page.rs"]
 pub mod desk_page;
+#[path = "walk.rs"]
+mod walk;
+use crate::speak::Kind;
 
 pub const CLASS: PCWSTR = w!("DocktEdit");
 const WM_OPEN: u32 = WM_APP + 60;
@@ -234,7 +237,10 @@ struct Edit {
     pulled: Option<usize>,
     /// The slider in the hand, and where each one lies.
     slide: Option<Hit>,
-    slides: Vec<(Hit, Rect)>,
+    /// And how far along its knob is.
+    slides: Vec<(Hit, Rect, f32)>,
+    /// The way through it with the keyboard.
+    walk: walk::Walk,
     /// The last part that was asked for found no room in the notch.
     full: bool,
     /// Rows scrolled past, when there are more than fit.
@@ -753,6 +759,7 @@ impl Edit {
         self.canvas.text_in(words, r, Font::Small, if asleep { look.faint } else if on { look.on_accent } else { look.text }, Align::Center, false);
         if !asleep {
             self.zones.push((r, hit));
+            self.walk.about.push((hit, Kind::Button, words.into(), String::new(), on));
         }
         r.r + 8.
     }
@@ -791,6 +798,7 @@ impl Edit {
 
     /// A tile with a sign, words and a switch at its end.
     fn switch(&mut self, r: Rect, sign: u16, words: &str, on: bool, hit: Hit) {
+        self.walk.about.push((hit, Kind::Switch, words.into(), String::new(), on));
         let look = self.look;
         let round = if self.square { 0. } else { rules::CARD };
         let hot = self.hot == Some(hit);
@@ -871,6 +879,8 @@ impl Edit {
         self.canvas.touched(self.hot.and_then(|h| self.zones.iter().rev().find(|z| z.1 == h).map(|z| if z.0.l >= LEFT { rect(z.0.l, z.0.t + slid, z.0.r, z.0.b + slid) } else { z.0 })));
         self.zones.clear();
         self.slides.clear();
+        self.walk.knobs.clear();
+        self.walk.about.clear();
         self.canvas.mirror(crate::words::arabic(), WIDE);
         let look = self.look;
         let whole = rect(0., 0., WIDE, TALL);
@@ -942,6 +952,7 @@ impl Edit {
             }
             self.canvas.text(words, rect(r.l + 42., r.t, r.r - 6., r.b), if on { Font::Strong } else { Font::Body }, ink);
             self.zones.push((r, Hit::Section(n)));
+            self.walk.about.push((Hit::Section(n), Kind::Page, words.into(), String::new(), on));
         }
         self.newer(rect(12., TALL - 92., SECTIONS - 12., TALL - 46.), false);
         let half = (SECTIONS - 24. - 6.) / 2.;
@@ -1067,7 +1078,9 @@ impl Edit {
                 self.zones.push((r, Hit::Motion));
             }
         }
+        self.walkable(from, long);
         if long {
+            self.ring(true);
             crate::ruler::view(None);
             self.canvas.nudge(0., 0.);
             self.canvas.part(turn, 6.);
@@ -1102,6 +1115,8 @@ impl Edit {
             self.led_fresh = false;
         }
         self.canvas.part(1., 0.);
+        self.spoken(view);
+        self.ring(false);
         if self.page == cursors_page::PAGE {
             self.point_out();
         }
@@ -1276,8 +1291,13 @@ impl Edit {
             }
             crate::colour::wheel(y.atan2(x) / std::f32::consts::TAU, x.hypot(y).min(1.), self.light)
         });
+        self.turned_to(picked);
+    }
+
+    /// The wheel or its light was moved to this colour, by the mouse or by the keys.
+    fn turned_to(&mut self, picked: Option<u32>) {
         *self.hue() = picked;
-        if of_cursors {
+        if self.page == cursors_page::PAGE {
             return self.redraw();
         }
         // A background is worn as it was picked: light or dark follows it, instead of turning it.
@@ -1932,11 +1952,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|e| {
+                    if std::mem::take(&mut e.walk.eaten) && w.0 == 32 {
+                        return;
+                    }
                     let did = match e.focus {
                         0 => e.line.letter(&mut e.typed, w.0 as u32),
                         n => e.other_line[n - 1].letter(&mut e.other[n - 1], w.0 as u32),
                     };
                     if did {
+                        e.walk.on = None;
                         e.typed_way();
                         e.tiles.from = 0;
                         e.redraw();
@@ -1947,6 +1971,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_KEYDOWN => {
                 use windows::Win32::UI::Input::KeyboardAndMouse::*;
                 let key = VIRTUAL_KEY(w.0 as u16);
+                if with(|e| e.walked(key)) == Some(true) {
+                    return LRESULT(0);
+                }
                 let styles = with(|e| {
                     if e.page != 0 || e.focus > 0 || !e.typed.is_empty() {
                         return false;
@@ -2032,6 +2059,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 with(|e| {
+                    e.walk.on = None;
                     if e.at(l) == Some(Hit::Find) {
                         let x = e.spot(l).x;
                         let typed = e.typed.clone();
@@ -2161,7 +2189,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_CLOSE => _ = with(|e| e.leave()),
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }
@@ -2178,7 +2206,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

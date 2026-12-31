@@ -111,6 +111,8 @@ impl Edit {
             self.canvas.text_in(&if off { "0".into() } else { knob.said(value) }, rect(r.r - 64., r.t, r.r - 12., r.b), Font::Small, look.dim, Align::Right, false);
             self.cards.tracks[i] = track;
             if !off {
+                self.walk.about.push((tap, Kind::Slider, words.to_string(), knob.said(value), false));
+                self.walk.knobs.push((tap, track, (value - from) / (to - from)));
                 self.zones.push((rect(track.l - 10., r.t, track.r + 10., r.b), tap));
             }
         }

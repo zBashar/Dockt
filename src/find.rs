@@ -1066,7 +1066,10 @@ impl Find {
         if typed.chars().count() >= 2 {
             // The folders everybody has, by their English and their Arabic name in either language.
             for (name, sign, id) in PLACES {
-                if let Some(score) = [name, crate::words::in_arabic(name)].iter().filter_map(|n| fit(&n.to_lowercase())).max() {
+                let arabic = crate::words::in_arabic(name);
+                let begins = |n: &str| n.starts_with(&typed) || n.starts_with(&other);
+                if [&*name.to_lowercase(), arabic, arabic.trim_start_matches("ال")].into_iter().any(begins) {
+                    let score = fit(name).unwrap_or(0);
                     let path = known_folder(id);
                     if !path.is_empty() {
                         scored.push((score.max(270) + habit(&path), Found { name: name.into(), kind: "Folder".into(), icon: String::new(), sign, act: Do::Open(path) }));
@@ -1486,6 +1489,9 @@ impl Find {
             Some(true) => self.canvas.whole_again(true),
             Some(false) => self.canvas.pop(),
             None => {}
+        }
+        if crate::speak::asked() {
+            self.spoken();
         }
         self.canvas.end();
         if self.notch.is_some() {
@@ -2145,6 +2151,37 @@ impl Find {
         self.zones = zones;
     }
 
+    /// What is here for a screen reader: the line, then the results and what the chosen one offers, or the menu.
+    fn spoken(&self) {
+        use crate::speak::{Kind, Part, parts, pixels};
+        let from = self.notch.map_or(dot(0., 0.), |g| g.origin);
+        let moved = |r: Rect| rect(r.l + from.x, r.t + from.y, r.r + from.x, r.b + from.y);
+        let mut all = vec![Part { kind: Kind::Line, name: crate::words::said("Search").into_owned(), says: self.typed.clone(), focus: self.typed.is_empty() || self.found.is_empty(), place: pixels(&self.canvas, moved(self.line)), ..Default::default() }];
+        if self.typed.is_empty() {
+            all.extend(parts(&self.canvas, self.zones.iter().map(|z| (z.0, z.1)), |hit, p| {
+                match hit {
+                    Hit::Power(n) => p.name = ["Lock", "Sleep", "Restart", "Shut down"][n.min(3)].into(),
+                    Hit::Yours => p.name = "Dockt settings".into(),
+                    Hit::Walls => p.name = "Wallpapers".into(),
+                    Hit::Turn(_, on) => p.name = if on { "Next" } else { "Previous" }.into(),
+                    _ => {}
+                }
+                p.focus = false;
+            }));
+        } else {
+            for (n, (r, f)) in self.lines.iter().zip(&self.found).enumerate() {
+                let name = [&*f.name, &*crate::words::said(&f.kind)].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join(", ");
+                all.push(Part { kind: Kind::Row, name, focus: n == self.chosen, place: pixels(&self.canvas, moved(*r)), ..Default::default() });
+            }
+            if let Some(f) = self.found.get(self.chosen) {
+                for ((r, _), way) in self.acts.iter().zip(ways(f, &self.menu)) {
+                    all.push(Part { name: crate::words::said(way.1).into_owned(), place: pixels(&self.canvas, moved(*r)), ..Default::default() });
+                }
+            }
+        }
+        crate::speak::note(self.hwnd, "Search", all);
+    }
+
     fn state(&self) {
         let mut out = format!("typed {}\r\nvisible {}\r\nprograms {}\r\nfiles {}\r\n", self.typed, self.visible() as u8, self.all.len(), self.files.len());
         out += &format!("home {} zones {} lately {} every {}\r\n", self.typed.is_empty() as u8, self.zones.len(), self.lately.len(), self.every as u8);
@@ -2454,7 +2491,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_STATE => {
                 with(|s| s.state());
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

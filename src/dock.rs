@@ -928,6 +928,17 @@ impl Dock {
         }
         self.zones = zones;
         self.tell_icons();
+        if crate::speak::asked() {
+            let parts = self.zones.iter().filter_map(|(r, n)| {
+                let i = self.items.get(*n).filter(|i| !i.name.is_empty())?;
+                let [l, t, right, b] = self.on_screen(*r).map(|v| v as i32);
+                let place = RECT { left: l - self.at.left, top: t - self.at.top, right: right - self.at.left, bottom: b - self.at.top };
+                // An app with open windows says so.
+                let on = matches!(i.what, What::Task(t) if self.tasks.get(t).is_some_and(|t| !t.windows.is_empty()));
+                Some(crate::speak::Part { name: crate::words::said(&i.name).into_owned(), on, place, ..Default::default() })
+            });
+            crate::speak::note(self.hwnd, "Dock", parts.collect());
+        }
         self.canvas.end();
     }
 
@@ -1211,7 +1222,9 @@ impl Dock {
         lines.push(line(14, 0xE710, "Add a command"));
         lines.push(line(8, 0xE8F4, "Add a folder"));
         lines.push(rule());
-        for (id, sign, words, side) in [(30, 0xE74B, "Move to the bottom", Side::Bottom), (31, 0xE72B, "Move to the left", Side::Left), (32, 0xE72A, "Move to the right", Side::Right)] {
+        // Arrows are turned round in Arabic, where they follow the reading; left stays left on the screen.
+        let (left, right) = if crate::words::arabic() { (0xE72A, 0xE72B) } else { (0xE72B, 0xE72A) };
+        for (id, sign, words, side) in [(30, 0xE74B, "Move to the bottom", Side::Bottom), (31, left, "Move to the left", Side::Left), (32, right, "Move to the right", Side::Right)] {
             if side != self.side() {
                 lines.push(line(id, sign, words));
             }
@@ -1628,7 +1641,7 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 with(|d| d.read()); // on its way it looks after its size itself
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

@@ -438,6 +438,14 @@ impl Toast {
             self.card(i, rect(x, y, WIDE + x, y + tall), true);
             self.canvas.whole_again(begun);
         }
+        if crate::speak::asked() {
+            let parts = crate::speak::parts(&self.canvas, self.zones.iter().rev().map(|z| (z.0, z.2)), |hit, p| match hit {
+                Hit::Away => p.name = "Close".into(),
+                Hit::Field => p.kind = crate::speak::Kind::Line,
+                _ => {}
+            });
+            crate::speak::note(self.hwnd, "Notifications", parts);
+        }
         self.canvas.end();
     }
 
@@ -806,7 +814,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

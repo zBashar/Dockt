@@ -1072,12 +1072,30 @@ impl Sheet {
         self.canvas.part(1., 0.);
         self.canvas.whole_again(begun);
         self.canvas.pop();
+        self.spoken();
         self.canvas.end();
     }
 
     /// The page within the notch: all of it comes at once, over its whole place, in the very measure in which the parts of
     /// the board under it go, and it draws near from the control that was pressed. A box that grew left bare ground around
     /// it, because the parts under it were gone before it reached them. It lies on the glass of the notch.
+    /// What is here for a screen reader.
+    fn spoken(&self) {
+        if crate::speak::asked() {
+            let parts = crate::speak::parts(&self.canvas, self.zones.iter().map(|z| (z.0, z.1)), |hit, p| {
+                let (name, kind) = match hit {
+                    Hit::Back => ("Back", crate::speak::Kind::Button),
+                    Hit::Mute => ("Mute", crate::speak::Kind::Button),
+                    Hit::Slider => ("Volume", crate::speak::Kind::Slider),
+                    Hit::Glow => ("Brightness", crate::speak::Kind::Slider),
+                    _ => return,
+                };
+                (p.name, p.kind) = (name.into(), kind);
+            });
+            crate::speak::note(self.hwnd, "Notch", parts);
+        }
+    }
+
     fn paint_inside(&mut self, h: Host) {
         self.canvas.grow_from(1., true);
         self.canvas.nudge(0., 0.);
@@ -1140,6 +1158,7 @@ impl Sheet {
         self.canvas.squeeze(1., dot(0., 0.));
         self.canvas.unveil();
         // What it lies over goes only once this much of the page has really been drawn: the board is never half empty.
+        self.spoken();
         if self.canvas.end() {
             crate::notch::paged(h.way.at);
         } else {
@@ -3534,7 +3553,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_STATE => {
                 with(|s| s.state());
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

@@ -1752,6 +1752,27 @@ impl Notch {
         self.cover_and_song(shape);
         self.timer(shape);
         self.noting(shape);
+        if crate::speak::asked() {
+            let parts = crate::speak::parts(&self.canvas, self.zones.iter().copied(), |hit, p| {
+                let name = match hit {
+                    Hit::Previous => "Previous",
+                    Hit::Play => "Play",
+                    Hit::Next => "Next",
+                    Hit::Sound => "Volume",
+                    Hit::Mute => "Mute",
+                    Hit::Light => "Brightness",
+                    Hit::Foot(n) => ["Search", "Settings", "Power", "Background apps"][n.min(3)],
+                    Hit::Gone(_) => "Remove",
+                    Hit::Arrow(_) => "More",
+                    _ => return,
+                };
+                p.name = name.into();
+                if matches!(hit, Hit::Sound | Hit::Light) {
+                    p.kind = crate::speak::Kind::Slider;
+                }
+            });
+            crate::speak::note(self.hwnd, "Notch", parts);
+        }
         self.canvas.end();
     }
 
@@ -3087,7 +3108,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CAPTURECHANGED => _ = with(|n| if n.pulled.take().is_some() { n.wake() }),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

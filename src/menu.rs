@@ -225,6 +225,11 @@ impl Menu {
                 self.canvas.icon(0xE73E, rect(row.r - 30., row.t, row.r - 4., row.b), 12., alpha(look.accent_text, come));
             }
         }
+        if crate::speak::asked() {
+            let rows = (0..self.lines.len()).filter(|n| self.lines[*n].id != 0).map(|n| (rect(PAD, self.top(n), w - PAD, self.top(n) + ROW), n));
+            let parts = crate::speak::parts(&self.canvas, rows, |n, p| (p.kind, p.name, p.on, p.focus) = (crate::speak::Kind::MenuLine, self.lines[n].words.to_string(), self.lines[n].on, self.hot == Some(n)));
+            crate::speak::note(self.hwnd, "Menu", parts);
+        }
         self.canvas.end();
     }
 
@@ -351,7 +356,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_STATE => {
                 with(|m| m.state());
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

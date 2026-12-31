@@ -30,7 +30,8 @@ impl Edit {
             let track = rect(r.l + 210., (r.t + r.b) / 2. - 3., r.r - 80., (r.t + r.b) / 2. + 3.);
             self.canvas.slider(track, part.clamp(0., 1.), &look, false, self.hot == Some(*hit), self.slide == Some(*hit));
             self.canvas.text_in(says, rect(r.r - 72., r.t, r.r - 12., r.b), Font::Small, look.dim, Align::Right, false);
-            self.slides.push((*hit, track));
+            self.walk.about.push((*hit, Kind::Slider, words.to_string(), says.clone(), false));
+            self.slides.push((*hit, track, part.clamp(0., 1.)));
             self.zones.push((rect(track.l - 10., r.t, track.r + 10., r.b), *hit));
         }
         card.b + 8.

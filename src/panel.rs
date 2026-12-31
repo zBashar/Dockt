@@ -947,6 +947,9 @@ impl Panel {
             y += tall + crate::rules::GAP;
         }
         self.canvas.pop();
+        if crate::speak::asked() {
+            crate::speak::note(self.hwnd, "Music player", crate::speak::parts(&self.canvas, self.zones.iter().copied(), |_, _| {}));
+        }
         self.canvas.end();
     }
 
@@ -1130,7 +1133,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

@@ -2,7 +2,7 @@
 # their names, a long text that shows its end and its caret, one caret at a time, and an icon's own short menu.
 param([string]$Exe = ".\Dockt.exe")
 $ErrorActionPreference = "Continue"
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class L {
@@ -32,6 +32,7 @@ function Found {
   Remove-Item "$env:DOCKT_FOLDER\find.txt" -ErrorAction SilentlyContinue; [L]::PostMessageW((Window "DocktFind"), 0x8022, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 700
   (Get-Content "$env:DOCKT_FOLDER\find.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Out-String).Replace("\\", "\")
 }
+function Parts($class) { @([Windows.Automation.AutomationElement]::FromHandle((Window $class)).FindAll("Children", [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName -replace "ControlType.") $($_.Current.Name)" }) }
 function Search($typed) { Keys "^a"; Keys $typed; Start-Sleep 2 }
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 foreach ($language in "en", "ar") {
@@ -46,7 +47,7 @@ foreach ($language in "en", "ar") {
     if ($arabic[$name]) { Search (-join ($arabic[$name] -split " " | ForEach-Object { [char][Convert]::ToInt32($_, 16) })); Check ((Found).Contains($path + '"')) "${language}: $name is found by its Arabic name" }
   }
   Picture "tour-$language-folder" "DocktFind"
-  Search "dune"; Picture "tour-$language-short" "DocktFind"
+  Search "dune"; Check ((Found) -notmatch "found Downloads") "${language}: only what begins with it is a folder found"; Picture "tour-$language-short" "DocktFind"
   Search "dune poster final version for the opening of the new shop in the harbour with the blue lights and the long table, last"; Picture "tour-$language-long" "DocktFind"
   Keys "{HOME}"; Start-Sleep 1; Picture "tour-$language-home" "DocktFind"
   Keys "+{END}"; Start-Sleep 1; Picture "tour-$language-chosen" "DocktFind"
@@ -56,6 +57,12 @@ foreach ($language in "en", "ar") {
     if ($page[1] -in "cursors", "behaviour", "dock") { $at = [L]::Where((Window "DocktEdit")); Mouse ([int](($at[0] + $at[2]) / 2)) ([int](($at[1] + $at[3]) / 2)); foreach ($k in 1..30) { [L]::mouse_event(0x0800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 60 }; Start-Sleep 1 }
     Picture "tour-$language-$($page[1])" "DocktEdit"
   }
+  # Without the mouse: Tab from thing to thing with a ring, the arrows move a knob, Space presses.
+  Mouse 200 500; [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]3, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; $before = Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw; $steps = 0
+  Keys "{TAB}"; Start-Sleep -Milliseconds 400; Picture "tour-$language-ring-section" "DocktEdit"
+  while ($steps -lt 20 -and (Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -eq $before) { Keys "{TAB}"; Start-Sleep -Milliseconds 200; Keys "{RIGHT}"; Start-Sleep -Milliseconds 700; $steps++ }
+  Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -ne $before) "${language}: Tab and an arrow move a knob, after $steps"; Picture "tour-$language-ring-knob" "DocktEdit"
+  [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]2, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Keys "{TAB}"; Keys "{DOWN}"; Keys " "; Start-Sleep 1; Picture "tour-$language-ring-pressed" "DocktEdit"
   Mouse 200 500; Keys "{ESC}"; Start-Sleep 1
   # The menu of an app, and the dock's own one step further.
   [L]::PostMessageW((Window "DocktDock"), 0x8047, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1
@@ -66,6 +73,12 @@ foreach ($language in "en", "ar") {
     Keys "{UP}"; Start-Sleep -Milliseconds 300; Keys "{ENTER}"; Start-Sleep 2
     $next = [L]::Where((Window "DocktMenu")); Check ([L]::IsWindowVisible((Window "DocktMenu")) -and $next[3] - $next[1] -gt $tall) "${language}: its last line opens the dock's own menu"; Picture "tour-$language-dock-menu" "DocktMenu"; Keys "{ESC}"; Start-Sleep 1
   } else { Check $false "${language}: there is an app in the dock" }
+  # What a screen reader finds: names in every window, and a press that does what the mouse does.
+  foreach ($what in @("DocktDock", 2), @("DocktNotch", 1)) { $names = Parts $what[0]; "$language $($what[0]): $(($names | Select-Object -First 14) -join ' | ')"; Check ($names.Count -ge $what[1]) "${language}: $($names.Count) named parts in $($what[0])" }
+  Start-Process $Exe "--search"; Start-Sleep 2; Parts "DocktFind" | Out-Null; Search "documents"; $names = Parts "DocktFind"; "$language search: $(($names | Select-Object -First 8) -join ' | ')"; Check ($names.Count -ge 3) "${language}: $($names.Count) named parts in the search"; Keys "{ESC}"; Start-Sleep 1; Keys "{ESC}"; Start-Sleep 1
+  [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]4, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; $names = Parts "DocktEdit"; "$language settings: $($names -join ' | ')"; Check ($names.Count -ge 20) "${language}: $($names.Count) named parts in the settings"
+  $switch = [Windows.Automation.AutomationElement]::FromHandle((Window "DocktEdit")).FindFirst("Children", (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)))
+  if ($switch) { $toggle = $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern); $was = $toggle.Current.ToggleState; $toggle.Toggle(); Start-Sleep 1; $is = $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState; Check ($was -ne $is) "${language}: '$($switch.Current.Name)' goes from $was to $is" } else { Check $false "${language}: a switch is found" }
   [L]::PostMessageW((Window "Dockt"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 }
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

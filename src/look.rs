@@ -828,6 +828,8 @@ pub struct Canvas {
     widths: RefCell<HashMap<(Font, String), f32>>,
     /// The lines of text as they were laid out for the last pictures: what only moves is not laid out again. With the
     /// number of the picture each was last used for.
+    /// What was written in this picture and where, while somebody asks what is in the window (`speak`).
+    heard: Rc<RefCell<Vec<(Rect, String)>>>,
     lines: Rc<RefCell<HashMap<Line, (IDWriteTextLayout, u32)>>>,
     picture_no: Cell<u32>,
     /// Things drawn once and only moved and faded for as long as everything moves; and where the one that is being
@@ -1053,6 +1055,7 @@ impl Canvas {
                 icon_font,
                 icons: RefCell::default(),
                 widths: RefCell::default(),
+                heard: Default::default(),
                 lines: Default::default(),
                 picture_no: Cell::new(0),
                 asides: Default::default(),
@@ -1345,6 +1348,7 @@ impl Canvas {
         }
         ruler::begin();
         self.lying.borrow_mut().clear();
+        self.heard.borrow_mut().clear();
         self.begun.set(Some(std::time::Instant::now()));
         let no = self.picture_no.get().wrapping_add(1);
         self.picture_no.set(no);
@@ -2995,6 +2999,7 @@ impl Canvas {
         // Kashkool writes its large headings in capitals.
         let large = (font == Font::Title && self.style_now.get().capitals).then(|| text.to_uppercase());
         let text = large.as_deref().unwrap_or(text);
+        self.hear(text, r);
         let r = self.flip(r);
         // In Arabic the window is mirrored, so what was on the left is on the right. A text without any Arabic in it,
         // such as an English file name or a size, is still written from left to right.
@@ -3042,6 +3047,26 @@ impl Canvas {
         unsafe {
             t.DrawTextLayout(dot(r.l, r.t), &layout, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
+    }
+
+    fn hear(&self, text: &str, r: Rect) {
+        // Signs are letters too, but nothing anybody could read out.
+        if crate::speak::asked() && text.chars().any(|c| !matches!(c, '\u{E000}'..='\u{F8FF}')) {
+            self.heard.borrow_mut().push((r, text.to_string()));
+        }
+    }
+
+    /// The words that stand on this place, from the first to the last.
+    pub fn words_on(&self, place: Rect) -> String {
+        let heard = self.heard.borrow();
+        let mut out: Vec<&str> = Vec::new();
+        for (r, text) in heard.iter() {
+            let (over, middle) = (r.r.min(place.r) - r.l.max(place.l), (r.t + r.b) / 2.);
+            if over > r.w() * 0.6 && middle >= place.t && middle <= place.b && !out.contains(&text.as_str()) {
+                out.push(text);
+            }
+        }
+        out.join(", ")
     }
 
     /// The name under a sign, in the middle: on two lines where one is too short for it.
@@ -3132,6 +3157,7 @@ impl Canvas {
             _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             f
         });
+        self.hear(text, r);
         let r = self.flip(r);
         let align = match align {
             Align::Left if self.rtl.get() => Align::Right,

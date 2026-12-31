@@ -398,6 +398,8 @@ impl Edit {
             self.canvas.slider(track, part, &look, false, self.hot == Some(hit), self.tiles.pad == Some(*i));
             self.canvas.text_in(&crate::words::measured(px, "px"), rect(r.r - 64., r.t, r.r - 12., r.b), Font::Small, look.dim, Align::Right, false);
             self.tiles.tracks[*i] = track;
+            self.walk.knobs.push((hit, track, part));
+            self.walk.about.push((hit, Kind::Slider, words.to_string(), px.to_string(), false));
             self.zones.push((rect(track.l - 10., r.t, track.r + 10., r.b), hit));
         }
         card.b + 8.
