@@ -141,7 +141,7 @@ pub struct Card {
 static APPS: Mutex<(u64, Vec<crate::procs::App>, bool)> = Mutex::new((0, Vec::new(), false));
 
 fn kept(name: &str) -> String {
-    std::fs::read_to_string(join(&folder(), name)).unwrap_or_default()
+    crate::base::words_in(join(&folder(), name)).unwrap_or_default()
 }
 
 fn keep(name: &str, what: &str) {

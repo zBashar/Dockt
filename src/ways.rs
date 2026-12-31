@@ -155,7 +155,7 @@ fn write(all: &[i32; ALL]) -> String {
 
 pub fn get(which: usize) -> i32 {
     READ.call_once(|| {
-        for (n, v) in read(&std::fs::read_to_string(file()).unwrap_or_default()).into_iter().enumerate() {
+        for (n, v) in read(&crate::base::words_in(file()).unwrap_or_default()).into_iter().enumerate() {
             NOW[n].store(v, Relaxed);
         }
     });

@@ -206,7 +206,7 @@ pub fn reset(which: Reset) -> bool {
 /// Before anything is read: does what was asked for.
 pub fn begin() {
     let home = crate::settings::folder();
-    if let Ok(which) = std::fs::read_to_string(reset_later()) {
+    if let Ok(which) = crate::base::words_in(reset_later()) {
         _ = std::fs::remove_file(reset_later());
         clear(&home, match which.trim() { "Settings" => Reset::Settings, "Dock" => Reset::Dock, "All" => Reset::All, _ => return });
     }
@@ -248,7 +248,7 @@ fn clear(home: &str, which: Reset) {
     let gone = |names: &[&str]| names.iter().for_each(|f| _ = std::fs::remove_file(join(home, f)));
     let settings = join(home, "settings.txt");
     let lines = |keep: fn(&str) -> bool| {
-        let text = std::fs::read_to_string(&settings).unwrap_or_default();
+        let text = crate::base::words_in(&settings).unwrap_or_default();
         _ = std::fs::write(&settings, text.lines().filter(|l| keep(l)).map(|l| format!("{l}\r\n")).collect::<String>());
     };
     match which {
@@ -313,7 +313,7 @@ mod tests {
     fn brought_back_and_reset() {
         let home = join(&std::env::temp_dir().to_string_lossy(), &format!("dockt-backup-{}", std::process::id()));
         _ = std::fs::create_dir_all(join(&home, "icons"));
-        let there = |f: &str| std::fs::read_to_string(join(&home, f)).ok();
+        let there = |f: &str| crate::base::words_in(join(&home, f)).ok();
         for (f, t) in [("settings.txt", "language=ar\r\ndock_size=60\r\nlook=mac\r\n"), ("pins.txt", "a"), ("ways.txt", "w"), ("usage.txt", "mine"), ("icons\\1.img", "p")] {
             _ = std::fs::write(join(&home, f), t);
         }

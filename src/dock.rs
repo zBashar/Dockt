@@ -311,7 +311,7 @@ fn folders(n: usize) -> Vec<String> {
     if n > 0 {
         return docks::of(n).folders;
     }
-    std::fs::read_to_string(folders_file()).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
+    crate::base::words_in(folders_file()).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
 }
 
 fn keep_folders(n: usize, all: &[String]) {
@@ -1724,7 +1724,7 @@ fn make(n: usize) {
         let settings = Settings::load();
         let theme = settings.theme_of(crate::settings::DOCK);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { n, own: docks::of(n), opened: None, over: None, shift: HashMap::new(), menu_for: None, menu_token: String::new(), hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), known: Vec::new(), hand: None, key: 0, big: false, shy: false, waits: None, called: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: if n > 0 { docks::of(n).order } else { std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect() }, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { n, own: docks::of(n), opened: None, over: None, shift: HashMap::new(), menu_for: None, menu_token: String::new(), hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), known: Vec::new(), hand: None, key: 0, big: false, shy: false, waits: None, called: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: if n > 0 { docks::of(n).order } else { crate::base::words_in(order_file()).unwrap_or_default().lines().map(String::from).collect() }, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s[n].borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, [drops_of::<0>, drops_of::<1>, drops_of::<2>, drops_of::<3>][n]());

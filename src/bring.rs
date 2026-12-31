@@ -79,7 +79,7 @@ pub fn bring() -> usize {
     let file = join(&crate::settings::folder(), "menu.txt");
     let mut all = start_pins();
     // Read only now: asking Windows took seconds, and a pin may have been set meanwhile.
-    let own: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    let own: Vec<String> = crate::base::words_in(&file).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     let came = all.iter().filter(|p| !own.iter().any(|o| o.eq_ignore_ascii_case(p))).count();
     for pin in own {
         if !all.iter().any(|p| p.eq_ignore_ascii_case(&pin)) {

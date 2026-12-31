@@ -369,7 +369,7 @@ impl Settings {
         let mut s = Settings::default();
         let mut old: Vec<String> = Vec::new();
         s.read.1 = s.text();
-        let Ok(mut bytes) = std::fs::read(file()) else {
+        let Ok(mut bytes) = crate::base::bytes_in(file()) else {
             s.offer();
             return s;
         };

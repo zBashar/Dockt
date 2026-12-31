@@ -23,7 +23,7 @@ pub fn day(back: i64) -> String {
 }
 
 fn read() -> Vec<(String, String, u32)> {
-    std::fs::read_to_string(file()).unwrap_or_default().lines().filter_map(|l| {
+    crate::base::words_in(file()).unwrap_or_default().lines().filter_map(|l| {
         let mut parts = l.split('\t');
         Some((parts.next()?.to_string(), parts.next()?.to_string(), parts.next()?.trim().parse().ok()?))
     }).collect()
@@ -32,7 +32,7 @@ fn read() -> Vec<(String, String, u32)> {
 /// The minutes at the screen in each hour of today, in `hours.txt`: the day, then 24 numbers.
 pub fn hours() -> [u32; 24] {
     let mut out = [0; 24];
-    let text = std::fs::read_to_string(join(&crate::settings::folder(), "hours.txt")).unwrap_or_default();
+    let text = crate::base::words_in(join(&crate::settings::folder(), "hours.txt")).unwrap_or_default();
     let mut words = text.split_whitespace();
     if words.next() == Some(day(0).as_str()) {
         for (slot, word) in out.iter_mut().zip(words) {

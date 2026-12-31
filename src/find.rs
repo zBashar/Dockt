@@ -1360,16 +1360,16 @@ impl Find {
         self.square = theme.square();
         self.tiles = settings.tiles.clone();
         _ = self.canvas.set_fonts(&theme);
-        self.uses = std::fs::read_to_string(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
-        self.habits = std::fs::read_to_string(join(&folder(), "habits.txt")).unwrap_or_default().lines().filter_map(|l| {
+        self.uses = crate::base::words_in(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
+        self.habits = crate::base::words_in(join(&folder(), "habits.txt")).unwrap_or_default().lines().filter_map(|l| {
             let mut parts = l.splitn(4, '\t');
             let (count, last, typed, key) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
             Some(((typed.to_string(), key.to_string()), (count, last)))
         }).collect();
-        self.shortcuts = std::fs::read_to_string(join(&folder(), "shortcuts.txt")).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(w, id)| (w.to_string(), id.to_string())).collect();
+        self.shortcuts = crate::base::words_in(join(&folder(), "shortcuts.txt")).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(w, id)| (w.to_string(), id.to_string())).collect();
         self.typed.clear();
         self.field = Default::default();
-        self.menu = std::fs::read_to_string(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+        self.menu = crate::base::words_in(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
         (self.every, self.first, self.power, self.hot) = (false, 0, None, None);
         (self.born, self.gone) = (ticks(), 0);
         (self.tall, self.aim) = (0., 0.);

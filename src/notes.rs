@@ -109,7 +109,7 @@ fn gone_file() -> String {
 }
 fn with_gone<R>(f: impl FnOnce(&mut Vec<u32>) -> R) -> R {
     let mut gone = GONE.lock().unwrap_or_else(|e| e.into_inner());
-    f(gone.get_or_insert_with(|| std::fs::read_to_string(gone_file()).unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect()))
+    f(gone.get_or_insert_with(|| crate::base::words_in(gone_file()).unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect()))
 }
 fn hide(ids: Vec<u32>) {
     with_gone(|gone| {

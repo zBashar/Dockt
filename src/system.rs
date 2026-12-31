@@ -293,9 +293,47 @@ pub fn set_power_mode(mode: usize) -> bool {
     }
 }
 
-/// How bright the main screen is, 0 to 100, asked from the screen itself over its cable. None: it does not say.
-/// Slow (a part of a second): never on the thread that draws.
+/// Whether the main screen is the one built into a laptop.
+fn built_in() -> bool {
+    use windows::Win32::Devices::Display::*;
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let mut about = MONITORINFOEXW::default();
+        about.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut about.monitorInfo).as_bool() {
+            return false;
+        }
+        let (mut paths, mut modes) = (0u32, 0u32);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes).is_err() {
+            return false;
+        }
+        let (mut path, mut mode) = (vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize]);
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None).is_err() {
+            return false;
+        }
+        path.iter().take(paths as usize).filter(|p| matches!(p.targetInfo.outputTechnology.0, i32::MIN | 6 | 11 | 13)).any(|p| {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+            DisplayConfigGetDeviceInfo(&mut name.header) == 0 && name.viewGdiDeviceName == about.szDevice
+        })
+    }
+}
+
+/// How bright the main screen is, 0 to 100; with `set` it is set first. The screen of a laptop is asked through Windows,
+/// any other one itself over its cable. None: it does not say. Slow (a part of a second): never on the thread that draws.
 pub fn brightness(set: Option<u32>) -> Option<u32> {
+    if built_in()
+        && let Some(now) = own_brightness(set)
+    {
+        if set.is_some() {
+            crate::pop::lit(now);
+        }
+        return Some(now);
+    }
+    by_cable(set)
+}
+
+fn by_cable(set: Option<u32>) -> Option<u32> {
     if crate::base::demo() {
         return Some(set.unwrap_or(70));
     }

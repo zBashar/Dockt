@@ -60,7 +60,7 @@ static ALL: Mutex<Option<Vec<Own>>> = Mutex::new(None);
 
 fn all<R>(f: impl FnOnce(&mut Vec<Own>) -> R) -> R {
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
-    f(all.get_or_insert_with(|| read(&std::fs::read_to_string(file()).unwrap_or_default())))
+    f(all.get_or_insert_with(|| read(&crate::base::words_in(file()).unwrap_or_default())))
 }
 
 /// What was changed about this thing. None: nothing.

@@ -244,7 +244,7 @@ fn is_explorer(path: &str) -> bool {
 }
 
 fn pins_written() -> Vec<Task> {
-    match std::fs::read_to_string(pins_file()) {
+    match crate::base::words_in(pins_file()) {
         Ok(text) => {
             let mut found: Vec<Task> = text
             .lines()
@@ -281,6 +281,8 @@ fn pins_written() -> Vec<Task> {
             }
             found
         }
+        // It is there and cannot be read: nothing is written over it.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => pins_of_windows(),
         Err(_) => {
             let first = pins_of_windows();
             keep(&first);
@@ -443,7 +445,7 @@ pub fn told() -> Vec<String> {
         let signs = if path.to_lowercase().ends_with(".exe") { unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } } else { 0 };
         format!("{path} (file {}, icons in it {signs})", if there { "found" } else { "missing" })
     };
-    let mut out: Vec<String> = std::fs::read_to_string(pins_file()).unwrap_or_default().lines().filter(|l| ours(l)).map(|l| format!("pin: {}", about(l.split('\t').nth(2).unwrap_or_default()))).collect();
+    let mut out: Vec<String> = crate::base::words_in(pins_file()).unwrap_or_default().lines().filter(|l| ours(l)).map(|l| format!("pin: {}", about(l.split('\t').nth(2).unwrap_or_default()))).collect();
     for w in open_windows().into_iter().filter(|w| ours(&w.2)) {
         out.push(format!("runs: {}", about(&w.3)));
     }
@@ -951,7 +953,7 @@ fn plain(path: &str) -> bool {
 
 fn listed(file: &str, path: &str) -> bool {
     let low = path.to_lowercase();
-    std::fs::read_to_string(join(&crate::settings::folder(), file)).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
+    crate::base::words_in(join(&crate::settings::folder(), file)).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
 }
 
 /// Sets whether something wears Dockt's drawing or its own icon.
@@ -959,7 +961,7 @@ pub fn set_draws(path: &str, on: bool) {
     let low = path.to_lowercase();
     for (file, there) in [("plain.txt", !on), ("drawn.txt", on)] {
         let file = join(&crate::settings::folder(), file);
-        let was = std::fs::read_to_string(&file).unwrap_or_default();
+        let was = crate::base::words_in(&file).unwrap_or_default();
         let mut all: Vec<String> = was.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && *l != low).collect();
         if there {
             all.push(low.clone());

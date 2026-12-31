@@ -1243,13 +1243,13 @@ pub fn start() {
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
     }
-    let kept = std::fs::read_to_string(file()).unwrap_or_default();
-    let chosen = std::fs::read_to_string(look_file()).ok();
+    let kept = crate::base::words_in(file()).unwrap_or_default();
+    let chosen = crate::base::words_in(look_file()).ok();
     let mut styles = chosen.as_deref().map(Styles::from).unwrap_or_default();
     let mut all = Vec::new();
     // What stands in the file was laid for these screens; with others, all stands as it did there the last time.
     let mut known: Vec<(String, Vec<(usize, i32, i32)>)> = Vec::new();
-    for line in std::fs::read_to_string(known_file()).unwrap_or_default().lines() {
+    for line in crate::base::words_in(known_file()).unwrap_or_default().lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         let [on, kind, x, y] = parts[..] else { continue };
         let (Some(kind), Ok(x), Ok(y)) = (KINDS.iter().position(|k| k.0 == kind), x.parse::<i32>(), y.parse::<i32>()) else { continue };

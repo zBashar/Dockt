@@ -162,6 +162,28 @@ pub fn join(folder: &str, name: &str) -> String {
     if folder.ends_with('\\') { format!("{folder}{name}") } else { format!("{folder}\\{name}") }
 }
 
+/// Reads a file of our own. One that is there but cannot be opened this very moment (a virus scanner or a backup has its
+/// hands on it) is tried again: taken for missing, what is in it would be written over.
+pub fn words_in(file: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    bytes_in(file).map(|b| String::from_utf8(b).unwrap_or_else(|b| String::from_utf8_lossy(b.as_bytes()).into_owned()))
+}
+
+pub fn bytes_in(file: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    patient(|| std::fs::read(file.as_ref()))
+}
+
+/// Up to a tenth of a second, and only where another program holds the file.
+fn patient<R>(what: impl Fn() -> std::io::Result<R>) -> std::io::Result<R> {
+    for _ in 0..7 {
+        match what() {
+            // 5: not allowed, 32: in use by another, 33: a part of it is locked.
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => std::thread::sleep(std::time::Duration::from_millis(15)),
+            other => return other,
+        }
+    }
+    what()
+}
+
 /// Writes a file beside its place and then puts it there: whoever reads it never finds half of it, and on a full disk the
 /// old one stays.
 pub fn keep(file: impl AsRef<std::path::Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
@@ -169,7 +191,7 @@ pub fn keep(file: impl AsRef<std::path::Path>, text: impl AsRef<[u8]>) -> std::i
     let file = file.as_ref();
     let mut beside = file.as_os_str().to_owned();
     beside.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let done = std::fs::write(&beside, text.as_ref()).and_then(|_| std::fs::rename(&beside, file));
+    let done = std::fs::write(&beside, text.as_ref()).and_then(|_| patient(|| std::fs::rename(&beside, file)));
     if done.is_err() {
         _ = std::fs::remove_file(&beside);
     }

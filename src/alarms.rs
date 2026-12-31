@@ -86,7 +86,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    f(s.get_or_insert_with(|| State { all: read(&std::fs::read_to_string(file()).unwrap_or_default()), seen: now() }))
+    f(s.get_or_insert_with(|| State { all: read(&crate::base::words_in(file()).unwrap_or_default()), seen: now() }))
 }
 
 pub fn list() -> Vec<Alarm> {

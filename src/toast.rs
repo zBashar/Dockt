@@ -73,6 +73,8 @@ struct Toast {
     avoid: Option<RECT>,
     zones: Vec<(Rect, u32, Hit)>,
     hot: Option<(u32, Hit)>,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<(u32, Hit)>,
     over: bool,
     /// The card whose line is written in, and that line.
     writes: Option<u32>,
@@ -812,6 +814,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 with(|t| {
+                    t.down = t.at(l).1;
                     if let (_, Some((id, hit))) = t.at(l) {
                         let on = t.zones.iter().rev().find(|z| z.1 == id && z.2 == hit).map(|z| z.0);
                         t.canvas.touch(l, on.filter(|_| hit != Hit::Field), if hit == Hit::Card { rules::PANEL } else { rules::ROW });
@@ -825,7 +828,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|t| {
                     t.field.held = false;
                     t.canvas.let_go();
-                    if let (_, Some((id, hit))) = t.at(l) {
+                    let down = t.down.take();
+                    if let Some((id, hit)) = t.at(l).1.filter(|h| down == Some(*h)) {
                         t.click(id, hit);
                     }
                 });
@@ -847,7 +851,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, WIDE as i32, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), spout: None, avoid: None, zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
+        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), spout: None, avoid: None, zones: Vec::new(), hot: None, down: None, over: false, writes: None, field: Default::default(), stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(toast));
     }
 }

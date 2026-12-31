@@ -264,7 +264,7 @@ fn order_file() -> String {
 
 /// The order the person gave this folder: when, and the names. One line for each folder, parts parted by tabs.
 fn order_of(folder: &str) -> Option<(u64, Vec<String>)> {
-    std::fs::read_to_string(order_file()).ok()?.lines().find_map(|l| {
+    crate::base::words_in(order_file()).ok()?.lines().find_map(|l| {
         let mut parts = l.split('\t');
         (parts.next()?.eq_ignore_ascii_case(folder)).then_some(())?;
         Some((parts.next()?.parse().ok()?, parts.map(String::from).collect()))
@@ -273,7 +273,7 @@ fn order_of(folder: &str) -> Option<(u64, Vec<String>)> {
 
 /// Keeps the order of this folder, or forgets it: then the newest come first again.
 fn keep_order(folder: &str, names: Option<&[String]>) {
-    let mut lines: Vec<String> = std::fs::read_to_string(order_file()).unwrap_or_default().lines().filter(|l| !l.split('\t').next().unwrap_or_default().eq_ignore_ascii_case(folder)).map(String::from).collect();
+    let mut lines: Vec<String> = crate::base::words_in(order_file()).unwrap_or_default().lines().filter(|l| !l.split('\t').next().unwrap_or_default().eq_ignore_ascii_case(folder)).map(String::from).collect();
     if let Some(names) = names {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         lines.push(format!("{folder}\t{now}\t{}", names.join("\t")));

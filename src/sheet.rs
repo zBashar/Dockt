@@ -241,6 +241,8 @@ struct Sheet {
     power: Option<usize>,
     /// The slider of the brightness is held, and where its track is.
     bright_held: bool,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<Hit>,
     bright_track: (f32, f32),
     mic: Option<(u32, bool)>,
     /// The devices paired over Bluetooth (None: still asked for), and the one whose removal waits for a second press.
@@ -3461,6 +3463,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let (x, hit) = s.at(l);
+                    s.down = hit;
                     let on = s.zones.iter().find(|z| Some(z.1) == hit && !matches!(z.1, Hit::Slider | Hit::Glow | Hit::Mic | Hit::Mix(_))).map(|z| z.0);
                     s.canvas.touch(l, on, crate::rules::CARD);
                     if hit == Some(Hit::Slider) {
@@ -3547,11 +3550,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP => {
                 with(|s| {
                     s.canvas.let_go();
+                    let down = s.down.take();
                     if s.held || s.bright_held || s.mic_held || s.mix_held.is_some() {
                         (s.held, s.bright_held, s.mic_held, s.mix_held) = (false, false, false, None);
                         _ = ReleaseCapture();
                         s.redraw();
-                    } else if let (_, Some(hit)) = s.at(l) {
+                    } else if let Some(hit) = s.at(l).1.filter(|h| down == Some(*h)) {
                         s.press(hit);
                     }
                 });
@@ -3600,7 +3604,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), timing: 0, field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, down: None, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), timing: 0, field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;

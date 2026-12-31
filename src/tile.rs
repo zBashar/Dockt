@@ -398,7 +398,7 @@ fn own_file() -> String {
 
 /// The layouts drawn by the person: a line for each, its number, the drawing and the name.
 pub fn own_layouts() -> Vec<Own> {
-    let text = std::fs::read_to_string(own_file()).unwrap_or_default();
+    let text = crate::base::words_in(own_file()).unwrap_or_default();
     text.trim_start_matches('\u{feff}')
         .lines()
         .filter_map(|l| {

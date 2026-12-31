@@ -96,7 +96,7 @@ impl Kept {
 
 fn with<R>(f: impl FnOnce(&mut Kept) -> R) -> R {
     let mut the = THE.lock().unwrap_or_else(|e| e.into_inner());
-    let kept = the.get_or_insert_with(|| Kept::from(&std::fs::read_to_string(file()).unwrap_or_default(), now(), crate::settings::Settings::load().minutes as u64 * 60_000));
+    let kept = the.get_or_insert_with(|| Kept::from(&crate::base::words_in(file()).unwrap_or_default(), now(), crate::settings::Settings::load().minutes as u64 * 60_000));
     let before = kept.clone();
     let out = f(kept);
     if *kept != before {

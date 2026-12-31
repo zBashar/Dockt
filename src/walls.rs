@@ -335,7 +335,7 @@ fn remember() {
         return;
     }
     // A screen that wears one of ours already keeps what was remembered for it.
-    let before = std::fs::read_to_string(before_file()).unwrap_or_default();
+    let before = crate::base::words_in(before_file()).unwrap_or_default();
     let known = |id: &str| before.lines().filter_map(|l| l.split_once('\t')).find(|l| l.0 == id).map(|l| l.1.to_string());
     let d = desktop();
     let way = d.as_ref().and_then(|d| unsafe { d.GetPosition() }.ok()).map_or(DWPOS_FILL.0, |p| p.0);
@@ -372,7 +372,7 @@ pub fn go_back(done: impl FnOnce(bool) + Send + 'static) {
 
 fn back_again() -> bool {
     let there = |path: &str| std::path::Path::new(path).is_file();
-    let text = std::fs::read_to_string(before_file()).unwrap_or_default();
+    let text = crate::base::words_in(before_file()).unwrap_or_default();
     let mut lines = text.lines();
     let way: i32 = lines.next().and_then(|w| w.parse().ok()).unwrap_or(DWPOS_FILL.0);
     let Some(d) = desktop() else { return false };
@@ -416,7 +416,7 @@ pub fn try_out(which: &str) {
         Ok(n) => own_ones().get(n).map_or(String::new(), |w| work(w, Job::Set, 0, screen()).0),
         Err(_) => format!("back {}", back_again()),
     };
-    _ = std::fs::write(join(&crate::settings::folder(), "papers.txt"), format!("{went}\r\n{:?}\r\n{}", now_on(), std::fs::read_to_string(before_file()).unwrap_or_default()));
+    _ = std::fs::write(join(&crate::settings::folder(), "papers.txt"), format!("{went}\r\n{:?}\r\n{}", now_on(), crate::base::words_in(before_file()).unwrap_or_default()));
 }
 
 /// "Dockt wallpapers" in the menu of the desktop, where wallpapers are looked for. `on` false takes it away again.
@@ -1636,7 +1636,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| {
                     // Only while pictures are being chosen for the kinds: a word is asked for through a small file.
                     let asking = join(&crate::settings::folder(), "ask.txt");
-                    if s.numbered && let Ok(words) = std::fs::read_to_string(&asking) {
+                    if s.numbered && let Ok(words) = crate::base::words_in(&asking) {
                         _ = std::fs::remove_file(&asking);
                         s.ask(words.trim().to_string());
                     }
