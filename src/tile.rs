@@ -844,7 +844,9 @@ impl Tiles {
             }
         }
         for (window, screen, slot) in was {
-            if !self.all.iter().any(|t| t.window == window && t.here) {
+            // On another desktop of Windows it is still open: no place is kept for it here.
+            let elsewhere = unsafe { IsWindowVisible(hwnd(window)).as_bool() && !IsIconic(hwnd(window)).as_bool() };
+            if !elsewhere && !self.all.iter().any(|t| t.window == window && t.here) {
                 self.holes.push((screen, slot, window));
             }
         }
@@ -1650,13 +1652,8 @@ impl Tiles {
         if self.stage.up() || self.gone.is_some() {
             return;
         }
-        if self.rooms.iter().any(|(s, r)| self.room(*s).0 != *r) {
-            for t in self.all.iter_mut().filter(|t| t.tiled) {
-                t.at = seen(t.window).0;
-            }
-            return self.lay(false);
-        }
-        // Brought to another screen in some other way than by hand (a key, a program itself): it belongs there now.
+        // Brought to another screen in some other way than by hand (a key, a program itself, its screen was unplugged): it
+        // belongs there now. First of all, since a screen that is gone has no room to lay anything into.
         let mut other = false;
         for i in 0..self.all.len() {
             let (window, was) = (self.all[i].window, self.all[i].screen);
@@ -1675,6 +1672,12 @@ impl Tiles {
             }
         }
         if other {
+            return self.lay(false);
+        }
+        if self.rooms.iter().any(|(s, r)| self.room(*s).0 != *r) {
+            for t in self.all.iter_mut().filter(|t| t.tiled) {
+                t.at = seen(t.window).0;
+            }
             return self.lay(false);
         }
         let mut away = Vec::new();
