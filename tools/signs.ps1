@@ -93,6 +93,8 @@ foreach ($n in $names) {
     Check ($p -and [int]$p[3] -lt 200 -and [Math]::Abs(([int]$p[2] + [int]$p[4]) / 2 - 960) -lt 30) "$($n[0]) ${round}: its own panel is open by the notch and stays: $($w -join '; ')"
     Mouse 300 900; Click; Start-Sleep -Milliseconds 900; if ($n[1] -like "Cloud*") { Shut $n[1] }
   }
+  # A dialog of this PC comes up by itself now and then and closes every menu.
+  Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   $r = Row $n[0]; if ($r) { Mouse $r[0] $r[1]; Start-Sleep -Milliseconds 200; $was = Of $n[1]; Click $true; Start-Sleep -Milliseconds 2600; $w = @((Of $n[1]) | Where-Object { $was -notcontains $_ }); Say "$($n[0]) menu"; Get-Content "$env:DOCKT_FOLDER\tray.txt" -ErrorAction SilentlyContinue | ForEach-Object { "        $_" }; if ($n[1] -like "Cloud*") { "        $($n[0]), a right press, before anybody has signed up there: $($w -join '; ')" } else { Check ($w.Count -gt 0) "$($n[0]): a right press brings its own menu: $($w -join '; ')" }; Escape; Start-Sleep -Milliseconds 600; Mouse 300 900; Click }
 }
 $r = Row "No Sign"; Check ($r -and $r[2] -eq "0") "a program with nothing to open does not look as if it had: $($r -join ' ')"
