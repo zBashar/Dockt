@@ -567,7 +567,7 @@ fn written(year: i32, month: i32, day: i32, locale: PCWSTR, shape: PCWSTR) -> St
     let when = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: day as u16, ..Default::default() };
     let mut out = [0u16; 96];
     unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&when), shape, Some(&mut out), None) };
-    text(&out)
+    crate::words::dated(text(&out))
 }
 
 impl Sheet {

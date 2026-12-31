@@ -1425,7 +1425,7 @@ fn copy(paths: &[String]) {
     use windows::Win32::System::Memory::*;
     let units: Vec<u16> = paths.iter().flat_map(|p| p.encode_utf16().chain([0])).chain([0]).collect();
     unsafe {
-        if OpenClipboard(None).is_err() {
+        if !crate::field::clipboard() {
             return;
         }
         _ = EmptyClipboard();

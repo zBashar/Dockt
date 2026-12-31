@@ -154,13 +154,13 @@ fn with<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
 fn day() -> String {
     let mut date = [0u16; 96];
     unsafe { GetDateFormatEx(crate::words::locale(), DATE_LONGDATE, None, None, Some(&mut date), None) };
-    text(&date)
+    crate::words::dated(text(&date))
 }
 
 fn written(when: &SYSTEMTIME, shape: PCWSTR) -> String {
     let mut out = [0u16; 96];
     unsafe { GetDateFormatEx(crate::words::locale(), ENUM_DATE_FORMATS_FLAGS(0), Some(when), shape, Some(&mut out), None) };
-    text(&out)
+    crate::words::dated(text(&out))
 }
 
 /// The number of a day, counted from one far back, and the day of such a number: to step over the ends of months.

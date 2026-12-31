@@ -909,7 +909,7 @@ impl Edit {
         let typed = self.typed.clone();
         // One caret at a time: in the line one types in, and only while this window has the keyboard.
         let awake = AWAKE.load(std::sync::atomic::Ordering::Relaxed) && unsafe { GetForegroundWindow() } == self.hwnd;
-        self.line.quiet = self.focus != 0 || !awake;
+        self.line.quiet = self.focus != 0 || !awake || self.walk.on.is_some_and(|on| on.0 != Hit::Find);
         self.other_line.iter_mut().for_each(|l| l.quiet = !awake);
         self.line.draw(&self.canvas, &typed, "Search", self.line_at, Font::Body, &look);
         self.zones.push((field, Hit::Find));
@@ -1650,6 +1650,7 @@ impl Edit {
             self.canvas.text(&words, room, font, look.text);
             self.canvas.icon(0xE711, off, 10., if self.hot == Some(Hit::Off(n)) { look.text } else { look.dim });
             self.zones.push((off, Hit::Off(n)));
+            self.walk.about.push((Hit::Off(n), Kind::Button, crate::words::with("Remove {}", &[&crate::words::said(part.words)]), String::new(), false));
             if part.name == "world" {
                 self.zones.push((room, Hit::Town));
             }
@@ -1700,6 +1701,7 @@ impl Edit {
             // The small things to press come first, so that they win over the line they sit on.
             self.zones.push((side, Hit::Side(n)));
             self.zones.push((off, Hit::Off(n)));
+            self.walk.about.push((Hit::Off(n), Kind::Button, crate::words::with("Remove {}", &[&words]), String::new(), false));
             if name == "world" {
                 self.zones.push((rect(row.l + 34., row.t, side.l - 6., row.b), Hit::Town));
             }

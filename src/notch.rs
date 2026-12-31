@@ -943,6 +943,7 @@ impl Notch {
             let spot = self.canvas_flip(self.cover_place());
             self.set_cover(&mut on, spot);
         }
+        self.spoken(board);
         if !self.canvas.unseen() || !self.canvas.stage_ready() {
             return;
         }
@@ -1752,7 +1753,15 @@ impl Notch {
         self.cover_and_song(shape);
         self.timer(shape);
         self.noting(shape);
+        self.spoken(shape);
+        self.canvas.end();
+    }
+
+    /// What is here for a screen reader.
+    fn spoken(&self, shape: Rect) {
         if crate::speak::asked() {
+            // The board is mirrored in Arabic and its places are kept as they are drawn; the small notch is not.
+            self.canvas.mirror(crate::words::arabic() && self.full.at.max(self.wants as u8 as f32) > 0.01, self.most + 2. * ROOM);
             let parts = crate::speak::parts(&self.canvas, self.zones.iter().copied(), |hit, p| {
                 let name = match hit {
                     Hit::Previous => "Previous",
@@ -1771,6 +1780,7 @@ impl Notch {
                     p.kind = crate::speak::Kind::Slider;
                 }
             });
+            self.canvas.mirror(false, self.most + 2. * ROOM);
             // Small it is one thing: the time and what stands beside it, and a press opens it.
             let parts = if parts.is_empty() { {
                 let time = clock_of(&self.canvas, self.settings.seconds).0;
@@ -1778,7 +1788,6 @@ impl Notch {
             } } else { parts };
             crate::speak::note(self.hwnd, "Notch", parts);
         }
-        self.canvas.end();
     }
 
     /// Start has the glass: what stood beside the clock goes, and what was on the board goes out within it, one after another.

@@ -53,6 +53,11 @@ pub fn measured(figure: impl std::fmt::Display, unit: &str) -> String {
     }
 }
 
+/// A date as Windows writes it, in the Arabic of the rest: with an Arabic comma, and Monday as everywhere else here.
+pub fn dated(date: String) -> String {
+    if arabic() { date.replace(',', "،").replace("الإثنين", "الاثنين") } else { date }
+}
+
 /// Whether there is Arabic for it.
 pub fn knows(english: &str) -> bool {
     table().contains_key(english)
@@ -349,7 +354,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("on", "مفعّل"),
     ("Net", "الشبكة"),
     ("Disk", "القرص"),
-    ("{} GB free", "{} غ.ب متاحة"),
+    ("{} GB free", "{} GB متاحة"),
     ("Hijri", "هجري"),
     ("week {}", "الأسبوع {}"),
     ("Day · Year", "اليوم · السنة"),
@@ -546,7 +551,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Tiles", "مربعات"),
     ("Glass tiles", "مربعات زجاجية"),
     ("Mono", "أحادي"),
-    ("Accent", "لون السمة"),
+    ("Accent", "لون التمييز"),
     ("Pastel", "باستيل"),
     ("Outline", "خطوط"),
     ("Pixel", "بكسل"),
@@ -619,6 +624,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Searching for devices...", "جارٍ البحث عن أجهزة..."),
     ("No paired devices", "لا أجهزة مقترنة"),
     ("Remove", "إزالة"),
+    ("Remove {}", "إزالة {}"),
     ("Paired", "مقترن"),
     ("Add a device", "إضافة جهاز"),
     ("Test", "تجربة"),
@@ -1185,7 +1191,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("14:30 Call the studio", "14:30 الاتصال بالاستوديو"),
     ("Notification settings", "إعدادات الإشعارات"),
     ("Date and time settings", "إعدادات التاريخ والوقت"),
-    ("{} GB", "{} غ.ب"),
+    ("{} GB", "{} GB"),
     ("Made by Dockt", "من تصميم Dockt"),
     ("Free to use", "مجاني للاستخدام"),
     ("Larger", "أكبر"),
@@ -1215,11 +1221,11 @@ const ARABIC: &[(&str, &str)] = &[
     ("Slim black", "نحيف أسود"),
     ("Slim white", "نحيف أبيض"),
     ("Slim graphite", "نحيف رمادي داكن"),
-    ("Slim accent colour", "نحيف بلون السمة"),
+    ("Slim accent colour", "نحيف بلون التمييز"),
     ("Soft white", "ناعم أبيض"),
     ("Soft black", "ناعم أسود"),
     ("Soft graphite", "ناعم رمادي داكن"),
-    ("Soft accent colour", "ناعم بلون السمة"),
+    ("Soft accent colour", "ناعم بلون التمييز"),
     ("Dockt styles", "أنماط Dockt"),
     ("Playful", "مرحة"),
     ("Droplet", "قطرة"),

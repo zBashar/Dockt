@@ -70,10 +70,12 @@ foreach ($language in "en", "ar") {
   $item = (Get-Content "$env:DOCKT_FOLDER\dock.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^item (-?\d+) (-?\d+) Task" } | Select-Object -First 1) -split " "
   if ($item.Count -gt 3) {
     Mouse ([int]$item[1]) ([int]$item[2]); Start-Sleep 1; [L]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
-    Check ([L]::IsWindowVisible((Window "DocktMenu"))) "${language}: the app's menu is there"; Picture "tour-$language-app-menu" "DocktMenu"; $menu = [L]::Where((Window "DocktMenu")); $tall = $menu[3] - $menu[1]
+    Check ([L]::IsWindowVisible((Window "DocktMenu"))) "${language}: the app's menu is there"; Picture "tour-$language-app-menu" "DocktMenu" 0; Picture "tour-$language-app-menu-dock" "DocktDock" 200; $menu = [L]::Where((Window "DocktMenu")); $tall = $menu[3] - $menu[1]
     Keys "{UP}"; Start-Sleep -Milliseconds 300; Keys "{ENTER}"; Start-Sleep 2
     $next = [L]::Where((Window "DocktMenu")); Check ([L]::IsWindowVisible((Window "DocktMenu")) -and $next[3] - $next[1] -gt $tall) "${language}: its last line opens the dock's own menu"; Picture "tour-$language-dock-menu" "DocktMenu"; Keys "{ESC}"; Start-Sleep 1
   } else { Check $false "${language}: there is an app in the dock" }
+  # The notch opened: its board has names too.
+  Parts "DocktNotch" | Out-Null; Start-Sleep 1; Mouse ([int]($screen.Width / 2)) 14; Start-Sleep 3; $names = Parts "DocktNotch"; "$language open notch: $($names -join ' | ')"; Check ($names.Count -ge 8) "${language}: $($names.Count) named parts in the open notch"; Mouse 200 500; Start-Sleep 2
   # What a screen reader finds: names in every window, and a press that does what the mouse does.
   foreach ($what in @("DocktDock", 2), @("DocktNotch", 1)) { $names = Parts $what[0]; "$language $($what[0]): $(($names | Select-Object -First 14) -join ' | ')"; Check ($names.Count -ge $what[1]) "${language}: $($names.Count) named parts in $($what[0])" }
   Start-Process $Exe "--search"; Start-Sleep 2; Parts "DocktFind" | Out-Null; Search "documents"; $names = Parts "DocktFind"; "$language search: $(($names | Select-Object -First 8) -join ' | ')"; Check ($names.Count -ge 3) "${language}: $($names.Count) named parts in the search"; Keys "{ESC}"; Start-Sleep 1; Keys "{ESC}"; Start-Sleep 1

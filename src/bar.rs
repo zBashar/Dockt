@@ -865,7 +865,7 @@ pub fn ramadan() -> bool {
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
     let mut date = [0u16; 96];
     unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, shape, Some(&mut date), None) };
-    text(&date)
+    crate::words::dated(text(&date))
 }
 
 fn clock(seconds: bool) -> (String, String) {
@@ -877,7 +877,7 @@ fn clock(seconds: bool) -> (String, String) {
         GetTimeFormatEx(crate::words::locale(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, at.as_ref().map(|a| a as *const _), None, Some(&mut time));
         GetDateFormatEx(crate::words::locale(), ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut date), None);
     }
-    (text(&time), text(&date))
+    (text(&time), crate::words::dated(text(&date)))
 }
 
 impl Bar {

@@ -244,6 +244,7 @@ impl Edit {
                 self.canvas.image(&bitmap, r.inset(10., 10.), 1.);
             }
             self.zones.push((r, hit));
+            self.walk.about.push((hit, crate::speak::Kind::Button, crate::base::stem(path).into(), String::new(), on));
             x += EACH + 8.;
         }
         y += EACH + 16.;
@@ -346,6 +347,7 @@ impl Edit {
                 self.canvas.image(&bitmap, r.inset(10., 10.), 1.);
             }
             self.zones.push((r, hit));
+            self.walk.about.push((hit, crate::speak::Kind::Button, crate::base::stem(&path).into(), String::new(), on));
             x += EACH + 8.;
         }
         y += EACH + 8.;

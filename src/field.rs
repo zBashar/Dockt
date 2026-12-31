@@ -38,10 +38,21 @@ fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0 as i32) < 0 }
 }
 
+/// Opens the clipboard. A program that has just copied, or one that watches what is copied, holds it for a moment:
+/// it is asked again for as long as nobody notices.
+pub fn clipboard() -> bool {
+    (0..12).any(|n| {
+        if n > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        unsafe { OpenClipboard(None) }.is_ok()
+    })
+}
+
 /// The text on the clipboard, on one line.
 pub fn pasted() -> String {
     unsafe {
-        if OpenClipboard(None).is_err() {
+        if !clipboard() {
             return String::new();
         }
         let mut text = String::new();

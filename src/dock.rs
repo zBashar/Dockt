@@ -923,7 +923,7 @@ impl Dock {
         }
 
         // ---- the name of what is under the mouse, above it
-        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty() && crate::ways::on(crate::ways::NAMES)) {
+        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty() && crate::ways::on(crate::ways::NAMES) && !crate::menu::up()) {
             self.name_plate(&name, spot);
         }
         self.zones = zones;
@@ -1164,6 +1164,8 @@ impl Dock {
             Side::Right => Clear::LeftOf(shelf[0]),
         };
         crate::menu::show_clear(self.hwnd, WM_MENU, lines, clear);
+        // The name over the sign would lie on the menu: it goes.
+        self.redraw();
     }
 
     fn menu(&mut self, n: Option<usize>) {

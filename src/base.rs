@@ -161,6 +161,12 @@ pub fn leaf(path: &str) -> &str {
     path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path)
 }
 
+/// The name without what tells the kind of file.
+pub fn stem(path: &str) -> &str {
+    let name = leaf(path);
+    name.rsplit_once('.').map_or(name, |n| if n.0.is_empty() { name } else { n.0 })
+}
+
 pub fn parent(path: &str) -> &str {
     path.trim_end_matches('\\').rsplit_once('\\').map_or("", |p| p.0)
 }
