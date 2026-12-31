@@ -514,7 +514,7 @@ impl Card {
     fn one_day(&mut self, p: &mut Pen, inner: Rect, keys: bool) {
         let (_, m, d) = crate::panel::day_of(self.day);
         let top = p.head(inner, &format!("{}, {d} {}", words::said(DAYS[week_day(self.day)]), words::said(MONTHS[m as usize - 1]))) + 14.;
-        let field = self.entry(p, inner, keys, Typing::Entry, "Add something, such as 14:30 Call");
+        let field = self.entry(p, inner, keys, Typing::Entry, &words::with("Add something, such as {} Call", &[&crate::bar::time_said(870)]));
         let all = lists::on_day(&crate::sheet::day_name(self.day));
         if all.is_empty() {
             p.small("Nothing on this day", rect(inner.l, top, inner.r, top + ROW), p.look.dim, Align::Left);

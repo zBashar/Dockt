@@ -2605,6 +2605,7 @@ impl Canvas {
 
     /// A soft light: the colour in the middle, fading to nothing at the edge.
     pub fn glow(&self, at: Dot, radius: f32, color: Color) {
+        let at = dot(self.flip_x(at.x), at.y);
         let t = self.t();
         unsafe {
             let stops = [D2D1_GRADIENT_STOP { position: 0., color }, D2D1_GRADIENT_STOP { position: 0.55, color: Color { a: color.a * 0.42, ..color } }, D2D1_GRADIENT_STOP { position: 1., color: Color { a: 0., ..color } }];

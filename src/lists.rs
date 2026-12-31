@@ -151,7 +151,8 @@ pub fn off_day(line: usize) {
     remove(DAYS, line);
 }
 
-/// A time at the start of what was written, in minutes, and the words after it: "14:30 Call", "9 am Call", "9:15pm".
+/// A time at the start of what was written, in minutes, and the words after it: "14:30 Call", "9 am Call", "9:15pm",
+/// "2:30 م".
 pub fn time_of(words: &str) -> Option<(u32, &str)> {
     let words = words.trim();
     let end = words.find(|c: char| !c.is_ascii_digit()).unwrap_or(words.len());
@@ -162,7 +163,7 @@ pub fn time_of(words: &str) -> Option<(u32, &str)> {
         (rest, sure) = (&after[2..], true);
     }
     let low = rest.trim_start().to_lowercase();
-    for (half, more) in [("am", 0), ("pm", 12)] {
+    for (half, more) in [("am", 0), ("pm", 12), ("ص", 0), ("م", 12)] {
         if low.starts_with(half) && !low[2..].starts_with(|c: char| c.is_alphanumeric()) && (1..=12).contains(&hour) {
             (hour, sure) = (hour % 12 + more, true);
             rest = &rest.trim_start()[2..];
@@ -178,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_time_at_the_start_is_read() {
-        for (words, is) in [("14:30 Call", Some((870, "Call"))), ("9 am Call", Some((540, "Call"))), ("9:15pm", Some((1275, ""))), ("12 am x", Some((0, "x"))), ("12pm", Some((720, ""))), ("3 eggs", None), ("5 amber lamps", None), ("25:00 no", None), ("Call at 9", None), ("9:5", None), ("7:30 مكالمة", Some((450, "مكالمة"))), ("", None)] {
+        for (words, is) in [("14:30 Call", Some((870, "Call"))), ("9 am Call", Some((540, "Call"))), ("9:15pm", Some((1275, ""))), ("12 am x", Some((0, "x"))), ("12pm", Some((720, ""))), ("3 eggs", None), ("5 amber lamps", None), ("25:00 no", None), ("Call at 9", None), ("9:5", None), ("7:30 مكالمة", Some((450, "مكالمة"))), ("2:30 م اتصال", Some((870, "اتصال"))), ("2:30 PM Call", Some((870, "Call"))), ("", None)] {
             assert_eq!(time_of(words), is, "{words}");
         }
     }

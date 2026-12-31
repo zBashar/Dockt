@@ -1523,7 +1523,7 @@ impl Notch {
                             });
                         }
                     }
-                    None => self.page(4, hit),
+                    None => self.page(if i == 0 { 4 } else { 3 }, hit),
                 }
             }
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
@@ -2894,7 +2894,7 @@ impl Notch {
             c.fill(f, alpha(look.text, 0.08), round);
             let much = 0.12 + 0.88 * load.clamp(0., 1.);
             if *load > 0.45 {
-                c.glow(dot(c.flip_x((f.l + f.r) / 2.), (f.t + f.b) / 2.), w.max(h) * 1.25, alpha(accent, 0.42 * (load - 0.45) / 0.55 * there));
+                c.glow(dot((f.l + f.r) / 2., (f.t + f.b) / 2.), w.max(h) * 1.25, alpha(accent, 0.42 * (load - 0.45) / 0.55 * there));
             }
             c.shade(f, alpha(bright, much), alpha(accent, much), round);
         }
@@ -2942,7 +2942,7 @@ impl Notch {
         c.arc(m, radius - 1.5, 1., alpha(look.text, 0.13), 3.);
         let load = self.levels[2];
         if load > 0.3 {
-            c.glow(dot(c.flip_x(m.x), m.y), radius * 1.3, alpha(accent, 0.16 * load * there));
+            c.glow(m, radius * 1.3, alpha(accent, 0.16 * load * there));
         }
         c.arc(m, radius - 1.5, load, accent, 3.);
     }

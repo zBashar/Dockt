@@ -2287,6 +2287,10 @@ impl Sheet {
                     }
                 }
             }
+            3 if self.facts.read && self.facts.bluetooth.is_none() => {
+                self.canvas.icon(0xE702, rect(l, y, l + 32., y + 34.), 15., second);
+                self.canvas.text("No Bluetooth on this PC", rect(l + 38., y, r, y + 34.), Font::Body, look.text);
+            }
             3 => {
                 // The switch, the paired devices with what they are doing, and the way to pair another.
                 let on = self.facts.bluetooth == Some(true);
@@ -2396,7 +2400,7 @@ impl Sheet {
                 let field = rect(l, y, r - 44., y + 36.);
                 self.canvas.fill(field, look.plate(), crate::rules::ROW);
                 let entry = self.entry.clone();
-                self.field.draw(&self.canvas, &entry, "14:30 Call the studio", field.inset(12., 0.), Font::Body, &look);
+                self.field.draw(&self.canvas, &entry, &crate::words::with("{} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
                 self.zones.push((field, Hit::Write));
                 let put = rect(r - 36., y, r, y + 36.);
                 self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
