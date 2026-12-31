@@ -19,8 +19,16 @@ fn note() -> String {
 fn bars() -> Vec<HWND> {
     let mut all = Vec::new();
     unsafe {
-        if let Ok(main) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            all.push(main);
+        // For a moment there can be one of ours in its place (tray.rs).
+        let mut last = None;
+        while let Ok(main) = FindWindowExW(None, last, w!("Shell_TrayWnd"), None) {
+            let mut id = 0;
+            GetWindowThreadProcessId(main, Some(&mut id));
+            if id != GetCurrentProcessId() {
+                all.push(main);
+                break;
+            }
+            last = Some(main);
         }
         let mut last = None;
         while let Ok(next) = FindWindowExW(None, last, w!("Shell_SecondaryTrayWnd"), None) {
@@ -29,6 +37,11 @@ fn bars() -> Vec<HWND> {
         }
     }
     all
+}
+
+/// The taskbar of Windows itself; 0: there is none.
+pub fn main() -> isize {
+    bars().first().map_or(0, |b| b.0 as isize)
 }
 
 fn state() -> u32 {
@@ -71,8 +84,8 @@ pub fn keep_hidden() {
     if !away() || glimpsing() {
         return;
     }
-    // Only the one on the main screen, where the bar is. On other screens the taskbar of Windows stays, hiding itself.
-    for bar in bars().into_iter().take(1) {
+    // On every screen: a taskbar that only hides itself slides out again when a window asks for attention.
+    for bar in bars() {
         unsafe {
             if IsWindowVisible(bar).as_bool() {
                 _ = ShowWindow(bar, SW_HIDE);
@@ -126,6 +139,13 @@ pub fn glimpsing() -> bool {
 }
 
 pub fn restore() {
+    // The colours of the screens too, if this program had warmed them.
+    crate::system::set_warm(false);
+    back();
+}
+
+/// Windows' own taskbar alone.
+pub fn back() {
     let Ok(was) = std::fs::read_to_string(note()) else { return };
     set_state(was.trim().parse().unwrap_or(0));
     for bar in bars() {
@@ -135,6 +155,26 @@ pub fn restore() {
     // shell), the next start tries again.
     if bars().is_empty() || showing() {
         _ = std::fs::remove_file(note());
+    }
+}
+
+/// Said by every run that shows the bar, from its first moment to its last. A slow PC may need seconds from there
+/// to its window, and in that time the run that watches over the one before must not put the taskbar back: the two
+/// would cross, and the taskbar's own setting would be lost.
+pub fn here() {
+    unsafe {
+        // Never closed: it goes with the run.
+        _ = CreateMutexW(None, false, w!("Local\\DocktBarRuns"));
+    }
+}
+
+/// Whether a run that shows the bar is there, with or without its window.
+pub fn running() -> bool {
+    unsafe {
+        let Ok(sign) = windows::Win32::System::Threading::CreateMutexW(None, false, w!("Local\\DocktBarRuns")) else { return false };
+        let there = windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        _ = CloseHandle(sign);
+        there
     }
 }
 
@@ -154,7 +194,8 @@ pub fn wait_for(id: u32) {
     }
     // A new run may have started in the meantime (an update restarts the program). Then the taskbar stays away.
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() {
+    if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() && !running() {
+        crate::cursor::restore();
         restore();
     }
 }

@@ -1,0 +1,29 @@
+# What the installer needs to know about this program. The code in src/ is the same for all our programs: only this
+# file, the icon and build.sh differ.
+name = Dockt
+exe = Dockt.exe
+publisher = Bashar
+about = https://github.com/zBashar/Dockt
+# The window that is asked to close before files are replaced or removed.
+class = Dockt
+# The value under "Run" in the registry that starts the program with Windows, and whether the box starts ticked.
+run = Dockt
+# With this a bar that is there already stays, where a plain run takes its place.
+run with = --run
+start = yes
+# What the program is run with in the moment someone signs in, by a task: long before Windows gets to "Run".
+early = --signin
+# Where the settings are. They stay through updates and removal, unless the person asks otherwise.
+settings = %LOCALAPPDATA%\Dockt
+# A second box in the installer, at a first installing only: the program in place of a part of Windows. Ticked, the
+# program is run once with "default on", unticked with "default off", and does the switching itself.
+default = Use Dockt in place of the Windows taskbar
+default ar = استخدام Dockt بدلًا من شريط مهام Windows
+default on = --default-on
+default off = --default-off
+# The program is started once with this before it is removed.
+before removal = --restore
+removed = The taskbar of Windows is back.
+removed ar = عاد شريط مهام Windows.
+# Where newer versions come from. The updater asks nowhere else.
+releases = https://github.com/zBashar/Dockt/releases

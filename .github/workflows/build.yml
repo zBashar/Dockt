@@ -12,6 +12,7 @@ concurrency:
   group: build-${{ github.ref }}
 jobs:
   build:
+    if: ${{ !contains(github.event.head_commit.message, 'only the notch') }}
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -45,6 +46,8 @@ jobs:
             target
           key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
           restore-keys: rust-
+      # No part of an icon is lost on a dark or a light ground.
+      - run: rustc --edition 2024 -A dead_code --test src/seen.rs -o /tmp/seen && /tmp/seen
       - run: ./build.sh
       - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ steps.version.outputs.version }}" "$(sha256sum build/Dockt.exe | cut -d' ' -f1)" | tee build/dockt.json
       # While the repository is private there is no release page to fetch the program from, so it is also in the log.
@@ -57,6 +60,7 @@ jobs:
             build/Dockt.exe
             build/dockt.json
             tools/*.ps1
+            tools/asks.txt
   test:
     needs: build
     strategy:
@@ -65,7 +69,7 @@ jobs:
         on: [windows-latest, windows-11-arm]
     name: on ${{ matrix.on }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -75,8 +79,184 @@ jobs:
           DOCKT_QUIET: 1 # no looking for updates
           DOCKT_COVERED: ${{ matrix.on == 'windows-11-arm' && '1' || '' }} # a welcome screen lies over that desktop, so nothing can be clicked
         run: ./tools/try.ps1 build\Dockt.exe
+  # The Windows key next to the real Kept and Typt, installed from their public pages (reads only).
+  keys:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        kept: [v1.0.3, test]
+        order: [dockt-first, dockt-last]
+    name: keys, Kept ${{ matrix.kept }}, ${{ matrix.order }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        env:
+          DOCKT_QUIET: 1
+        run: |
+          curl.exe -sSL -o Kept-Setup.exe https://github.com/zBashar/Kept/releases/download/${{ matrix.kept }}/Kept-Setup.exe
+          curl.exe -sSL -o Typt-Setup.exe https://github.com/zBashar/Typt/releases/latest/download/Typt-Setup.exe
+          ./tools/keys.ps1 -Exe build\Dockt.exe -Order ${{ matrix.order }}
+
+  # Whole-screen pictures of every look on a large screen with a dark and a light desktop picture, to be looked at.
+  looks:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/looks.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
+
+  # Window tiling with real windows and a real mouse.
+  tiles:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/tiles.ps1 build\Dockt.exe
+
+  # What Windows itself brings up, for Dockt's own in its place.
+  probe:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/probe.ps1 build\Dockt.exe
+
+  # An open panel that slides from pill to pill, in every look.
+  slide:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/slide.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
+
+  pops:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/pops.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
+
+  # Whole-screen pictures for the launch video, when a commit asks for them.
+  film:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test' && contains(github.event.head_commit.message, 'pictures for the video')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+          path: got
+      - shell: pwsh
+        run: ./tools/film.ps1 got\build\Dockt.exe
+
+  # The style Liquid over a photograph and over a page that is half white, half black.
+  water:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test' && contains(github.event.head_commit.message, 'glass pictures')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+          path: got
+      - shell: pwsh
+        run: ./tools/water.ps1 got\build\Dockt.exe
+
+  # Nothing of the song's pill is left when nothing plays.
+  song:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/song.ps1 build\Dockt.exe
+
+  # The mouse cursors of every style, and the person's own back again.
+  cursors:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/cursors.ps1 build\Dockt.exe
+
+  # Pulled with a real mouse in every look: the pieces of the bar and the signs of the dock.
+  pull:
+    needs: build
+    if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - shell: pwsh
+        run: ./tools/pull.ps1 build\Dockt.exe -Part ${{ matrix.part }} -Parts 3
+
   publish:
-    needs: [build, test]
+    needs: [build, test, setup-test]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -90,8 +270,74 @@ jobs:
         with:
           name: dockt
       - if: github.ref == 'refs/heads/main'
-        run: gh release create "v$V" build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Dockt $V" --generate-notes --latest
+        run: |
+          # What is new is written in docs/releases/; without such a file GitHub lists the changes.
+          if gh api "repos/$GH_REPO/contents/docs/releases/v$V.md?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > notes.md; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "v$V" build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Dockt $V" "${notes[@]}" --latest
       - if: github.ref == 'refs/heads/test'
         run: |
           gh release delete test --yes --cleanup-tag || true
           gh release create test build/Dockt.exe build/dockt.json --target "$GITHUB_SHA" --title "Test version $V" --notes "For trying changes before they are released." --prerelease
+  # The installer: the same Dockt.exe with a small program in front of it. It is built, tried on a real Windows desktop
+  # and added to whatever the publish job above has published.
+  setup:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: dockt
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            setup/target
+          key: setup-${{ hashFiles('setup/Cargo.lock', 'setup/src/**') }}
+          restore-keys: setup-
+      - run: SETUP_VERSION="${{ needs.build.outputs.version }}" setup/build.sh
+      # What the updater on people's PCs reads: the version, and the SHA-256 the installer must have.
+      - run: printf '{"version":"%s","sha256":"%s"}\n' "${{ needs.build.outputs.version }}" "$(sha256sum build/Dockt-Setup.exe | cut -d' ' -f1)" | tee build/dockt-setup.json
+      - if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/test'
+        run: echo "SETUP $(base64 -w0 build/Dockt-Setup.exe)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: setup
+          path: |
+            build/Dockt-Setup.exe
+            build/dockt-setup.json
+            build/Dockt.exe
+            tools/setup.ps1
+  setup-test:
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, windows-11-arm]
+    name: installer on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: setup
+      - shell: pwsh
+        env:
+          DOCKT_QUIET: 1 # no looking for updates
+          SETUP_DIRECT: 1 # the installer opens the bar itself, so that the line above reaches it
+        run: ./tools/setup.ps1 build\Dockt-Setup.exe build\Dockt.exe -Name Dockt -Class Dockt -Taskbar -With "--run"
+  setup-publish:
+    needs: [build, publish, setup-test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: setup
+      - run: gh release upload "${{ github.ref == 'refs/heads/main' && format('v{0}', needs.build.outputs.version) || 'test' }}" build/Dockt-Setup.exe build/dockt-setup.json --clobber

@@ -21,6 +21,27 @@ pub enum What {
     Blocked,
 }
 
+/// How far the search for a new version is: what the settings show, wherever it was asked for.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Stand {
+    /// Nobody has asked yet.
+    Quiet,
+    Looking,
+    Found(What, String),
+}
+
+static STAND: Mutex<Stand> = Mutex::new(Stand::Quiet);
+
+pub fn stand() -> Stand {
+    STAND.lock().unwrap().clone()
+}
+
+/// Notes what came of it, and lets the settings show it.
+pub fn stands(stand: Stand) {
+    *STAND.lock().unwrap() = stand;
+    crate::edit::told();
+}
+
 pub struct Answer {
     pub what: What,
     pub version: String,
@@ -134,7 +155,79 @@ pub fn update_from(places: &[String], exe: &str, current: &str) -> (What, String
     (What::Blocked, version)
 }
 
+/// Put in place by the setup program: the folder of the program cannot be written by the program itself. Then the
+/// setup's own task of Windows ("Dockt update") brings new versions, and the bar only starts anew when one has come.
+pub fn installed() -> bool {
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        // Only the tests set this: their machines may write everywhere.
+        if std::env::var("DOCKT_INSTALLED").is_ok() {
+            return true;
+        }
+        let probe = join(parent(own_path()), &format!("write{}.tmp", std::process::id()));
+        let writable = std::fs::File::create(&probe).is_ok();
+        _ = std::fs::remove_file(&probe);
+        !writable
+    })
+}
+
+/// The size and the time of the program's own file. They change when the task has put a newer one there.
+fn own_file() -> Option<(u64, std::time::SystemTime)> {
+    let about = std::fs::metadata(own_path()).ok()?;
+    Some((about.len(), about.modified().ok()?))
+}
+
+/// Whether the file at the program's own path is another one than the one that was started.
+pub fn replaced() -> bool {
+    static AT_START: std::sync::OnceLock<Option<(u64, std::time::SystemTime)>> = std::sync::OnceLock::new();
+    let first = *AT_START.get_or_init(own_file);
+    first.is_some() && own_file().is_some_and(|now| Some(now) != first)
+}
+
+/// For an installed copy: tells the task whether test versions are wanted, lets it look now when asked, and says
+/// whether a newer program has been put in place.
+fn look_installed(tests: bool, asked: bool) -> What {
+    use std::os::windows::process::CommandExt;
+    let folder = join(&std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()), crate::NAME);
+    let wanted = join(&folder, "test-versions");
+    if tests {
+        _ = std::fs::create_dir_all(&folder);
+        _ = std::fs::write(&wanted, "");
+    } else {
+        _ = std::fs::remove_file(&wanted);
+    }
+    if replaced() {
+        return What::Ready;
+    }
+    if !asked {
+        return What::Latest;
+    }
+    // The task says nothing about the network, so without one the answer would be a false "up to date".
+    if fetch(&format!("{RELEASES}/latest/download/dockt.json"), 4096).is_none() && fetch(&format!("{RELEASES}/download/test/dockt.json"), 4096).is_none() {
+        return What::Unreachable;
+    }
+    // An empty file tells the updater to ask now, also for a copy that does not follow test versions.
+    _ = std::fs::create_dir_all(&folder);
+    _ = std::fs::write(join(&folder, "look-now"), "");
+    let ran = std::process::Command::new("schtasks").args(["/run", "/tn", "Dockt update"]).creation_flags(0x0800_0000).status();
+    if !ran.is_ok_and(|s| s.success()) {
+        return What::Unreachable;
+    }
+    for _ in 0..45 {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if replaced() {
+            return What::Ready;
+        }
+    }
+    What::Latest
+}
+
 pub fn sweep_old_versions() {
+    // In the setup's folder the old files are the setup's to clear away.
+    if installed() {
+        _ = replaced(); // notes the file as it is at the start
+        return;
+    }
     let exe = own_path();
     let start = format!("{}.old", leaf(exe));
     for f in std::fs::read_dir(parent(exe)).into_iter().flatten().flatten() {
@@ -152,6 +245,12 @@ pub fn look(window: Win, message: u32, tests: bool, asked: bool) {
         return;
     }
     std::thread::spawn(move || {
+        if installed() {
+            let what = look_installed(tests, asked);
+            BUSY.store(false, Ordering::Relaxed);
+            window.send(message, 0, Answer { what, version: String::new(), asked });
+            return;
+        }
         let mut placed = PLACED.lock().unwrap();
         let current = placed.clone().unwrap_or(crate::VERSION.into());
         let mut places = vec![format!("{RELEASES}/latest/download")];

@@ -1,0 +1,296 @@
+//! A line of text one types into, as every window of this program has it: a caret that can stand anywhere, a
+//! selection made with the mouse or with Shift, Ctrl+A, and cut, copy and paste. The text itself stays with the
+//! window; this keeps only where the caret is and where the selection began, counted in letters.
+use crate::look::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Memory::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+#[derive(Default)]
+pub struct Field {
+    /// Where the caret is, and where the selection began. Past the end means at the end.
+    caret: usize,
+    anchor: usize,
+    /// The mouse is held down in the line.
+    pub held: bool,
+    /// When the mouse last went down in it, to tell a second press that comes at once.
+    pressed: u64,
+    /// Without a caret: the keyboard is somewhere else.
+    pub quiet: bool,
+    /// Where the left end of the writing is on the screen, how far it was moved to keep the caret in sight, and with
+    /// which letters it was drawn last.
+    left: f32,
+    moved: f32,
+    font: Option<Font>,
+}
+
+/// What a key did to the line.
+#[derive(PartialEq)]
+pub enum Did {
+    Nothing,
+    Moved,
+    Changed,
+}
+
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+/// Opens the clipboard. A program that has just copied, or one that watches what is copied, holds it for a moment:
+/// it is asked again for as long as nobody notices.
+pub fn clipboard() -> bool {
+    (0..30).any(|n| {
+        if n > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        unsafe { OpenClipboard(None) }.is_ok()
+    })
+}
+
+/// The text on the clipboard, on one line.
+pub fn pasted() -> String {
+    unsafe {
+        if !clipboard() {
+            return String::new();
+        }
+        let mut text = String::new();
+        if let Ok(handle) = GetClipboardData(13) {
+            let memory = HGLOBAL(handle.0);
+            let from = GlobalLock(memory) as *const u16;
+            if !from.is_null() {
+                let mut len = 0;
+                while *from.add(len) != 0 && len < 4096 {
+                    len += 1;
+                }
+                text = String::from_utf16_lossy(std::slice::from_raw_parts(from, len));
+                _ = GlobalUnlock(memory);
+            }
+        }
+        _ = CloseClipboard();
+        text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+    }
+}
+
+impl Field {
+    fn ends(&self, text: &str) -> (usize, usize) {
+        let len = text.chars().count();
+        let (a, b) = (self.caret.min(len), self.anchor.min(len));
+        (a.min(b), a.max(b))
+    }
+
+    /// What is selected, from one letter to another, and where the caret stands.
+    pub fn span(&self, text: &str) -> (usize, usize) {
+        self.ends(text)
+    }
+    pub fn caret(&self, text: &str) -> usize {
+        self.caret.min(text.chars().count())
+    }
+
+    /// The caret goes to this letter. `keep`: the selection reaches there.
+    pub fn go(&mut self, to: usize, keep: bool) {
+        self.caret = to;
+        if !keep {
+            self.anchor = to;
+        }
+    }
+
+    fn byte(text: &str, at: usize) -> usize {
+        text.char_indices().nth(at).map_or(text.len(), |c| c.0)
+    }
+
+    /// The caret goes to the end and nothing is selected: after the text was set from outside.
+    pub fn end(&mut self) {
+        (self.caret, self.anchor) = (usize::MAX, usize::MAX);
+    }
+
+    pub fn all(&mut self) {
+        (self.anchor, self.caret) = (0, usize::MAX);
+    }
+
+    pub fn selected(&self, text: &str) -> String {
+        let (from, to) = self.ends(text);
+        text.chars().skip(from).take(to - from).collect()
+    }
+
+    /// Puts this in place of what is selected, or at the caret.
+    pub fn put(&mut self, text: &mut String, what: &str) {
+        let (from, to) = self.ends(text);
+        text.replace_range(Self::byte(text, from)..Self::byte(text, to), what);
+        self.caret = from + what.chars().count();
+        self.anchor = self.caret;
+    }
+
+    /// A letter was typed. False: it was not a letter.
+    pub fn letter(&mut self, text: &mut String, code: u32) -> bool {
+        match char::from_u32(code).filter(|c| !c.is_control()) {
+            Some(c) => {
+                self.put(text, c.encode_utf8(&mut [0; 4]));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The start of the word before this place, or the end of the one after it.
+    fn word(text: &str, at: usize, forward: bool) -> usize {
+        let letters: Vec<char> = text.chars().collect();
+        let mut at = at.min(letters.len());
+        if forward {
+            while at < letters.len() && letters[at] == ' ' { at += 1 }
+            while at < letters.len() && letters[at] != ' ' { at += 1 }
+        } else {
+            while at > 0 && letters[at - 1] == ' ' { at -= 1 }
+            while at > 0 && letters[at - 1] != ' ' { at -= 1 }
+        }
+        at
+    }
+
+    /// A key that is not a letter: the arrows, Home and End, Backspace and Delete, Ctrl with A, C, X, V.
+    pub fn key(&mut self, text: &mut String, key: VIRTUAL_KEY) -> Did {
+        let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
+        let len = text.chars().count();
+        let (from, to) = self.ends(text);
+        let caret = self.caret.min(len);
+        let go = |field: &mut Field, to: usize| {
+            field.caret = to;
+            if !shift {
+                field.anchor = to;
+            } else {
+                field.anchor = field.anchor.min(len);
+            }
+            Did::Moved
+        };
+        match key {
+            VK_LEFT if !shift && from != to => go(self, from),
+            VK_RIGHT if !shift && from != to => go(self, to),
+            VK_LEFT => go(self, if ctrl { Self::word(text, caret, false) } else { caret.saturating_sub(1) }),
+            VK_RIGHT => go(self, if ctrl { Self::word(text, caret, true) } else { (caret + 1).min(len) }),
+            VK_HOME => go(self, 0),
+            VK_END => go(self, len),
+            VK_A if ctrl => {
+                self.all();
+                Did::Moved
+            }
+            VK_C | VK_X if ctrl => {
+                if from == to {
+                    return Did::Nothing;
+                }
+                crate::find::copy(&self.selected(text));
+                if key == VK_X {
+                    self.put(text, "");
+                    return Did::Changed;
+                }
+                Did::Moved
+            }
+            VK_V if ctrl => {
+                let what = pasted();
+                if what.is_empty() {
+                    return Did::Nothing;
+                }
+                self.put(text, &what);
+                Did::Changed
+            }
+            VK_BACK | VK_DELETE if len == 0 => Did::Nothing,
+            VK_BACK | VK_DELETE if from != to => {
+                self.put(text, "");
+                Did::Changed
+            }
+            VK_BACK => {
+                (self.anchor, self.caret) = (if ctrl { Self::word(text, caret, false) } else { caret.saturating_sub(1) }, caret);
+                self.put(text, "");
+                Did::Changed
+            }
+            VK_DELETE => {
+                (self.anchor, self.caret) = (caret, if ctrl { Self::word(text, caret, true) } else { (caret + 1).min(len) });
+                self.put(text, "");
+                Did::Changed
+            }
+            _ => Did::Nothing,
+        }
+    }
+
+    /// Which letter stands at this place across the canvas, by where the line was drawn last.
+    fn at(&self, canvas: &Canvas, text: &str, x: f32) -> usize {
+        let Some((layout, _)) = self.font.and_then(|f| canvas.typed(text, f, 40.)) else { return usize::MAX };
+        let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default());
+        if unsafe { layout.HitTestPoint(canvas.flip_x(x) - self.left, 20., &mut after, &mut inside, &mut m) }.is_err() {
+            return usize::MAX;
+        }
+        let unit = (m.textPosition + if after.as_bool() { m.length } else { 0 }) as usize;
+        let mut units = 0;
+        text.chars().take_while(|c| { units += c.len_utf16(); units <= unit }).count()
+    }
+
+    /// The mouse went down in the line: the caret goes there. With Shift the selection reaches there; a second press
+    /// at once takes all.
+    pub fn press(&mut self, canvas: &Canvas, text: &str, x: f32) {
+        let now = crate::base::ticks();
+        let twice = now.saturating_sub(self.pressed) < 400;
+        self.pressed = now;
+        if twice {
+            return self.all();
+        }
+        self.caret = self.at(canvas, text, x);
+        if !held(VK_SHIFT) {
+            self.anchor = self.caret;
+        }
+        self.held = true;
+    }
+
+    /// The mouse moves while it is held: the selection follows it.
+    pub fn pull(&mut self, canvas: &Canvas, text: &str, x: f32) {
+        if self.held {
+            self.caret = self.at(canvas, text, x);
+        }
+    }
+
+    /// Draws the line into this room: the text or, while there is none, the hint; the selection behind it; the caret.
+    /// A text longer than the room is moved so far that the caret is always seen.
+    pub fn draw(&mut self, canvas: &Canvas, text: &str, hint: &str, r: Rect, font: Font, look: &Look) {
+        self.font = Some(font);
+        let middle = (r.t + r.b) / 2.;
+        let Some((layout, whole)) = Some(text).filter(|t| !t.is_empty()).and_then(|t| canvas.typed(t, font, r.h())) else {
+            self.moved = 0.;
+            // The caret stands before the hint, not on its first letter.
+            canvas.text(hint, rect(r.l + 4., r.t, r.r, r.b), font, look.faint);
+            if !self.quiet {
+                canvas.fill(rect(r.l - 1., middle - 9., r.l + 0.5, middle + 9.), look.accent, 0.);
+            }
+            return;
+        };
+        let units = |upto: usize| text.chars().take(upto).map(char::len_utf16).sum::<usize>() as u32;
+        let (len, caret) = (text.chars().count(), self.caret(text));
+        // Where the caret stands from the left end of the writing: before its letter, or behind the last one.
+        let (mut x, mut y, mut m) = (0., 0., DWRITE_HIT_TEST_METRICS::default());
+        _ = unsafe { layout.HitTestTextPosition(units(if caret == len { len - 1 } else { caret }), caret == len, &mut x, &mut y, &mut m) };
+        // On the screen, where a mirrored window begins at the right.
+        let room = canvas.flip(r);
+        let over = (whole + 3. - room.w()).max(0.);
+        let (home, least, most) = if canvas.mirrored() { (room.r - whole, 0., over) } else { (room.l, -over, 0.) };
+        let mut left = home + self.moved.clamp(least, most);
+        left -= (left + x - (room.r - 2.)).max(0.);
+        left += (room.l - (left + x)).max(0.);
+        self.moved = (left - home).clamp(least, most);
+        self.left = home + self.moved;
+        // A hair of room, for a caret at the very end.
+        canvas.push(rect(r.l - 3., r.t, r.r + 3., r.b));
+        let (from, to) = self.ends(text);
+        if from != to {
+            let mut parts = [DWRITE_HIT_TEST_METRICS::default(); 32];
+            let mut count = 0;
+            _ = unsafe { layout.HitTestTextRange(units(from), units(to) - units(from), 0., 0., Some(&mut parts), &mut count) };
+            for p in parts.iter().take(count as usize) {
+                canvas.fill(canvas.flip(rect(self.left + p.left, middle - 10., self.left + p.left + p.width, middle + 10.)), alpha(look.accent, 0.38), 3.);
+            }
+        }
+        canvas.draw(&layout, dot(self.left, r.t), look.text);
+        if !self.quiet {
+            // Beside the writing at its ends, between two letters otherwise.
+            let at = self.left + if x < 0.5 { -2. } else if x > whole - 0.5 { whole + 0.5 } else { x - 0.5 };
+            canvas.fill(canvas.flip(rect(at, middle - 9., at + 1.5, middle + 9.)), look.accent, 0.);
+        }
+        canvas.pop();
+    }
+}

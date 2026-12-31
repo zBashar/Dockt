@@ -1,56 +1,50 @@
 # Dockt
 
-<img src="docs/banner.png" alt="Dockt: seven looks of the same bar, with programs, widgets and the clock">
+<img src="docs/banner.png" alt="Dockt's notch opened over a desktop, with the song, quick controls, calendar, weather and the PC">
 
-**A new taskbar for Windows, written in Rust.** Your programs on one side, the clock and quick controls on the other, and a pill in the
-middle for what is happening now: the song that plays, a timer, a login code that just arrived. The Windows key opens a search that also does
-sums, and Alt+Tab shows live cards of your windows. It comes in 22 looks and follows the colours of Windows until you choose another.
-
-**It is an early test version, and a big redesign is on the way.** What you see here is what the test version does today.
+**A notch, a dock, a Start menu and window tiling for Windows 11, written in Rust.** One small notch at the top shows the time and the
+song, and opens into everything you reach for. The dock holds your programs and folders, the Windows key opens a search, and windows
+can arrange themselves. It comes in eight styles, light or dark, in any colour.
 
 [Get it](#get-it) · [What it does](#what-it-does) · [Your taskbar is safe](#your-taskbar-is-safe) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
 
 ## Get it
 
-1. Download **Dockt.exe** from the [test version](https://github.com/zBashar/Dockt/releases/tag/test) and put it in a folder you will keep.
-2. Open it. Windows may ask first, because the file is not signed: choose **More info**, then **Run anyway**.
-3. The bar takes the place of the taskbar. Right-click it for **Make it yours** and for quitting.
+1. Download **Dockt-Setup.exe** from the [newest version](https://github.com/zBashar/Dockt/releases/latest) and open it.
+2. Windows may ask first, because the file is not signed: choose **More info**, then **Run anyway**.
+3. Dockt takes the place of the taskbar. Its settings and **Quit** are in the notch, behind the gear.
 
-For Windows 11, 64-bit. Dockt updates itself.
+For Windows 11, 64-bit and ARM. Dockt updates itself and keeps your settings.
 
 ## What it does
 
 | | |
 | --- | --- |
-| <img src="docs/search.png" alt="The search with a list of programs, a sum and a timer"><br>**The Windows key opens a search.** Programs, settings and files, sums, and commands such as "timer 10 min" or "todo buy milk". | <img src="docs/alt-tab.png" alt="Three live cards of open windows"><br>**Alt+Tab with live cards.** See every window as it is right now, and type a few letters to narrow them down. |
-| <img src="docs/pill.png" alt="The pill opened, with a timer and a to-do"><br>**A pill for what is happening now.** The song with its cover and keys, timers, to-dos, a shelf for files, notifications and login codes. | <img src="docs/yours.png" alt="The Make it yours panel with looks, widgets and switches"><br>**Make it yours.** 22 looks, light or dark, widgets you add and pull into place, and a switch for every part. |
+| <img src="docs/start.png" alt="Start with pinned programs, folders and small tiles"><br>**Start grows out of the notch.** Programs, files and settings, sums, and commands such as "timer 10 min". | <img src="docs/tiling.png" alt="Four windows arranged side by side by Dockt, above the dock"><br>**Windows arrange themselves.** Pick a layout, drag a window and the others move aside. For one screen or all of them; off until you turn it on. |
+| <img src="docs/bin.png" alt="Deleted files in the Recycle Bin of the dock, one chosen, with a Restore button"><br>**A dock with folders in it.** Drag files in and out, put them in order, and bring back what was deleted. | <img src="docs/styles.png" alt="The opened notch in each of the eight styles"><br>**Eight styles.** Windows, Mac, Liquid Glass, Aero, Clear, Linux, Kashkool and Frosted, with one colour wheel. |
 
-**On the bar**
-- Pinned and open programs with their icons. Click to bring one up or put it down, middle click for a new window
-- Top or bottom of the screen
-- The clock, sound, network and battery, with the wheel for the volume
-
-**Widgets**
-- Weather, a second clock, sunrise and sunset, the moon, the next prayer, the Hijri date
-- Processor and memory, free room on the disk, speed of the network, how long the battery lasts
-- The day and month, the number of the week, how much of the day and of the year has passed
-- What a currency is worth, time at the screen today
-
-**Looks**
-- Windows, Mac, Liquid, Aero, Vista, Sand, Rose, Forest, Ocean, Lavender, Graphite, Midnight, Black, Sunset, Mint, Coffee, Neon, Glass, Terminal, Kashkool, Wallpaper and Wall glass
+**More**
+- Volume, brightness and notifications in Dockt's own look, in place of Windows' popups
+- Alt+Tab with live cards of your windows
+- Widgets on the desktop: clock, calendar, weather, music, PC, to-do list, timer, world clock, notes, prayer times, sun and moon
+- Your own style: start from one of the eight and change it, for each part of Dockt or for all of it
+- Hot corners, and Win+D that moves the windows aside
+- Wallpapers, among them five moving ones made from real NASA and Webb pictures, and a library of cursors, only if you want them
+- Everything in the settings can be reached with the keyboard, and screen readers can read Dockt's windows
+- Anything in full screen hides Dockt on that screen
 - English and Arabic, laid out from right to left where it should be
 
 ## Your taskbar is safe
 
-Windows' own taskbar is only put away while Dockt runs. It comes back when Dockt quits, crashes or is killed, and
-`Dockt.exe --restore` brings it back by hand. Every change to Dockt is checked for exactly this on a real Windows machine before it goes out.
+Windows' own taskbar is only put away while Dockt runs. It comes back when Dockt quits, crashes, is killed or is removed, and
+`Dockt.exe --restore` brings it back by hand. Every change to Dockt is checked for exactly this on real Windows machines before it goes out.
 
 ## Good to know
 
-- Icons that live beside the clock (the tray) are not on the bar itself yet. The small arrow shows Windows' own taskbar for a moment to reach them.
-- Not tried yet: screens zoomed above 100%, two screens, a laptop on battery.
-- The weather comes from Open-Meteo and the words of songs from lrclib.net, so those two ask the internet. Updates come from GitHub.
-- The exe is not code-signed, so SmartScreen may ask before the first run.
+- On more than one screen the notch and the dock are on the main one; the others show the clock. Tiling works on all of them.
+- The weather comes from Open-Meteo, prayer times from Aladhan, currencies from currency-api, the words of songs from lrclib.net and
+  wallpapers from Wikimedia Commons, so those ask the internet. Updates come from GitHub.
+- The setup file is not code-signed, so SmartScreen may ask before the first run.
 
 ## Build it
 
@@ -59,18 +53,20 @@ and tried on real Windows by `.github/workflows/build.yml` and `tools/try.ps1`.
 
 ## Where things are
 
-- `src/bar.rs` the bar: its window, what is drawn, the mouse, the menus
+- `src/notch.rs` the notch and what opens out of it; `src/bar.rs` the bar, for those who choose it
+- `src/dock.rs` the dock, `src/stack.rs` its folders and the Recycle Bin
+- `src/tile.rs` window tiling
 - `src/taskbar.rs` putting Windows' taskbar away and always bringing it back
 - `src/tasks.rs` pinned programs and open windows, and their icons
 - `src/switch.rs` Alt+Tab with live cards, and the watcher of the Alt and Windows keys
 - `src/find.rs` the search on the Windows key: programs, settings, files, sums, timers
-- `src/panel.rs` what opens when the mouse rests on the pill
 - `src/weather.rs` the weather of one town, from Open-Meteo
 - `src/media.rs` what is playing
 - `src/system.rs` processor, memory, battery, sound, online
 - `src/look.rs` colours, shapes and drawing, shared with Kept
 - `src/settings.rs` the settings file and the list of looks
 - `src/update.rs` updates from the releases page
+- `src/began.rs` how each start went, step by step, in `%LOCALAPPDATA%\Dockt\start.txt`
 - `src/base.rs` small things the rest uses
 
 ## More tools
@@ -86,3 +82,13 @@ All rights reserved for now. A short rule for using and sharing Dockt will follo
 
 Dockt is built with the `windows` crates for Rust by Microsoft (MIT or Apache 2.0) and reads the weather from
 Open-Meteo.
+
+The sharp logos of well-known programs on the dock come from [theSVG](https://github.com/glincker/thesvg). Logos and
+trademarks belong to their owners; the licence of each is listed in [NOTICE.txt](src/logos/NOTICE.txt), which Dockt
+also keeps as `Logos-NOTICE.txt` in its settings folder.
+
+The moon is drawn from NASA's map of the whole moon (CGI Moon Kit, NASA's Scientific Visualization Studio, public
+domain). The wallpapers that Dockt opens on are pictures from Wikimedia Commons, each shown with its maker and its
+licence; the "Mac style" ones are drawn by Dockt itself.
+
+🍵 [Buy me a cup of tea](https://github.com/sponsors/zBashar)
