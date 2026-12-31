@@ -1087,6 +1087,15 @@ pub fn letter(key: u32) -> Option<char> {
     char::from_u32(said & 0x7FFF_FFFF).filter(|c| said >> 31 == 0 && c.is_alphabetic()).and_then(|c| c.to_lowercase().next())
 }
 
+/// The day a week begins with, as Windows is set: 0 is Sunday, 1 Monday, 6 Saturday.
+pub fn week_begins() -> i64 {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
+    let mut says = [0u16; 4];
+    // Windows counts from Monday.
+    let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut says)) };
+    if n > 0 && (0x30..0x37).contains(&says[0]) { (says[0] as i64 - 0x30 + 1) % 7 } else { 0 }
+}
+
 /// Its short name, as people know it from the keys: EN, FR, and for Arabic its own letter.
 pub fn keyboard_name(language: u16) -> String {
     if language & 0x3FF == 1 {

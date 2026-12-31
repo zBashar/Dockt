@@ -2809,12 +2809,14 @@ impl Sheet {
         cy += 34.;
         let cell = (cr - cl) / 7.;
         let days = if arabic { ["ح", "ن", "ث", "ر", "خ", "ج", "س"] } else { ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] };
-        for (n, name) in days.iter().enumerate() {
-            self.canvas.text_in(name, rect(cl + n as f32 * cell, cy, cl + (n + 1) as f32 * cell, cy + 22.), Font::Small, label, Align::Center, false);
+        let begins = crate::system::week_begins() as i32;
+        for n in 0..7 {
+            self.canvas.text_in(days[(n + begins as usize) % 7], rect(cl + n as f32 * cell, cy, cl + (n + 1) as f32 * cell, cy + 22.), Font::Small, label, Align::Center, false);
         }
         cy += 24.;
         self.group(2);
         let (first, length) = month_of(shown_year, shown_month);
+        let first = (first - begins).rem_euclid(7);
         let before = (count - 1).div_euclid(12);
         let (_, length_before) = month_of(before, (count - 1).rem_euclid(12) + 1);
         // As many weeks as the month has: a last row of nothing but the next month says nothing. The room below

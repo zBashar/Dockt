@@ -316,22 +316,22 @@ impl Panel {
         crate::lyrics::line(crate::media::place())
     }
 
-    /// The greeting for this time of day, the month, and the week around today, beginning on Sunday.
+    /// The greeting for this time of day, the month, and the week around today.
     fn today(&mut self) {
         let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         self.hello = match now.wHour {
             5..12 => "Good morning",
             12..18 => "Good afternoon",
-            18..22 => "Good evening",
-            _ => "Good night",
+            _ => "Good evening",
         };
         self.month = written(&now, w!("MMMM yyyy"));
-        let first = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - now.wDayOfWeek as i64;
+        let first = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - (now.wDayOfWeek as i64 - crate::system::week_begins()).rem_euclid(7);
+        let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
         self.week = (0..7)
             .map(|i| {
                 let (y, m, d) = day_of(first + i);
                 let when = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, ..Default::default() };
-                (written(&when, w!("ddd")), d as u16, i == now.wDayOfWeek as i64)
+                (written(&when, w!("ddd")), d as u16, first + i == today)
             })
             .collect();
     }
@@ -650,7 +650,7 @@ impl Panel {
         let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
         let start = day_number(year, month, 1);
         let next = day_number(if month == 12 { year + 1 } else { year }, if month == 12 { 1 } else { month + 1 }, 1);
-        let lead = (now.wDayOfWeek as i64 + start - today).rem_euclid(7);
+        let lead = (now.wDayOfWeek as i64 + start - today - crate::system::week_begins()).rem_euclid(7);
         (lead + next - start + 6) / 7
     }
 
@@ -795,10 +795,10 @@ impl Panel {
                 let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
                 let start = day_number(year, month, 1);
                 // The day of the week of the first: counted from today's.
-                let lead = (now.wDayOfWeek as i64 + start - today).rem_euclid(7);
+                let lead = (now.wDayOfWeek as i64 + start - today - crate::system::week_begins()).rem_euclid(7);
                 let each = (r - l) / 7.;
                 for i in 0..7i64 {
-                    let (yy, mm, dd) = day_of(today - now.wDayOfWeek as i64 + i);
+                    let (yy, mm, dd) = day_of(today - now.wDayOfWeek as i64 + crate::system::week_begins() + i);
                     let when = SYSTEMTIME { wYear: yy as u16, wMonth: mm as u16, wDay: dd as u16, ..Default::default() };
                     self.canvas.text_in(&written(&when, w!("ddd")), rect(l + i as f32 * each, y, l + (i + 1) as f32 * each, y + 20.), Font::Small, look.faint, Align::Center, false);
                 }

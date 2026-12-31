@@ -2533,8 +2533,7 @@ impl Notch {
             let hello = match hour {
                 5..12 => "Good morning",
                 12..18 => "Good afternoon",
-                18..22 => "Good evening",
-                _ => "Good night",
+                _ => "Good evening",
             };
             self.canvas.large(&crate::words::said(hello), rect(r.l, r.t + 6., r.r, r.t + 38.), 24., true, look.text, Align::Left);
             return self.canvas.text(&crate::bar::next_today(), rect(r.l, r.t + 42., r.r, r.t + 62.), Font::Small, look.dim);
@@ -2702,14 +2701,15 @@ impl Notch {
         let first = crate::panel::day_number(y, month, 1);
         let next = if month == 12 { crate::panel::day_number(y + 1, 1, 1) } else { crate::panel::day_number(y, month + 1, 1) };
         let today = crate::panel::day_number(y, month, now.wDay as i64);
-        // The week begins with Sunday; the names are those of this week's days.
+        // The week begins as Windows is set; the names are those of this week's days.
+        let begins = crate::system::week_begins();
         let each = r.w() / 7.;
         let head = r.t + 2.;
-        let lead = (now.wDayOfWeek as i64 + first - today).rem_euclid(7);
+        let lead = (now.wDayOfWeek as i64 + first - today - begins).rem_euclid(7);
         for i in 0..7 {
-            let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + i);
+            let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + begins + i);
             // In Arabic the names are too long for a column: one letter each, as calendars there have it.
-            let name = if crate::words::arabic() { ["ح", "ن", "ث", "ر", "خ", "ج", "س"][i as usize].to_string() } else { crate::panel::week_letter(yy, mm, dd) };
+            let name = if crate::words::arabic() { ["ح", "ن", "ث", "ر", "خ", "ج", "س"][((begins + i) % 7) as usize].to_string() } else { crate::panel::week_letter(yy, mm, dd) };
             self.canvas.text_in(&name, rect(r.l + i as f32 * each, head, r.l + (i + 1) as f32 * each, head + 18.), Font::Small, look.dim, Align::Center, false);
         }
         // A point under the days for which something is written down.
@@ -2840,8 +2840,7 @@ impl Notch {
     }
 
     fn weather_sign(&self, at: Dot, code: u32) {
-        let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
-        weather_sign(&self.canvas, at, code, !(6..18).contains(&hour));
+        weather_sign(&self.canvas, at, code, self.given.weather.night());
     }
 
     // ------------------------------------------------------------ the PC as living parts

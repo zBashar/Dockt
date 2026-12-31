@@ -481,7 +481,8 @@ impl Card {
         let (year, month) = self.shown_month();
         let first = crate::panel::day_number(year, month, 1);
         let next = if month == 12 { crate::panel::day_number(year + 1, 1, 1) } else { crate::panel::day_number(year, month + 1, 1) };
-        let (days, today, lead) = ((next - first) as usize, today(), week_day(first));
+        let begins = crate::system::week_begins() as usize;
+        let (days, today, lead) = ((next - first) as usize, today(), (week_day(first) + 7 - begins) % 7);
         let says = format!("{} {year}", words::said(MONTHS[month as usize - 1]));
         // The name of the month brings back this one.
         let name = rect(inner.l, inner.t - 2., inner.r - 72., inner.t + 28.);
@@ -490,8 +491,8 @@ impl Card {
         p.sign(rect(inner.r - 64., inner.t - 2., inner.r - 34., inner.t + 28.), 0xE76B, 12., (What::Months, 0));
         p.sign(rect(inner.r - 28., inner.t - 2., inner.r + 2., inner.t + 28.), 0xE76C, 12., (What::Months, 1));
         let (cell, top) = (inner.w() / 7., inner.t + 38.);
-        for (n, letter) in SHORT.iter().enumerate() {
-            p.small(letter, rect(inner.l + n as f32 * cell, top, inner.l + (n + 1) as f32 * cell, top + 24.), p.look.dim, Align::Center);
+        for n in 0..7 {
+            p.small(SHORT[(n + begins) % 7], rect(inner.l + n as f32 * cell, top, inner.l + (n + 1) as f32 * cell, top + 24.), p.look.dim, Align::Center);
         }
         let taken = lists::days_of(&format!("{year}-{month:02}-"));
         let each = ((inner.b - top - 28.) / ((lead + days) as f32 / 7.).ceil()).min(44.);

@@ -453,7 +453,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Restart this PC?", "إعادة تشغيل هذا الحاسوب؟"),
     ("All apps will close. Save your work first.", "ستُغلق كل التطبيقات. احفظ عملك أولًا."),
     ("Shut down this PC?", "إيقاف تشغيل هذا الحاسوب؟"),
-    ("Good night", "طاب مساؤك"),
     ("{} waiting", "{} بالانتظار"),
     ("Pinned", "المثبّتة"),
     ("Recent", "الأخيرة"),
