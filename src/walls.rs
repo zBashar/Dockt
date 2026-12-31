@@ -972,6 +972,7 @@ impl Walls {
                 self.canvas.icon(sign, button, 12., look.dim);
                 self.zones.push((button, hit));
             }
+            self.spoken();
             self.canvas.end();
             return;
         }
@@ -1057,7 +1058,41 @@ impl Walls {
             }
         }
         self.canvas.part(1., 0.);
+        self.spoken();
         self.canvas.end();
+    }
+
+    /// What is here for a screen reader.
+    fn spoken(&self) {
+        use crate::speak::Kind;
+        if !crate::speak::asked() {
+            return;
+        }
+        let now = Settings::load().live;
+        let parts = crate::speak::parts(&self.canvas, self.zones.iter().copied(), |hit, p| {
+            let (kind, name, on) = match hit {
+                Hit::Close => (Kind::Button, Some("Close".to_string()), false),
+                Hit::Tiny => (Kind::Button, Some(if self.tiny { "Make larger" } else { "Make smaller" }.into()), false),
+                Hit::Field => {
+                    p.says = self.typed.clone();
+                    (Kind::Line, Some("Search wallpapers".into()), false)
+                }
+                Hit::Moving => (Kind::Page, None, self.moving),
+                Hit::Kind(i) => (Kind::Page, None, !self.moving && self.typed.is_empty() && self.kind == i),
+                Hit::Tile(i) => (Kind::Choice, self.found.get(i).map(|w| w.title.clone()), false),
+                Hit::Space(i) => (Kind::Choice, Some(crate::space::SCENES[i].title.into()), now == crate::space::SCENES[i].name),
+                Hit::Scene(i) => (Kind::Choice, Some(crate::live::SCENES[i].1.into()), now == crate::live::SCENES[i].0),
+                Hit::Video => (Kind::Choice, Some("Choose a video".into()), now.starts_with("video:")),
+                Hit::Still => (Kind::Choice, Some("None".into()), now.is_empty()),
+                Hit::Fit(n) => (Kind::Choice, None, self.fit == n),
+                _ => (Kind::Button, None, false),
+            };
+            (p.kind, p.on) = (kind, on);
+            if let Some(name) = name {
+                p.name = name;
+            }
+        });
+        crate::speak::note(self.hwnd, "Wallpapers", parts);
     }
 
     /// How large one small picture is, and how many stand in a row.
@@ -1473,7 +1508,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.state()
                 });
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

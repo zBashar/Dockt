@@ -652,6 +652,12 @@ impl Widget {
             self.canvas.fill(whole, alpha(self.look.text, light), corner);
         }
         let moves = self.card.paint(&self.canvas, &self.look, WIDE, high, self.style.text, corner, self.keys);
+        if crate::speak::asked() {
+            // What is scrolled out of the card is not there.
+            let seen = self.card.zones.iter().copied().filter(|z| z.0.b > 4. && z.0.t < high - 4.);
+            let parts = crate::speak::parts(&self.canvas, seen, |hit, p| self.card.spoken(hit, p));
+            crate::speak::note(self.hwnd, KINDS[self.card.kind].1, parts);
+        }
         self.canvas.end();
         if moves {
             crate::beat::on(self.hwnd, MOVES);
@@ -1118,7 +1124,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     _ = std::fs::write(join(&folder(), "desk-state.txt"), out);
                 });
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

@@ -374,6 +374,49 @@ impl Card {
         moves
     }
 
+    /// How a screen reader calls what can be pressed here, where the words on it don't say enough.
+    pub fn spoken(&self, hit: Hit, part: &mut crate::speak::Part) {
+        use crate::speak::Kind;
+        let name = words::said(KINDS[self.kind].1).into_owned();
+        let (what, n) = hit;
+        let known = match what {
+            // The card itself is called by what it is and says what stands on it.
+            What::Face | What::Player | What::Note | What::Sky | What::Cells | What::Photo => {
+                let says = std::mem::take(&mut part.name);
+                part.name = if says.is_empty() || says == name { name } else { format!("{name}, {says}") };
+                return;
+            }
+            What::Back => "Back",
+            What::Months => ["Previous month", "Next month"][n.min(1)],
+            What::Key => ["Previous", "Play", "Next"][n.min(2)],
+            What::Seek => {
+                part.kind = Kind::Slider;
+                "Position"
+            }
+            What::Add => {
+                part.kind = Kind::Line;
+                return;
+            }
+            What::Ring => {
+                let thing = lists::things().into_iter().find(|t| t.line == n);
+                part.kind = Kind::Switch;
+                part.on = thing.as_ref().is_some_and(|t| t.done);
+                part.name = thing.map(|t| t.words).unwrap_or_default();
+                return;
+            }
+            // Pulling a line to another place needs the mouse.
+            What::Grip => "",
+            What::Off | What::Unquick => "Remove",
+            What::Newquick => "Add",
+            What::Length => "Set the time",
+            What::More if part.name.is_empty() => "Longer",
+            What::Less => "Shorter",
+            What::Stop if part.name.is_empty() => "Stop",
+            _ => return,
+        };
+        part.name = known.into();
+    }
+
     fn clock(&mut self, p: &mut Pen, whole: Rect, inner: Rect) {
         if self.page == 1 {
             self.world(p, inner);

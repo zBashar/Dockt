@@ -1010,6 +1010,15 @@ impl Stack {
             self.canvas.fill(r, look.hover, if self.square { 0. } else { 4. });
             self.canvas.stroke(r, look.dim, if self.square { 0. } else { 4. }, 1.);
         }
+        if crate::speak::asked() {
+            let zones = (0..self.things.len()).map(|i| (self.cell(i), i)).chain(buttons.iter().map(|b| (b.1, b.0)));
+            let parts = crate::speak::parts(&self.canvas, zones, |n, p| {
+                if let Some(t) = self.things.get(n) {
+                    (p.kind, p.name, p.on) = (crate::speak::Kind::Choice, t.0.clone(), self.chosen.contains(&t.1));
+                }
+            });
+            crate::speak::note(self.hwnd, &self.name, parts);
+        }
         self.canvas.end();
     }
 
@@ -1364,7 +1373,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_STATE => {
                 with(|s| s.state());
             }
-            _ => return DefWindowProcW(hwnd, message, w, l),
+            _ => return crate::speak::other(hwnd, message, w, l),
         }
         LRESULT(0)
     }

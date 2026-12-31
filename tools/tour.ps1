@@ -38,7 +38,7 @@ function Search($typed) { Keys "^a"; Keys $typed; Start-Sleep 2 }
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 foreach ($language in "en", "ar") {
   $env:DOCKT_FOLDER = "$PWD\tour-$language"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
-  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndock=1`r`ndark=1`r`nlanguage=$language`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 9
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndock=1`r`ndark=1`r`nlanguage=$language`r`n"); [IO.File]::WriteAllText("$env:DOCKT_FOLDER\desk.txt", "calendar`t660`t60`t1`r`nclock`t660`t420`t1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 9
   Start-Process $Exe "--search"; Start-Sleep 3
   # The Arabic names, by their letters: this file is read in more than one way.
   $arabic = @{ Documents = "0627 0644 0645 0633 062A 0646 062F 0627 062A"; Downloads = "0627 0644 062A 0646 0632 064A 0644 0627 062A"; Pictures = "0627 0644 0635 0648 0631" }
@@ -82,6 +82,11 @@ foreach ($language in "en", "ar") {
   [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]4, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; $names = Parts "DocktEdit"; "$language settings: $($names -join ' | ')"; Check ($names.Count -ge 20) "${language}: $($names.Count) named parts in the settings"
   $switch = [Windows.Automation.AutomationElement]::FromHandle((Window "DocktEdit")).FindFirst("Children", (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::CheckBox)))
   if ($switch) { $toggle = $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern); $was = $toggle.Current.ToggleState; $toggle.Toggle(); Start-Sleep 1; $is = $switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState; Check ($was -ne $is) "${language}: '$($switch.Current.Name)' goes from $was to $is" } else { Check $false "${language}: a switch is found" }
+  # The widgets on the desktop and the wallpapers have names too.
+  $cards = @([Windows.Automation.AutomationElement]::RootElement.FindAll("Children", (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty, "DocktDesk"))))
+  $names = @($cards | ForEach-Object { $_.FindAll("Children", [Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $_.Current.Name }); "$language widgets: $($names -join ' | ')"; Check ($cards.Count -eq 2 -and $names.Count -ge 30) "${language}: $($names.Count) named parts in $($cards.Count) widgets"
+  [L]::PostMessageW((Window "Dockt"), 0x800B, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; [L]::PostMessageW((Window "DocktWalls"), 0x805A, [IntPtr]2, [IntPtr]::Zero) | Out-Null; Start-Sleep 4
+  Parts "DocktWalls" | Out-Null; Start-Sleep 1; $names = Parts "DocktWalls"; "$language wallpapers: $($names -join ' | ')"; Check ($names.Count -ge 15) "${language}: $($names.Count) named parts in the wallpapers"; Picture "tour-$language-walls" "DocktWalls"
   [L]::PostMessageW((Window "Dockt"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 }
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

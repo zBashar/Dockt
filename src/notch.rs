@@ -1772,7 +1772,16 @@ impl Notch {
                     Hit::Light => "Brightness",
                     Hit::Foot(n) => ["Search", "Settings", "Power", "Background apps"][n.min(3)],
                     Hit::Gone(_) => "Remove",
-                    Hit::Arrow(_) => "More",
+                    // Several of them stand here: each says what it is the rest of.
+                    Hit::Arrow(i) => {
+                        let of = match i {
+                            6 => crate::words::said("Volume").into_owned(),
+                            7 => crate::words::said("Brightness").into_owned(),
+                            _ => self.zones.iter().find(|z| z.1 == Hit::Tile(i)).map(|z| self.canvas.words_on(z.0)).unwrap_or_default(),
+                        };
+                        p.name = format!("{}, {}", of.split(", ").next().unwrap_or_default(), crate::words::said("More"));
+                        return;
+                    }
                     _ => return,
                 };
                 p.name = name.into();
