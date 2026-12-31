@@ -33,6 +33,7 @@ function Found {
   (Get-Content "$env:DOCKT_FOLDER\find.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Out-String).Replace("\\", "\")
 }
 function Parts($class) { @([Windows.Automation.AutomationElement]::FromHandle((Window $class)).FindAll("Children", [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName -replace "ControlType.") $($_.Current.Name)" }) }
+function Ring { [L]::PostMessageW((Window "DocktEdit"), 0x803D, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 300; (Get-Content "$env:DOCKT_FOLDER\edit.txt" | Where-Object { $_ -match "^(ring|keyboard|page)" }) -join " " }
 function Search($typed) { Keys "^a"; Keys $typed; Start-Sleep 2 }
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
 foreach ($language in "en", "ar") {
@@ -42,7 +43,7 @@ foreach ($language in "en", "ar") {
   # The Arabic names, by their letters: this file is read in more than one way.
   $arabic = @{ Documents = "0627 0644 0645 0633 062A 0646 062F 0627 062A"; Downloads = "0627 0644 062A 0646 0632 064A 0644 0627 062A"; Pictures = "0627 0644 0635 0648 0631" }
   foreach ($name in "Documents", "Downloads", "Pictures", "Music", "Videos", "Desktop") {
-    Search $name.ToLower(); $path = switch ($name) { "Downloads" { "$HOME\Downloads" } "Documents" { [Environment]::GetFolderPath("MyDocuments") } default { [Environment]::GetFolderPath("My$name") } }; if ($name -eq "Desktop") { $path = [Environment]::GetFolderPath("DesktopDirectory") }
+    Search $name.ToLower(); $path = switch ($name) { "Downloads" { "$HOME\Downloads" } "Documents" { [Environment]::GetFolderPath("MyDocuments") } "Desktop" { [Environment]::GetFolderPath("DesktopDirectory") } default { [Environment]::GetFolderPath("My$name") } }
     Check ((Found).Contains($path + '"')) "${language}: $name is found"
     if ($arabic[$name]) { Search (-join ($arabic[$name] -split " " | ForEach-Object { [char][Convert]::ToInt32($_, 16) })); Check ((Found).Contains($path + '"')) "${language}: $name is found by its Arabic name" }
   }
@@ -60,7 +61,7 @@ foreach ($language in "en", "ar") {
   # Without the mouse: Tab from thing to thing with a ring, the arrows move a knob, Space presses.
   Mouse 200 500; [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]3, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; $before = Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw; $steps = 0
   Keys "{TAB}"; Start-Sleep -Milliseconds 400; Picture "tour-$language-ring-section" "DocktEdit"
-  while ($steps -lt 20 -and (Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -eq $before) { Keys "{TAB}"; Start-Sleep -Milliseconds 200; Keys "{RIGHT}"; Start-Sleep -Milliseconds 700; $steps++ }
+  while ($steps -lt 20 -and (Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -eq $before) { Keys "{TAB}"; Start-Sleep -Milliseconds 200; Keys "{RIGHT}"; Start-Sleep -Milliseconds 700; $steps++; "$language ring: $(Ring)" }
   Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -ne $before) "${language}: Tab and an arrow move a knob, after $steps"; Picture "tour-$language-ring-knob" "DocktEdit"
   [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]2, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Keys "{TAB}"; Keys "{DOWN}"; Keys " "; Start-Sleep 1; Picture "tour-$language-ring-pressed" "DocktEdit"
   Mouse 200 500; Keys "{ESC}"; Start-Sleep 1

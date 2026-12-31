@@ -1771,6 +1771,8 @@ impl Notch {
                     p.kind = crate::speak::Kind::Slider;
                 }
             });
+            // Small it is one thing: the time and what stands beside it, and a press opens it.
+            let parts = if parts.is_empty() { crate::speak::parts(&self.canvas, [(shape, ())], |_, _| {}) } else { parts };
             crate::speak::note(self.hwnd, "Notch", parts);
         }
         self.canvas.end();

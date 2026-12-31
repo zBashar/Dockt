@@ -403,7 +403,7 @@ impl Edit {
             stays |= there && was == RECT { left: x, top: y, right: x + w, bottom: y + h };
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_SHOWWINDOW);
             self.canvas.resize();
-            _ = SetForegroundWindow(self.hwnd);
+            crate::away::take(self.hwnd);
         }
         if stays {
             self.turned = ticks();
@@ -908,7 +908,7 @@ impl Edit {
         self.line_at = rect(field.l + 30., field.t, field.r - 8., field.b);
         let typed = self.typed.clone();
         // One caret at a time: in the line one types in, and only while this window has the keyboard.
-        let awake = AWAKE.load(std::sync::atomic::Ordering::Relaxed);
+        let awake = AWAKE.load(std::sync::atomic::Ordering::Relaxed) && unsafe { GetForegroundWindow() } == self.hwnd;
         self.line.quiet = self.focus != 0 || !awake;
         self.other_line.iter_mut().for_each(|l| l.quiet = !awake);
         self.line.draw(&self.canvas, &typed, "Search", self.line_at, Font::Body, &look);
@@ -1834,6 +1834,7 @@ impl Edit {
         let scale = self.canvas.scale();
         let mut out = format!("more {}\r\nleft {}\r\nlook {}\r\n", self.settings.more.join(","), self.settings.left.join(","), self.settings.style().name);
         out += &format!("page {}\r\n", self.page);
+        out += &format!("ring {:?}\r\nkeyboard {}\r\n", self.walk.on, (unsafe { GetForegroundWindow() } == self.hwnd) as u8);
         for (zone, hit) in &self.zones {
             let zone = self.canvas.flip(*zone);
             out += &format!("zone {} {} {hit:?}\r\n", r.left + ((zone.l + zone.r) / 2. * scale) as i32, r.top + ((zone.t + zone.b) / 2. * scale) as i32);

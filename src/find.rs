@@ -1119,6 +1119,17 @@ impl Find {
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0));
         found.extend(scored.into_iter().map(|f| f.1));
+        // One of the usual folders is there once, not a second time as a file that was found.
+        let own: Vec<String> = PLACES.iter().map(|p| known_folder(p.2).to_lowercase()).collect();
+        let mut had = Vec::new();
+        found.retain(|f| match &f.act {
+            Do::Open(path) if own.contains(&path.to_lowercase()) => {
+                let first = !had.contains(&path.to_lowercase());
+                had.push(path.to_lowercase());
+                first
+            }
+            _ => true,
+        });
         found.truncate(ROWS);
         // Results that take the place of the menu or of nothing come one after another.
         if self.found.is_empty() && !found.is_empty() && !typed.is_empty() {
@@ -2170,7 +2181,7 @@ impl Find {
             }));
         } else {
             for (n, (r, f)) in self.lines.iter().zip(&self.found).enumerate() {
-                let name = [&*f.name, &*crate::words::said(&f.kind)].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join(", ");
+                let name = [&*crate::words::said(&f.name), &*crate::words::said(&f.kind)].iter().filter(|w| !w.is_empty()).copied().collect::<Vec<_>>().join(", ");
                 all.push(Part { kind: Kind::Row, name, focus: n == self.chosen, place: pixels(&self.canvas, moved(*r)), ..Default::default() });
             }
             if let Some(f) = self.found.get(self.chosen) {
