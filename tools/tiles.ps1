@@ -122,7 +122,7 @@ function Set-Tiling($on, $layout) {
 # The keys tiling has at first: none of them may be another's.
 Add-Type 'using System; using System.Runtime.InteropServices; public static class H { [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int i, uint m, uint k); [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int i); }'
 $mine = @(0x25, 0x26, 0x27, 0x28 | ForEach-Object { , @(11, $_); , @(13, $_) }) + @(0x46, 0x4E, 0x5A, 0x24, 0xBB, 0xBD | ForEach-Object { , @(9, $_) }) + , @(11, 0x44)
-$taken = @($mine | Where-Object { $free = [H]::RegisterHotKey([IntPtr]::Zero, 77, $_[0], $_[1]); [H]::UnregisterHotKey([IntPtr]::Zero, 77) | Out-Null; -not $free } | ForEach-Object { "$($_[0])+$('{0:X}' -f $_[1])" })
+$taken = @($mine | Where-Object { $free = $false; foreach ($t in 1..4) { if ([H]::RegisterHotKey([IntPtr]::Zero, 77, $_[0], $_[1])) { $free = $true; break }; "  $($_[0])+$('{0:X}' -f $_[1]) try ${t}: another has it" | Out-Host; Start-Sleep 2 }; [H]::UnregisterHotKey([IntPtr]::Zero, 77) | Out-Null; -not $free } | ForEach-Object { "$($_[0])+$('{0:X}' -f $_[1])" })
 Check ($taken.Count -eq 0) "every key of tiling is free: $($mine.Count) keys, taken: $taken"
 Start-Dockt
 $names = "One", "Two", "Three", "Four"

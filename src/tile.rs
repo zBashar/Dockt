@@ -533,6 +533,16 @@ fn least(window: isize) -> [f32; 2] {
     [(about.ptMinTrackSize.x as f32 + edge[0] - edge[2]).clamp(0., 4000.), (about.ptMinTrackSize.y as f32 + edge[1] - edge[3]).clamp(0., 3000.)]
 }
 
+/// Whether the mouse is in this place. Towards a neighbour a strip of `strip` points does not count, but at the rim of the
+/// room there is none: a window carried sideways by its title has the mouse just under the top of the screen all the way.
+fn within(p: [f32; 2], r: Four, area: Four, rim: f32, strip: f32) -> bool {
+    [0, 1].iter().all(|&i| {
+        let low = if (r[i] - area[i]).abs() <= rim { f32::MIN } else { r[i] + strip };
+        let high = if (r[i + 2] - area[i + 2]).abs() <= rim { f32::MAX } else { r[i + 2] - strip };
+        p[i] >= low && p[i] < high
+    })
+}
+
 /// The scale of a screen itself. A window can be older than the scale of its screen and tell another one.
 pub fn scale_of(screen: isize) -> f32 {
     let (mut x, mut y) = (96, 96);
@@ -1456,10 +1466,11 @@ impl Tiles {
                 // Between two places a strip belongs to neither: there the last choice stays, so nothing flickers.
                 let edge = if now { 0. } else { 22. * scale_of(screen) };
                 let all = self.plan_of(screen, layout, &mine);
+                let (area, half) = self.room(screen);
                 let in_it = all.iter().find_map(|(n, r)| {
                     let place = (screen, Some(*n));
                     let e = if chosen == Some(place) { 0. } else { edge };
-                    (p[0] >= r[0] + e && p[0] < r[2] - e && p[1] >= r[1] + e && p[1] < r[3] - e).then_some(place)
+                    within(p, *r, area, half + 2., e).then_some(place)
                 });
                 // Just come to this screen, or let go on a strip of it: the nearest place, never one on the last screen.
                 in_it.or_else(|| {
@@ -2375,6 +2386,14 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
 
 #[cfg(test)]
 mod keys {
+    #[test]
+    fn a_window_carried_along_the_top_finds_its_place() {
+        let (area, right) = ([8., 47., 1912., 1000.], [1193., 55., 1904., 992.]);
+        let at = |x: f32, y: f32| super::within([x, y], right, area, 10., 22.);
+        assert!(at(1435., 69.) && at(1435., 50.) && at(1910., 500.));
+        assert!(!at(1200., 69.) && !at(1100., 69.) && at(1220., 69.));
+    }
+
     #[test]
     fn only_untouched_keys_are_renewed() {
         let mut k = super::KEYS_BEFORE.to_vec();
