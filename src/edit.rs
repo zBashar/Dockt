@@ -85,7 +85,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 145] = [
+const FIND: [(&str, usize); 179] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -110,7 +110,25 @@ const FIND: [(&str, usize); 145] = [
     ("Delay before hiding", 13), ("Delay before showing", 13), ("Effect", 13), ("Only for maximized windows", 13), ("Hide after opening an app", 13), ("Show when an app needs attention", 13), ("When an app starts", 13), ("When an app needs attention", 13), ("Menu size", 13),
     ("Choose an icon", 14), ("Launch options", 14), ("Always run as administrator", 14), ("Hide from the dock", 14), ("Commands on the dock", 14),
     ("Alarms", 15), ("Repeat", 15), ("Backup", 16), ("Restore from a backup", 16), ("Reset", 16), ("Reset everything", 16), ("Battery saver", 5),
+    ("Notch", 1), ("Dock", 2), ("Music player", 3), ("Windows", 5), ("About", 7),
+    ("Match cursors to style", 8), ("Restore Windows cursor", 8),
+    ("Tile new windows", 9), ("Centre a single window on wide screens", 9), ("Use keyboard shortcuts", 9), ("Show handle between windows", 9), ("Active window outline", 9), ("Between windows", 9), ("Screen edges", 9), ("Reset tiling", 9), ("Reset proportions", 9), ("Reset shortcuts", 9),
+    ("Reset appearance", 2), ("Copy diagnostics", 7), ("Buy me a cup of tea", 7),
+    ("Blur", 0), ("Grain", 0), ("Shine", 0), ("Line width", 0), ("Bold text", 0), ("Titles in capitals", 0), ("Keep text readable", 0),
+    ("Reset the dock", 13), ("Hide window previews", 14), ("Hidden apps", 14), ("Automatic backups", 16), ("Save a backup", 16), ("Position on screen", 17), ("Match all widgets", 12),
     ("Add another dock", 17), ("Apps on this dock", 17), ("Show the background", 17),
+];
+/// What else people call a setting.
+const ALSO: [(&str, &str); 44] = [
+    ("Colour", "color,accent,hue,لون"), ("Match album colour", "color"), ("Dark", "night,black,theme,mode,ليلي,اسود"), ("Light", "white,theme,mode,نهاري,ابيض"), ("Style", "theme,skin,appearance,look,ثيم,شكل,مظهر"),
+    ("See-through", "transparent,transparency,opacity,glass,شفاف,شفافيه,زجاج"), ("Corner roundness", "radius,rounded corners,حواف,دائري"), ("Motion speed", "animation,duration,حركه,سرعه"), ("Animations", "motion,effects,حركه,تاثيرات"),
+    ("Padding", "gap,margin,spacing,space,فراغ,هوامش,تباعد"), ("Space between icons", "gap,padding,spacing,فراغ"), ("Spacing", "gap,padding,فراغ"), ("Distance from the edge", "gap,margin,offset,هامش"), ("Distance from the top", "gap,margin,هامش"), ("Between windows", "gap,padding,فراغ"), ("Widget spacing", "gap,padding,فراغ"), ("Space between columns", "gap,padding,فراغ"),
+    ("Auto-hide", "hide the dock,hide automatically,اخفاء الشريط,اختفاء"), ("Magnify on hover", "zoom,enlarge,bigger,تكبير,زوم"), ("Icon size", "bigger icons,larger,scale,تكبير الايقونات"), ("Position", "place,edge,side,مكان"), ("Lock position", "pin,fix,تثبيت"),
+    ("Start with Windows", "startup,boot,autostart,launch at login,sign in,اقلاع,بدء"), ("Check for updates", "update,upgrade,version,تحديث,نسخه"), ("Quit Dockt", "exit,close,uninstall,turn off,اغلاق,خروج"), ("Language", "arabic,english,عربي,انجليزي"), ("Restart Dockt", "relaunch,reload"),
+    ("Window tiling", "snap,split,arrange,grid,تقسيم,ترتيب"), ("Tiling", "snap,split,arrange,grid,تقسيم"), ("Active window outline", "border,frame,focus,حدود"), ("Keyboard shortcuts", "hotkeys,keys,keybindings,مفاتيح"), ("Never tile", "exclude,ignore,float,استثناء"), ("Hot corners", "screen corners,edges,اركان"),
+    ("Wallpapers", "background,picture,صور,خلفيه"), ("Live wallpapers", "moving,animated,video,متحركه"), ("Custom cursor", "mouse,pointer,ماوس,فاره,مؤشر"), ("Cursors", "mouse,pointer,ماوس,فاره,مؤشر"),
+    ("Dockt volume and notification popups", "sound,osd,brightness,صوت,سطوع,اشعارات"), ("Notifications and login codes", "alerts,otp,اشعارات,رمز"), ("Windows key opens Dockt", "start menu,win key,search,قائمه ابدا,بحث"), ("Alt+Tab switcher", "switch windows,task view,تبديل"),
+    ("Weather", "temperature,forecast,حراره"), ("Prayer times", "salah,salat,azan,adhan,namaz,اذان,صلوات,قبله"), ("Backup", "export,import,save settings,نسخه احتياطيه,تصدير"),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 32] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside", "Show handle between windows"];
@@ -776,13 +794,32 @@ impl Edit {
 
     /// The settings whose words hold what is typed, in English or in the language shown: at most nine.
     fn found(&self) -> Vec<(&'static str, usize)> {
-        let want = self.typed.trim().to_lowercase();
+        let want = crate::words::bare(&self.typed);
         if want.is_empty() {
             return Vec::new();
         }
         // What only the bar has is not found by somebody who has the notch.
         let bar = ["Bar at the top", "Swap left and right", "Clock on the left", "Status on the left", "Show on the bar", "CPU and RAM", "Window title", "Compact music player", "Match album colour", "Show player icon", "Lyrics (lrclib.net)", "Show timers and alerts"];
-        FIND.iter().filter(|(words, _)| !self.settings.notched() || !bar.contains(words)).filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
+        let all = FIND.iter().copied().filter(|(words, _)| !self.settings.notched() || !bar.contains(words)).chain(crate::board::PARTS.iter().map(|p| (p.words, 4))).chain(crate::cards::KINDS.iter().map(|k| (k.1, 12)));
+        let mut found: Vec<(u8, (&'static str, usize))> = Vec::new();
+        for one in all {
+            let names = [crate::words::bare(one.0), crate::words::bare(&crate::words::said(one.0))];
+            // What begins with it comes first, then what holds it, then what other people call it.
+            let rank = if names.iter().any(|n| n.starts_with(&want)) {
+                0
+            } else if names.iter().any(|n| n.contains(&want)) {
+                1
+            } else if want.chars().count() > 1 && ALSO.iter().any(|(words, others)| *words == one.0 && others.split(',').any(|o| crate::words::bare(o).starts_with(&want))) {
+                2
+            } else {
+                continue;
+            };
+            if !found.iter().any(|f| f.1 == one) {
+                found.push((rank, one));
+            }
+        }
+        found.sort_by_key(|f| f.0);
+        found.into_iter().take(9).map(|f| f.1).collect()
     }
 
     /// Goes to a setting the search found.

@@ -1385,6 +1385,36 @@ const ARABIC: &[(&str, &str)] = &[
     ("Cursors in use", "المؤشرات مستخدمة"),
 ];
 
+/// Arabic letters that people type for one another are one: the kinds of alef, ta marbuta and ha, alef maqsura and ya.
+/// Marks above and below the letters and the drawn-out line go.
+pub fn letters(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().filter(|c| !matches!(c, '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}')).map(|c| match c {
+        'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+        'ة' => 'ه',
+        'ى' => 'ي',
+        'ؤ' => 'و',
+        'ئ' => 'ي',
+        c => c,
+    }).collect())
+}
+
+/// What is left of words when only their letters and figures count: "Auto-hide" and "autohide" are the same.
+pub fn bare(text: &str) -> String {
+    letters(text).to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+#[test]
+fn words_typed_in_a_hurry_are_the_same_words() {
+    assert_eq!(bare("Alt+Tab switcher"), "alttabswitcher");
+    assert_eq!(bare("إعادة الضبط"), bare("اعاده الضبط"));
+    assert_eq!(bare("مُصَلّى"), bare("مصلي"));
+    assert!(bare("مواقيت الصلاة").contains(&bare("صلاه")));
+    assert_eq!(letters("a.txt"), "a.txt");
+}
+
 /// The name of a file as it is shown: cut in the middle when too long, so that its ending (the kind of file) stays,
 /// and kept in its own reading order, so that a name in Arabic has its ending after it, at the left, whatever
 /// stands around it.

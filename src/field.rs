@@ -14,6 +14,8 @@ pub struct Field {
     /// Where the caret is, and where the selection began. Past the end means at the end.
     caret: usize,
     anchor: usize,
+    /// The first half of a letter that Windows sends in two, as it does with every emoji.
+    half: u32,
     /// The mouse is held down in the line.
     pub held: bool,
     /// When the mouse last went down in it, to tell a second press that comes at once.
@@ -125,6 +127,12 @@ impl Field {
 
     /// A letter was typed. False: it was not a letter.
     pub fn letter(&mut self, text: &mut String, code: u32) -> bool {
+        let half = std::mem::take(&mut self.half);
+        if (0xD800..0xDC00).contains(&code) {
+            self.half = code;
+            return false;
+        }
+        let code = if half > 0 && (0xDC00..0xE000).contains(&code) { 0x10000 + ((half - 0xD800) << 10) + (code - 0xDC00) } else { code };
         match char::from_u32(code).filter(|c| !c.is_control()) {
             Some(c) => {
                 self.put(text, c.encode_utf8(&mut [0; 4]));
@@ -162,6 +170,12 @@ impl Field {
                 field.anchor = field.anchor.min(len);
             }
             Did::Moved
+        };
+        // A line that begins in Arabic runs to the left: there the arrow to the left goes on in it.
+        let arabic = |c: &char| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}');
+        let key = match key {
+            VK_LEFT | VK_RIGHT if text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| arabic(&c)) => if key == VK_LEFT { VK_RIGHT } else { VK_LEFT },
+            other => other,
         };
         match key {
             VK_LEFT if !shift && from != to => go(self, from),

@@ -3696,6 +3696,11 @@ pub fn opened() -> bool {
     with(|n| n.settings.notched() && !n.hides && n.wants) == Some(true)
 }
 
+/// Where the open board lies on the screen.
+pub fn open_on() -> Option<RECT> {
+    with(|n| (n.settings.notched() && !n.hides && n.wants).then(|| n.on_screen(n.board()))).flatten()
+}
+
 /// The shape comes back from Start, small.
 pub fn back() {
     with(|n| {

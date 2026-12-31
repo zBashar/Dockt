@@ -750,6 +750,7 @@ impl Sheet {
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
         self.sounds = None;
         self.sub = 0;
+        (self.asking, self.joining) = (None, None);
         if kind == 0 {
             // What the tiles and the sliders show: the power mode at once, the brightness when the screen answers.
             // The tile shows the mode it last knew until Windows has answered.
@@ -835,6 +836,7 @@ impl Sheet {
         _ = self.canvas.set_fonts(&theme);
         self.icons.clear();
         self.canvas.unsnap();
+        (self.asking, self.joining) = (None, None);
         (self.kind, self.month, self.hot, self.held, self.sounds, self.old, self.ghost, self.sliding, self.gone) = (0, 0, None, false, None, None, 0, false, 0);
         self.from_notch(page, from, at);
         if page >= LARGE {
@@ -956,6 +958,9 @@ impl Sheet {
         if self.visible() {
             self.gone = ticks();
             self.held = false;
+            // A password that was not used does not wait here for the next time.
+            self.secret.clear();
+            self.field.end();
             unsafe {
                 _ = ReleaseCapture();
                 _ = KillTimer(Some(self.hwnd), 2);

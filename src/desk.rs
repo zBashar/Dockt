@@ -24,6 +24,8 @@ const WM_CHOSEN: u32 = WM_APP + 111;
 /// The settings changed: the look is read again.
 pub const WM_READ: u32 = WM_APP + 112;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// The keyboard came to a card that nobody pressed.
+const WM_UNASKED: u32 = WM_APP + 113;
 
 /// The timers of a card: its movement, its own news, the look whether the desktop came over it, the screens.
 const MOVES: usize = 1;
@@ -214,6 +216,8 @@ struct Desk {
 
 thread_local! {
     static THE: RefCell<Option<Desk>> = const { RefCell::new(None) };
+    /// The card that was pressed for the keyboard.
+    static ASKED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Desk) -> R) -> Option<R> {
@@ -905,6 +909,7 @@ fn grant(hwnd: HWND, wish: Wish) {
         Wish::Nothing => {}
         Wish::Grow => _ = with(|d| d.grow(hwnd)),
         Wish::Keys => unsafe {
+            ASKED.set(hwnd.0 as isize);
             _ = SetForegroundWindow(hwnd);
             _ = SetFocus(Some(hwnd));
             with(|d| d.at(hwnd).map(|w| w.keys = true));
@@ -1127,23 +1132,39 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
-            WM_SETFOCUS => _ = with(|d| d.at(hwnd).map(|x| x.keys = true)),
+            WM_SETFOCUS if ASKED.get() == hwnd.0 as isize => _ = with(|d| d.at(hwnd).map(|x| x.keys = true)),
+            // Windows gives the keyboard to some window when a program goes. What is typed then must not land in a note.
+            WM_SETFOCUS => _ = PostMessageW(Some(hwnd), WM_UNASKED, WPARAM(0), LPARAM(0)),
+            WM_UNASKED => {
+                if ASKED.get() != hwnd.0 as isize && GetForegroundWindow() == hwnd {
+                    _ = SetForegroundWindow(GetShellWindow());
+                }
+            }
             WM_KILLFOCUS => {
+                // A menu of ours gives it back afterwards, another program doesn't.
+                if w.0 == 0 {
+                    ASKED.set(0);
+                }
                 with(|d| d.at(hwnd).map(|x| {
                     x.keys = false;
                     x.card.leave();
                     x.redraw();
                 }));
             }
-            WM_CHAR => {
+            WM_CHAR if ASKED.get() == hwnd.0 as isize => {
                 with(|d| d.at(hwnd).map(|x| if x.card.letter(w.0 as u32) {
                     x.redraw();
                 }));
             }
-            WM_KEYDOWN => {
+            WM_KEYDOWN if ASKED.get() == hwnd.0 as isize => {
                 let changed = with(|d| d.at(hwnd).is_some_and(|x| x.card.key(&x.canvas, VIRTUAL_KEY(w.0 as u16)))).unwrap_or(false);
                 if changed {
                     grant(hwnd, Wish::Nothing);
+                }
+                // Escape ends the writing, in a note too: the desktop has the keyboard again.
+                if w.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0 {
+                    ASKED.set(0);
+                    _ = SetForegroundWindow(GetShellWindow());
                 }
             }
             WM_RBUTTONUP => {

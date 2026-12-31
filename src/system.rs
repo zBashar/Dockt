@@ -522,6 +522,28 @@ fn ramps_lie() -> bool {
     })
 }
 
+/// Puts the PC to sleep. Asked for directly: by way of rundll32 it would hibernate wherever that is switched on. Newer
+/// laptops know no such sleep and refuse: they sleep by themselves as soon as their screen is off.
+pub fn sleep() {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::Security::*;
+    use windows::Win32::System::Threading::*;
+    std::thread::spawn(|| unsafe {
+        let mut own = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut own).is_ok() {
+            let mut may = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+            may.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut may.Privileges[0].Luid).is_ok() {
+                _ = AdjustTokenPrivileges(own, false, Some(&may), 0, None, None);
+            }
+            _ = CloseHandle(own);
+        }
+        if windows::Win32::System::Power::SetSuspendState(0, 0, 0) == 0 {
+            crate::corners::act(7);
+        }
+    });
+}
+
 /// The night light as the person switches it: it is remembered, so it is there again after a new start.
 pub fn night(on: bool) -> bool {
     let mut settings = crate::settings::Settings::load();

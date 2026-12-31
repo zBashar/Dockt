@@ -524,6 +524,7 @@ const SOUNDS: i32 = 200;
 
 /// How well a name fits what was typed. None: not at all.
 fn fits(name: &str, typed: &str) -> Option<i32> {
+    let (name, typed) = (&*crate::words::letters(name), &*crate::words::letters(typed));
     if name.starts_with(typed) {
         Some(500)
     } else if name.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(typed)) {
@@ -557,7 +558,7 @@ fn files() -> Vec<(String, String)> {
             if depth < 3 && f.file_type().is_ok_and(|t| t.is_dir()) {
                 walk.push((path.clone(), depth + 1));
             }
-            found.push((name.to_lowercase(), path));
+            found.push((crate::words::letters(&name.to_lowercase()).into_owned(), path));
             if found.len() >= 60_000 {
                 return found;
             }
@@ -923,8 +924,7 @@ impl Find {
         }
         match i {
             0 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
-            // Asked for directly: by way of rundll32 the PC would hibernate wherever that is switched on.
-            1 => _ = std::thread::spawn(|| _ = unsafe { windows::Win32::System::Power::SetSuspendState(0, 0, 0) }),
+            1 => crate::system::sleep(),
             2 => _ = open("shutdown.exe", "/r /t 0"),
             4 => _ = open("shutdown.exe", "/l"),
             _ => _ = open("shutdown.exe", "/s /t 0"),
@@ -1081,7 +1081,7 @@ impl Find {
             // The folders everybody has, by their English and their Arabic name in either language.
             for (name, sign, id) in PLACES {
                 let arabic = crate::words::in_arabic(name);
-                let begins = |n: &str| n.starts_with(&typed) || n.starts_with(&other);
+                let begins = |n: &str| crate::words::letters(n).starts_with(&*crate::words::letters(&typed)) || n.starts_with(&other);
                 if [&*name.to_lowercase(), arabic, arabic.trim_start_matches("ال")].into_iter().any(begins) {
                     let score = fit(name).unwrap_or(0);
                     let path = known_folder(id);
@@ -1090,16 +1090,18 @@ impl Find {
                     }
                 }
             }
-            for (name, page, words) in PAGES {
-                if name.to_lowercase().contains(&typed) || crate::words::said(name).contains(&typed) || words.split(' ').any(|w| w.starts_with(&typed)) {
+            let bare = crate::words::bare(&typed);
+            for (name, page, words) in PAGES.into_iter().filter(|_| !bare.is_empty()) {
+                if crate::words::bare(name).contains(&bare) || crate::words::bare(&crate::words::said(name)).contains(&bare) || words.split(' ').any(|w| w.starts_with(&typed)) {
                     scored.push((260 + habit(page), Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) }));
                 }
             }
             for (i, (name, sign, words)) in POWER.iter().enumerate() {
-                if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::said(name).starts_with(&typed) {
+                if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::letters(&crate::words::said(name)).starts_with(&*crate::words::letters(&typed)) {
                     scored.push((250, Found { name: (*name).into(), kind: if i >= 2 { "Press Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) }));
                 }
             }
+            let typed = crate::words::letters(&typed).into_owned();
             let words: Vec<&str> = typed.split_whitespace().collect();
             let mut files: Vec<&(String, String)> = self.files.iter().filter(|f| words.iter().all(|w| f.0.contains(w))).take(400).collect();
             files.sort_by_key(|f| (std::cmp::Reverse(habit(&f.1)), !f.0.starts_with(&typed), f.0.len()));

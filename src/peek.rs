@@ -101,6 +101,58 @@ pub fn ease(part: f32) -> f32 {
     1. - left * left * left
 }
 
+/// How large the cards are beside their usual size, and how many stand beside and below each other in this room.
+fn grid(wide: f32, deep: f32, count: usize) -> (f32, usize, usize) {
+    let mut last = (1., 1, 1);
+    for part in [1., 0.85, 0.7, 0.6] {
+        let columns = (((wide - 2. * PAD + GAP) / (CARD * part + GAP)) as usize).max(1);
+        let rows = (((deep - 2. * PAD + GAP) / (NAME + SHOT * part + GAP)) as usize).max(1);
+        if columns * rows >= count {
+            let rows = count.div_ceil(columns);
+            return (part, count.div_ceil(rows), rows);
+        }
+        last = (part, columns, rows);
+    }
+    last
+}
+
+/// What tells the names apart: the program's name at the end of all of them, and a long beginning they share, go.
+fn apart(mut titles: Vec<String>) -> Vec<String> {
+    if titles.len() < 2 {
+        return titles;
+    }
+    for sign in [" - ", " \u{2013} ", " \u{2014} "] {
+        if let Some(end) = titles[0].rfind(sign).filter(|at| *at > 0).map(|at| titles[0][at..].to_string())
+            && titles.iter().all(|t| t.len() > end.len() && t.ends_with(&end))
+        {
+            titles.iter_mut().for_each(|t| t.truncate(t.len() - end.len()));
+            break;
+        }
+    }
+    let first = titles[0].clone();
+    let same = titles.iter().map(|t| t.char_indices().zip(first.chars()).take_while(|(a, b)| a.1 == *b).last().map_or(0, |(a, _)| a.0 + a.1.len_utf8())).min().unwrap_or(0);
+    // Cut before a word, never within one, and only where the names are long.
+    let cut = first[..same].rfind([' ', '\\', '/']).map_or(0, |at| at + 1);
+    if first[..cut].chars().count() > 18 && titles.iter().all(|t| t.len() > cut) {
+        titles.iter_mut().for_each(|t| *t = format!("\u{2026}{}", &t[cut..]));
+    }
+    titles
+}
+
+#[test]
+fn many_windows_find_room() {
+    assert_eq!(grid(1920., 900., 3), (1., 3, 1));
+    let (part, columns, rows) = grid(1920., 900., 14);
+    assert!(part == 1. && columns * rows >= 14 && rows == 2);
+    let (_, columns, rows) = grid(1000., 500., 90);
+    assert!(columns * rows < 90 && columns > 4 && rows > 2);
+    let named = |all: &[&str]| apart(all.iter().map(|t| t.to_string()).collect());
+    assert_eq!(named(&["a.txt - Notepad", "b.txt - Notepad"]), ["a.txt", "b.txt"]);
+    assert_eq!(named(&["Untitled - Notepad", "Untitled - Notepad"]), ["Untitled", "Untitled"]);
+    assert_eq!(named(&["A very long name of a project, part one", "A very long name of a project, part two"]), ["\u{2026}one", "\u{2026}two"]);
+    assert_eq!(named(&["\u{0633}\u{0644}", "x"]), ["\u{0633}\u{0644}", "x"]);
+}
+
 struct Peek {
     hwnd: HWND,
     canvas: Canvas,
@@ -108,6 +160,11 @@ struct Peek {
     square: bool,
     about: About,
     titles: Vec<String>,
+    /// All windows of the program: where there is no room for every picture, the last card leads to the rest.
+    all: Vec<isize>,
+    more: usize,
+    /// A window that was told to close, and since when.
+    closing: Option<(isize, u64)>,
     thumbs: Vec<isize>,
     /// Each card, and the cross in it.
     zones: Vec<(Rect, Rect)>,
@@ -144,7 +201,6 @@ impl Peek {
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
-        self.titles = self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect();
         self.canvas.fit(crate::ways::get(crate::ways::PEEK_SIZE) as f32 / 100.);
         let [l, t, r, b] = self.about.slot;
         self.canvas.settle((l + r) / 2, (t + b) / 2);
@@ -153,10 +209,20 @@ impl Peek {
             let [l, t, r, b] = self.about.slot;
             let on = monitor_at((l + r) / 2, (t + b) / 2);
             let screen = on.right - on.left - if self.about.side == Side::Bottom { 0 } else { 2 * (r - l) };
-            let most = (((screen as f32 / scale - 2. * PAD + GAP) / (CARD + GAP)) as usize).max(1);
-            self.about.windows.truncate(most);
-            let count = self.about.windows.len().max(1) as f32;
-            let (w, h) = (2. * PAD + count * (CARD + GAP) - GAP, 2. * PAD + NAME + SHOT);
+            // The notch at the top stays free.
+            let deep = match self.about.side {
+                Side::Bottom if self.about.top => on.bottom - b,
+                Side::Bottom => t - on.top,
+                _ => on.bottom - on.top,
+            } as f32 / scale - 68.;
+            let count = self.all.len().max(1);
+            let (part, columns, rows) = grid(screen as f32 / scale, deep, count);
+            let (card_w, shot) = (CARD * part, SHOT * part);
+            let room = columns * rows;
+            self.more = if count > room { count - (room - 1).max(1) } else { 0 };
+            self.about.windows = self.all.iter().copied().take(if self.more > 0 { count - self.more } else { count }).collect();
+            self.titles = apart(self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect());
+            let (w, h) = (2. * PAD + columns as f32 * (card_w + GAP) - GAP, 2. * PAD + rows as f32 * (NAME + shot + GAP) - GAP);
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let gap = (10. * scale) as i32;
             let (x, y) = match self.about.side {
@@ -164,17 +230,21 @@ impl Peek {
                 side => (if side == Side::Left { r + gap } else { l - gap - pw }, ((t + b - ph) / 2).between(on.top + gap, (on.bottom - ph - gap).max(on.top + gap))),
             };
             self.rest = (x, y);
-            self.born = ticks();
+            if !IsWindowVisible(self.hwnd).as_bool() {
+                self.born = ticks();
+            }
             self.hot = None;
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + self.shift(), pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
             self.zones.clear();
-            for (n, &window) in self.about.windows.iter().enumerate() {
-                let l = PAD + n as f32 * (CARD + GAP);
-                let card = rect(l, PAD, l + CARD, PAD + NAME + SHOT);
+            for n in 0..self.about.windows.len() + (self.more > 0) as usize {
+                let (l, t) = (PAD + (n % columns) as f32 * (card_w + GAP), PAD + (n / columns) as f32 * (NAME + shot + GAP));
+                let card = rect(l, t, l + card_w, t + NAME + shot);
                 self.zones.push((card, rect(card.r - 28., card.t + 2., card.r - 2., card.t + NAME - 2.)));
                 self.canvas.mirror(crate::words::arabic(), w);
-                self.thumbs.push(filling(self.hwnd, window, self.canvas.flip(rect(l, PAD + NAME, l + CARD, PAD + NAME + SHOT)), scale, 0));
+                if let Some(&window) = self.about.windows.get(n) {
+                    self.thumbs.push(filling(self.hwnd, window, self.canvas.flip(rect(l, t + NAME, l + card_w, t + NAME + shot)), scale, 0));
+                }
             }
             crate::beat::on(self.hwnd, 1);
             SetTimer(Some(self.hwnd), GONE, 200, None);
@@ -184,11 +254,14 @@ impl Peek {
 
     /// A window that was closed meanwhile takes its picture with it, and the last one everything.
     fn look_after(&mut self) {
-        let before = self.about.windows.len();
-        self.about.windows.retain(|&w| unsafe { IsWindow(Some(HWND(w as *mut _))).as_bool() && IsWindowVisible(HWND(w as *mut _)).as_bool() });
-        if self.about.windows.is_empty() {
+        let before = self.all.len();
+        self.all.retain(|&w| unsafe { IsWindow(Some(HWND(w as *mut _))).as_bool() && IsWindowVisible(HWND(w as *mut _)).as_bool() });
+        // Told to close and still there: it asks something first, and the pictures would lie over the question.
+        let asks = self.closing.is_some_and(|c| self.all.contains(&c.0) && ticks() - c.1 > 700);
+        if self.all.is_empty() || asks {
             self.hide();
-        } else if self.about.windows.len() < before {
+        } else if self.all.len() < before {
+            self.closing = None;
             self.show();
         }
     }
@@ -244,6 +317,10 @@ impl Peek {
             if hot.is_some() {
                 self.canvas.fill(*card, look.hover, round);
             }
+            if n >= self.about.windows.len() {
+                self.canvas.text_in(&format!("+{}", self.more), *card, Font::Title, alpha(look.text, risen), Align::Center, false);
+                continue;
+            }
             let title = self.titles.get(n).map_or("", String::as_str);
             self.canvas.text(title, rect(card.l + 4., card.t, cross.l - 4., card.t + NAME), Font::Small, alpha(if hot.is_some() { look.text } else { look.dim }, risen));
             if let Some((_, on_cross)) = hot {
@@ -283,6 +360,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 let about = take::<About>(l);
                 with(|p| {
                     p.about = *about;
+                    p.all = p.about.windows.clone();
+                    p.closing = None;
                     p.show();
                 });
             }
@@ -305,9 +384,19 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP | WM_MBUTTONUP => {
                 with(|p| {
                     let Some((n, on_cross)) = p.at(l) else { return };
-                    let Some(&window) = p.about.windows.get(n) else { return };
+                    let Some(&window) = p.about.windows.get(n) else {
+                        // The card at the end: the windows that found no room come first now.
+                        let shown = p.about.windows.len().min(p.all.len());
+                        p.all.rotate_left(shown);
+                        return p.show();
+                    };
                     if on_cross || message == WM_MBUTTONUP {
                         tasks::close(window);
+                        if p.all.len() > 1 {
+                            // The others stay.
+                            p.closing = Some((window, ticks()));
+                            return;
+                        }
                     } else {
                         tasks::show(window);
                     }
@@ -331,7 +420,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false, side: Side::Bottom }, titles: Vec::new(), thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
+        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false, side: Side::Bottom }, titles: Vec::new(), all: Vec::new(), more: 0, closing: None, thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
         THE.with(|s| *s.borrow_mut() = Some(peek));
         Win::of(hwnd)
     }

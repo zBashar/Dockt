@@ -305,23 +305,37 @@ impl Toast {
                 self.canvas.own_rows.set(lead as usize);
                 self.spout = Some(rect((WIDE - nw) / 2., edge - nh, (WIDE + nw) / 2., edge));
             }
-            let at = |x: i32| RECT { left: x, top: area.top + gap, right: x + w, bottom: area.top + gap + h };
+            let on = |x: i32, y: i32| RECT { left: x, top: y, right: x + w, bottom: y + h };
+            let at = |x: i32| on(x, area.top + gap);
             let r = if let Some(n) = under {
                 let x = (n.left + n.right - w) / 2;
                 let y = n.bottom - (crate::pop::LEAD * scale) as i32;
                 RECT { left: x, top: y, right: x + w, bottom: y + h }
             } else if there && self.place.right - self.place.left == w {
                 // Where they came they stay, also when the panel beside them has closed.
-                at(self.place.left)
+                on(self.place.left, self.place.top)
             } else {
                 let arabic = crate::words::arabic();
                 let usual = at(if arabic { area.left + gap } else { area.right - gap - w });
                 let open = self.avoid.take().or_else(|| {
                     let mut own = RECT::default();
-                    crate::sheet::shown().or_else(crate::panel::shown).filter(|p| GetWindowRect(*p, &mut own).is_ok()).map(|_| own)
+                    crate::sheet::shown().or_else(crate::panel::shown).filter(|p| GetWindowRect(*p, &mut own).is_ok()).map(|_| own).or_else(crate::notch::open_on)
                 });
                 match open.filter(|o| meet(o, &usual)) {
-                    Some(o) => at(if arabic { (o.right + gap).min(area.right - gap - w) } else { (o.left - gap - w).max(area.left + gap) }),
+                    Some(o) => {
+                        // Beside it, on whichever side there is room, else below it.
+                        let (before, after) = (o.left - gap - w, o.right + gap);
+                        let (fits, also) = (before >= area.left + gap, after + w <= area.right - gap);
+                        if arabic && also || also && !fits {
+                            at(after)
+                        } else if fits {
+                            at(before)
+                        } else if o.bottom + 2 * gap + h <= area.bottom {
+                            on(usual.left, o.bottom + gap)
+                        } else {
+                            at(if arabic { area.right - gap - w } else { area.left + gap })
+                        }
+                    }
                     None => usual,
                 }
             };

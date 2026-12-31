@@ -13,6 +13,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
@@ -92,9 +93,10 @@ Check (($first | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue
 function Grey { $w = [W]::GetSystemMetrics(0); $h = [W]::GetSystemMetrics(1); $b = New-Object Drawing.Bitmap 700, 90; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen([int]($w / 2 - 350), $h - 90, 0, 0, $b.Size); $o = for ($x = 5; $x -lt 700; $x += 9) { for ($y = 5; $y -lt 85; $y += 9) { $b.GetPixel($x, $y).ToArgb() } }; $g.Dispose(); $b.Dispose(); , $o }
 function Alike($a, $b) { $n = 0; for ($i = 0; $i -lt $a.Count; $i++) { if ($a[$i] -ne $b[$i]) { $n++ } }; [int](100 * $n / $a.Count) }
 Mouse 60 500; Start-Sleep 3; $rest = Grey; [void][W]::PostMessageW((Window "Dockt"), 0x809A, $none, $none); Start-Sleep 2; $d = Alike $rest (Grey); Check ($d -le 6) "the dock is there after the graphics card was taken away: $d percent of its points differ"; Picture "revived"; Pages "revived" $false
-Get-Process dwm | Stop-Process -Force; Start-Sleep 12; $d = Alike $rest (Grey); Check ($d -le 6) "the dock is there after the compositor restarted: $d percent of its points differ"; Places "after the compositor restarted"; Picture "dwm"; Pages "dwm" $false
+Get-Process dwm | Stop-Process -Force; Start-Sleep 12; "size $([W]::Size(1920, 1080))"; Start-Sleep 8; $d = Alike $rest (Grey); Check ($d -le 6) "the dock is there after the compositor restarted: $d percent of its points differ"; Places "after the compositor restarted"; Picture "dwm"; Pages "dwm" $false
 # It stops on a fault of its own: a new one comes by itself.
-$main = Get-Process Dockt | Sort-Object WorkingSet64 -Descending | Select-Object -First 1; [void][W]::End($main.Id, [uint32]3221226505); Start-Sleep 14; Check (@(Get-Process Dockt -ErrorAction SilentlyContinue | Where-Object Id -ne $main.Id | Where-Object { $_.WorkingSet64 -gt 30MB }).Count -ge 1) "it comes back after a fault of its own"; Places "after a fault"
+function Owner { [uint32]$p = 0; [void][W]::GetWindowThreadProcessId((Window "DocktNotch"), [ref]$p); $p }
+$was = Owner; [void][W]::End($was, [uint32]3221226505); Start-Sleep 14; $now = Owner; Check ($was -and $now -and $now -ne $was) "it comes back after a fault of its own: $was, $now"; Places "after a fault"
 # It is ended from outside: the taskbar of Windows must come back by itself.
 Get-Process Dockt | Sort-Object WorkingSet64 -Descending | Select-Object -First 1 | Stop-Process -Force; Start-Sleep 8; $h = [W]::GetSystemMetrics(1); $t = Rect "Shell_TrayWnd"; "after it was killed: $([W]::Ours())"; Check ([W]::IsWindowVisible((Window "Shell_TrayWnd")) -and $t.t -lt $h - 20) "Windows' taskbar comes back after Dockt was ended from outside"; Picture "killed"
 Get-ChildItem $env:DOCKT_FOLDER -Recurse | Where-Object { $_.Name -match "crash|panic|error" } | ForEach-Object { "$($_.Name):"; Get-Content $_.FullName -TotalCount 30; $fails++ }

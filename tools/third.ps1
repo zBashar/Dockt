@@ -86,6 +86,20 @@ $soon = (Get-Date).AddMinutes(1); if ($soon.Second -gt 45) { Start-Sleep 20; $so
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\alarms.txt", "1`t$minute`t0`tFirst one`t`r`n1`t$minute`t0`tSecond one`t`r`n")
 Begin "language=en`r`n" "notes`t60`t160`t1`r`n"; Mouse 60 700; Start-Sleep ([math]::Max(1, ($soon.Date.AddMinutes($minute) - (Get-Date)).TotalSeconds + 4)); Picture "third-alarms"
 Start-Sleep 14; Mouse 960 8; Start-Sleep 3; Picture "third-alarms-notch"
+# Many windows of one program: every one has its picture, or the last card says how many more there are.
+$many = @(foreach ($n in 1..14) { $f = "$env:TEMP\A long name that all of them share, number $n.txt"; [IO.File]::WriteAllText($f, "$n"); Start-Process notepad $f -PassThru; Start-Sleep -Milliseconds 700 }); Start-Sleep 3; Mouse 60 700; Start-Sleep 1
+$p = State "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item .*otepad" } | Select-Object -First 1; $p
+if ($p) { $p = $p -split " "; Mouse $p[1] $p[2]; Start-Sleep 3; $r = Rect "DocktPeek"; Picture "third-many"; Check ([W]::IsWindowVisible((Window "DocktPeek")) -and $r.b - $r.t -gt 300 -and $r.t -ge 40) "pictures of 14 windows in rows: $($r.l),$($r.t),$($r.r),$($r.b)"
+  # The cross of the first one: that window goes, the other pictures stay.
+  Mouse ($r.l + 120) ($r.t + 80); Start-Sleep 1; Mouse ($r.l + 212) ($r.t + 27); Start-Sleep -Milliseconds 500; [W]::mouse_event(2, 0, 0, 0, $none); [W]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Picture "third-many-less"
+  $left = @($many | Where-Object { -not $_.HasExited }).Count; Check ($left -eq 13 -and [W]::IsWindowVisible((Window "DocktPeek"))) "one closed by its cross, the others stay: $left" } else { "FAILED  no Notepad on the dock"; $fails++ }
+$many | Stop-Process -Force -ErrorAction SilentlyContinue; Mouse 60 700; Start-Sleep 3
+# The search in the settings: words as people type them.
+Start-Process $Exe "--settings"; Start-Sleep 5
+foreach ($typed in "autohide", "color", "alt tab", "gap", "prayer", "zoom") {
+  [Windows.Forms.SendKeys]::SendWait($typed); Start-Sleep 1; $n = @(State "DocktEdit" 0x803D "edit.txt" | Where-Object { $_ -match "^zone .*Found\(" }).Count; Check ($n -gt 0) "the settings find '$typed': $n"; if ($typed -eq "gap") { Picture "third-settings-found" }
+  foreach ($k in 1..($typed.Length)) { [Windows.Forms.SendKeys]::SendWait("{BACKSPACE}") }; Start-Sleep -Milliseconds 500
+}
 # Words on small cards, Arabic, and high contrast.
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\alarms.txt", ""); Begin "language=ar`r`n" "clock`t1500`t160`t1`r`nnotes`t1500`t500`t1`r`nworld`t60`t160`t0`r`ntodo`t60`t400`t0`r`ncalendar`t400`t160`t0`r`n"
 $r = Rect "DocktDesk"; Press 1600 560 $false; Picture "third-arabic"; [Windows.Forms.SendKeys]::SendWait("{ESC}")

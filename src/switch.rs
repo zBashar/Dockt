@@ -587,6 +587,8 @@ impl Switch {
             }
             let fit = (((room_h + between) / (high(shot) + between)) as usize).max(1);
             rows.truncate(fit);
+            // With more windows than there is room for the last ones used are here; the others are found by typing.
+            self.shown.truncate(rows.iter().map(Vec::len).sum());
             self.columns = rows.first().map(|r| r.len()).unwrap_or(1).max(1);
             self.shot = shot;
             let widest = rows.iter().map(|r| r.iter().sum::<f32>() + between * (r.len().max(1) - 1) as f32).fold(0., f32::max);
@@ -673,8 +675,8 @@ impl Switch {
     fn key(&mut self, key: u32) {
         let columns = self.columns.max(1) as i32;
         match VIRTUAL_KEY(key as u16) {
-            VK_RIGHT => self.step(1),
-            VK_LEFT => self.step(-1),
+            // In Arabic the cards begin at the right.
+            VK_RIGHT | VK_LEFT => self.step(if (VIRTUAL_KEY(key as u16) == VK_RIGHT) != crate::words::arabic() { 1 } else { -1 }),
             VK_DOWN => self.step(columns),
             VK_UP => self.step(-columns),
             VK_BACK => {
