@@ -72,15 +72,16 @@ Check ($menu[3] -le [int]$shelf[2]) "the menu ends at $($menu[3]), above the doc
 To ($at[0] + 2) $at[1]; Start-Sleep 2; Check (-not (Shown "DocktPeek")) "no preview comes over the open menu"; Escape; Start-Sleep 1
 To ($at[0] - 1) $at[1]; Start-Sleep 2; Check (Shown "DocktPeek") "after the menu the preview comes again"; To 300 300; Start-Sleep 1
 
+New-Item -ItemType Directory -Force "$([Environment]::GetFolderPath("MyDocuments"))\Sample" | Out-Null
 # ---- asked for by another program
 $before = (Get-Process Dockt).Id; Start-Process $Exe "--search"; Start-Sleep 2; Check (Shown "DocktFind") "--search opens the search"
 Check ("$((Get-Process Dockt).Id)" -eq "$before") "the Dockt that ran goes on, alone"
 foreach ($typed in "file explorer", "files", "explorer") {
   foreach ($c in $typed.ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr][int]$c, [IntPtr]::Zero) | Out-Null }; Start-Sleep -Milliseconds 900
   $found = @((Ask "DocktFind" 0x8022 "find.txt") -match "^found "); Check ($found[0] -match "^found Kept`t") "'$typed' finds: $($found[0])"; if ($typed -eq "file explorer") { Picture "mates-search" }
-  foreach ($c in $typed.ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr]8, [IntPtr]::Zero) | Out-Null }; Start-Sleep -Milliseconds 300
+  foreach ($c in $typed.ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x100, [IntPtr]8, [IntPtr]::Zero) | Out-Null }; Start-Sleep -Milliseconds 300
 }
-foreach ($c in "public".ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr][int]$c, [IntPtr]::Zero) | Out-Null }; Start-Sleep 1; Picture "mates-folder"; Escape; Escape; Start-Sleep 1
+foreach ($c in "sample".ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr][int]$c, [IntPtr]::Zero) | Out-Null }; Start-Sleep 1; Picture "mates-folder"; Escape; Escape; Start-Sleep 1
 Start-Process $Exe "--settings"; Start-Sleep 2; Check (Shown "DocktEdit") "--settings opens the settings"
 Page 1; Picture "mates-styles"; Page 4; Picture "mates-music"
 
