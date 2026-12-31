@@ -487,7 +487,11 @@ impl Sum<'_> {
 
 /// What a sum comes to, written the short way. None: this is not a sum.
 pub fn sum(typed: &str) -> Option<String> {
-    let plain = typed.to_lowercase().replace('×', "*").replace('÷', "/").replace(',', "");
+    // Nobody writes a sum this long; a pasted text full of brackets would be looked into without end.
+    if typed.len() > 300 {
+        return None;
+    }
+    let plain = crate::words::figures(typed).to_lowercase().replace('×', "*").replace('÷', "/").replace(',', "");
     let has_sign = plain.contains(['+', '*', '/', '^', '%']) || plain.contains(" x ") || plain.trim_start_matches('-').contains('-');
     if !has_sign || !plain.contains(|c: char| c.is_ascii_digit()) {
         return None;
@@ -504,14 +508,14 @@ pub fn sum(typed: &str) -> Option<String> {
 
 /// "timer 10 min", "timer 90s", "focus 25": how many seconds. Minutes when no unit is given.
 pub fn timer(typed: &str) -> Option<u64> {
-    let lower = typed.trim().to_lowercase();
-    let rest = ["timer", "focus", "مؤقت"].iter().find_map(|w| lower.strip_prefix(w))?.trim();
+    let lower = crate::words::figures(typed).trim().to_lowercase();
+    let rest = ["timer", "focus", "مؤقت", "موقت"].iter().find_map(|w| lower.strip_prefix(w))?.trim();
     let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
     let amount: f64 = rest[..end].parse().ok()?;
     let each = match rest[end..].trim() {
-        "" | "m" | "min" | "mins" | "minute" | "minutes" | "دقيقة" | "دقائق" => 60.,
-        "s" | "sec" | "secs" | "second" | "seconds" | "ثانية" => 1.,
-        "h" | "hr" | "hour" | "hours" | "ساعة" => 3600.,
+        "" | "m" | "min" | "mins" | "minute" | "minutes" | "دقيقة" | "دقائق" | "دقيقه" | "دقايق" => 60.,
+        "s" | "sec" | "secs" | "second" | "seconds" | "ثانية" | "ثانيه" | "ثواني" | "ثوان" => 1.,
+        "h" | "hr" | "hour" | "hours" | "ساعة" | "ساعه" | "ساعات" => 3600.,
         _ => return None,
     };
     let seconds = (amount * each) as u64;
@@ -521,8 +525,9 @@ pub fn timer(typed: &str) -> Option<u64> {
 fn length(seconds: u64) -> String {
     if crate::words::arabic() {
         return match seconds {
-            s if s % 3600 == 0 => format!("{} ساعة", s / 3600),
-            s if s % 60 == 0 => format!("{} دقيقة", s / 60),
+            3600 => crate::words::said("1 hour").into_owned(),
+            s if s % 3600 == 0 => crate::words::count("{} hours", s / 3600),
+            s if s % 60 == 0 => crate::words::count("{} minutes", s / 60),
             s => format!("{s} ثانية"),
         };
     }

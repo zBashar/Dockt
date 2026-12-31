@@ -208,7 +208,7 @@ pub fn code(text: &str) -> String {
     if !speaks {
         return String::new();
     }
-    let text: String = text.chars().map(|c| char::from_digit(match c { '٠'..='٩' => c as u32 - '٠' as u32, '۰'..='۹' => c as u32 - '۰' as u32, _ => 10 }, 10).unwrap_or(c)).collect();
+    let text = crate::words::figures(text);
     let all: Vec<char> = text.chars().collect();
     let figures = |at: usize| all.get(at..at + 3).is_some_and(|p| p.iter().all(char::is_ascii_digit));
     let ends = |at: Option<usize>| at.and_then(|at| all.get(at)).is_none_or(|c| !c.is_ascii_digit() && !matches!(c, '-' | '+'));

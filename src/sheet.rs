@@ -1112,6 +1112,15 @@ impl Sheet {
                     Hit::Mute => ("Mute", crate::speak::Kind::Button),
                     Hit::Slider => ("Volume", crate::speak::Kind::Slider),
                     Hit::Glow => ("Brightness", crate::speak::Kind::Slider),
+                    Hit::Mic => ("Microphone volume", crate::speak::Kind::Slider),
+                    Hit::MicOff => ("Mute microphone", crate::speak::Kind::Button),
+                    Hit::Month(by) => (match (self.kind == 0 && self.sub == 10, by < 0) { (true, true) => "Previous day", (true, false) => "Next day", (false, true) => "Previous month", _ => "Next month" }, crate::speak::Kind::Button),
+                    Hit::Put | Hit::Newquick => ("Add", crate::speak::Kind::Button),
+                    Hit::Off(_) | Hit::Unquick(_) | Hit::Drop(_) => ("Remove", crate::speak::Kind::Button),
+                    Hit::NoteGone(_) => ("Dismiss", crate::speak::Kind::Button),
+                    Hit::Write => return p.kind = crate::speak::Kind::Line,
+                    // What is typed there is said to nobody.
+                    Hit::Secret => ("Password", crate::speak::Kind::Line),
                     _ => return,
                 };
                 (p.name, p.kind) = (name.into(), kind);
@@ -2405,6 +2414,17 @@ impl Sheet {
                 let when = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: day as u16, ..Default::default() };
                 self.canvas.text(&crate::bar::hijri_of(Some(&when)), rect(l + 2., y - 6., r, y + 16.), Font::Small, second);
                 y += 24.;
+                // The line to write in stays at the top, however many there are.
+                let field = rect(l, y, r - 44., y + 36.);
+                self.canvas.fill(field, look.plate(), crate::rules::ROW);
+                let entry = self.entry.clone();
+                self.field.draw(&self.canvas, &entry, &crate::words::with("{} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
+                self.zones.push((field, Hit::Write));
+                let put = rect(r - 36., y, r, y + 36.);
+                self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
+                self.canvas.icon(0xE710, put, 13., if entry.trim().is_empty() { second } else { look.on_accent });
+                self.zones.push((put, Hit::Put));
+                y += 42.;
                 for (line, words) in crate::lists::on_day(&day_name(self.date)) {
                     let row = rect(l, y, r, y + 36.);
                     let hot = matches!(self.hot, Some(Hit::Off(n)) if n == line);
@@ -2423,16 +2443,6 @@ impl Sheet {
                     self.zones.push((off, Hit::Off(line)));
                     y += 38.;
                 }
-                y += 4.;
-                let field = rect(l, y, r - 44., y + 36.);
-                self.canvas.fill(field, look.plate(), crate::rules::ROW);
-                let entry = self.entry.clone();
-                self.field.draw(&self.canvas, &entry, &crate::words::with("{} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
-                self.zones.push((field, Hit::Write));
-                let put = rect(r - 36., y, r, y + 36.);
-                self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
-                self.canvas.icon(0xE710, put, 13., if entry.trim().is_empty() { second } else { look.on_accent });
-                self.zones.push((put, Hit::Put));
             }
             11 => {
                 let notes = crate::notes::grouped();
@@ -2463,14 +2473,15 @@ impl Sheet {
                     let head = if note.title.is_empty() { &note.app } else { &note.title };
                     self.canvas.text(head, rect(l + 44., y + 4., r - 50., y + 25.), Font::Strong, look.text);
                     self.canvas.text(note.body.lines().next().unwrap_or_default(), rect(l + 44., y + 24., r - 8., y + 44.), Font::Small, second);
-                    self.zones.push((row, Hit::Note(i)));
                     if hot {
                         let end = rect(r - 28., y + 2., r, y + 28.);
                         self.canvas.icon(0xE711, end, 9., look.text);
+                        // Before its row: what comes first counts.
                         self.zones.push((end, Hit::NoteGone(i)));
                     } else {
                         self.canvas.text_in(&crate::notes::ago(note.when), rect(r - 60., y + 4., r - 6., y + 25.), Font::Small, look.dim, Align::Right, false);
                     }
+                    self.zones.push((row, Hit::Note(i)));
                     y += 50.;
                 }
             }

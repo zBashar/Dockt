@@ -666,6 +666,10 @@ const ARABIC: &[(&str, &str)] = &[
     ("No paired devices", "لا أجهزة مقترنة"),
     ("Remove", "إزالة"),
     ("Remove {}", "إزالة {}"),
+    ("Previous day", "اليوم السابق"),
+    ("Next day", "اليوم التالي"),
+    ("Microphone volume", "مستوى الميكروفون"),
+    ("Mute microphone", "كتم الميكروفون"),
     ("Previous month", "الشهر السابق"),
     ("Next month", "الشهر التالي"),
     ("Add", "إضافة"),
@@ -1406,6 +1410,18 @@ pub fn letters(text: &str) -> Cow<'_, str> {
         'ئ' => 'ي',
         c => c,
     }).collect())
+}
+
+/// Figures as an Arabic or a Persian keyboard writes them, as everybody's: "٧:١٥" is "7:15".
+pub fn figures(text: &str) -> String {
+    text.chars().map(|c| match c {
+        '٠'..='٩' => (b'0' + (c as u32 - '٠' as u32) as u8) as char,
+        '۰'..='۹' => (b'0' + (c as u32 - '۰' as u32) as u8) as char,
+        '٫' => '.',
+        '٬' => ',',
+        '٪' => '%',
+        c => c,
+    }).collect()
 }
 
 /// What is left of words when only their letters and figures count: "Auto-hide" and "autohide" are the same.
