@@ -11,6 +11,7 @@ public static class F {
   [DllImport("user32.dll")] static extern bool EnumWindows(E e, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint a, uint b, IntPtr c, uint d);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
@@ -34,6 +35,8 @@ public static class F {
 function Check($good, $words) { if ($good) { "ok      $words" } else { "FAILED  $words"; $script:fails++ } }
 Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue; Start-Sleep 3; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1
+# A server only draws the outline of a window that is pulled; every other Windows shows the window itself.
+"shows windows while they are pulled: $([F]::SystemParametersInfoW(0x25, 1, [IntPtr]::Zero, 3))"
 $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; "screen $s"
 function Form($n) { $f = "$PWD\flash-$n.ps1"; [IO.File]::WriteAllText($f, "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$f = New-Object Windows.Forms.Form; `$f.Text = '$n'; `$f.ClientSize = New-Object Drawing.Size 700, 500; `$f.BackColor = 'Orange'; [void]`$f.ShowDialog()"); Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru }
 function Go($x, $y) { [F]::SetCursorPos([int]$x, [int]$y) | Out-Null; [F]::mouse_event(1, 0, 0, 0, $none) }
@@ -52,11 +55,11 @@ function Attempt($name, $exe, $rest) {
   $m = [F]::Where("One"); $n = [F]::Where("Two"); "${name}: afterwards $m and $n" | Out-Host
   [F]::Moved = [Math]::Min($m[2], $n[2]) - $l[2]
   $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; [F]::PostMessageW([F]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; if (-not $p.WaitForExit(4000)) { $p.Kill() }; Start-Sleep 1
-  , @([F]::Up, [F]::Covered, [Math]::Abs([F]::Moved))
+  , @([F]::Up, [F]::Covered, [Math]::Abs([F]::Moved), @(0..23 | Where-Object { [F]::Parts[$_] -gt [F]::All[$_] / 2 }).Count)
 }
 if ($Old) { $o = Attempt "before" $Old $false; Check ($o[1] -gt 0) "the version before shows the desktop over the windows: $($o[1])" }
 foreach ($rest in $false, $true) {
   $how = if ($rest) { "handle" } else { "edge" }; $n = Attempt $how $Exe $rest; Check ($n[2] -gt 100) "${how}: the line went with the hand: $($n[2])"
-  Check ($n[0] -gt 100) "${how}: the pictures are up while the line is pulled: $($n[0])"; Check ($n[1] -eq 0) "${how}: and the desktop never lies over them: $($n[1])"
+  Check ($n[3] -ge 12) "${how}: the pictures are up while the line is pulled: $($n[3]) quarters of a second"; Check ($n[1] -eq 0) "${how}: and the desktop never lies over them: $($n[1])"
 }
 "$fails failed"; if ($fails) { exit 1 }
