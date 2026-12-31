@@ -30,6 +30,7 @@ const MOVES: usize = 1;
 const NEWS: usize = 2;
 const LIFTS: usize = 3;
 const SCREENS: usize = 4;
+const OUTSIDE: usize = 5;
 
 /// Small, medium and large: how much of its full 336 points a card takes.
 const SIZES: [(&str, f32); 3] = [("Small", 0.64), ("Medium", 0.8), ("Large", 1.)];
@@ -201,6 +202,8 @@ struct Desk {
     gap: i32,
     widgets: Vec<Widget>,
     drag: Option<Drag>,
+    /// The card that has grown to show more, and where all stood before: there they go back to.
+    open: Option<(HWND, Vec<R>)>,
 }
 
 thread_local! {
@@ -238,17 +241,19 @@ fn main_screen() -> R {
 }
 
 /// How wide and tall a card is there. A tall one is as tall as two low ones with the gap between them.
-fn size_of_card(kind: usize, size: f32, scale: f32, gap: i32) -> (i32, i32) {
+fn size_of_card(kind: usize, size: f32, scale: f32, gap: i32, grown: bool) -> (i32, i32) {
     let (w, low) = ((WIDE * size * scale).round() as i32, (WIDE / 2. * size * scale).round() as i32);
-    (w, if KINDS[kind].3 { 2 * low + gap } else { low })
+    (w, if KINDS[kind].3 || grown { 2 * low + gap } else { low })
 }
 
 impl Desk {
     fn save(&self) {
         let mut out = String::new();
-        for w in &self.widgets {
+        for (n, w) in self.widgets.iter().enumerate() {
+            // One that has grown does so for a moment only: what is kept is how all stood before.
+            let home = self.open.as_ref().and_then(|o| o.1.get(n)).unwrap_or(&w.home);
             let near = (0..SIZES.len()).min_by_key(|n| ((SIZES[*n].1 - w.style.size).abs() * 1000.) as i32).unwrap_or(1);
-            out += &format!("{}\t{}\t{}\t{near}\r\n", w.card.name(), w.home.l, w.home.t);
+            out += &format!("{}\t{}\t{}\t{near}\r\n", w.card.name(), home.l, home.t);
         }
         _ = std::fs::write(file(), out);
         PRAYS.store(self.widgets.iter().any(|w| w.card.name() == "prayer"), Ordering::Relaxed);
@@ -262,7 +267,7 @@ impl Desk {
     fn cards(&self, gap: i32) -> Vec<place::Card> {
         self.widgets.iter().map(|w| {
             let (area, scale) = area_of(&w.home);
-            let (wide, tall) = size_of_card(w.card.kind, self.styles.of(Some(w.card.kind)).size, scale, gap);
+            let (wide, tall) = size_of_card(w.card.kind, self.styles.of(Some(w.card.kind)).size, scale, gap, w.card.grown);
             place::Card { was: w.home, w: wide, h: tall, area }
         }).collect()
     }
@@ -271,9 +276,50 @@ impl Desk {
         (REACH * area_of(&main_screen()).1) as i32
     }
 
+    /// The card grows to show the rest of what it knows, and the others make way for it. Pressed again it goes back.
+    fn grow(&mut self, hwnd: HWND) {
+        if self.shut() == Some(hwnd) {
+            return;
+        }
+        let Some(n) = self.widgets.iter().position(|w| w.hwnd == hwnd && w.card.grows()) else { return };
+        let was: Vec<R> = self.widgets.iter().map(|w| w.home).collect();
+        self.widgets[n].card.grown = true;
+        self.widgets[n].card.opened();
+        let all = self.cards(self.gap);
+        let laid = place::again(&all, &icons(), place::Gap { was: self.gap, now: self.gap, reach: self.reach() });
+        self.open = Some((hwnd, was));
+        if laid.fits {
+            self.go(&laid.at);
+        } else {
+            // No room to make way: it lies over its neighbours until it is shut, all of it on the screen.
+            let (c, w) = (all[n], &mut self.widgets[n]);
+            w.home = place::at(c.was.l, c.was.t.min(c.area.b - c.h).max(c.area.t), c.w, c.h);
+            w.go();
+            for w in self.widgets.iter().filter(|w| w.hwnd != hwnd && !w.raised) {
+                unsafe { _ = SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+            if self.widgets[n].raised {
+                unsafe { _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+        }
+        unsafe { SetTimer(Some(hwnd), OUTSIDE, 40, None) };
+    }
+
+    /// The card that has grown goes back, and all others to where they stood. Which one it was.
+    fn shut(&mut self) -> Option<HWND> {
+        let (hwnd, was) = self.open.take()?;
+        unsafe { _ = KillTimer(Some(hwnd), OUTSIDE) };
+        for w in &mut self.widgets {
+            w.card.grown = false;
+        }
+        self.go(&was);
+        Some(hwnd)
+    }
+
     /// The sizes or the gap changed: everything makes way or closes up, and glides there. False: they would not fit any
     /// more, and nothing was changed.
     fn lay(&mut self, must: bool) -> bool {
+        self.shut();
         let gap = self.gap_of(self.styles.gap);
         let laid = place::again(&self.cards(gap), &icons(), place::Gap { was: self.gap, now: gap, reach: self.reach() });
         if !laid.fits && !must {
@@ -319,11 +365,12 @@ impl Desk {
         if self.widgets.iter().any(|w| w.card.kind == kind) {
             return true;
         }
+        self.shut();
         let gap = self.gap_of(self.styles.gap);
         let home = match at {
             Some((x, y)) => {
                 let (_, scale) = area_of(&place::at(x, y, 100, 100));
-                let (w, h) = size_of_card(kind, self.styles.of(Some(kind)).size, scale, gap);
+                let (w, h) = size_of_card(kind, self.styles.of(Some(kind)).size, scale, gap, false);
                 place::at(x, y, w, h)
             }
             None => {
@@ -335,7 +382,7 @@ impl Desk {
                     if size.is_some_and(|s| s >= own) {
                         continue;
                     }
-                    let (w, h) = size_of_card(kind, size.unwrap_or(own), scale, gap);
+                    let (w, h) = size_of_card(kind, size.unwrap_or(own), scale, gap, false);
                     if let Some(r) = self.free(w, h, &icons) {
                         if size.is_some() {
                             self.styles.one[kind].knobs[0] = size;
@@ -396,6 +443,7 @@ impl Desk {
     }
 
     fn remove(&mut self, hwnd: HWND) {
+        self.shut();
         if let Some(n) = self.widgets.iter().position(|w| w.hwnd == hwnd) {
             let w = self.widgets.remove(n);
             unsafe {
@@ -409,6 +457,7 @@ impl Desk {
     /// The card is carried to where the mouse has it: the others make way for it while it moves.
     fn carry(&mut self, n: usize, over: R) {
         if self.drag.is_none() {
+            self.shut();
             self.drag = Some(Drag { was: self.widgets.iter().map(|w| w.home).collect(), icons: icons(), laid: None });
         }
         let gap = place::Gap { was: self.gap, now: self.gap, reach: self.reach() };
@@ -420,7 +469,7 @@ impl Desk {
         // On another screen it has that one's size.
         let (area, scale) = area_of(&over);
         let kind = self.widgets[n].card.kind;
-        (all[n].w, all[n].h) = size_of_card(kind, self.styles.of(Some(kind)).size, scale, self.gap);
+        (all[n].w, all[n].h) = size_of_card(kind, self.styles.of(Some(kind)).size, scale, self.gap, false);
         all[n].area = area;
         let laid = place::held(&all, &drag.icons, gap, n, place::at(over.l, over.t, all[n].w, all[n].h));
         let was = drag.was.clone();
@@ -756,8 +805,15 @@ pub fn talk_about(kind: Option<&'static str>) {
 
 /// What a card asked for, done once nothing holds the desk any more.
 fn grant(hwnd: HWND, wish: Wish) {
+    // Something was done on another card, or on this one there is nothing left to show more of.
+    with(|d| {
+        if d.open.as_ref().is_some_and(|o| o.0 != hwnd || !d.widgets.iter().any(|w| w.hwnd == hwnd && w.card.grows())) {
+            d.shut();
+        }
+    });
     match wish {
         Wish::Nothing => {}
+        Wish::Grow => _ = with(|d| d.grow(hwnd)),
         Wish::Keys => unsafe {
             _ = SetForegroundWindow(hwnd);
             _ = SetFocus(Some(hwnd));
@@ -840,6 +896,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            // A press anywhere else shuts the card that has grown. One on another card does so once it is let go: nothing
+            // moves away under the mouse. The menu belongs to the card.
+            WM_TIMER if w.0 == OUTSIDE => {
+                if windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON.0 as i32) < 0 {
+                    let mut at = POINT::default();
+                    _ = GetCursorPos(&mut at);
+                    if !matches!(crate::tasks::class_of(WindowFromPoint(at)).as_str(), "DocktDesk" | "DocktMenu") {
+                        with(|d| d.shut());
+                    }
+                }
+            }
             // The screens are others now: everything finds its place on them.
             WM_TIMER if w.0 == SCREENS => {
                 _ = KillTimer(Some(hwnd), SCREENS);
@@ -886,8 +953,20 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             (x.now[0], x.now[1]) = ((nx as f32, 0.), (ny as f32, 0.));
                             x.set(false);
                             x.redraw();
-                            let over = place::at(nx, ny, x.home.w(), x.home.h());
-                            d.carry(n, over);
+                            let (wide, tall) = (x.home.w(), x.home.h());
+                            // One that has grown is carried as small as it was, still under the mouse.
+                            if d.open.as_ref().is_some_and(|o| o.0 == hwnd) {
+                                d.shut();
+                                let x = &mut d.widgets[n];
+                                let up = (hy - x.home.h() / 2).max(0);
+                                if hy >= x.home.h() {
+                                    x.held = Some((hx, hy - up));
+                                    x.now[1].0 += up as f32;
+                                }
+                                let over = place::at(nx, x.now[1].0 as i32, wide, x.home.h());
+                                return d.carry(n, over);
+                            }
+                            d.carry(n, place::at(nx, ny, wide, tall));
                         }
                         return;
                     }
@@ -1066,7 +1145,7 @@ pub fn start() {
         }
         all.push((kind, x, y));
     }
-    let desk = Desk { styles, gap: 0, widgets: Vec::new(), drag: None };
+    let desk = Desk { styles, gap: 0, widgets: Vec::new(), drag: None, open: None };
     THE.with(|s| *s.borrow_mut() = Some(desk));
     with(|d| {
         d.gap = d.gap_of(d.styles.gap);

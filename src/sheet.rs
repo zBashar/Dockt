@@ -3598,6 +3598,19 @@ pub fn type_time(new: bool) {
     with(|s| if s.sub == 9 { s.type_time(if new { 2 } else { 1 }) });
 }
 
+/// A day so many days from now, as people write it: "3 Jan", and its name: "Sun".
+pub fn date_said(days: i64) -> String {
+    day_as(days, w!("d MMM"))
+}
+pub fn day_said(days: i64) -> String {
+    day_as(days, w!("ddd"))
+}
+fn day_as(days: i64, shape: PCWSTR) -> String {
+    let now = unsafe { GetLocalTime() };
+    let (y, m, d) = crate::usage::date(crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) + days);
+    written(y, m, d, if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() }, shape)
+}
+
 /// Which day the page of a day is about.
 pub fn of_day(day: i64) {
     with(|s| {

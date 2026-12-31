@@ -1,6 +1,6 @@
 # The widgets of the desktop: they stand at one distance with their edges in line, one that grows pushes the others on,
 # everything on them can be pressed and typed on, carrying one is never a press, and a picture of all in every style.
-# In five parts that run beside each other: column, answers, timer, page, styles.
+# In parts that run beside each other: column, answers, grow, moons, timer, page, styles.
 param([string]$Exe = ".\Dockt.exe", [string]$Part = "column")
 $ErrorActionPreference = "Continue"
 # "widgets pressed: answers" in the commit's message runs only that part.
@@ -120,6 +120,34 @@ $all = @("calendar`t1572`t60`t2", "todo`t1572`t430`t2", "timer`t1220`t60`t2", "s
 foreach ($style in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { Begin ($style -replace ' ') "look=$style`r`n" $all; Say "style-$($style -replace ' ')"; End }
 Begin "arabic" "look=Mac`r`nlanguage=ar`r`n" $all; Say "style-arabic"; End
 Begin "light" "look=Mac`r`ndark=0`r`n" ($all[0..6] + "photo`t868`t430`t2" + "stopwatch`t868`t612`t2" + "pc`t868`t796`t2"); Say "style-light"; End
+}
+
+if ($Part -eq "grow") {
+# ---- a card shows more right where it stands: the others make way, nothing opens in the notch, and all goes back
+function Same($a, $b) { -not (@($a.Keys) | Where-Object { ($a[$_] -join ",") -ne ($b[$_] -join ",") }) }
+function In-Notch { $s = [L]::FindWindowW("DocktSheet", [NullString]::Value); [V]::IsWindowVisible($s) }
+Add-Type 'using System; using System.Runtime.InteropServices; public static class V { [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); }'
+$five = @("clock`t1626`t60`t1", "sky`t1626`t210`t1", "pc`t1626`t360`t1", "song`t1626`t510`t1")
+Begin "grow" "look=Windows`r`n" $five; $was = Boxes; $names = @("clock", "sky", "pc", "song"); $kept = File "desk.txt"
+Press "sky" "Sky 0"; Say "sky-grown" 1400 0 520 1040; $b = Boxes; Check ((($b["sky"][3] - $b["sky"][1]) -gt 270) -and ((Told "sky") -match "grown 1")) "the moon's card grows: $($b['sky'][3] - $b['sky'][1]) tall"; Start-Sleep 1; Say "sky-rest" 1400 0 520 1040
+Even 16 "the others make way"; InLine $names 2 "in one line"; Check (-not (In-Notch)) "nothing opens in the notch"; Check ((File "desk.txt") -eq $kept) "the places that are kept stay as they were"
+Press "sky" "Sky 0"; Start-Sleep 1; Check (Same $was (Boxes)) "pressed again all stand as before"
+Press "sky" "Sky 0"; Start-Sleep 1; To 700 600; Click; Start-Sleep 1; Check (Same $was (Boxes)) "a press beside it shuts it too"
+Press "pc" "Page 1"; Start-Sleep 3; Press "pc" "App 0"; Start-Sleep 2; Say "pc-grown" 1400 0 520 1040; Check ((State) -match "^zone pc App 5 ") "the PC shows more programs right there"; Check (-not (In-Notch)) "and nothing opens in the notch"; Even 16 "beside the PC"
+Press "sky" "Sky 0"; Start-Sleep 1; $n = @("sky", "pc") | Where-Object { (Told $_) -match "grown 1" }; Check (($n -join " ") -eq "sky") "only one is grown at a time: $($n -join ' ')"
+$z = (Boxes)["sky"]; To ([int]($z[0] + 100)) ([int]($z[3] - 30)); [L]::mouse_event(2, 0, 0, 0, $none); foreach ($k in 1..20) { [L]::mouse_event(1, -30, 5, 0, $none); Start-Sleep -Milliseconds 16 }; [L]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 1; $b = Boxes; Check ((($b["sky"][3] - $b["sky"][1]) -lt 140) -and ($b["sky"][0] -lt 1400)) "carried it is small again: $($b['sky'] -join ',')"; Even 16 "after carrying"; End
+# At the foot of a full screen it grows upwards; where all is full it lies over the others for a while.
+Begin "foot" "look=Windows`r`n" @("clock`t1626`t780`t1", "sky`t1626`t930`t1"); $was = Boxes; Press "sky" "Sky 0"; Start-Sleep 1; Say "sky-foot" 1400 0 520 1080; $b = Boxes; Check ([Math]::Abs($b["sky"][3] - $was["sky"][3]) -le 1) "low on the screen its foot stays: $($was['sky'] -join ',') then $($b['sky'] -join ',')"; Even 16 "at the foot"; Press "sky" "Sky 0"; Start-Sleep 1; Check (Same $was (Boxes)) "and back"; End
+$n = 0; $full = foreach ($k in "sky", "clock", "weather", "song", "pc", "timer", "stopwatch", "world", "prayer", "cells") { "$k`t$(1572 - 352 * [Math]::Floor($n / 5))`t$(60 + 184 * ($n % 5))`t2"; $n++ }
+Begin "full" "look=Windows`r`n" $full; $was = Boxes; Press "sky" "Sky 0"; Start-Sleep 1; Say "sky-full" 400 0 1520 1080; Check ((Told "sky") -match "grown 1") "on a full desktop it grows too"; Press "sky" "Sky 0"; Start-Sleep 1; Check (Same $was (Boxes)) "and all go back"; End
+}
+
+if ($Part -eq "moons") {
+# ---- the grown moon in every style and in Arabic
+foreach ($style in "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted", "Arabic", "Light") {
+  $look = if ($style -eq "Arabic") { "look=Mac`r`nlanguage=ar`r`n" } elseif ($style -eq "Light") { "look=Mac`r`ndark=0`r`n" } else { "look=$style`r`n" }
+  Begin "moon-$($style -replace ' ')" $look @("sky`t1572`t60`t2", "clock`t1572`t244`t2"); Press "sky" "Sky 0"; Start-Sleep 1; To 700 700; Say "moon-$($style -replace ' ')" 1540 40 380 580; End
+}
 }
 
 if ($Part -eq "timer") {
