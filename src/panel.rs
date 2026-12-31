@@ -113,6 +113,8 @@ struct Panel {
     bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, usize)>,
     hot: Option<usize>,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<usize>,
     todo: Vec<lists::Thing>,
     /// The line for a new task in the to-do card: what is typed, its field, where it lies.
     typed: String,
@@ -1055,13 +1057,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 with(|p| {
+                    p.down = p.at(l);
                     let on = p.at(l).and_then(|id| p.zones.iter().find(|z| z.1 == id)).map(|z| z.0);
                     p.canvas.touch(l, on, crate::rules::CARD);
                 });
             }
             WM_LBUTTONUP => {
                 with(|p| p.canvas.let_go());
-                if let Some(Some(mut id)) = with(|p| p.at(l)) {
+                if let Some(Some(mut id)) = with(|p| { let down = p.down.take(); p.at(l).filter(|id| down == Some(*id)) }) {
                     if (CARD..CARD + 100).contains(&id) {
                         with(|p| p.own(id));
                         return LRESULT(0);
@@ -1150,7 +1153,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
+        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, down: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

@@ -379,6 +379,14 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let key = VIRTUAL_KEY(k.vkCode as u16);
                 if STAYS.load(Ordering::Relaxed) && OPEN.load(Ordering::Relaxed) {
+                    // Shift and Ctrl go their way: held back, Windows would not know of them (Shift+Tab goes backwards), and
+                    // one that was held before would stay held for ever.
+                    if matches!(key, VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CONTROL | VK_LCONTROL | VK_RCONTROL) || !down && matches!(key, VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU | VK_MENU) {
+                        if !down && key != VK_LWIN && key != VK_RWIN {
+                            ALT.store(false, Ordering::Relaxed);
+                        }
+                        return CallNextHookEx(None, code, w, l);
+                    }
                     if down {
                         match key {
                             VK_ESCAPE | VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU => {
@@ -389,7 +397,6 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                                 }
                             }
                             VK_TAB => tell(WM_STEP, (GetAsyncKeyState(VK_SHIFT.0 as i32) < 0) as usize),
-                            VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {}
                             _ => tell(WM_KEY, k.vkCode as usize),
                         }
                     }

@@ -115,6 +115,8 @@ struct Stack {
     things: Vec<Thing>,
     /// The file the mouse went down on, and where: pulled a little from there, it is carried away.
     down: Option<(usize, i32, i32)>,
+    /// The button it went down on. Let go on another one, nothing was meant.
+    button: Option<usize>,
     bitmaps: Vec<Option<ID2D1Bitmap>>,
     /// Raised with each opening, so that the things of an older one are dropped.
     turn: usize,
@@ -1056,7 +1058,11 @@ impl Stack {
                 self.hide();
             }
             EMPTY if now < self.sure => {
-                unsafe { _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7) };
+                // A full bin takes a while: beside the drawing, or all of Dockt would stand still until it is empty.
+                std::thread::spawn(|| {
+                    let _com = Com::start();
+                    unsafe { _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7) };
+                });
                 self.hide();
             }
             EMPTY => {
@@ -1257,6 +1263,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let at = s.at(l);
+                    s.button = at.filter(|i| *i >= s.things.len());
                     s.down = at.filter(|i| *i < s.things.len()).map(|i| (i, (l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32));
                     let bare = w.0 & 12 == 0;
                     if let Some((i, ..)) = s.down {
@@ -1328,7 +1335,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_LBUTTONUP => {
-                let (down, drew) = with(|s| (s.down.take().map(|d| d.0), s.band.take().is_some())).unwrap_or_default();
+                let (down, drew, button) = with(|s| (s.down.take().map(|d| d.0), s.band.take().is_some(), s.button.take())).unwrap_or_default();
                 _ = ReleaseCapture();
                 with(|s| {
                     if drew {
@@ -1336,7 +1343,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     let Some(i) = s.at(l) else { return };
                     if i >= s.things.len() {
-                        return if down.is_none() { s.press(i) };
+                        return if button == Some(i) { s.press(i) };
                     }
                     // Let go on another thing than the one pressed: nothing was meant.
                     if down != Some(i) {
@@ -1486,7 +1493,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, button: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));
         crate::drops::listen(
             hwnd,

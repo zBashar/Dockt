@@ -79,6 +79,8 @@ struct Net {
     connected: bool,
     /// It is guarded the newest way (WPA3), which wants its own kind of saved entry.
     newest: bool,
+    /// It asks for more than a password (a name, a certificate), as companies and schools do: Windows' own page does that.
+    company: bool,
 }
 
 /// What takes a moment to find out, read away from the window.
@@ -161,6 +163,8 @@ enum Hit {
     Write,
     Put,
     Off(usize),
+    /// On the page of what there is to do: this line of it is done, or not after all.
+    Task(usize),
     Media(usize),
     Month(i32),
     Clear,
@@ -430,7 +434,7 @@ fn networks(join: Option<&str>) -> Vec<Net> {
                             if name.is_empty() {
                                 continue;
                             }
-                            let net = Net { name, strength: n.wlanSignalQuality, locked: n.bSecurityEnabled.as_bool(), known: text(&n.strProfileName), connected: n.dwFlags & 1 != 0, newest: n.dot11DefaultAuthAlgorithm.0 == 9 };
+                            let net = Net { name, strength: n.wlanSignalQuality, locked: n.bSecurityEnabled.as_bool(), known: text(&n.strProfileName), connected: n.dwFlags & 1 != 0, newest: n.dot11DefaultAuthAlgorithm.0 == 9, company: matches!(n.dot11DefaultAuthAlgorithm.0, 3 | 6 | 8 | 10 | 11) };
                             // Windows lists a network once with its saved name and once without.
                             match found.iter_mut().find(|f| f.name == net.name) {
                                 Some(old) => {
@@ -524,22 +528,47 @@ pub fn air_turn(wifi: bool, on: bool) {
 
 fn wifi_then(window: Win, what: Wifi) {
     std::thread::spawn(move || {
-        let joining = matches!(what, Wifi::Join(..));
-        let done = wifi(what);
-        for wait in if joining && done { [3000u64, 5000] } else { [600, 2500] } {
+        if let Wifi::Join(name, ..) = &what {
+            let name = name.clone();
+            let took = wifi(what);
+            return comes(window, name.clone(), took, Some(name));
+        }
+        wifi(what);
+        for wait in [600, 2500] {
             std::thread::sleep(std::time::Duration::from_millis(wait));
             let _com = Com::start();
             let (wifi, bluetooth) = radios();
-            window.send(WM_FACTS, if joining { 1 + done as usize } else { 0 }, Facts { wifi, bluetooth, nets: networks(None), read: true });
+            window.send(WM_FACTS, 0, Facts { wifi, bluetooth, nets: networks(None), read: true });
         }
     });
+}
+
+/// Waits until this network is there, and says when it did not come (1). An entry that was made for it just now and does
+/// not work goes again: Windows would try the wrong password for ever.
+fn comes(window: Win, name: String, took: bool, made: Option<String>) {
+    let _com = Com::start();
+    for n in 0..if took { 6 } else { 0 } {
+        std::thread::sleep(std::time::Duration::from_millis(if n == 0 { 2000 } else { 2500 }));
+        let (radio, bluetooth) = radios();
+        let nets = networks(None);
+        let there = nets.iter().any(|n| n.connected && n.name == name);
+        window.send(WM_FACTS, 0, Facts { wifi: radio, bluetooth, nets, read: true });
+        if there {
+            return;
+        }
+    }
+    if let Some(entry) = made {
+        wifi(Wifi::Forget(entry));
+    }
+    let (radio, bluetooth) = radios();
+    window.send(WM_FACTS, 1, Facts { wifi: radio, bluetooth, nets: networks(None), read: true });
 }
 
 fn gather(window: Win) {
     std::thread::spawn(move || {
         let _com = Com::start();
         if crate::base::demo() {
-            let net = |name: &str, strength: u32, connected: bool, locked: bool| Net { name: name.into(), strength, locked, known: if connected { name.into() } else { String::new() }, connected, newest: false };
+            let net = |name: &str, strength: u32, connected: bool, locked: bool| Net { name: name.into(), strength, locked, known: if connected { name.into() } else { String::new() }, connected, newest: false, company: false };
             let nets = vec![net("Home 5G", 92, true, true), net("Home", 80, false, true), net("Studio", 61, false, true), net("Cafe guest", 38, false, false)];
             return window.send(WM_FACTS, 0, Facts { wifi: Some(true), bluetooth: Some(true), nets, read: true });
         }
@@ -667,6 +696,11 @@ impl Sheet {
         moving || self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
 
+    /// The password of the network that was pressed is asked for now, also anew after a wrong one.
+    fn asks(&self) -> bool {
+        self.asking.as_ref().is_some_and(|a| self.facts.nets.iter().any(|n| n.name == *a && n.locked && !n.company)) && self.joining != Some("Connecting...")
+    }
+
     /// How tall the notifications are under their heading, and how many of them are shown.
     fn waiting(&self) -> (f32, usize) {
         let count = crate::notes::recent().len().min(4);
@@ -699,13 +733,18 @@ impl Sheet {
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
                 1 => 44. + if self.mixes.is_empty() { 0. } else { 26. + self.mixes.len() as f32 * 36. } + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
-                2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + if crate::system::warm_known() == Some(true) { 78. } else { 40. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
+                2 => 76. + 40. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + if crate::system::warm_known() == Some(true) { 78. } else { 40. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
-                4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
+                4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asks() { 38. } else { 0. },
                 6 => (crate::layout::LAYOUTS.len() + crate::tile::own_layouts().len()).div_ceil(4) as f32 * (76. + gap) + if crate::tile::screens().len() > 1 { 84. } else { 0. },
                 7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
                 10 => 30. + crate::lists::on_day(&day_name(self.date)).len() as f32 * 38. + 46.,
                 11 => crate::notes::grouped().len().max(1) as f32 * 50.,
+                // Nothing at its foot leads on to Windows.
+                12 => {
+                    let all = crate::lists::things();
+                    42. + all.len().max(1) as f32 * 38. + if all.iter().any(|t| t.done) { 38. } else { 0. } - 36.
+                }
                 9 => 54. + 48. + 22. + (crate::timer::quick().len() + 1).min(crate::timer::QUICKS).div_ceil(4) as f32 * 42. + 26. + 38.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
@@ -1119,6 +1158,10 @@ impl Sheet {
                     Hit::Off(_) | Hit::Unquick(_) | Hit::Drop(_) => ("Remove", crate::speak::Kind::Button),
                     Hit::NoteGone(_) => ("Dismiss", crate::speak::Kind::Button),
                     Hit::Write => return p.kind = crate::speak::Kind::Line,
+                    Hit::Task(line) => {
+                        (p.kind, p.on) = (crate::speak::Kind::Switch, crate::lists::things().iter().any(|t| t.line == line && t.done));
+                        return;
+                    }
                     // What is typed there is said to nobody.
                     Hit::Secret => ("Password", crate::speak::Kind::Line),
                     _ => return,
@@ -2125,6 +2168,7 @@ impl Sheet {
             9 => ("Timer", "Clock"),
             10 => ("", "Date and time settings"),
             11 => ("Notifications", "Notification settings"),
+            12 => ("To do", ""),
             _ => ("Power", "Power settings"),
         };
         self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
@@ -2444,6 +2488,42 @@ impl Sheet {
                     y += 38.;
                 }
             }
+            12 => {
+                // What there is to do: a line to write one more, and each with its box.
+                let field = rect(l, y, r - 44., y + 36.);
+                self.canvas.fill(field, look.plate(), if self.square { 0. } else { crate::rules::ROW });
+                let entry = self.entry.clone();
+                self.field.draw(&self.canvas, &entry, "Add a task", field.inset(12., 0.), Font::Body, &look);
+                self.zones.push((field, Hit::Write));
+                let put = rect(r - 36., y, r, y + 36.);
+                self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
+                self.canvas.icon(0xE710, put, 13., if entry.trim().is_empty() { second } else { look.on_accent });
+                self.zones.push((put, Hit::Put));
+                y += 42.;
+                let all = crate::lists::things();
+                if all.is_empty() {
+                    self.canvas.text("No tasks", rect(l + 12., y, r, y + 36.), Font::Body, second);
+                }
+                for thing in &all {
+                    let row = rect(l, y, r, y + 36.);
+                    self.plate(row, Some(Hit::Task(thing.line)), crate::rules::ROW, false);
+                    self.canvas.icon(if thing.done { 0xE73A } else { 0xE739 }, rect(l + 6., y, l + 34., y + 36.), 15., look.accent_text);
+                    let since = crate::lists::crossed(&thing.words);
+                    self.canvas.crossed(&thing.words, rect(l + 40., y, r - 10., y + 36.), Font::Body, &look, thing.done, since);
+                    if thing.done && since < 400 {
+                        self.canvas.moving.set(true);
+                    }
+                    self.zones.push((row, Hit::Task(thing.line)));
+                    y += 38.;
+                }
+                if all.iter().any(|t| t.done) {
+                    let wide = self.canvas.measure(&crate::words::said("Clear completed"), Font::Small) + 24.;
+                    let clear = rect(r - wide, y + 4., r, y + 34.);
+                    self.plate(clear, Some(Hit::Clear), 15., false);
+                    self.canvas.text_in("Clear completed", clear, Font::Small, look.text, Align::Center, false);
+                    self.zones.push((clear, Hit::Clear));
+                }
+            }
             11 => {
                 let notes = crate::notes::grouped();
                 if notes.is_empty() {
@@ -2597,7 +2677,7 @@ impl Sheet {
                     }
                     self.zones.push((row, Hit::Net(n)));
                     y += 34.;
-                    if asked && self.joining != Some("Connecting...") {
+                    if asked && self.asks() {
                         // The password is typed right under the network: no other window.
                         let field = rect(l + 36., y + 2., r - 76., y + 32.);
                         self.canvas.fill(field, look.card, crate::rules::ROW);
@@ -2640,6 +2720,9 @@ impl Sheet {
             }
         }
         self.inside.set(false);
+        if link.is_empty() {
+            return;
+        }
         // The quiet way on, at the foot.
         self.group(2);
         let go = rect(l, whole.b - PAD - 30., r, whole.b - PAD + 2.);
@@ -2911,18 +2994,26 @@ impl Sheet {
                     return;
                 }
                 let window = Win::of(self.hwnd);
+                // A field with the password in it is typed on in, not begun anew.
+                if self.asking.as_deref() == Some(net.name.as_str()) && self.asks() {
+                    return;
+                }
+                self.secret.clear();
+                self.field.end();
                 if !net.known.is_empty() {
                     (self.asking, self.joining) = (Some(net.name.clone()), Some("Connecting..."));
+                    self.fit();
                     std::thread::spawn(move || {
                         networks(Some(&net.known));
-                        std::thread::sleep(std::time::Duration::from_secs(4));
-                        gather(window);
+                        comes(window, net.name, true, None);
                     });
+                } else if net.company {
+                    self.hide();
+                    crate::notch::done();
+                    open("ms-settings:network-wifi", "");
                 } else if net.locked {
                     // Its password is asked for right under it.
                     (self.asking, self.joining) = (Some(net.name.clone()), None);
-                    self.secret.clear();
-                    self.field.end();
                     self.fit();
                 } else {
                     (self.asking, self.joining) = (Some(net.name.clone()), Some("Connecting..."));
@@ -2944,7 +3035,11 @@ impl Sheet {
             }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
-                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=11 => n, _ => 5 };
+                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=12 => n, _ => 5 };
+                if n == 12 {
+                    self.entry.clear();
+                    self.field.end();
+                }
                 match self.sub {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
@@ -3108,6 +3203,26 @@ impl Sheet {
             }
             Hit::Month(by) => self.month += by,
             Hit::Write => {}
+            Hit::Put if self.sub == 12 => {
+                let words = std::mem::take(&mut self.entry);
+                if !words.trim().is_empty() {
+                    crate::lists::add(crate::lists::TODO, &words);
+                }
+                self.field.end();
+                self.fit();
+                crate::notch::changed(false);
+            }
+            Hit::Task(line) => {
+                crate::lists::cross(line);
+                self.fit();
+                crate::beat::on(self.hwnd, 1);
+                crate::notch::changed(false);
+            }
+            Hit::Clear if self.sub == 12 => {
+                crate::lists::clear_done();
+                self.fit();
+                crate::notch::changed(false);
+            }
             Hit::Put => {
                 crate::lists::for_day(&day_name(self.date), &std::mem::take(&mut self.entry));
                 self.field.end();
@@ -3359,11 +3474,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let on = s.facts.nets.iter().any(|n| n.connected && n.name == asked);
                         if on {
                             (s.asking, s.joining) = (None, None);
-                        } else if w.0 == 1 {
-                            // Windows did not take the password at all.
-                            s.joining = None;
-                        } else if w.0 == 2 && s.joining == Some("Connecting...") && s.facts.nets.iter().any(|n| n.name == asked && !n.connected) {
-                            s.joining = Some("Still connecting...");
+                            s.secret.clear();
+                        } else if w.0 == 1 && s.joining == Some("Connecting...") {
+                            // It did not come. The password is asked for once more.
+                            s.joining = Some("Couldn't connect");
                         }
                         if s.visible() && s.sub == 4 {
                             s.fit();
@@ -3377,7 +3491,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|s| {
-                    if s.kind == 0 && s.sub == 10 && w.0 >= 32 {
+                    if s.kind == 0 && matches!(s.sub, 10 | 12) && w.0 >= 32 {
                         let mut entry = std::mem::take(&mut s.entry);
                         s.field.letter(&mut entry, w.0 as u32);
                         s.entry = entry;
@@ -3395,7 +3509,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                         return s.redraw();
                     }
-                    if s.sub == 4 && s.asking.is_some() && s.joining.is_none() && w.0 >= 32 {
+                    if s.sub == 4 && s.asks() && w.0 >= 32 {
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.letter(&mut secret, w.0 as u32);
                         s.secret = secret;
@@ -3406,8 +3520,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_KEYDOWN => {
                 let key = VIRTUAL_KEY(w.0 as u16);
                 with(|s| {
-                    let typing = s.sub == 4 && s.asking.is_some() && s.joining.is_none();
-                    if s.kind == 0 && s.sub == 10 && key != VK_ESCAPE {
+                    let typing = s.sub == 4 && s.asks();
+                    if s.kind == 0 && matches!(s.sub, 10 | 12) && key != VK_ESCAPE {
                         if key == VK_RETURN {
                             return s.press(Hit::Put);
                         }

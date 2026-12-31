@@ -114,6 +114,15 @@ Check ([W]::IsWindowVisible((Window "DocktMenu")) -and [W]::IsWindowVisible($fin
 [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1; Check ([W]::IsWindowVisible($find) -and -not [W]::IsWindowVisible((Window "DocktMenu"))) "Escape closes that menu alone"; [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1; Check (-not [W]::IsWindowVisible($find)) "and the next one the search"
 # The page of the day in the notch: the whole month without scrolling.
 Mouse 60 700; Start-Sleep 2; Mouse 960 8; Start-Sleep 2; Press 960 60 $false; Start-Sleep 1; Picture "third-month"; Esc; Mouse 60 700; Start-Sleep 2
+# With nothing new, the card of the notifications leads to what there is to do: written, done and tidied there. Then the other pages, to their foot.
+function Zone($hit) { $l = @(State "DocktNotch" 0x8069 "notch.txt") -match "^zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if ($l) { $p = $l -split " "; , @([int](([int]$p[1] + [int]$p[3]) / 2), [int](([int]$p[2] + [int]$p[4]) / 2)) } }
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "Call the printer`r`nSend the DUNE menu`r`n"); Mouse 960 8; Start-Sleep 3; Picture "third-board"; $z = Zone "Note"
+if ($z) {
+  Press $z[0] $z[1] $false; Start-Sleep 1; Picture "third-tasks"
+  if ("$(Get-Content "$env:DOCKT_FOLDER\notch.txt" -Raw)" -and [W]::IsWindowVisible((Window "DocktSheet"))) { [Windows.Forms.SendKeys]::SendWait("Buy cups{ENTER}"); Start-Sleep 1; Picture "third-tasks-more"; Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw) -match "Buy cups") "a task is written in the notch: $((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw) -replace "`r?`n", ' / ')" } else { "FAILED  the tasks did not open"; $fails++ }
+  foreach ($n in 2, 4, 5) { [void][W]::PostMessageW((Window "DocktSheet"), 0x8063, [IntPtr]$n, $none); Start-Sleep 2; Picture "third-page-$n" }
+} else { "FAILED  no card of the notifications on the board"; $fails++ }
+Esc; Esc; Mouse 60 700; Start-Sleep 2
 # The person's own wallpaper comes back: with its file gone, a plain colour, and pictures that change by themselves.
 Add-Type -ReferencedAssemblies System.Runtime.InteropServices @"
 using System; using System.Runtime.InteropServices;

@@ -165,6 +165,11 @@ fn number(text: &str, name: &str) -> Option<f32> {
     rest[..end].parse().ok()
 }
 
+/// A temperature that is written as a whole number: a little under nothing is 0, never "-0".
+fn whole(degrees: f32) -> f32 {
+    if degrees.abs() <= 0.5 { 0. } else { degrees }
+}
+
 fn escaped(town: &str) -> String {
     town.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -183,12 +188,12 @@ pub fn read(town: &str) -> Option<Weather> {
     // The days stand after the last "daily": the units under the same names come before it.
     let daily = &sky[sky.rfind("\"daily\":").unwrap_or(0)..];
     let (most, least, kinds) = (numbers(daily, "temperature_2m_max"), numbers(daily, "temperature_2m_min"), numbers(daily, "weather_code"));
-    let days = most.iter().zip(&least).zip(&kinds).map(|((a, b), c)| (*a, *b, *c as u32)).collect();
+    let days = most.iter().zip(&least).zip(&kinds).map(|((a, b), c)| (whole(*a), whole(*b), *c as u32)).collect();
     let rains = numbers(daily, "precipitation_probability_max");
     let hourly = &sky[sky.find("\"hourly\":").unwrap_or(0)..];
     let first = hour(hourly, "time").get(..2).and_then(|h| h.parse::<u32>().ok()).unwrap_or(0);
     let (warm, looks, wet) = (numbers(hourly, "temperature_2m"), numbers(hourly, "weather_code"), numbers(hourly, "precipitation_probability"));
-    let hours = warm.iter().zip(&looks).enumerate().map(|(i, (t, c))| ((first + i as u32) % 24, *t, *c as u32, wet.get(i).copied().unwrap_or(0.))).collect();
+    let hours = warm.iter().zip(&looks).enumerate().map(|(i, (t, c))| ((first + i as u32) % 24, whole(*t), *c as u32, wet.get(i).copied().unwrap_or(0.))).collect();
     let mut worked = false;
     let prayers = if PRAYERS.load(std::sync::atomic::Ordering::Relaxed) {
         let mut found = prayers(town);
@@ -203,7 +208,7 @@ pub fn read(town: &str) -> Option<Weather> {
         }
         found
     } else { Vec::new() };
-    Some(Weather { ahead: number(&sky, "utc_offset_seconds").map(|a| a as i32), rains, hours, feels: number(now, "apparent_temperature").unwrap_or(0.), at: unix(), offline: false, humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers, worked })
+    Some(Weather { ahead: number(&sky, "utc_offset_seconds").map(|a| a as i32), rains, hours, feels: whole(number(now, "apparent_temperature").unwrap_or(0.)), at: unix(), offline: false, humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: whole(number(now, "temperature_2m")?), code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers, worked })
 }
 
 /// A word and a sign from the icon font for each kind of sky.
@@ -258,6 +263,14 @@ pub fn watch(window: Win, message: u32, towns: Receiver<String>) {
 fn what_was_read_last_is_read_back() {
     let w = Weather { town: "Kuwait City".into(), degrees: 21.5, code: 61, sunrise: "06:39".into(), sunset: "17:00".into(), days: vec![(22., 11., 3), (20., 9.5, 61)], rains: vec![0., 70.], feels: 20., hours: vec![(23, 14., 0, 5.), (0, 13., 2, 0.)], humidity: 40., wind: 12., ahead: Some(-18000), at: unix() - 60, ..Default::default() };
     assert_eq!(Weather::from(&w.written()), Some(w));
+}
+
+#[test]
+fn a_little_under_nothing_is_nothing() {
+    assert_eq!(format!("{:.0}", whole(-0.3)), "0");
+    assert_eq!(format!("{:.0}", whole(-0.5)), "0");
+    assert_eq!(format!("{:.0}", whole(-0.6)), "-1");
+    assert_eq!(whole(21.5), 21.5);
 }
 
 /// Towns to choose from without typing: the big ones of the part of the world Windows' clock is set to.

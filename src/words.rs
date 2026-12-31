@@ -661,7 +661,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Password", "كلمة المرور"),
     ("Join", "اتصال"),
     ("Connecting...", "جارٍ الاتصال..."),
-    ("Still connecting...", "ما زال الاتصال جاريًا..."),
+    ("Couldn't connect", "تعذّر الاتصال"),
     ("Searching for devices...", "جارٍ البحث عن أجهزة..."),
     ("No paired devices", "لا أجهزة مقترنة"),
     ("Remove", "إزالة"),

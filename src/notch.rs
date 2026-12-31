@@ -96,6 +96,7 @@ const TIMER: usize = 11;
 /// The pages of the sheet that lie over the days.
 const DAY: usize = 10;
 const NOTES: usize = 11;
+const TASKS: usize = 12;
 /// The board is never wider than this, however wide the screen is.
 const MOST: f32 = 1440.;
 /// The room under the board for the parts that are not on it, while it is being arranged.
@@ -1445,10 +1446,11 @@ impl Notch {
         let Some(from) = self.zones.iter().find(|z| z.1 == hit).map(|z| self.canvas_flip(z.0)) else { return };
         let b = self.board();
         // As wide as the column the control stands in. A day and the notifications leave the clock above them free.
-        let under = matches!(page, DAY | NOTES);
+        let under = matches!(page, DAY | NOTES | TASKS);
         let owner = match hit {
             Hit::Day(_) => CALENDAR,
             Hit::Note | Hit::Notes => NOTE,
+            Hit::Card(part) => part,
             Hit::Length | Hit::Newquick => TIMER,
             _ if self.place_of(SWITCHES).is_none() => TIMER,
             _ => SWITCHES,
@@ -1593,7 +1595,7 @@ impl Notch {
                 }
                 "keyboard" => crate::system::next_keyboard(),
                 "address" => crate::find::copy(&self.given.now.address.map(|n| n.to_string()).join(".")),
-                "todo" => self.page(crate::sheet::LARGE + 1, hit),
+                "todo" => self.page(TASKS, hit),
                 "hijri" | "year" | "world" => self.page(crate::sheet::LARGE + 1, hit),
                 "prayer" | "sun" => self.page(crate::sheet::LARGE + 5, hit),
                 "network" | "ping" | "uptime" | "battery" => self.page(crate::sheet::LARGE + 3, hit),
@@ -1618,6 +1620,8 @@ impl Notch {
                     note.answer(note.by, note.launch.clone(), None);
                     crate::notes::remove(note.id);
                 }
+                // With nothing new the card shows what there is to do, and that is where it leads.
+                None if !(crate::notes::allowed() && !crate::notes::recent().is_empty()) && !crate::lists::open_things().is_empty() => self.page(TASKS, hit),
                 None => self.page(NOTES, hit),
             },
             Hit::Notes => self.page(NOTES, hit),

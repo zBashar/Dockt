@@ -68,7 +68,7 @@ function Start-It { $script:p = Start-Process $Exe -PassThru; $null = $script:p.
 function Ended($what) {
   if (-not $script:p.HasExited) { return $false }
   $code = "{0:X8}" -f $script:p.ExitCode; $why = Get-Content "$env:DOCKT_FOLDER\crash.txt" -ErrorAction SilentlyContinue
-  if ($why -or $code -match "^[C8]") { "FAILED  $what`: it stopped with $code after $([M]::Count) things: $why" | Out-Host; $script:fails++; [M]::Did | Select-Object -Last 14 | ForEach-Object { "        $_" } | Out-Host; Remove-Item "$env:DOCKT_FOLDER\crash.txt" -ErrorAction SilentlyContinue; Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000 } -MaxEvents 1 -ErrorAction SilentlyContinue | ForEach-Object { "        $(($_.Message -split "`n")[0..6] -join ' ')" | Out-Host } } else { "        it was quit ($code)" | Out-Host }
+  if ($why -or $code -match "^[C8]") { "FAILED  $what`: it stopped with $code after $([M]::Count) things: $why" | Out-Host; $script:fails++; [M]::Did | Select-Object -Last 14 | ForEach-Object { "        $_" } | Out-Host; Remove-Item "$env:DOCKT_FOLDER\crash.txt" -ErrorAction SilentlyContinue; Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000 } -MaxEvents 1 -ErrorAction SilentlyContinue | ForEach-Object { "        $(($_.Message -split "`n")[0..6] -join ' ')" | Out-Host } } else { "        it was quit ($code), $(@(Get-Process Dockt -ErrorAction SilentlyContinue).Count) run now, after: $(([M]::Did | Select-Object -Last 5) -join '; ')" | Out-Host }
   $true
 }
 "seed $Seed, $look, $language"; [M]::Begin($Seed); Start-It; "at first: $([M]::Uses($p))"; $until = (Get-Date).AddMinutes($Minutes); $tell = (Get-Date).AddMinutes(2); $hung = 0
