@@ -449,6 +449,23 @@ pub fn ordinary(screens: &[Four]) -> Vec<isize> {
     about.1
 }
 
+/// Whether an ordinary window lies beneath this one of ours, at this place of the screen.
+pub fn beneath(own: isize, place: Four) -> bool {
+    unsafe extern "system" fn each(window: HWND, l: LPARAM) -> BOOL {
+        let (own, place, past, found) = unsafe { &mut *(l.0 as *mut (isize, Four, bool, bool)) };
+        if window.0 as isize == *own {
+            *past = true;
+        } else if *past && usual(window) && touch(place, &seen(window.0 as isize).0) {
+            let class = crate::tasks::class_of(window);
+            *found = !class.starts_with("Dockt") || class == "DocktEdit";
+        }
+        (!*found).into()
+    }
+    let mut about = (own, place, false, false);
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut about as *mut _ as isize)) };
+    about.3
+}
+
 /// A window that is seen among the ordinary ones: neither the desktop nor something that always lies on top.
 fn usual(window: HWND) -> bool {
     unsafe {

@@ -80,4 +80,20 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
   if ($worst -le 4 -and $looks -gt 10) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $fails++ } else { "        $line" }
   $g.Dispose(); [void][S]::PostMessageW([S]::FindWindowW("Dockt", $nul), 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Wait 3000; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; $two | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; Wait 1000
 }
+# The style Clear: over the desktop one looks through the notch and the search, over a page full of words hardly at all.
+$jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+function Look($name) { $p = New-Object Drawing.Bitmap 1400, 700; $g = [Drawing.Graphics]::FromImage($p); $w = [Windows.Forms.Screen]::PrimaryScreen.Bounds.Width; $g.CopyFromScreen([int](($w - 1400) / 2), 0, 0, 0, $p.Size); $m = New-Object IO.MemoryStream; $p.Save($m, $jpeg, $null); "LOOK $name " + ([Convert]::ToBase64String($m.ToArray()) -replace "(.{40})", '$1.'); $g.Dispose(); $p.Dispose() }
+$key = Add-Type -PassThru -Name Key -Namespace Own -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+function Tap($k) { $key::keybd_event($k, 0, 0, [UIntPtr]::Zero); $key::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+$f = "$PWD\words.ps1"; [IO.File]::WriteAllText($f, "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$f = New-Object Windows.Forms.Form -Property @{ Text = 'Words'; WindowState = 'Maximized'; BackColor = 'Black'; ForeColor = 'White' }; `$l = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; Font = (New-Object Drawing.Font 'Segoe UI', 16); Text = ((1..30 | ForEach-Object { 'DUNE coffee house, line ' + `$_ + '. The new menus come before the week ends, and the cups are ready to be seen by everybody who walks in.' }) -join [Environment]::NewLine) }; `$f.Controls.Add(`$l); [Windows.Forms.Application]::Run(`$f)")
+foreach ($dark in 1, 0) {
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Clear`r`ndark=$dark`r`ndock=1`r`ncursors=0`r`ntile_used=1`r`n"); $mid = [int]([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width / 2)
+  foreach ($under in "desktop", "page") {
+    $page = if ($under -eq "page") { Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru } else { $null }
+    Wait 4000; Start-Process $Exe; Wait 9000
+    [void][S]::SetCursorPos($mid, 300); Wait 300; [void][S]::SetCursorPos($mid, 14); Wait 300; [void][S]::SetCursorPos(($mid + 4), 16); Wait 2500; Look "clear-$dark-$under-notch"
+    [void][S]::SetCursorPos(30, 700); Wait 2500; Tap 0x5B; Wait 2500; [Windows.Forms.SendKeys]::SendWait("set"); Wait 2500; Look "clear-$dark-$under-search"; Tap 0x1B; Tap 0x1B; Wait 800
+    [void][S]::PostMessageW([S]::FindWindowW("Dockt", $nul), 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Wait 3000; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; if ($page) { Stop-Process $page.Id -Force }; Wait 800
+  }
+}
 "$fails failed"; if ($fails) { exit 1 }
