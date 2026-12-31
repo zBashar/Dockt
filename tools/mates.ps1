@@ -50,7 +50,7 @@ function Page($n) { [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]$n, 
 
 $p = Start-Process $Setup "/quiet" -PassThru; $p.WaitForExit(120000) | Out-Null; Start-Sleep 5; $k = "$env:ProgramFiles\Kept\Kept.exe"; "Kept: $((Get-Item $k).VersionInfo.FileVersion)"
 function Stands { (Get-ItemProperty "HKCU:\Software\Kept" -ErrorAction SilentlyContinue).Program }
-Start-Process $k "--default off" -Wait; Start-Sleep 1; "Kept stands in: '$(Stands)'"
+Start-Process $k "--default off"; Start-Sleep 6; "Kept stands in: '$(Stands)'"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
 $files = "$env:SystemRoot\explorer.exe"; $own = $env:DOCKT_FOLDER
 [IO.File]::WriteAllText("$own\settings.txt", "look=Liquid Glass`r`ndark=1`r`ndock=1`r`nlanguage=en`r`n")
@@ -59,7 +59,7 @@ $files = "$env:SystemRoot\explorer.exe"; $own = $env:DOCKT_FOLDER
 
 # ---- one sign for the file explorer
 $i = Items; Check ($i -contains "File Explorer" -and $i -contains "Kept") "Kept doesn't stand in: both pins are there: $($i -join ', ')"
-Start-Process $k "--default on" -Wait; Start-Sleep 1; "Kept stands in: '$(Stands)'"
+Start-Process $k "--default on"; Start-Sleep 6; "Kept stands in: '$(Stands)'"
 Start-Process $k; Start-Sleep 7
 $i = Items; Check (@($i | Where-Object { $_ -eq "Kept" }).Count -eq 1 -and $i -notcontains "File Explorer") "Kept stands in, with a window open: one sign: $($i -join ', ')"
 Check ((Get-Content "$own\pins.txt") -match "File Explorer") "the pin of File Explorer is still written down"
@@ -85,7 +85,7 @@ Start-Process $Exe "--settings"; Start-Sleep 2; Check (Shown "DocktEdit") "--set
 Page 1; Picture "mates-styles"; Page 4; Picture "mates-music"
 
 # ---- Kept gives the place back
-Start-Process $k "--default off" -Wait; Start-Sleep 5; $i = Items; Check ($i -contains "File Explorer") "File Explorer is back: $($i -join ', ')"
+Start-Process $k "--default off"; Start-Sleep 6; $i = Items; Check ($i -contains "File Explorer") "File Explorer is back: $($i -join ', ')"
 
 # ---- the language another program was given
 [IO.File]::WriteAllText("$env:KASHKOOL_STYLE\language.txt", "language=ar`r`nstamp=77`r`nby=Kept`r`n"); Start-Sleep 6
@@ -98,5 +98,5 @@ $t = Get-Content "$env:KASHKOOL_STYLE\language.txt"; Check ($t -contains "langua
 # ---- none runs: it starts, and opens what was asked for
 [L]::PostMessageW((Window "Dockt"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 Start-Process $Exe "--settings"; Start-Sleep 9; Check (Shown "DocktEdit") "--settings starts Dockt where none runs, with the settings open"
-Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Process $Exe "--restore" -Wait
+Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Process $Exe "--restore"; Start-Sleep 2
 "$fails failed"; if ($fails) { exit 1 }
