@@ -930,29 +930,57 @@ impl Tiles {
         for screen in screens {
             let Some(layout) = self.rule(screen) else { continue };
             self.all.iter_mut().filter(|t| t.screen == screen).for_each(|t| t.large = t.full);
-            // How small each can be says which place it can have, so the places may be others once the order is.
-            for _ in 0..3 {
-                let mine = self.on_screen(screen);
-                let plan = self.plan_of(screen, layout, &mine);
-                let is: Vec<Four> = mine.iter().map(|&i| if self.all[i].full { self.all[i].before } else { self.all[i].at }).collect();
-                let Some(order) = crate::layout::stands(&plan, &is) else { break };
-                if order.iter().enumerate().all(|(n, o)| n == *o) {
-                    for (n, to) in plan {
-                        if near(is[n], to, 2.5) && !self.all[mine[n]].full {
-                            (self.all[mine[n]].aim, self.all[mine[n]].tiled) = (Some(to), true);
-                        }
-                    }
-                    break;
+            let mine = self.on_screen(screen);
+            let mut stood = self.stood(screen, layout, mine.clone());
+            // One or two that lie over the others were put there by the person: without them all the rest is in its place.
+            if !stood.as_ref().is_some_and(|s| s.2) && mine.len() <= 12 {
+                let own = mine.iter().copied().filter(|&i| !self.all[i].full).collect::<Vec<_>>();
+                let pairs = own.iter().enumerate().flat_map(|(n, &a)| own[n + 1..].iter().map(move |&b| [a, b]));
+                let without = own.iter().map(|&a| [a, a]).chain(pairs).find_map(|off| {
+                    let rest: Vec<usize> = mine.iter().copied().filter(|i| !off.contains(i)).collect();
+                    let all = rest.iter().any(|&i| !self.all[i].full);
+                    self.stood(screen, layout, rest).filter(|s| all && s.2).map(|s| (off, s))
+                });
+                if let Some((off, rest)) = without {
+                    off.into_iter().for_each(|i| self.all[i].float = true);
+                    stood = Some(rest);
                 }
-                // Out of the list and in again at the same spots of it, in the order of the places.
-                let mut taken: Vec<Option<Tile>> = std::mem::take(&mut self.all).into_iter().map(Some).collect();
-                let own: Vec<Option<Tile>> = order.iter().map(|o| taken[mine[*o]].take()).collect();
-                for (at, t) in mine.iter().zip(own) {
-                    taken[*at] = t;
-                }
-                self.all = taken.into_iter().flatten().collect();
             }
+            let Some((order, plan, _)) = stood else { continue };
+            for (n, to) in plan {
+                let t = &mut self.all[order[n]];
+                if !t.full && near(t.at, to, 2.5) {
+                    (t.aim, t.tiled) = (Some(to), true);
+                }
+            }
+            // Out of the list and in again at the same spots of it, in the order of the places.
+            let mut spots = order.clone();
+            spots.sort_unstable();
+            let mut taken: Vec<Option<Tile>> = std::mem::take(&mut self.all).into_iter().map(Some).collect();
+            let own: Vec<Option<Tile>> = order.iter().map(|&i| taken[i].take()).collect();
+            for (at, t) in spots.into_iter().zip(own) {
+                taken[at] = t;
+            }
+            self.all = taken.into_iter().flatten().collect();
         }
+    }
+
+    /// The order in which these windows stand in the layout now, the places they would have in that order, and whether
+    /// each is in its place already.
+    fn stood(&self, screen: isize, layout: usize, mut mine: Vec<usize>) -> Option<(Vec<usize>, Vec<(usize, Four)>, bool)> {
+        // How small each can be says which place it can have, so the places may be others once the order is.
+        for _ in 0..4 {
+            let plan = self.plan_of(screen, layout, &mine);
+            let is: Vec<Four> = mine.iter().map(|&i| if self.all[i].full { self.all[i].before } else { self.all[i].at }).collect();
+            let order = crate::layout::stands(&plan, &is)?;
+            if order.iter().enumerate().all(|(n, o)| n == *o) {
+                let all = plan.len() == mine.len() && plan.iter().all(|(n, to)| self.all[mine[*n]].full || near(is[*n], *to, 2.5));
+                return Some((mine, plan, all));
+            }
+            mine = order.into_iter().map(|o| mine[o]).collect();
+        }
+        let plan = self.plan_of(screen, layout, &mine);
+        Some((mine, plan, false))
     }
 
     /// Every window on this screen that has a place, in order.

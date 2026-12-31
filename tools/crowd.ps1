@@ -13,6 +13,7 @@ public static class M {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -56,6 +57,8 @@ foreach ($size in @(1920, 1080), @(2560, 1440), @(5120, 1440)) {
     if ($count -in 3, 6, 9, 12) { Say "$($size[0])-$count" } }
   # Dockt starts again, as after an update: every window keeps its place.
   function Places { [M]::All($at.Left, $at.Top, $at.Right, $at.Bottom) | ForEach-Object { $v = $_ -split ' ', 5; [pscustomobject]@{ v = [int[]]$v[0..3]; name = $v[4] } } }
+  # And one that was taken out of the tiling by hand goes on lying where it was put.
+  foreach ($k in 0x5B, 0x12, 0x4F) { [M]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; foreach ($k in 0x4F, 0x12, 0x5B) { [M]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }; Start-Sleep 3; Say "$($size[0])-out"
   $stood = @(Places); [M]::PostMessageW([M]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 4; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; $between = @(Places); Start-Process $Exe; Start-Sleep 10; $now = @(Places); $off = @()
   foreach ($s in $stood) { $far = ($now | Where-Object { $_.name -eq $s.name } | ForEach-Object { $n = $_; (0..3 | ForEach-Object { [Math]::Abs($n.v[$_] - $s.v[$_]) } | Measure-Object -Maximum).Maximum } | Measure-Object -Minimum).Minimum; if ($null -eq $far -or $far -gt 4) { $off += "$($s.name) $($s.v -join ',') by $far" } }
   if ($off) { "FAILED  $($size -join 'x'): $($off.Count) of $($stood.Count) windows moved when Dockt started again: $($off -join '; ')"; $script:fails++; $between | ForEach-Object { "          between: $($_.v -join ',') $($_.name)" }; $now | ForEach-Object { "          now: $($_.v -join ',') $($_.name)" } } else { "ok      $($size -join 'x'): all $($stood.Count) windows stand where they stood when Dockt starts again" }
