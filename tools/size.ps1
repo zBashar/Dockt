@@ -1,4 +1,5 @@
 # What Windows says about the size of a window's picture, and where the picture's points lie: with the unseen edges, or without.
+param([string]$Exe = "", [string]$Old = "")
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -14,6 +15,12 @@ public static class S {
   [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr on, IntPtr of, out IntPtr t);
   [DllImport("dwmapi.dll")] public static extern int DwmQueryThumbnailSourceSize(IntPtr t, out Z z);
   [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr t, ref P p);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // The hand: takes a window, moves it a little to and fro, and lets go.
+  public static bool Holds; public static void Carry(int x, int y) { Holds = true; new System.Threading.Thread(() => { SetCursorPos(x, y); System.Threading.Thread.Sleep(300); mouse_event(2, 0, 0, 0, IntPtr.Zero); for (int i = 0; i < 90; i++) { System.Threading.Thread.Sleep(16); SetCursorPos(x + (int)(40 * Math.Sin(i / 9.0)), y + i / 3); } mouse_event(4, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(900); Holds = false; }).Start(); }
   public static string Say(R r) { return r.l + "," + r.t + "," + r.r + "," + r.b + " (" + (r.r - r.l) + " x " + (r.b - r.t) + ")"; }
 }
 "@
@@ -46,3 +53,31 @@ foreach ($one in $all) {
     "from $($from -join ','): $ok; at 50,50 $($shot.GetPixel(50, 50)); at 150,150 $($shot.GetPixel(150, 150)); at 190,190 $($shot.GetPixel(190, 190)); at 199,199 $($shot.GetPixel(199, 199))"
   }
 }
+
+if (-not $Exe) { exit 0 }
+# A window that stays where it is while its neighbour is carried: nothing inside it may move, not by a point.
+$on.Close(); Get-Process msedge, notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; $own.Close(); (New-Object -ComObject Shell.Application).MinimizeAll(); Wait 1500
+function Program($name, $x) { $f = "$PWD\$name.ps1"; [IO.File]::WriteAllText($f, "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$b = New-Object Drawing.Bitmap 64, 64; `$g = [Drawing.Graphics]::FromImage(`$b); `$g.Clear('White'); `$g.FillRectangle([Drawing.Brushes]::Navy, 0, 0, 32, 32); `$g.FillRectangle([Drawing.Brushes]::Navy, 32, 32, 32, 32); `$f = New-Object Windows.Forms.Form -Property @{ Text = '$name'; StartPosition = 'Manual'; BackgroundImage = `$b }; `$f.Bounds = New-Object Drawing.Rectangle $x, 120, 420, 400; [Windows.Forms.Application]::Run(`$f)"); Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru }
+$fails = 0; $nul = [NullString]::Value
+foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
+  $two = @((Program "Stays" 60), (Program "Goes" 520)); Wait 5000
+  $env:DOCKT_FOLDER = "$PWD\size-$($turn[1])"; $env:KASHKOOL_STYLE = "$PWD\size-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`nlayout=0`r`ntile_used=1`r`n"); Start-Process $turn[0]; Wait 11000
+  $a = New-Object S+R; $b = New-Object S+R; [void][S]::DwmGetWindowAttribute([S]::FindWindowW($nul, "Stays"), 9, [ref]$a, 16); [void][S]::DwmGetWindowAttribute([S]::FindWindowW($nul, "Goes"), 9, [ref]$b, 16)
+  "$($turn[1]): stays $([S]::Say($a)), goes $([S]::Say($b))"
+  $wide = [math]::Min($a.r, $b.l) - $a.l - 24; if ($b.l -lt $a.l) { $wide = $a.r - $a.l - 24 }; $tall = $a.b - $a.t - 70
+  $shot = New-Object Drawing.Bitmap $wide, $tall; $g = [Drawing.Graphics]::FromImage($shot)
+  function Take { $g.CopyFromScreen($a.l + 12, $a.t + 50, 0, 0, $shot.Size); $d = $shot.LockBits((New-Object Drawing.Rectangle 0, 0, $wide, $tall), 1, "Format32bppRgb"); $o = New-Object byte[] ($d.Stride * $tall); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $o, 0, $o.Length); $shot.UnlockBits($d); , $o }
+  $rest = Take; $worst = 0; $looks = 0; $covered = 0
+  [S]::Carry(($b.l + 150), ($b.t + 14))
+  while ([S]::Holds) {
+    $now = Take; $looks++; $n = 0; $all = 0
+    for ($i = 0; $i -lt $rest.Length; $i += 4 * 211) { $all++; if ([math]::Abs($rest[$i + 2] - $now[$i + 2]) -gt 60) { $n++ } }
+    $n = [int](1000 * $n / $all); if ($n -gt $worst) { $worst = $n }
+    $c = New-Object S+R; [void][S]::DwmGetWindowAttribute([S]::FindWindowW($nul, "Goes"), 9, [ref]$c, 16); if ($c.l -ne $b.l) { $covered++ }
+  }
+  $line = "$($turn[1]): $worst thousandths of the window that stays differ at worst, $looks looks, the other seen on its way in $covered"
+  if ($worst -le 4 -and $looks -gt 10) { "ok      $line" } elseif ($turn[1] -eq "now") { "FAILED  $line"; $fails++ } else { "        $line" }
+  $g.Dispose(); [void][S]::PostMessageW([S]::FindWindowW("Dockt", $nul), 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Wait 3000; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; $two | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; Wait 1000
+}
+"$fails failed"; if ($fails) { exit 1 }
