@@ -53,6 +53,34 @@ pub fn measured(figure: impl std::fmt::Display, unit: &str) -> String {
     }
 }
 
+/// How many there are of something, in words: for one and in English, then in Arabic for one, two, three to ten, and more.
+const COUNTS: &[(&str, &str, [&str; 4])] = &[
+    ("{} files", "1 file", ["ملف واحد", "ملفان", "{} ملفات", "{} ملفًا"]),
+    ("{} minutes", "1 minute", ["دقيقة واحدة", "دقيقتان", "{} دقائق", "{} دقيقة"]),
+    ("{} hours", "1 hour", ["ساعة واحدة", "ساعتان", "{} ساعات", "{} ساعة"]),
+    ("Timer for {} minutes", "Timer for 1 minute", ["مؤقّت لمدة دقيقة واحدة", "مؤقّت لمدة دقيقتين", "مؤقّت لمدة {} دقائق", "مؤقّت لمدة {} دقيقة"]),
+    ("Full moon in {} days", "Full moon tomorrow", ["البدر غدًا", "البدر بعد يومين", "البدر بعد {} أيام", "البدر بعد {} يومًا"]),
+    ("New moon in {} days", "New moon tomorrow", ["المحاق غدًا", "المحاق بعد يومين", "المحاق بعد {} أيام", "المحاق بعد {} يومًا"]),
+];
+
+/// The words for this many: "1 file", "3 files". Arabic has a form of its own for two, for three to ten and for more.
+pub fn count(what: &str, n: u64) -> String {
+    counted(what, n, arabic())
+}
+
+fn counted(what: &str, n: u64, arabic: bool) -> String {
+    let Some((_, one, forms)) = COUNTS.iter().find(|c| c.0 == what) else { return with(what, &[&n.to_string()]) };
+    let form = match (arabic, n, n % 100) {
+        (false, 1, _) => one,
+        (false, ..) => what,
+        (true, 1, _) => forms[0],
+        (true, 2, _) => forms[1],
+        (true, _, 3..=10) => forms[2],
+        _ => forms[3],
+    };
+    form.replace("{}", &n.to_string())
+}
+
 /// A date as Windows writes it, in the Arabic of the rest: with an Arabic comma, and Monday as everywhere else here.
 pub fn dated(date: String) -> String {
     if arabic() { date.replace(',', "،").replace("الإثنين", "الاثنين") } else { date }
@@ -115,7 +143,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("{}m", "{} د"),
     ("{}d {}h", "{} ي {} س"),
     ("Behind windows", "خلف النوافذ"),
-    ("Below 20%", "أقل من 20٪"),
+    ("Below 20%", "أقل من 20%"),
     ("Bounce", "ارتداد"),
     ("Centered", "في الوسط"),
     ("Choose a picture", "اختيار صورة"),
@@ -327,7 +355,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Write a note", "اكتب ملاحظة"),
     ("Yesterday", "أمس"),
     ("in {}", "بعد {}"),
-    ("{}% lit", "مضاء {}٪"),
+    ("{}% lit", "مضاء {}%"),
     ("Widget spacing", "المسافة بين الأدوات"),
     ("Widget size", "حجم الأدوات"),
     ("Notch widgets", "أدوات النوتش"),
@@ -344,12 +372,10 @@ const ARABIC: &[(&str, &str)] = &[
     ("Next", "التالي"),
     ("Play", "تشغيل"),
     ("Pause", "إيقاف مؤقت"),
-    ("Timer for {} minutes", "مؤقّت لمدة {} دقيقة"),
     ("Stop the timer", "إيقاف المؤقّت"),
     ("Timer", "المؤقّت"),
     ("{} to do", "{} مهام"),
     ("1 file", "ملف واحد"),
-    ("{} files", "{} ملفات"),
     ("Keep awake", "منع السكون"),
     ("on", "مفعّل"),
     ("Net", "الشبكة"),
@@ -605,9 +631,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Turn off the screen after", "إطفاء الشاشة بعد"),
     ("Sleep after", "السكون بعد"),
     ("1 minute", "دقيقة واحدة"),
-    ("{} minutes", "{} دقائق"),
     ("1 hour", "ساعة واحدة"),
-    ("{} hours", "{} ساعات"),
     ("Resolution", "الدقة"),
     ("Refresh rate", "معدل التحديث"),
     ("{} Hz", "{} هرتز"),
@@ -648,7 +672,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Clear all", "مسح الكل"),
     ("No city selected", "لم يتم اختيار مدينة"),
     ("{} km/h", "{} كم/س"),
-    ("{}%", "{}٪"),
+    ("{}%", "{}%"),
     ("Display settings", "إعدادات العرض"),
     ("Power settings", "إعدادات الطاقة"),
     ("Brightness", "السطوع"),
@@ -656,8 +680,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Best power efficiency", "أفضل كفاءة للطاقة"),
     ("Balanced", "متوازن"),
     ("Best performance", "أفضل أداء"),
-    ("Battery {}%, charging", "البطارية {}٪، قيد الشحن"),
-    ("Battery {}%", "البطارية {}٪"),
+    ("Battery {}%, charging", "البطارية {}%، قيد الشحن"),
+    ("Battery {}%", "البطارية {}%"),
     ("No networks found", "لم يُعثر على شبكات"),
     ("Power", "الطاقة"),
     ("Output", "الإخراج"),
@@ -1213,8 +1237,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("On", "مفعّل"),
     ("Focus", "التركيز"),
     ("No new notifications", "لا توجد إشعارات جديدة"),
-    ("Full moon in {} days", "البدر بعد {} يوم"),
-    ("New moon in {} days", "المحاق بعد {} يوم"),
+    ("Full moon today", "البدر اليوم"),
+    ("New moon today", "المحاق اليوم"),
     ("of {}", "من {}"),
     ("Bell", "جرس"),
     ("Soft", "ناعم"),
@@ -1399,4 +1423,16 @@ pub fn two_lines(name: &str, fits: impl Fn(&str) -> bool) -> (String, String) {
 /// calendar of the West and its figures), else as Windows is set.
 pub fn locale() -> windows::core::PCWSTR {
     if arabic() { windows::core::w!("ar-AE") } else { windows::core::PCWSTR::null() }
+}
+
+#[cfg(test)]
+mod counts {
+    #[test]
+    fn numbers_have_their_forms() {
+        for (n, arabic, english) in [(1, "المحاق غدًا", "New moon tomorrow"), (2, "المحاق بعد يومين", "New moon in 2 days"), (7, "المحاق بعد 7 أيام", "New moon in 7 days"), (15, "المحاق بعد 15 يومًا", "New moon in 15 days")] {
+            assert_eq!(super::counted("New moon in {} days", n, true), arabic);
+            assert_eq!(super::counted("New moon in {} days", n, false), english);
+        }
+        assert_eq!(super::counted("{} files", 103, true), "103 ملفات");
+    }
 }

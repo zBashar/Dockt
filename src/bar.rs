@@ -1059,7 +1059,7 @@ impl Bar {
             all.push((0xE73A, String::new(), crate::words::with("{} to do", &[&self.lists.0.to_string()]), "todo"));
         }
         if own && self.lists.1 > 0 {
-            all.push((0xE8B7, String::new(), if self.lists.1 == 1 { "1 file".into() } else { crate::words::with("{} files", &[&self.lists.1.to_string()]) }, "shelf"));
+            all.push((0xE8B7, String::new(), crate::words::count("{} files", self.lists.1 as u64), "shelf"));
         }
         if own && self.awake {
             all.push((0, "Keep awake".into(), "on".into(), "awake"));
@@ -2189,7 +2189,7 @@ impl Bar {
                     lines.push(rule());
                 }
                 for (n, long) in crate::timer::quick().into_iter().enumerate() {
-                    lines.push(line(320 + n, 0xE916, &if long % 60_000 == 0 { crate::words::with("Timer for {} minutes", &[&(long / 60_000).to_string()]) } else { crate::words::with("Timer for {}", &[&crate::timer::said(long / 1000)]) }));
+                    lines.push(line(320 + n, 0xE916, &if long % 60_000 == 0 { crate::words::count("Timer for {} minutes", long / 60_000) } else { crate::words::with("Timer for {}", &[&crate::timer::said(long / 1000)]) }));
                 }
                 if crate::timer::end().is_some() {
                     lines.push(line(329, 0xE71A, "Stop the timer"));

@@ -57,9 +57,9 @@ fn rest_words(seconds: u32) -> String {
     match seconds / 60 {
         0 if seconds == 0 => crate::words::said("Never").into_owned(),
         0 | 1 => crate::words::said("1 minute").into_owned(),
-        m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]).to_string(),
+        m if m < 60 => crate::words::count("{} minutes", m as u64).to_string(),
         60..120 => crate::words::said("1 hour").into_owned(),
-        m => crate::words::with("{} hours", &[&(m / 60).to_string()]).to_string(),
+        m => crate::words::count("{} hours", m as u64 / 60).to_string(),
     }
 }
 const PAD: f32 = 16.;
@@ -2347,9 +2347,9 @@ impl Sheet {
                     let says = if off { crate::words::said("Off").to_string() } else {
                         match LENGTHS[n] {
                             0 => crate::words::said("Until turned off").to_string(),
-                            m if m < 60 => crate::words::with("{} minutes", &[&m.to_string()]),
+                            m if m < 60 => crate::words::count("{} minutes", m as u64),
                             60 => crate::words::said("1 hour").to_string(),
-                            m => crate::words::with("{} hours", &[&(m / 60).to_string()]),
+                            m => crate::words::count("{} hours", m as u64 / 60),
                         }
                     };
                     self.canvas.text(&says, rect(row.l + 12., row.t, row.r - 100., row.b), if used { Font::Strong } else { Font::Body }, look.text);

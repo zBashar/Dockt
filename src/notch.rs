@@ -2766,8 +2766,13 @@ impl Notch {
         self.canvas.text("lit", rect(r.l + 88., y + 42., r.r + 12., y + 60.), Font::Small, look.dim);
         self.canvas.text(name, rect(r.l, y + 92., r.r + 8., y + 112.), Font::Strong, look.text);
         let (full, new) = (crate::bar::moon_in(0.5), crate::bar::moon_in(0.));
-        let (what, days) = if full < new && full > 0 { ("Full moon in {} days", full) } else { ("New moon in {} days", new) };
-        self.canvas.text(&crate::words::with(what, &[&days.to_string()]), rect(r.l, y + 111., r.r + 8., y + 130.), Font::Small, look.dim);
+        let (what, days) = if full < new { ("Full moon in {} days", full) } else { ("New moon in {} days", new) };
+        let says = match (days, full < new) {
+            (0, true) => crate::words::said("Full moon today").into_owned(),
+            (0, false) => crate::words::said("New moon today").into_owned(),
+            _ => crate::words::count(what, days as u64),
+        };
+        self.canvas.text(&says, rect(r.l, y + 111., r.r + 8., y + 130.), Font::Small, look.dim);
     }
 
     /// The time at the screen today, hour by hour.
