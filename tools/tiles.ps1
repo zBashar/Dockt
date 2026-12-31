@@ -8,6 +8,7 @@ using System; using System.Runtime.InteropServices;
 public static class L {
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -118,6 +119,11 @@ function Set-Tiling($on, $layout) {
   [IO.File]::WriteAllLines($f, $s); [L]::PostMessageW((Bar), 0x800b, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 }
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "island=1`r`nnotch=0`r`nlook=Liquid Glass`r`ndock=1`r`n")
+# The keys tiling has at first: none of them may be another's.
+Add-Type 'using System; using System.Runtime.InteropServices; public static class H { [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int i, uint m, uint k); [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int i); }'
+$mine = @(0x25, 0x26, 0x27, 0x28 | ForEach-Object { , @(11, $_); , @(13, $_) }) + @(0x46, 0x4E, 0x5A, 0x24, 0xBB, 0xBD | ForEach-Object { , @(9, $_) }) + , @(11, 0x44)
+$taken = @($mine | Where-Object { $free = [H]::RegisterHotKey([IntPtr]::Zero, 77, $_[0], $_[1]); [H]::UnregisterHotKey([IntPtr]::Zero, 77) | Out-Null; -not $free } | ForEach-Object { "$($_[0])+$('{0:X}' -f $_[1])" })
+Check ($taken.Count -eq 0) "every key of tiling is free: $($mine.Count) keys, taken: $taken"
 Start-Dockt
 $names = "One", "Two", "Three", "Four"
 Window "Four" 900 420 "DarkOliveGreen"; Wait-Window "Four"; Window "Three" 700 90 "SaddleBrown"; Wait-Window "Three"; Window "Two" 150 380 "SteelBlue"; Wait-Window "Two"; Window "One" 420 200 "DarkSlateGray"; Wait-Window "One"; Start-Sleep 2
@@ -230,11 +236,14 @@ $names = "One", "Two", "Three", "Four", "Five"; Set-Tiling 1 0; Start-Sleep 2; $
 $big = @($names | Sort-Object { ($r[$_][2] - $r[$_][0]) * ($r[$_][3] - $r[$_][1]) } -Descending)[0]
 $t = $r[$big]; [L]::SetCursorPos([int](($t[0] + $t[2]) / 2), $t[1] + 14) | Out-Null; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 600
 $go, $come = if ($t[0] -lt 60) { 0x27, 0x25 } else { 0x25, 0x27 }
-$one = Front; Chord 0x11, 0x12, $go; $two = Front; Check ($one -eq $big -and $two -and $two -ne $one) "Ctrl+Alt+arrow goes from $one to $two"
-Chord 0x11, 0x12, 0x10, $come; $k = Rects; Check ((Clear-Apart $k) -and (Close-To $k[$two] $r[$one])) "Ctrl+Alt+Shift+arrow puts $two in the place of ${one}: $(Text $k)"
-Chord 0x11, 0x12, 0x46; Start-Sleep 1; $k = Rects; Picture "tiles-float"; $rest = [ordered]@{}; $names | Where-Object { $_ -ne $two } | ForEach-Object { $rest[$_] = $k[$_] }
-Check ((Clear-Apart $rest) -and -not (Clear-Apart $k)) "Ctrl+Alt+F lets $two float over the others: $(Text $k)"
-Chord 0x11, 0x12, 0x46; Start-Sleep 1; $k = Rects; Check (Clear-Apart $k) "and takes it back: $(Text $k)"
+$one = Front; Chord 0x5B, 0x11, 0x12, $go; $two = Front; Check ($one -eq $big -and $two -and $two -ne $one) "Win+Ctrl+Alt+arrow goes from $one to $two"
+Chord 0x5B, 0x12, 0x10, $come; $k = Rects; Check ((Clear-Apart $k) -and (Close-To $k[$two] $r[$one])) "Win+Alt+Shift+arrow puts $two in the place of ${one}: $(Text $k)"
+Chord 0x11, 0x12, 0x46; Start-Sleep 1; Check (Clear-Apart (Rects)) "Ctrl+Alt+F is left to the programs"
+Chord 0x5B, 0x12, 0x46; Start-Sleep 1; $k = Rects; Picture "tiles-float"; $rest = [ordered]@{}; $names | Where-Object { $_ -ne $two } | ForEach-Object { $rest[$_] = $k[$_] }
+Check ((Clear-Apart $rest) -and -not (Clear-Apart $k)) "Win+Alt+F lets $two float over the others: $(Text $k)"
+Chord 0x5B, 0x12, 0x46; Start-Sleep 1; $k = Rects; Check (Clear-Apart $k) "and takes it back: $(Text $k)"
+Check (-not ([L]::IsWindowVisible([L]::FindWindowW("DocktFind", [NullString]::Value)))) "and no search came with the keys"
+Chord 0x5B, 0x12, 0x5A; Start-Sleep 2; Check ([bool](State | Where-Object { $_ -match "^tiling 0" })) "Win+Alt+Z turns tiling off"; Chord 0x5B, 0x12, 0x5A; Start-Sleep 3; $k = Rects; Check ((Clear-Apart $k) -and (State | Where-Object { $_ -match "^tiling [1-9]" })) "and on again: $(Text $k)"
 # ---- every layout, and one of one's own
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\layouts.txt", "1`t|30(1 -70(0 |50(2 3)))`tDUNE`r`n")
 foreach ($l in 3, 4, 5, 6, 7, 1001) { Set-Tiling 1 $l; Start-Sleep -Milliseconds 1500; $k = Rects; Check (Clear-Apart $k) "layout ${l}: $(Text $k)"; Picture "tiles-layout-$l" }
