@@ -518,6 +518,9 @@ fn near(typed: &str, name: &str) -> bool {
     })
 }
 
+/// The points of a name that only sounds like what was typed.
+const SOUNDS: i32 = 200;
+
 /// How well a name fits what was typed. None: not at all.
 fn fits(name: &str, typed: &str) -> Option<i32> {
     if name.starts_with(typed) {
@@ -530,7 +533,9 @@ fn fits(name: &str, typed: &str) -> Option<i32> {
         Some(220)
     } else {
         let said = sound(typed);
-        (said.chars().count() >= 2 && (sound(name).starts_with(&said) || name.split(|c: char| !c.is_alphanumeric()).any(|word| word.len() > 2 && sound(word).starts_with(&said)))).then_some(200)
+        // Two consonants begin half of all names: they must be the whole of it, as in "زوم" and "Zoom".
+        let alike = |name: &str| if said.chars().count() > 2 { sound(name).starts_with(&said) } else { sound(name) == said };
+        (said.chars().count() >= 2 && (alike(name) || name.split(|c: char| !c.is_alphanumeric()).any(|word| word.len() > 2 && alike(word)))).then_some(SOUNDS)
     }
 }
 
@@ -1046,13 +1051,16 @@ impl Find {
         let mut scored: Vec<(i32, Found)> = Vec::new();
         if !typed.is_empty() {
             let mut programs: Vec<(i32, usize)> = Vec::new();
+            // What only sounds like it is for when nothing is written like it.
+            let place = typed.chars().count() >= 2 && PLACES.iter().any(|(name, ..)| [&*name.to_lowercase(), crate::words::in_arabic(name), crate::words::in_arabic(name).trim_start_matches("ال")].into_iter().any(|n| n.starts_with(&typed) || n.starts_with(&other)));
+            let written = place || self.all.iter().any(|p| fit(&p.lower).is_some_and(|f| f > SOUNDS));
             let kept = kept_there(&self.all);
             for (i, p) in self.all.iter().enumerate() {
                 let path = format!("shell:AppsFolder\\{}", p.id);
                 let own = self.shortcuts.get(&typed).is_some_and(|id| *id == p.id);
                 let learnt = habit(&path);
                 let explorer = if kept && p.lower == "kept" { FILE_EXPLORER.iter().filter_map(|w| fit(w)).filter(|f| *f >= 400).max() } else { None };
-                let Some(fit) = fit(&p.lower).max(explorer).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
+                let Some(fit) = fit(&p.lower).filter(|f| !written || *f > SOUNDS).max(explorer).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
                 programs.push((fit + self.uses.get(&p.id).copied().unwrap_or(0).min(40) as i32 * 3 + learnt + if own { 5000 } else { 0 }, i));
             }
             programs.sort_by(|a, b| b.0.cmp(&a.0));
@@ -2571,6 +2579,9 @@ mod tests {
         }
         assert_eq!(fits("whatsapp", "واتس"), Some(200));
         assert_eq!(fits("whatsapp", "whatsap"), Some(500));
+        assert_eq!(fits("zoom", "زوم"), Some(200));
+        assert_eq!(fits("get started", "سطح"), None);
+        assert_eq!(fits("inno setup compiler", "سطح"), None);
         assert_eq!(fits("whatsapp", "whtasapp"), None.or(fits("whatsapp", "whtasapp")));
         assert!(near("watsapp", "whatsapp"));
         assert!(!near("notepad", "whatsapp"));

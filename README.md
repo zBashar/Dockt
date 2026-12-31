@@ -26,8 +26,11 @@ For Windows 11, 64-bit and ARM. Dockt updates itself and keeps your settings.
 **More**
 - Volume, brightness and notifications in Dockt's own look, in place of Windows' popups
 - Alt+Tab with live cards of your windows
+- Widgets on the desktop: clock, calendar, weather, music, PC, to-do list, timer, world clock, notes, prayer times, sun and moon
+- Your own style: start from one of the eight and change it, for each part of Dockt or for all of it
 - Hot corners, and Win+D that moves the windows aside
-- Wallpapers, still and moving, and a library of cursors, only if you want them
+- Wallpapers, among them five moving ones made from real NASA and Webb pictures, and a library of cursors, only if you want them
+- Everything in the settings can be reached with the keyboard, and screen readers can read Dockt's windows
 - Anything in full screen hides Dockt on that screen
 - English and Arabic, laid out from right to left where it should be
 
