@@ -61,7 +61,7 @@ foreach ($language in "en", "ar") {
   # Without the mouse: Tab from thing to thing with a ring, the arrows move a knob, Space presses.
   Mouse 200 500; [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]3, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; $before = Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw; $steps = 0
   Keys "{TAB}"; Start-Sleep -Milliseconds 400; Picture "tour-$language-ring-section" "DocktEdit"
-  while ($steps -lt 20 -and (Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -eq $before) { Keys "{TAB}"; Start-Sleep -Milliseconds 200; Keys "{RIGHT}"; Start-Sleep -Milliseconds 700; $steps++; "$language ring: $(Ring)" }
+  while ($steps -lt 20 -and (Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -eq $before) { Keys "{TAB}"; Start-Sleep -Milliseconds 200; Keys $(if ($language -eq "ar") { "{LEFT}" } else { "{RIGHT}" }); Start-Sleep -Milliseconds 700; $steps++; "$language ring: $(Ring)" }
   Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -ne $before) "${language}: Tab and an arrow move a knob, after $steps"; Picture "tour-$language-ring-knob" "DocktEdit"
   [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]2, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Keys "{TAB}"; Keys "{DOWN}"; Keys " "; Start-Sleep 1; Picture "tour-$language-ring-pressed" "DocktEdit"
   Mouse 200 500; Keys "{ESC}"; Start-Sleep 1
