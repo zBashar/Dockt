@@ -698,12 +698,12 @@ impl Edit {
             return true;
         }
         let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
-        let with = (down(VK_MENU) as u32) | (down(VK_CONTROL) as u32) << 1 | (down(VK_SHIFT) as u32) << 2;
+        let with = (down(VK_MENU) as u32) | (down(VK_CONTROL) as u32) << 1 | (down(VK_SHIFT) as u32) << 2 | ((down(VK_LWIN) || down(VK_RWIN)) as u32) << 3;
         self.tiles.waits = None;
         if k == VK_BACK || k == VK_DELETE {
             // Without a key.
             self.settings.tile_keys[i] = (0, 0);
-        } else if k != VK_ESCAPE && with & 3 != 0 {
+        } else if k != VK_ESCAPE && with & 11 != 0 {
             // A key that was another one's goes from there to here.
             for other in &mut self.settings.tile_keys {
                 if *other == (with, key) {

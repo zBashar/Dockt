@@ -98,24 +98,38 @@ impl Plan {
     }
 }
 
-/// What each key of tiling does, by what people read, and the keys it has at first: Ctrl, Alt and Shift as Windows
-/// counts them (2, 1, 4), and the key.
+/// What each key of tiling does, by what people read, and the keys it has at first: the Windows key, Ctrl, Alt and Shift
+/// as Windows counts them (8, 2, 1, 4), and the key. All with the Windows key: Ctrl and Alt alone belong to the programs
+/// (in Photoshop Ctrl+Alt+F is the last filter), and are what AltGr writes with. None of those that Windows itself uses.
 pub const KEYS: [(&str, u32, u32); 14] = [
-    ("Focus left", 3, 0x25),
-    ("Focus up", 3, 0x26),
-    ("Focus right", 3, 0x27),
-    ("Focus down", 3, 0x28),
-    ("Move left", 7, 0x25),
-    ("Move up", 7, 0x26),
-    ("Move right", 7, 0x27),
-    ("Move down", 7, 0x28),
-    ("Float or tile", 3, 0x46),
-    ("Next layout", 3, 0x4C),
-    ("Tiling on or off", 3, 0x54),
-    ("Make main", 3, 0x0D),
-    ("Main window wider", 3, 0xBB),
-    ("Main window narrower", 3, 0xBD),
+    ("Go to window on the left", 11, 0x25),
+    ("Go to window above", 11, 0x26),
+    ("Go to window on the right", 11, 0x27),
+    ("Go to window below", 11, 0x28),
+    ("Move window left", 13, 0x25),
+    ("Move window up", 13, 0x26),
+    ("Move window right", 13, 0x27),
+    ("Move window down", 13, 0x28),
+    ("Take window out of tiling", 9, 0x46),
+    ("Next layout", 9, 0x4E),
+    ("Tiling on or off", 9, 0x5A),
+    ("Make main window", 9, 0x24),
+    ("Main window wider", 9, 0xBB),
+    ("Main window narrower", 9, 0xBD),
 ];
+
+/// The keys of the same things until December 2026.
+pub const KEYS_BEFORE: [(u32, u32); 14] = [(3, 0x25), (3, 0x26), (3, 0x27), (3, 0x28), (7, 0x25), (7, 0x26), (7, 0x27), (7, 0x28), (3, 0x46), (3, 0x4C), (3, 0x54), (3, 0x0D), (3, 0xBB), (3, 0xBD)];
+
+/// Those that were never changed become the new ones; what somebody chose stays.
+pub fn renew(keys: &mut [(u32, u32)]) {
+    let chosen: Vec<(u32, u32)> = keys.iter().zip(KEYS_BEFORE).filter(|(k, was)| **k != *was).map(|(k, _)| *k).collect();
+    for ((k, was), new) in keys.iter_mut().zip(KEYS_BEFORE).zip(KEYS) {
+        if *k == was {
+            *k = if chosen.contains(&(new.1, new.2)) { (0, 0) } else { (new.1, new.2) };
+        }
+    }
+}
 
 enum Ask {
     /// The windows go aside, or come back.
@@ -2292,6 +2306,10 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             if QUIET.load(Ordering::Relaxed) {
                 plan.keys.clear();
             }
+            // While tiling is off only the key that turns it on is taken: all others are free for the programs.
+            if !plan.on {
+                plan.keys.iter_mut().enumerate().filter(|(i, _)| *i != 10).for_each(|(_, k)| *k = (0, 0));
+            }
             if plan.keys != keys {
                 (0..keys.len()).for_each(|i| _ = UnregisterHotKey(None, i as i32));
                 keys = plan.keys.clone();
@@ -2352,5 +2370,20 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                 tiles.tell();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod keys {
+    #[test]
+    fn only_untouched_keys_are_renewed() {
+        let mut k = super::KEYS_BEFORE.to_vec();
+        (k[8], k[9], k[10]) = ((3, 0x47), (0, 0), (9, 0x46));
+        super::renew(&mut k);
+        assert_eq!((k[8], k[9], k[10], k[0]), ((3, 0x47), (0, 0), (9, 0x46), (11, 0x25)));
+        let mut k = super::KEYS_BEFORE.to_vec();
+        k[0] = (9, 0x46);
+        super::renew(&mut k);
+        assert_eq!((k[0], k[8]), ((9, 0x46), (0, 0)));
     }
 }

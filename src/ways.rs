@@ -86,7 +86,7 @@ pub const WAYS: [Way; ALL] = [
     way("offset", "Position", "Offset", Slide("px", -400, 400, 10), 0),
     way("level", "Position", "Layer", Among(&["Above windows", "Like a window", "Behind windows"]), 0),
     way("room", "Position", "Keep windows off the dock", Switch, 1),
-    way("key", "Position", "Show or hide shortcut", Among(&["None", "Ctrl+Alt+D", "Ctrl+Alt+Space", "Win+Alt+D"]), 0),
+    way("key", "Position", "Show or hide shortcut", Among(&["None", "Ctrl+Alt+D", "Ctrl+Alt+Space", "Win+Alt+D", "Win+Ctrl+Alt+D"]), 0),
     way("hide-delay", "Auto-hide", "Delay before hiding", Slide("ms", 0, 3000, 100), 700),
     way("show-delay", "Auto-hide", "Delay before showing", Slide("ms", 0, 1500, 50), 0),
     way("hide-speed", "Auto-hide", "Speed", Slide("%", 40, 300, 10), 100),

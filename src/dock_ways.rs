@@ -214,6 +214,7 @@ impl Dock {
                 1 => (MOD_CONTROL | MOD_ALT, 0x44),
                 2 => (MOD_CONTROL | MOD_ALT, 0x20),
                 3 => (MOD_WIN | MOD_ALT, 0x44),
+                4 => (MOD_WIN | MOD_CONTROL | MOD_ALT, 0x44),
                 _ => return,
             };
             // Another program may have them already: then the settings say so, beside the choice.
