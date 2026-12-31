@@ -583,7 +583,7 @@ impl Edit {
                 }
                 for s in &mut self.settings.tile_screens {
                     if s.1 == Some(n) {
-                        s.1 = Some(0);
+                        s.1 = Some(layout::GOLDEN);
                     }
                 }
             }

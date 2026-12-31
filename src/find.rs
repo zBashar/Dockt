@@ -805,6 +805,8 @@ struct Find {
     /// What the grid shows right now: what a press opens.
     shown: Vec<String>,
     /// The result whose menu is up.
+    /// Where the mouse went down. Let go on something else, nothing was meant.
+    went: Option<Dot>,
     menu_on: Option<Do>,
 }
 
@@ -1954,6 +1956,19 @@ impl Find {
         self.ask = [cancel, go];
     }
 
+    /// Whether the press that ends here began on something else.
+    fn slid_off(&mut self, l: LPARAM) -> bool {
+        let to = self.mouse(l);
+        let Some(from) = self.went.take() else { return true };
+        let on = |p: Dot| {
+            if self.esc.has(p) || !self.panel.has(p) {
+                return (true, None, None, None);
+            }
+            if self.typed.is_empty() { (false, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1), None, None) } else { (false, None, self.acts.iter().position(|a| a.0.has(p)), self.lines.iter().position(|r| r.has(p))) }
+        };
+        on(from) != on(to)
+    }
+
     /// A small chip for a key, its right edge at `right`. Gives back where it begins.
     fn key(&self, right: f32, middle: f32, words: &str, ink: Color, much: f32) -> f32 {
         let w = self.canvas.measure(words, Font::Small) + 12.;
@@ -2618,6 +2633,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let p = s.mouse(l);
+                    s.went = Some(p);
                     if s.line.has(p) {
                         s.field.press(&s.canvas, &s.typed, p.x);
                         SetCapture(hwnd);
@@ -2666,6 +2682,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            // Went down on one thing and was let go on another.
+            WM_LBUTTONUP if with(|s| s.slid_off(l)) == Some(true) => {}
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.typed.is_empty()) == Some(true) => {
                 with(|s| {
                     let p = s.mouse(l);
@@ -2774,7 +2792,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new(), menu_on: None };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new(), menu_on: None, went: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

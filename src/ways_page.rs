@@ -75,7 +75,7 @@ pub(super) struct Ways {
     /// The further dock that is worked on.
     dock: usize,
     /// What was pressed once and is done when it is pressed again.
-    sure: Option<Tap>,
+    pub(super) sure: Option<Tap>,
     said: Option<&'static str>,
 }
 

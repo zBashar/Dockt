@@ -438,10 +438,19 @@ impl Edit {
     fn leave(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             self.gone = ticks();
+            self.waits_no_more();
             crate::pace::begin("settings close", 400);
             crate::beat::on(self.hwnd, 5);
             self.redraw();
         }
+    }
+
+    /// A key that was waited for, and a first press that asks for a second one, are over: something else was done.
+    fn waits_no_more(&mut self) {
+        if self.tiles.waits.take().is_some() {
+            crate::tile::hush(false);
+        }
+        self.ways.sure = None;
     }
 
     fn switched(&self, i: usize) -> bool {
@@ -523,6 +532,9 @@ impl Edit {
     }
 
     fn press(&mut self, hit: Hit) {
+        if !matches!(hit, Hit::Way(_)) {
+            self.waits_no_more();
+        }
         if hit == Hit::Undo {
             return self.undo();
         }
