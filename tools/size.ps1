@@ -65,9 +65,9 @@ foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] })
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`nlayout=0`r`ntile_used=1`r`n"); Start-Process $turn[0]; Wait 11000
   $a = New-Object S+R; $b = New-Object S+R; [void][S]::DwmGetWindowAttribute([S]::FindWindowW($nul, "Stays"), 9, [ref]$a, 16); [void][S]::DwmGetWindowAttribute([S]::FindWindowW($nul, "Goes"), 9, [ref]$b, 16)
   "$($turn[1]): stays $([S]::Say($a)), goes $([S]::Say($b))"
-  $wide = [math]::Min($a.r, $b.l) - $a.l - 24; if ($b.l -lt $a.l) { $wide = $a.r - $a.l - 24 }; $tall = $a.b - $a.t - 70
+  $wide = [math]::Min($a.r, $b.l) - $a.l - 24; if ($b.l -lt $a.l) { $wide = $a.r - $a.l - 24 }; $tall = $a.b - $a.t - 70; $in = 12; if ($b.l -lt $a.l) { $in = 60; $wide -= 60 } else { $wide -= 48 }
   $shot = New-Object Drawing.Bitmap $wide, $tall; $g = [Drawing.Graphics]::FromImage($shot)
-  function Take { $g.CopyFromScreen($a.l + 12, $a.t + 50, 0, 0, $shot.Size); $d = $shot.LockBits((New-Object Drawing.Rectangle 0, 0, $wide, $tall), 1, "Format32bppRgb"); $o = New-Object byte[] ($d.Stride * $tall); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $o, 0, $o.Length); $shot.UnlockBits($d); , $o }
+  function Take { $g.CopyFromScreen($a.l + $in, $a.t + 50, 0, 0, $shot.Size); $d = $shot.LockBits((New-Object Drawing.Rectangle 0, 0, $wide, $tall), 1, "Format32bppRgb"); $o = New-Object byte[] ($d.Stride * $tall); [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $o, 0, $o.Length); $shot.UnlockBits($d); , $o }
   $rest = Take; $worst = 0; $looks = 0; $covered = 0
   [S]::Carry(($b.l + 150), ($b.t + 14))
   while ([S]::Holds) {
