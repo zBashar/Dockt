@@ -187,6 +187,8 @@ struct Widget {
     raised: bool,
     /// Until when it looks whether the desktop was laid over it.
     look_until: u64,
+    /// How far it has faded because something you can see through is open over it: 1 is gone.
+    faded: f32,
 }
 
 /// One card is carried: where all stood before, the icons they keep clear of, and where all would stand now.
@@ -407,7 +409,7 @@ impl Desk {
             let (style, theme) = (self.styles.of(Some(kind)), self.theme(kind));
             let Ok(canvas) = Canvas::new(hwnd, &theme) else { return false };
             let now = [home.l, home.t, home.w(), home.h()].map(|v| (v as f32, 0.));
-            let mut widget = Widget { hwnd, canvas, card: Card::new(kind), look: Look::read(&theme), style, home, now, stepped: ticks(), held: None, carried: false, pulls: false, keys: false, born: ticks(), pace: 0, raised: false, look_until: 0 };
+            let mut widget = Widget { hwnd, canvas, card: Card::new(kind), look: Look::read(&theme), style, home, now, stepped: ticks(), held: None, carried: false, pulls: false, keys: false, born: ticks(), pace: 0, raised: false, look_until: 0, faded: 0. };
             widget.set(true);
             _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             crate::beat::on(hwnd, MOVES);
@@ -554,6 +556,13 @@ impl Widget {
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
     }
 
+    /// Something you can see through lies open over it.
+    fn covered(&self) -> bool {
+        let (at, mut both) = (RECT { left: self.home.l, top: self.home.t, right: self.home.r, bottom: self.home.b }, RECT::default());
+        let over = OVER.lock().unwrap_or_else(|e| e.into_inner());
+        over.iter().flatten().any(|o| unsafe { IntersectRect(&mut both, o, &at) }.as_bool())
+    }
+
     /// It sets out for where it belongs.
     fn go(&mut self) {
         if !crate::beat::moves(self.hwnd, MOVES) {
@@ -603,6 +612,12 @@ impl Widget {
             if rules::still() { (*at, *speed) = (aim[n], 0.) } else { (*at, *speed) = rules::glide(*at, *speed, aim[n], passed) }
             if (*at - aim[n]).abs() < 0.4 && speed.abs() < 0.02 { (*at, *speed) = (aim[n], 0.) } else { on = true }
         }
+        let aim = if self.covered() { 1. } else { 0. };
+        if self.faded != aim {
+            let step = if rules::still() { 1. } else { passed / 140. };
+            self.faded = if aim > self.faded { (self.faded + step).min(1.) } else { (self.faded - step).max(0.) };
+            on = true;
+        }
         self.set(false);
         on || ticks() - self.born < 500
     }
@@ -640,7 +655,7 @@ impl Widget {
         }
         let high = self.now[3].0.round() / self.canvas.scale();
         self.canvas.mirror(crate::words::arabic(), WIDE);
-        self.canvas.veil(come);
+        self.canvas.veil(come * (1. - rules::ease(self.faded)));
         let whole = rect(0., 0., WIDE, high);
         let begun = self.canvas.faint(1. - self.style.clear);
         self.canvas.surface(whole, self.style.round, &self.look);
@@ -669,6 +684,17 @@ impl Widget {
 }
 
 // ---------------------------------------------------------------- what others ask
+
+/// Where the notch and the search lie open over the desktop, when one can see through them.
+static OVER: std::sync::Mutex<[Option<RECT>; 2]> = std::sync::Mutex::new([None; 2]);
+
+/// The notch (0) or the search (1) is open there and lets everything through: the widgets beneath it fade until it has
+/// gone, so that their words don't mix with its own.
+pub fn under(who: usize, place: Option<RECT>) {
+    if std::mem::replace(&mut OVER.lock().unwrap_or_else(|e| e.into_inner())[who], place) != place {
+        with(|d| d.widgets.iter_mut().filter(|w| w.covered() != (w.faded > 0.99)).for_each(|w| w.go()));
+    }
+}
 
 /// Which kinds stand on the desktop now.
 pub fn shown() -> Vec<&'static str> {

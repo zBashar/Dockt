@@ -40,6 +40,8 @@ foreach ($language in "en", "ar") {
   $env:DOCKT_FOLDER = "$PWD\tour-$language"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndock=1`r`ndark=1`r`nlanguage=$language`r`n"); [IO.File]::WriteAllText("$env:DOCKT_FOLDER\desk.txt", "calendar`t660`t60`t1`r`nclock`t660`t420`t1`r`n"); Mouse 200 500; Start-Process $Exe; Start-Sleep 9
   Start-Process $Exe "--search"; Start-Sleep 3
+  # The very first paste, right after something was copied.
+  Set-Clipboard "downloads"; Keys "^v"; Start-Sleep 2; Check ((Found).Contains("$HOME\Downloads" + '"')) "${language}: the first paste arrives"
   # The Arabic names, by their letters: this file is read in more than one way.
   $arabic = @{ Documents = "0627 0644 0645 0633 062A 0646 062F 0627 062A"; Downloads = "0627 0644 062A 0646 0632 064A 0644 0627 062A"; Pictures = "0627 0644 0635 0648 0631" }
   foreach ($name in "Documents", "Downloads", "Pictures", "Music", "Videos", "Desktop") {
@@ -87,6 +89,16 @@ foreach ($language in "en", "ar") {
   $names = @($cards | ForEach-Object { $_.FindAll("Children", [Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $_.Current.Name }); "$language widgets: $($names -join ' | ')"; Check ($cards.Count -eq 2 -and $names.Count -ge 30) "${language}: $($names.Count) named parts in $($cards.Count) widgets"
   [L]::PostMessageW((Window "Dockt"), 0x800B, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; [L]::PostMessageW((Window "DocktWalls"), 0x805A, [IntPtr]2, [IntPtr]::Zero) | Out-Null; Start-Sleep 4
   Parts "DocktWalls" | Out-Null; Start-Sleep 1; $names = Parts "DocktWalls"; "$language wallpapers: $($names -join ' | ')"; Check ($names.Count -ge 15) "${language}: $($names.Count) named parts in the wallpapers"; Picture "tour-$language-walls" "DocktWalls"
+  [L]::PostMessageW((Window "Dockt"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+}
+# The styles where something was once hard to read: the notch open over widgets, the chosen line of the search, a switch.
+foreach ($style in $(foreach ($look in "Windows", "Mac", "Liquid Glass", "Aero", "Clear", "Linux", "Kashkool", "Frosted") { , @($look, 0); , @($look, 1) })) {
+  $name = "$($style[0] -replace " ")-$(if ($style[1]) { "dark" } else { "light" })"; $env:DOCKT_FOLDER = "$PWD\tour-$name"; $env:KASHKOOL_STYLE = "$PWD\tour-$name-style"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
+  [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=$($style[0])`r`ndock=1`r`ndark=$($style[1])`r`nlanguage=en`r`n"); [IO.File]::WriteAllText("$env:DOCKT_FOLDER\desk.txt", "calendar`t660`t60`t1`r`nclock`t380`t60`t1`r`n")
+  Mouse 200 700; Start-Process $Exe; Start-Sleep 7; $whole = $name -in "Aero-light", "Clear-light", "Clear-dark", "Kashkool-light", "Mac-light", "Linux-dark"
+  if ($whole) { Mouse ([int]($screen.Width / 2)) 14; Start-Sleep 3; Picture "tour-$name-notch" "DocktNotch"; Mouse 200 700; Start-Sleep 2; Picture "tour-$name-after" "DocktDesk"
+  Start-Process $Exe "--search"; Start-Sleep 3; Search "documents"; Picture "tour-$name-search" "DocktFind"; Keys "{ESC}"; Start-Sleep 1; Keys "{ESC}"; Start-Sleep 1 }
+  [L]::PostMessageW((Window "DocktDock"), 0x8047, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]14, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Picture "tour-$name-switches" "DocktEdit"
   [L]::PostMessageW((Window "Dockt"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 }
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

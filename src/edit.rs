@@ -824,7 +824,7 @@ impl Edit {
         self.canvas.text(words, room, font, if on { look.text } else { look.dim });
         self.canvas.fill(end, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
         let knob = if on != crate::words::arabic() { end.r - 10. } else { end.l + 10. };
-        self.canvas.circle(dot(knob, (end.t + end.b) / 2.), 7., rgb(0xFFFFFF, 1.));
+        self.canvas.circle(dot(knob, (end.t + end.b) / 2.), 7., if on { look.on_accent } else if look.dark { rgb(0xFFFFFF, 0.85) } else { alpha(look.text, 0.65) });
         self.zones.push((r, hit));
     }
 

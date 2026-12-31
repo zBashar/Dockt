@@ -943,6 +943,7 @@ impl Notch {
             let spot = self.canvas_flip(self.cover_place());
             self.set_cover(&mut on, spot);
         }
+        self.clear_below(board);
         self.spoken(board);
         if !self.canvas.unseen() || !self.canvas.stage_ready() {
             return;
@@ -1753,8 +1754,20 @@ impl Notch {
         self.cover_and_song(shape);
         self.timer(shape);
         self.noting(shape);
+        self.clear_below(shape);
         self.spoken(shape);
         self.canvas.end();
+    }
+
+    /// Through the style Clear everything beneath is seen sharply: the widgets on the desktop make way while the notch is
+    /// open, or their words would lie across its own.
+    fn clear_below(&self, shape: Rect) {
+        let over = (self.wants && self.look.shape == Shape::Clear).then(|| {
+            let (mut at, r) = (RECT::default(), crate::speak::pixels(&self.canvas, shape));
+            _ = unsafe { GetWindowRect(self.hwnd, &mut at) };
+            RECT { left: at.left + r.left, top: at.top + r.top, right: at.left + r.right, bottom: at.top + r.bottom }
+        });
+        crate::desk::under(0, over);
     }
 
     /// What is here for a screen reader.
@@ -2546,8 +2559,12 @@ impl Notch {
             // the mouse lights the pane inside its own shape, wherever on it it is.
             let round = if self.square { 0. } else { 18. };
             let light = self.lit(Hit::Tile(i)).max(self.lit(Hit::Arrow(i)));
-            let rest = if self.square { look.plate().a } else { look.plate().a.max(0.07) };
-            self.canvas.fill(t, alpha(look.text, rest + 0.09 * light), round);
+            // In the plate's own colour: on Aero's light glass that is white, not the ink of the words.
+            let plate = look.plate();
+            self.canvas.fill(t, if self.square { plate } else { alpha(plate, plate.a.max(0.07)) }, round);
+            if light > 0. {
+                self.canvas.fill(t, alpha(look.text, 0.09 * light), round);
+            }
             if self.square {
                 self.canvas.stroke(t, look.line, 0., 1.);
             }

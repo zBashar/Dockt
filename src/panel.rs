@@ -855,7 +855,7 @@ impl Panel {
                     self.canvas.text_in(says, rect(l + 130., y, r, y + 22.), Font::Strong, look.text, Align::Right, false);
                     self.canvas.text_in(&weather.town, rect(l + 130., y + 22., r, y + 44.), Font::Small, second, Align::Right, false);
                     y += 52.;
-                    let facts = [(0xE945u16, crate::words::with("{}%", &[&format!("{:.0}", weather.humidity)])), (0xE9CA, crate::words::with("{} km/h", &[&format!("{:.0}", weather.wind)])), (0xE706, weather.sunrise.clone()), (0xE708, weather.sunset.clone())];
+                    let facts = [(0xE945u16, crate::words::with("{}%", &[&format!("{:.0}", weather.humidity)])), (0xE9CA, crate::words::with("{} km/h", &[&format!("{:.0}", weather.wind)])), (0xE706, crate::bar::hour_said(&weather.sunrise)), (0xE708, crate::bar::hour_said(&weather.sunset))];
                     let each = (r - l) / 4.;
                     for (i, (sign, says)) in facts.iter().enumerate() {
                         let x = l + i as f32 * each;

@@ -1220,6 +1220,12 @@ impl Find {
         let lent = if still_here.is_some() { None } else { crate::notch::lend() };
         self.notch = still_here.or(lent.as_ref().map(|_| Grown { way: Default::default(), from: Rect::default(), round: 0., clock: crate::fit::figures(), small: Rect::default(), since: 0, origin: dot(0., 0.), hangs: lent.as_ref().is_some_and(|l| l.hangs), apart: lent.as_ref().is_some_and(|l| l.apart) }));
         self.size();
+        // What lies sharply beneath it on the desktop makes way.
+        if self.look.shape == crate::kit::Shape::Clear {
+            let (s, all) = (self.canvas.scale(), self.screen.all);
+            let (mid, half) = ((all.left + all.right) / 2, (WIDTH * s / 2.) as i32);
+            crate::desk::under(1, Some(RECT { left: mid - half, top: self.rest.1, right: mid + half, bottom: self.rest.1 + (self::all() * s) as i32 }));
+        }
         // Notifications that are out make room for it and come again beside it.
         if self.notch.is_some() {
             let (s, all) = (self.canvas.scale(), self.screen.all);
@@ -1283,6 +1289,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            crate::desk::under(1, None);
             crate::notch::returns();
             crate::pace::begin("Start closes", 500);
             if self.notch.is_some() {
@@ -1773,12 +1780,11 @@ impl Find {
     }
 
     /// A small chip for a key, its right edge at `right`. Gives back where it begins.
-    fn key(&self, right: f32, middle: f32, words: &str, much: f32) -> f32 {
-        let look = self.look;
+    fn key(&self, right: f32, middle: f32, words: &str, ink: Color, much: f32) -> f32 {
         let w = self.canvas.measure(words, Font::Small) + 12.;
         let r = rect(right - w, middle - 10., right, middle + 10.);
-        self.canvas.fill(r, faded(alpha(look.text, 0.08), much), if self.square { 0. } else { rules::CHIP });
-        self.canvas.text_in(words, r, Font::Small, faded(alpha(look.text, rules::SECOND), much), Align::Center, false);
+        self.canvas.fill(r, faded(alpha(ink, 0.08), much), if self.square { 0. } else { rules::CHIP });
+        self.canvas.text_in(words, r, Font::Small, faded(alpha(ink, rules::SECOND), much), Align::Center, false);
         r.l
     }
 
@@ -1818,9 +1824,12 @@ impl Find {
             let low = (1. - much) * 6.;
             let row = rect(8., top + 8. + i as f32 * ROW + low, self.split - rules::GAP, top + 8. + (i + 1) as f32 * ROW + low);
             let spot = rect(row.l + 10., row.t + (ROW - 28.) / 2., row.l + 38., row.t + (ROW + 28.) / 2.);
+            // On the chosen line the words and the sign take the colour that reads on it, as the ground slides there.
+            let over = 1. - (i as f32 - self.slid).abs().min(1.);
+            let ink = crate::look::mix(look.text, look.on_chosen, if over > 0.5 { 1. } else { 0. });
             match self.picture(&f.icon) {
                 Some(icon) => self.canvas.image(&icon, spot, much),
-                None if f.sign != 0 => self.canvas.icon(f.sign, spot, 17., faded(alpha(look.text, 0.8), much)),
+                None if f.sign != 0 => self.canvas.icon(f.sign, spot, 17., faded(alpha(ink, 0.8), much)),
                 None => {}
             }
             let mut kind = f.kind.clone();
@@ -1833,14 +1842,11 @@ impl Find {
                 }
                 // What Enter does with the chosen one, and the key for it.
                 let words = ways(f, &self.menu).first().map_or("Open", |w| w.1);
-                right = self.key(right, (row.t + row.b) / 2., "Enter", much) - 8.;
+                right = self.key(right, (row.t + row.b) / 2., "Enter", look.on_chosen, much) - 8.;
                 let w = self.canvas.measure(words, Font::Small);
                 self.canvas.text_in(words, rect(right - w - 2., row.t, right, row.b), Font::Small, faded(alpha(look.on_chosen, rules::SECOND), much), Align::Right, false);
                 right -= w + 12.;
             }
-            // On the chosen line the words take the colour that reads on it, as the ground slides there.
-            let over = 1. - (i as f32 - self.slid).abs().min(1.);
-            let ink = crate::look::mix(look.text, look.on_chosen, if over > 0.5 { 1. } else { 0. });
             let words = rect(spot.r + 12., row.t, right, row.b);
             self.canvas.text(&f.name, rect(words.l, row.t + 4., words.r, row.t + 25.), if matches!(f.act, Do::Copy(_)) { Font::Strong } else { Font::Body }, faded(ink, much));
             self.canvas.text(&kind, rect(words.l, row.t + 22., words.r, row.b - 4.), Font::Small, faded(alpha(ink, rules::LABEL + 0.1), much));
@@ -1879,7 +1885,7 @@ impl Find {
             let keys = keys.split_whitespace().collect::<Vec<_>>().join("+");
             let said = self.canvas.measure(&crate::words::said(words), Font::Small);
             if !keys.is_empty() && row.l + 36. + said + 8. + self.canvas.measure(&keys, Font::Small) + 12. <= right {
-                right = self.key(right, (row.t + row.b) / 2., &keys, much * 0.7) - 4.;
+                right = self.key(right, (row.t + row.b) / 2., &keys, look.text, much * 0.7) - 4.;
             }
             self.canvas.text(words, rect(row.l + 36., row.t, right - 4., row.b), Font::Small, faded(look.text, much));
             self.acts.push((row, way));
@@ -1892,7 +1898,7 @@ impl Find {
         for (keys, words) in [("\u{2191} \u{2193}", "move"), ("Enter", "choose")] {
             for key in keys.split_whitespace() {
                 let w = self.canvas.measure(key, Font::Small) + 12.;
-                self.key(x + w, foot, key, 1.);
+                self.key(x + w, foot, key, look.text, 1.);
                 x += w + 4.;
             }
             let w = self.canvas.measure(words, Font::Small);

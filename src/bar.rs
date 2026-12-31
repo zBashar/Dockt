@@ -379,11 +379,11 @@ pub fn next_today() -> String {
         if b.settings.uses("prayer")
             && let Some((name, time)) = w.prayers.iter().find(|p| p.1 > clock)
         {
-            return format!("{}  {time}", crate::words::said(name));
+            return format!("{}  {}", crate::words::said(name), hour_said(time));
         }
         for (name, time) in [("Sunrise", &w.sunrise), ("Sunset", &w.sunset)] {
             if !time.is_empty() && *time > clock {
-                return format!("{}  {time}", crate::words::said(name));
+                return format!("{}  {}", crate::words::said(name), hour_said(time));
             }
         }
         hijri()
@@ -1104,7 +1104,7 @@ impl Bar {
                 "sun" if !self.weather.sunset.is_empty() => {
                     let clock = local_clock();
                     let (w, at) = (&self.weather, |t: &str| t > clock.as_str());
-                    all.push(if at(&w.sunrise) || !at(&w.sunset) { (0, "Sunrise".into(), w.sunrise.clone(), "sun") } else { (0, "Sunset".into(), w.sunset.clone(), "sun") });
+                    all.push(if at(&w.sunrise) || !at(&w.sunset) { (0, "Sunrise".into(), hour_said(&w.sunrise), "sun") } else { (0, "Sunset".into(), hour_said(&w.sunset), "sun") });
                 }
                 "prayer" => {
                     let clock = local_clock();
@@ -1112,7 +1112,7 @@ impl Bar {
                     if let Some((name, time)) = self.weather.prayers.iter().find(|p| p.1 > clock).or(self.weather.prayers.first()) {
                         // Times worked out here say so; the word goes when the place that knows them answers again.
                         let name = if self.weather.worked { format!("{} · {}", crate::words::said(name), crate::words::said("Calculated")) } else { crate::words::said(name).into_owned() };
-                        all.push((0, name, time.clone(), "prayer"));
+                        all.push((0, name, hour_said(time), "prayer"));
                     }
                 }
                 "moon" => {

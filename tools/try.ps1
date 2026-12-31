@@ -481,10 +481,10 @@ Check ($words -match "^lines [1-9]\d+ until second [1-9]\d\d") "the words of a s
 
 # ---- the sun, the prayers, the moon and the rest
 Settings "look=Windows`r`nmeters=0`r`ntown=Riyadh`r`nmore=sun,prayer,moon,screen`r`n"; Start-Bar
-$sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset) \d\d:\d\d" }).Count -eq 1 } 40
+$sun = Wait { (State | Where-Object { $_ -match "^widget \d+ sun (Sunrise|Sunset) \d+:\d\d" }).Count -eq 1 } 40
 Check $sun "sunrise and sunset come with the weather"
 $state = State; $state | Where-Object { $_ -match "^widget" }
-Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha)( . Calculated)? \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
+Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha)( . Calculated)? \d+:\d\d" }).Count -eq 1) "the next prayer of the town"
 Check (($state | Where-Object { $_ -match "^widget \d+ moon  \S+" }).Count -eq 1) "the moon"
 Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen (\d+h \d\dm|\d+m)" }).Count -eq 1) "time at the screen"
 Shot "widgets-sky"
