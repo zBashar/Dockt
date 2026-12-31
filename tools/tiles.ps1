@@ -125,6 +125,8 @@ Add-Type 'using System; using System.Runtime.InteropServices; public static clas
 $mine = @(0x25, 0x26, 0x27, 0x28 | ForEach-Object { , @(11, $_); , @(13, $_) }) + @(0x4F, 0x4E, 0x5A, 0x24, 0xBB, 0xBD | ForEach-Object { , @(9, $_) }) + , @(11, 0x44)
 $taken = @($mine | Where-Object { $free = $false; foreach ($t in 1..4) { if ([H]::RegisterHotKey([IntPtr]::Zero, 77, $_[0], $_[1])) { $free = $true; break }; "  $($_[0])+$('{0:X}' -f $_[1]) try ${t}: another has it" | Out-Host; Start-Sleep 2 }; [H]::UnregisterHotKey([IntPtr]::Zero, 77) | Out-Null; -not $free } | ForEach-Object { "$($_[0])+$('{0:X}' -f $_[1])" })
 Check ($taken.Count -eq 0) "every key of tiling is free: $($mine.Count) keys, taken: $taken"
+# One that another program has from the start (this one, all the way): Dockt says which.
+"next layout held here: $([H]::RegisterHotKey([IntPtr]::Zero, 78, 9, 0x4E))"
 Start-Dockt
 $names = "One", "Two", "Three", "Four"
 Window "Four" 900 420 "DarkOliveGreen"; Wait-Window "Four"; Window "Three" 700 90 "SaddleBrown"; Wait-Window "Three"; Window "Two" 150 380 "SteelBlue"; Wait-Window "Two"; Window "One" 420 200 "DarkSlateGray"; Wait-Window "One"; Start-Sleep 2
@@ -234,6 +236,7 @@ Check ($off.Count -eq 0) "off: every window is back where it was: $(Text $after)
 function Chord($keys) { foreach ($k in $keys) { [L]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 60; foreach ($k in $keys[($keys.Count - 1)..0]) { [L]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 900 }
 function Front { $f = [L]::GetForegroundWindow(); @($names | Where-Object { (Find $_) -eq $f })[0] }
 $names = "One", "Two", "Three", "Four", "Five"; Set-Tiling 1 0; Start-Sleep 2; $r = Rects
+Check ([bool](State | Where-Object { $_ -match "^others 512$" })) "the shortcut another program has is known: $(State | Where-Object { $_ -match '^others' })"
 $big = @($names | Sort-Object { ($r[$_][2] - $r[$_][0]) * ($r[$_][3] - $r[$_][1]) } -Descending)[0]
 $t = $r[$big]; [L]::SetCursorPos([int](($t[0] + $t[2]) / 2), $t[1] + 14) | Out-Null; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 600
 $go, $come = if ($t[0] -lt 60) { 0x27, 0x25 } else { 0x25, 0x27 }

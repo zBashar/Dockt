@@ -2904,8 +2904,9 @@ impl Canvas {
         let k = size / FULL;
         // With an Arabic word beside the figures the line reads from the right.
         let arabic = text.chars().any(|c| ('\u{621}'..='\u{64A}').contains(&c));
-        let wide: Vec<u16> = arabic.then_some(0x200F).into_iter().chain(text.encode_utf16()).collect();
+        let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
+            _ = format.SetReadingDirection(if arabic { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT });
             _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             t.SetTransform(&(Matrix3x2 { m11: k, m12: 0., m21: 0., m22: k, m31: middle.x, m32: middle.y } * self.home()));
             t.DrawText(&wide, format, &D2D_RECT_F { left: -400., top: -100., right: 400., bottom: 100. }, &b, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, DWRITE_MEASURING_MODE_NATURAL);
@@ -3116,11 +3117,16 @@ impl Canvas {
         let t = self.t();
         let b = self.brush(&t, color);
         let wide: Vec<u16> = text.encode_utf16().collect();
+        // With Arabic in it the line reads from the right: else a sign or the م of a time stands at the wrong end of it.
+        // The line then begins at the right.
+        let arabic = self.rtl.get() && text.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'));
         unsafe {
+            _ = format.SetReadingDirection(if arabic { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT });
             _ = format.SetTextAlignment(match align {
-                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                Align::Left if !arabic => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Align::Right if arabic => DWRITE_TEXT_ALIGNMENT_LEADING,
+                _ => DWRITE_TEXT_ALIGNMENT_TRAILING,
             });
             t.DrawText(&wide, &*format, &r.d2d(), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }

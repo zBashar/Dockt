@@ -288,7 +288,9 @@ impl Desk {
         let all = self.cards(self.gap);
         let laid = place::again(&all, &icons(), place::Gap { was: self.gap, now: self.gap, reach: self.reach() });
         self.open = Some((hwnd, was));
-        if laid.fits {
+        // It opens where it was pressed: a way in which it would have to leave for another column is none.
+        let stays = |a: &R, b: &R| a.l < b.l + b.w() && b.l < a.l + a.w() && a.t < b.t + b.h() && b.t < a.t + a.h();
+        if laid.fits && stays(&laid.at[n], &all[n].was) {
             self.go(&laid.at);
         } else {
             // No room to make way: it lies over its neighbours until it is shut, all of it on the screen.

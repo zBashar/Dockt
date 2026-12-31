@@ -121,6 +121,21 @@ pub const KEYS: [(&str, u32, u32); 14] = [
 /// Which of them another program has, one bit for each: the settings say so.
 pub static OTHERS: AtomicU32 = AtomicU32::new(0);
 
+/// Takes keys for this program. False: another one has them. Asked for without repeats Windows gives keys that are taken
+/// a second time, so they are asked for plainly first.
+pub fn claim(window: Option<HWND>, id: i32, with: HOT_KEY_MODIFIERS, again: HOT_KEY_MODIFIERS, key: u32) -> bool {
+    unsafe {
+        if RegisterHotKey(window, id, with, key).is_err() {
+            return false;
+        }
+        if again.0 == 0 {
+            return true;
+        }
+        _ = UnregisterHotKey(window, id);
+        RegisterHotKey(window, id, with | again, key).is_ok()
+    }
+}
+
 /// The keys of the same things until December 2026.
 pub const KEYS_BEFORE: [(u32, u32); 14] = [(3, 0x25), (3, 0x26), (3, 0x27), (3, 0x28), (7, 0x25), (7, 0x26), (7, 0x27), (7, 0x28), (3, 0x46), (3, 0x4C), (3, 0x54), (3, 0x0D), (3, 0xBB), (3, 0xBD)];
 
@@ -2154,7 +2169,7 @@ impl Tiles {
 
     fn tell(&self) {
         let every = |l: Option<usize>| l.map_or(0, |l| l + 1);
-        let mut out = format!("tiling {}\r\naway {} stage {} hosts {}\r\n", if self.plan.on { self.plan.layout + 1 } else { 0 }, self.gone.is_some() as u8, self.stage.up() as u8, self.stage.hosts.len());
+        let mut out = format!("tiling {}\r\naway {} stage {} hosts {}\r\nothers {}\r\n", if self.plan.on { self.plan.layout + 1 } else { 0 }, self.gone.is_some() as u8, self.stage.up() as u8, self.stage.hosts.len(), OTHERS.load(Ordering::Relaxed));
         for (screen, key, r) in screens() {
             out += &format!("screen {key} {} {} {} {} layout {}\r\n", r[0], r[1], r[2], r[3], every(self.rule(screen)));
         }
@@ -2331,7 +2346,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                 for (i, (with, key)) in keys.iter().enumerate().filter(|(_, k)| k.1 != 0) {
                     // Held down it says itself again only where that makes sense. One that is taken stays with its owner.
                     let again = if i >= 12 { HOT_KEY_MODIFIERS(0) } else { MOD_NOREPEAT };
-                    if RegisterHotKey(None, i as i32, HOT_KEY_MODIFIERS(*with) | again, *key).is_err() {
+                    if !claim(None, i as i32, HOT_KEY_MODIFIERS(*with), again, *key) {
                         others |= 1 << i;
                     }
                 }

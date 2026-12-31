@@ -218,7 +218,7 @@ impl Dock {
                 _ => return,
             };
             // Another program may have them already: then the settings say so, beside the choice.
-            TAKEN.store(RegisterHotKey(Some(self.hwnd), KEY, with | MOD_NOREPEAT, key).is_err(), Ordering::Relaxed);
+            TAKEN.store(!crate::tile::claim(Some(self.hwnd), KEY, with, MOD_NOREPEAT, key), Ordering::Relaxed);
             crate::edit::told();
         }
     }
