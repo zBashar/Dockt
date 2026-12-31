@@ -1,7 +1,6 @@
 //! The layouts of the window tiling: where each of so many windows lies on a screen, which lines part them, what
 //! happens when a line is pulled, and layouts drawn by hand. Nothing here knows about Windows, so all of it is tested
 //! anywhere.
-use crate::base::Between;
 use std::collections::HashMap;
 
 /// The layouts that come with Dockt, by what people read.
@@ -523,7 +522,7 @@ pub fn lay(node: &Node, r: Four, half: f32, moved: &dyn Fn(u32, f32) -> f32, lea
                 let size = (r[i + 2] - r[i]).max(1.);
                 let (a, b) = (needs(&kids.0, least, half)[i] / size, needs(&kids.1, least, half)[i] / size);
                 let at = moved(id, at);
-                if a + b >= 1. { a / (a + b).max(0.001) } else { at.between(a, 1. - b) }
+                if a + b >= 1. { a / (a + b).max(0.001) } else { at.max(a).min(1. - b) }
             };
             _ = at;
             if let Some((a, b)) = parts(node, r, &|n, at, k| line(if n == *id { *id } else { n }, at, k)) {
