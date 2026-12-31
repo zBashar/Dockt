@@ -1409,7 +1409,7 @@ impl Tiles {
             for t in &mut self.all {
                 let (now, then) = (float.contains(&t.program), was.float.contains(&t.program));
                 if now != then {
-                    t.float = now;
+                    (t.float, t.over) = (now, false);
                 }
             }
         }
@@ -1633,7 +1633,7 @@ impl Tiles {
             } else if self.plan.drag == 2 {
                 // It stays where it is put, over the others or beside them, and they share its room.
                 if let Some(t) = self.held.as_ref().map(|h| h.window).and_then(|w| self.all.iter_mut().find(|t| t.window == w && !t.large)) {
-                    (t.float, t.tiled, t.aim, t.moving) = (true, false, None, false);
+                    (t.float, t.over, t.tiled, t.aim, t.moving) = (true, false, false, None, false);
                     (t.before, t.screen) = (seen(t.window).0, screen_of(t.window));
                 }
                 self.held = None;
@@ -1829,7 +1829,7 @@ impl Tiles {
             }
             8 => {
                 let t = &mut self.all[at];
-                t.float = !t.float;
+                (t.float, t.over) = (!t.float, false);
                 if !t.float {
                     t.before = seen(t.window).0;
                     t.at = t.before;
