@@ -42,6 +42,9 @@ const DRAWN: u64 = 450;
 const STRIP: f32 = 12.;
 /// No place is made smaller than this, before the scale of the screen.
 const SMALL: [f32; 2] = [220., 140.];
+/// As small as a place gets while there is another way, so that a window in it can still be worked in; and what is tried
+/// after that. The layouts that say themselves how many columns there are begin with the second.
+const ROOMY: [[f32; 2]; 2] = [[480., 320.], [330., 220.]];
 
 /// What the person wants of tiling.
 #[derive(Clone, PartialEq, Default)]
@@ -440,6 +443,8 @@ struct Tile {
     /// It lies in a layout, or the person took it out of all of them.
     tiled: bool,
     float: bool,
+    /// It only floats because another one filled the screen when it opened, and joins the others once none does.
+    over: bool,
     /// The smallest it can be, as the eye sees it.
     least: [f32; 2],
     /// The room of the screen where it showed that it cannot be smaller: elsewhere, or once that room is another one, it
@@ -666,6 +671,10 @@ struct Tiles {
     holes: Vec<(isize, usize, isize)>,
     /// The windows that were open when it was turned on are taken in already.
     settled: bool,
+    /// The settings have been read once: what turns it on from now on is the person, not Dockt's own start.
+    began: bool,
+    /// The lines as they are in the file.
+    kept: Moved,
     stage: Stage,
     /// The one-window pictures of windows that go into their icon.
     air: Stage,
@@ -860,13 +869,25 @@ impl Tiles {
             let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             unsafe { _ = GetWindowPlacement(hwnd(window), &mut place) };
             let at = seen(window).0;
-            let before = if full { four(place.rcNormalPosition) } else { at };
+            let before = if full {
+                // Windows counts that place from the corner of the room for windows, and with the unseen edges.
+                let (all, room) = monitor(screen_of(window));
+                let (r, x, y, edge) = (four(place.rcNormalPosition), room[0] - all[0], room[1] - all[1], (7. * scale_of(screen_of(window))).round());
+                [r[0] + x + edge, r[1] + y, r[2] + x - edge, r[3] + y - edge]
+            } else {
+                at
+            };
             let file = crate::tasks::program_of(hwnd(window)).to_lowercase();
             let (screen, program, blank) = (screen_of(window), crate::base::leaf(&file).to_string(), file.split(['\\', '/']).any(|p| p.starts_with("adobe")));
+            // Over one that fills the screen it opens as large as its program wants it: a place in the layout beneath would
+            // be a small window in the middle of nowhere.
+            let over = self.settled && self.all.iter().any(|t| t.here && t.large && t.screen == screen);
             let float = self.float(&program) || (self.settled && !self.plan.join);
+            let over = over && !float;
+            let float = float || over;
             // One that opens as large as the screen joins the others too, once tiling is on.
             let joins = full && self.settled && !float && self.rule(screen).is_some();
-            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, least: least(window), learnt: None, doubt: false, firm: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program, blank, owed: false };
+            let t = Tile { window, screen, before, full, here: true, large: full && !joins, tiled: false, float, over, least: least(window), learnt: None, doubt: false, firm: false, aim: None, at, from: at, speed: [0.; 4], since: 0, time: TIME, moving: false, new: self.settled, born: self.settled, asked: None, again: 0, late: 0, late_drawer: Default::default(), pace: Default::default(), come: Default::default(), program, blank, owed: false };
             if joins {
                 open_up(window);
             }
@@ -893,7 +914,45 @@ impl Tiles {
             self.all.insert(place, t);
             changed = true;
         }
+        for i in 0..self.all.len() {
+            if self.all[i].over && self.all[i].here && !self.all[i].large && !self.all.iter().any(|t| t.here && t.large && t.screen == self.all[i].screen) {
+                (self.all[i].over, self.all[i].float) = (false, false);
+                changed = true;
+            }
+        }
         changed
+    }
+
+    /// Dockt has just started and tiling was on before: the windows still lie as they lay. Each keeps the place it is in,
+    /// and one that fills the screen goes on doing so.
+    fn found(&mut self) {
+        let screens: Vec<isize> = screens().into_iter().map(|s| s.0).collect();
+        for screen in screens {
+            let Some(layout) = self.rule(screen) else { continue };
+            self.all.iter_mut().filter(|t| t.screen == screen).for_each(|t| t.large = t.full);
+            // How small each can be says which place it can have, so the places may be others once the order is.
+            for _ in 0..3 {
+                let mine = self.on_screen(screen);
+                let plan = self.plan_of(screen, layout, &mine);
+                let is: Vec<Four> = mine.iter().map(|&i| if self.all[i].full { self.all[i].before } else { self.all[i].at }).collect();
+                let Some(order) = crate::layout::stands(&plan, &is) else { break };
+                if order.iter().enumerate().all(|(n, o)| n == *o) {
+                    for (n, to) in plan {
+                        if near(is[n], to, 2.5) && !self.all[mine[n]].full {
+                            (self.all[mine[n]].aim, self.all[mine[n]].tiled) = (Some(to), true);
+                        }
+                    }
+                    break;
+                }
+                // Out of the list and in again at the same spots of it, in the order of the places.
+                let mut taken: Vec<Option<Tile>> = std::mem::take(&mut self.all).into_iter().map(Some).collect();
+                let own: Vec<Option<Tile>> = order.iter().map(|o| taken[mine[*o]].take()).collect();
+                for (at, t) in mine.iter().zip(own) {
+                    taken[*at] = t;
+                }
+                self.all = taken.into_iter().flatten().collect();
+            }
+        }
     }
 
     /// Every window on this screen that has a place, in order.
@@ -915,6 +974,15 @@ impl Tiles {
         };
         // As small as each says it can be; and only if that is not enough, smaller than that.
         let mut need = sizes(false);
+        // Places to work in, as long as there is room for that. One drawn by hand is as it was drawn.
+        if layout < OWN && count > 1 {
+            for roomy in &ROOMY[(layout != GOLDEN) as usize..] {
+                let wish = roomy.map(|r| r * scale_of(screen));
+                if let Some(tree) = crate::layout::roomy(layout, count, &self.plan.own, area, half, &need, wish) {
+                    return (tree, Vec::new(), need);
+                }
+            }
+        }
         let (mut tree, mut behind) = arrange(layout, count, &self.plan.own, area, half, &need);
         if !behind.is_empty() {
             let hard = sizes(true);
@@ -1335,6 +1403,7 @@ impl Tiles {
             return;
         }
         let was = std::mem::replace(&mut self.plan, plan);
+        self.began |= !self.plan.on;
         if was.float != self.plan.float {
             let float = self.plan.float.clone();
             for t in &mut self.all {
@@ -1354,6 +1423,11 @@ impl Tiles {
             self.left.clear();
             // Off a moment ago and still on the way back: the places from before are known already.
             self.look();
+            if !std::mem::replace(&mut self.began, true) {
+                self.found();
+                self.settled = true;
+                return self.lay(false);
+            }
             // Windows that fill the screen join in, on every screen, and none of them comes to the front by it.
             let large: Vec<isize> = self.all.iter().filter(|t| t.large && !t.float && self.rule(t.screen).is_some()).map(|t| t.window).collect();
             if !large.is_empty() {
@@ -2187,6 +2261,17 @@ impl Tiles {
         self.all.iter().any(|t| t.moving) || self.held.is_some() || (self.stage.up() && self.gone.is_none()) || self.gone.as_ref().is_some_and(|g| g.moving) || !self.flights.is_empty()
     }
 
+    /// Lines moved by hand are there again the next time Dockt starts.
+    fn keep_lines(&mut self) {
+        if self.held.is_some() || self.pulls || self.moved == self.kept {
+            return;
+        }
+        self.kept = self.moved.clone();
+        let mut all: Vec<String> = self.moved.iter().map(|((key, layout, id), at)| format!("{key} {layout} {id} {at}")).collect();
+        all.sort();
+        _ = crate::base::keep(lines_file(), all.join("\r\n"));
+    }
+
     fn tell(&self) {
         let every = |l: Option<usize>| l.map_or(0, |l| l + 1);
         let mut out = format!("tiling {}\r\naway {} stage {} hosts {}\r\nothers {}\r\n", if self.plan.on { self.plan.layout + 1 } else { 0 }, self.gone.is_some() as u8, self.stage.up() as u8, self.stage.hosts.len(), OTHERS.load(Ordering::Relaxed));
@@ -2243,6 +2328,19 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, window: HWND, obje
     }
 }
 
+fn lines_file() -> String {
+    crate::base::join(&crate::settings::folder(), "lines.txt")
+}
+
+fn lines_read(text: &str) -> Moved {
+    text.lines().filter_map(|l| {
+        let p: Vec<&str> = l.split_whitespace().collect();
+        let [key, layout, id, at] = p[..] else { return None };
+        let at: f32 = at.parse().ok()?;
+        (at > 0. && at < 1.).then_some(((key.parse().ok()?, layout.parse().ok()?, id.parse().ok()?), at))
+    }).collect()
+}
+
 fn run(tell: std::sync::mpsc::Sender<()>) {
     unsafe {
         let mut m = MSG::default();
@@ -2254,6 +2352,8 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
         _ = windows::Win32::System::Threading::SetThreadPriority(windows::Win32::System::Threading::GetCurrentThread(), windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST);
         let mut tiles = Tiles::default();
         tiles.stage.prepare();
+        tiles.moved = lines_read(&crate::base::words_in(lines_file()).unwrap_or_default());
+        tiles.kept = tiles.moved.clone();
         let mut hooks: Vec<HWINEVENTHOOK> = Vec::new();
         let mut keys: Vec<(u32, u32)> = Vec::new();
         // When the windows are to be looked at again, and when they were last cared for.
@@ -2431,6 +2531,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                     tiles.care();
                 }
                 tiles.tell();
+                tiles.keep_lines();
             } else if !tiles.busy() && !tiles.plan.on {
                 tiles.tell();
             }
