@@ -1083,7 +1083,10 @@ impl Find {
                 let arabic = crate::words::in_arabic(name);
                 let begins = |n: &str| crate::words::letters(n).starts_with(&*crate::words::letters(&typed)) || n.starts_with(&other);
                 if [&*name.to_lowercase(), arabic, arabic.trim_start_matches("ال")].into_iter().any(begins) {
-                    let score = fit(name).unwrap_or(0);
+                    let named = [name.to_lowercase(), arabic.to_string(), arabic.trim_start_matches("ال").to_string()];
+                    // Its very name typed in full: that is what was meant.
+                    let whole = named.iter().any(|n| crate::words::letters(n) == crate::words::letters(&typed));
+                    let score = named.iter().filter_map(|n| fit(n)).max().unwrap_or(0) + if whole { 200 } else { 0 };
                     let path = known_folder(id);
                     if !path.is_empty() {
                         scored.push((score.max(270) + habit(&path), Found { name: name.into(), kind: "Folder".into(), icon: String::new(), sign, act: Do::Open(path) }));
