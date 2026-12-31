@@ -31,6 +31,8 @@ const ASIDE: f32 = 420.;
 const FOLLOWS: f32 = 13.;
 /// How long a program that draws in a second step (Chrome, Electron) needs for a picture of a new size.
 const DRAWS: u64 = 48;
+/// No program is given longer than this to take a size (thousandths of a second), however long it once took.
+const HEAVY: f32 = 160.;
 const DOWN: f32 = 320.;
 /// How long the pictures stay after the last window has arrived, so that it has drawn itself.
 const SETTLE: u64 = 90;
@@ -482,7 +484,7 @@ fn ready(tile: &Tile) -> bool {
     let took = ticks().saturating_sub(at);
     if now == asked && !tile.come.replace(true) {
         // Slower counts at once, quicker only bit by bit.
-        tile.pace.set((took as f32).max(tile.pace.get() * 0.8));
+        tile.pace.set((took as f32).max(tile.pace.get() * 0.8).min(HEAVY));
     }
     // One that never takes the size it was given is not waited for without end.
     now == asked || took > 400
@@ -1039,6 +1041,9 @@ impl Tiles {
         let smooth = self.stage.up();
         // A line in the hand: programs that draw late get the time to do it, their picture goes on meanwhile.
         let live = self.held.is_some() || self.pulls;
+        // Looked at with every step: seen only when the next size is due, the wait itself would count as the program's own
+        // slowness, and each wait would be longer than the one before.
+        self.all.iter().filter(|t| !t.come.get()).for_each(|t| _ = ready(t));
         let mut lost = Vec::new();
         for t in &mut self.all {
             let Some(aim) = t.aim.filter(|_| t.moving) else { continue };
