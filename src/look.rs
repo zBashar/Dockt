@@ -897,6 +897,8 @@ pub struct Canvas {
     lying: RefCell<Vec<(Rect, f32)>>,
     far: Cell<Option<f32>>,
     grain: Rc<RefCell<Option<(u32, ID2D1Bitmap)>>>,
+    /// When it was looked up whether another window lies beneath, and whether one does.
+    on_window: Cell<(u64, bool)>,
     seen: Rc<RefCell<Option<Seen>>>,
     panes: Rc<RefCell<Vec<(Made, ID2D1Bitmap)>>>,
     shapes: Rc<RefCell<HashMap<(u32, u32, u32), ID2D1PathGeometry>>>,
@@ -1092,6 +1094,7 @@ impl Canvas {
                 lying: RefCell::default(),
                 far: Cell::new(None),
                 grain: Default::default(),
+                on_window: Default::default(),
                 seen: Default::default(),
                 panes: Default::default(),
                 shapes: Default::default(),
@@ -2502,7 +2505,10 @@ impl Canvas {
             }
             Shape::Clear => {
                 // Nothing of a pane: what is behind stays sharp, and only a thin film lies under the words.
-                self.filled_box(r, if look.glass { tint(look.kit.film) } else { solid }, radius);
+                // Over another window that film is as good as closed, or its words would run through ours.
+                let film = tint(look.kit.film);
+                let more = if look.glass && tall > 0. && self.on_window(r) { (0.94 - film.a).max(0.) * tall } else { 0. };
+                self.filled_box(r, if look.glass { alpha(film, film.a + more) } else { solid }, radius);
                 self.outlined(r, look.panel_line, radius, look.edge());
             }
             Shape::Frosted => {
@@ -2520,6 +2526,29 @@ impl Canvas {
             self.grain(r, radius);
         }
         self.lit(r, radius, look);
+    }
+
+    /// Another window lies beneath this ground, not only the desktop. Looked up anew after a moment, so that it stays the
+    /// same while the ground grows.
+    fn on_window(&self, r: Rect) -> bool {
+        let (now, (then, was)) = (crate::base::ticks(), self.on_window.get());
+        if then != 0 && now.saturating_sub(then) < 700 {
+            return was;
+        }
+        let class = crate::tasks::class_of(self.window);
+        // The notch and the search still grow: what counts is where they will lie.
+        let r = if matches!(class.as_str(), "DocktNotch" | "DocktFind") {
+            let (mid, half) = ((r.l + r.r) / 2., (r.w() / 2.).max(590.));
+            rect(mid - half, r.t, mid + half, r.b.max(r.t + 460.))
+        } else {
+            r
+        };
+        let mut at = RECT::default();
+        _ = unsafe { GetWindowRect(self.window, &mut at) };
+        let (p, x, y) = (crate::speak::pixels(self, r), at.left as f32, at.top as f32);
+        let is = class != "DocktDesk" && crate::glide::beneath(self.window.0 as isize, [x + p.left as f32, y + p.top as f32, x + p.right as f32, y + p.bottom as f32]);
+        self.on_window.set((now, is));
+        is
     }
 
     /// This ground has a shadow, when someone wants one. What lies on another has none of its own.

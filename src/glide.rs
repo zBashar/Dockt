@@ -248,6 +248,9 @@ pub struct Host {
     /// scale of the screen draws itself smaller.
     edge: Four,
     dots: f32,
+    /// Windows gives the size of the picture as the eye sees it, though its points are counted from the corner of the whole
+    /// window (`tools/size.ps1`). True: this one is given with its unseen edges.
+    whole: bool,
     drawn: Option<(RECT, [Piece; 4], u8)>,
     /// What it showed last, as a still picture over it; 0: none. And how far in it lies from
     /// the corner of the whole picture.
@@ -299,7 +302,10 @@ impl Host {
         let size = unsafe { DwmQueryThumbnailSourceSize(self.thumbs[0]) }.unwrap_or_default();
         let size = if let Some(p) = &self.print {
             [p.size[0] - (e[2] - e[0]), p.size[1] - (e[3] - e[1])]
-        } else if size.cx > 0 && size.cy > 0 { [size.cx as f32 / dots - (e[2] - e[0]), size.cy as f32 / dots - (e[3] - e[1])] } else { [now[2] - now[0], now[3] - now[1]] };
+        } else if size.cx > 0 && size.cy > 0 {
+            let [wide, tall] = if self.whole { [e[2] - e[0], e[3] - e[1]] } else { [0.; 2] };
+            [size.cx as f32 / dots - wide, size.cy as f32 / dots - tall]
+        } else { [now[2] - now[0], now[3] - now[1]] };
         let size = size.map(|s| s.max(8.));
         let frame = [(whole.right - whole.left).max(1) as f32, (whole.bottom - whole.top).max(1) as f32];
         let (by, part) = fit(size, frame, self.zoom);
@@ -441,6 +447,23 @@ pub fn ordinary(screens: &[Four]) -> Vec<isize> {
     let mut about = (screens, Vec::new());
     unsafe { _ = EnumWindows(Some(each), LPARAM(&mut about as *mut _ as isize)) };
     about.1
+}
+
+/// Whether an ordinary window lies beneath this one of ours, at this place of the screen.
+pub fn beneath(own: isize, place: Four) -> bool {
+    unsafe extern "system" fn each(window: HWND, l: LPARAM) -> BOOL {
+        let (own, place, past, found) = unsafe { &mut *(l.0 as *mut (isize, Four, bool, bool)) };
+        if window.0 as isize == *own {
+            *past = true;
+        } else if *past && usual(window) && touch(place, &seen(window.0 as isize).0) {
+            let class = crate::tasks::class_of(window);
+            *found = !class.starts_with("Dockt") || class == "DocktEdit";
+        }
+        (!*found).into()
+    }
+    let mut about = (own, place, false, false);
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&mut about as *mut _ as isize)) };
+    about.3
 }
 
 /// A window that is seen among the ordinary ones: neither the desktop nor something that always lies on top.
@@ -657,9 +680,11 @@ impl Stage {
             DwmQueryThumbnailSourceSize(thumb)
         }
         .unwrap_or_default();
-        let dots = if size.cx > 0 && whole.right - whole.left > 200 { size.cx as f32 / (whole.right - whole.left) as f32 } else { 1. };
+        let (outer, eye) = ((whole.right - whole.left) as f32, at[2] - at[0]);
+        let whole = outer > 200. && size.cx as f32 == outer && outer != eye;
+        let dots = if size.cx > 0 && outer > 200. && eye > 100. { size.cx as f32 / if whole { outer } else { eye } } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
-        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, drawn: None, still: 0, into: [0.; 2], print: None });
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, whole, drawn: None, still: 0, into: [0.; 2], print: None });
         self.hosts.last_mut()
     }
 

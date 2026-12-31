@@ -79,7 +79,9 @@ fn picture_of(on: HWND, source: isize, room: Rect, scale: f32, opacity: u8, fill
         let part = (room.w() / cw).min(room.h() / ch).min(1. / scale);
         let (tw, th) = (cw * part, ch * part);
         let (cx, cy) = ((room.l + room.r) / 2., (room.t + room.b) / 2.);
-        let (sl, st) = (((sw - cw) / 2.) as i32, ((sh - ch) / 2.) as i32);
+        // The points are counted from the corner of the whole window, its unseen edges with it.
+        let unseen = if IsIconic(HWND(source as *mut _)).as_bool() { [0.; 4] } else { crate::glide::seen(source as isize).1 };
+        let (sl, st) = (((sw - cw) / 2. - unseen[0]) as i32, ((sh - ch) / 2. - unseen[1]) as i32);
         let about = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY | if fill { DWM_TNP_RECTSOURCE } else { 0 },
             rcDestination: RECT { left: ((cx - tw / 2.) * scale) as i32, top: ((cy - th / 2.) * scale) as i32, right: ((cx + tw / 2.) * scale) as i32, bottom: ((cy + th / 2.) * scale) as i32 },
