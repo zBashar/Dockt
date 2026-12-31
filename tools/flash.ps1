@@ -20,11 +20,11 @@ public static class F {
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int n);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int r, int n);
   public static int[] Where(string n) { R r; DwmGetWindowAttribute(FindWindowW(null, n), 9, out r, 16); return new int[] { r.l, r.t, r.r, r.b }; }
-  public static int Looks, Covered, Up, Moved; static volatile bool on; static Thread a;
+  public static int Looks, Covered, Up, Moved; public static int[] Parts, All; static volatile bool on; static Thread a;
   public static void Watch(int wide) {
-    Looks = Covered = Up = 0; on = true;
+    Looks = Covered = Up = 0; Parts = new int[24]; All = new int[24]; var t = Stopwatch.StartNew(); on = true;
     a = new Thread(() => { var s = new StringBuilder(64); while (on) { bool found = false, cover = false; EnumWindows((h, p) => { if (!IsWindowVisible(h)) return true; GetClassNameW(h, s, 64); if (s.ToString() != "DocktGlide") return true;
-        int c; DwmGetWindowAttribute(h, 14, out c, 4); if (c != 0) return true; R r; GetWindowRect(h, out r); if (r.l < -9000) return true; found = true; cover = r.r - r.l >= wide; return false; }, IntPtr.Zero); Looks++; if (found) Up++; if (cover) Covered++; } });
+        int c; DwmGetWindowAttribute(h, 14, out c, 4); if (c != 0) return true; R r; GetWindowRect(h, out r); if (r.l < -9000) return true; found = true; cover = r.r - r.l >= wide; return false; }, IntPtr.Zero); Looks++; int q = Math.Min(23, (int)(t.ElapsedMilliseconds / 250)); All[q]++; if (found) { Up++; Parts[q]++; } if (cover) Covered++; } });
     a.Start();
   }
   public static void End() { on = false; a.Join(); }
@@ -48,6 +48,7 @@ function Attempt($name, $exe, $rest) {
   foreach ($k in 1..240) { Go ($x - 260 + 260 * [Math]::Cos($k / 12)) $y; Start-Sleep -Milliseconds 16 }
   Go ($x - 150) $y; Start-Sleep -Milliseconds 300; [F]::mouse_event(4, 0, 0, 0, $none); Start-Sleep -Milliseconds 100; [F]::End(); Start-Sleep 1
   "${name}: looked $([F]::Looks) times, the pictures were up in $([F]::Up), the desktop lay over them in $([F]::Covered)" | Out-Host
+  "${name}: up in each quarter of a second, in percent: $((0..23 | Where-Object { [F]::All[$_] } | ForEach-Object { [int](100 * [F]::Parts[$_] / [F]::All[$_]) }) -join ' ')" | Out-Host
   $m = [F]::Where("One"); $n = [F]::Where("Two"); "${name}: afterwards $m and $n" | Out-Host
   [F]::Moved = [Math]::Min($m[2], $n[2]) - $l[2]
   $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; [F]::PostMessageW([F]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; if (-not $p.WaitForExit(4000)) { $p.Kill() }; Start-Sleep 1
