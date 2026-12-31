@@ -108,7 +108,9 @@ pub fn reword(line: usize, words: &str) {
     let words = words.trim().replace(['\r', '\n'], " ");
     let mut lines = read(TODO);
     let Some(l) = lines.get(line) else { return };
-    if words.is_empty() {
+    // The same thing stands there already: it is not there twice.
+    let twice = lines.iter().enumerate().any(|(n, l)| n != line && l.strip_prefix(DONE).unwrap_or(l) == words);
+    if words.is_empty() || twice {
         lines.remove(line);
     } else {
         lines[line] = if l.starts_with(DONE) { format!("{DONE}{words}") } else { words };

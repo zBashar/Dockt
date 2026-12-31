@@ -677,8 +677,10 @@ impl Card {
             p.big("Nothing playing", rect(x, art.t + 4., r, art.t + 40.), 17., true, p.look.text, Align::Left);
             return p.button(rect(x, art.b - 40., r, art.b), "Open player", false, (What::Player, 0));
         };
-        if self.picture.as_ref().is_none_or(|c| c.0 != song.title) {
-            self.picture = crate::bar::cover().and_then(|b| p.c.bitmap(&b)).map(|b| (song.title.clone(), b));
+        // By the cover itself, not by the song: the name comes first, and until its cover is here the old one still is.
+        let turn = crate::bar::cover_now().to_string();
+        if self.picture.as_ref().is_none_or(|c| c.0 != turn) {
+            self.picture = crate::bar::cover().and_then(|b| p.c.bitmap(&b)).map(|b| (turn, b));
         }
         match &self.picture {
             Some((_, cover)) => p.c.picture(cover, art, round, if p.over((What::Player, 0)) { 0.88 } else { 1. }),
@@ -1260,7 +1262,21 @@ impl Card {
 
     pub fn press(&mut self, c: &Canvas, hit: Hit, x: f32, y: f32) -> Wish {
         use crate::media::Key;
-        let (what, n) = hit;
+        let (what, mut n) = hit;
+        // Other words for a task are kept as something else is pressed. None at all take it away, and every line after it
+        // moves up: what was pressed is still meant.
+        if let Typing::Reword(line) = self.typing
+            && self.typed.trim().is_empty()
+            && matches!(what, What::Off | What::Ring | What::Words)
+            && !(what == What::Words && n == line)
+        {
+            self.leave();
+            if n == line {
+                return Wish::Nothing;
+            }
+            n -= (n > line) as usize;
+        }
+        let hit = (what, n);
         if !matches!(what, What::Add | What::Words | What::Length | What::Newquick | What::Note) {
             self.leave();
         }

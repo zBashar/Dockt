@@ -489,6 +489,11 @@ pub fn long_date() -> String {
     date_in(crate::words::locale(), w!("dddd d MMMM"))
 }
 
+/// Another number with every cover that comes; 0: the song has none.
+pub fn cover_now() -> u64 {
+    with(|b| if b.cover.pixels.is_empty() { 0 } else { b.cover_turn }).unwrap_or(0)
+}
+
 /// The cover of the song that plays, when there is one.
 pub fn cover() -> Option<Picture> {
     with(|b| (!b.cover.pixels.is_empty()).then(|| b.cover.clone())).flatten()
