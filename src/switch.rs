@@ -57,7 +57,7 @@ const WM_ALONE: u32 = WM_APP + 61;
 static WAITS: AtomicBool = AtomicBool::new(false);
 /// For the tests (`DOCKT_KEYS_TEST`): what was heard of the Windows key and what was made of it, written to `keys.txt`.
 static TOLD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-fn note(line: String) {
+pub fn note(line: String) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var("DOCKT_KEYS_TEST").is_ok() && std::env::var("DOCKT_FOLDER").is_ok()) {
         let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
@@ -871,6 +871,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if !WIN_USED.load(Ordering::Relaxed) && same_front() {
                     crate::find::toggle();
                 } else {
+                    note(format!("not alone after all: used {} front {:X} now {:X}", WIN_USED.load(Ordering::Relaxed), FRONT.load(Ordering::Relaxed), GetForegroundWindow().0 as isize));
                     hand_on();
                 }
             }

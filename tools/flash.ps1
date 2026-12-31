@@ -20,7 +20,7 @@ public static class F {
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int n);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int r, int n);
   public static int[] Where(string n) { R r; DwmGetWindowAttribute(FindWindowW(null, n), 9, out r, 16); return new int[] { r.l, r.t, r.r, r.b }; }
-  public static int Looks, Covered, Up; static volatile bool on; static Thread a;
+  public static int Looks, Covered, Up, Moved; static volatile bool on; static Thread a;
   public static void Watch(int wide) {
     Looks = Covered = Up = 0; on = true;
     a = new Thread(() => { var s = new StringBuilder(64); while (on) { bool found = false, cover = false; EnumWindows((h, p) => { if (!IsWindowVisible(h)) return true; GetClassNameW(h, s, 64); if (s.ToString() != "DocktGlide") return true;
@@ -37,20 +37,25 @@ Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyConti
 $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; "screen $s"
 function Form($n) { $f = "$PWD\flash-$n.ps1"; [IO.File]::WriteAllText($f, "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$f = New-Object Windows.Forms.Form; `$f.Text = '$n'; `$f.ClientSize = New-Object Drawing.Size 700, 500; `$f.BackColor = 'Orange'; [void]`$f.ShowDialog()"); Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru }
 function Go($x, $y) { [F]::SetCursorPos([int]$x, [int]$y) | Out-Null; [F]::mouse_event(1, 0, 0, 0, $none) }
-function Attempt($name, $exe) {
+# `$rest`: the hand rests in the gap first, so that the handle is there to pull; else it takes the window's own edge at once.
+function Attempt($name, $exe, $rest) {
   $env:DOCKT_FOLDER = "$PWD\flash-$name"; $env:KASHKOOL_STYLE = "$PWD\flash-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Windows`r`ndark=1`r`ndock=1`r`ncursors=0`r`ntiling=1`r`ntile_used=1`r`n")
   Go 300 900; $p = Start-Process $exe -PassThru; Start-Sleep 8; $own = @(); foreach ($n in "One", "Two") { $own += Form $n; Start-Sleep 5 }
   $a = [F]::Where("One"); $b = [F]::Where("Two"); $l, $r = if ($a[0] -lt $b[0]) { $a, $b } else { $b, $a }; "${name}: left $l right $r" | Out-Host
-  $x = $l[2] - 1; $y = [int](($l[1] + $l[3]) / 2) + 90; Go $x $y; Start-Sleep -Milliseconds 400
+  $x = $l[2] + 3; $y = [int](($l[1] + $l[3]) / 2) + 90; if ($rest) { Go $x $y; Start-Sleep -Milliseconds 900 } else { Go ($x - 200) $y; Start-Sleep -Milliseconds 400; Go $x $y; Start-Sleep -Milliseconds 40 }
   [F]::Watch($s.Width); [F]::mouse_event(2, 0, 0, 0, $none)
   foreach ($k in 1..240) { Go ($x - 260 + 260 * [Math]::Cos($k / 12)) $y; Start-Sleep -Milliseconds 16 }
-  Go $x $y; Start-Sleep -Milliseconds 300; [F]::mouse_event(4, 0, 0, 0, $none); Start-Sleep -Milliseconds 100; [F]::End(); Start-Sleep 1
+  Go ($x - 150) $y; Start-Sleep -Milliseconds 300; [F]::mouse_event(4, 0, 0, 0, $none); Start-Sleep -Milliseconds 100; [F]::End(); Start-Sleep 1
   "${name}: looked $([F]::Looks) times, the pictures were up in $([F]::Up), the desktop lay over them in $([F]::Covered)" | Out-Host
   $m = [F]::Where("One"); $n = [F]::Where("Two"); "${name}: afterwards $m and $n" | Out-Host
+  [F]::Moved = [Math]::Min($m[2], $n[2]) - $l[2]
   $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; [F]::PostMessageW([F]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; if (-not $p.WaitForExit(4000)) { $p.Kill() }; Start-Sleep 1
-  , @([F]::Up, [F]::Covered)
+  , @([F]::Up, [F]::Covered, [Math]::Abs([F]::Moved))
 }
-if ($Old) { $o = Attempt "before" $Old; Check ($o[1] -gt 0) "the version before shows the desktop over the windows: $($o[1])" }
-$n = Attempt "now" $Exe; Check ($n[0] -gt 100) "the pictures are up while the line is pulled: $($n[0])"; Check ($n[1] -eq 0) "and the desktop never lies over them: $($n[1])"
+if ($Old) { $o = Attempt "before" $Old $false; Check ($o[1] -gt 0) "the version before shows the desktop over the windows: $($o[1])" }
+foreach ($rest in $false, $true) {
+  $how = if ($rest) { "handle" } else { "edge" }; $n = Attempt $how $Exe $rest; Check ($n[2] -gt 100) "${how}: the line went with the hand: $($n[2])"
+  Check ($n[0] -gt 100) "${how}: the pictures are up while the line is pulled: $($n[0])"; Check ($n[1] -eq 0) "${how}: and the desktop never lies over them: $($n[1])"
+}
 "$fails failed"; if ($fails) { exit 1 }

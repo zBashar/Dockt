@@ -2157,7 +2157,20 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_TOGGLE => {
-                with(|s| if s.visible() { s.hide() } else { s.show() });
+                let done = with(|s| {
+                    let was = s.visible();
+                    if was { s.hide() } else { s.show() }
+                    was
+                });
+                crate::switch::note(format!("search asked for: {}, shown now {}", done.map_or("busy", |was| if was { "was open" } else { "was closed" }), IsWindowVisible(hwnd).as_bool()));
+                // In the middle of something: the press is not lost, it counts a moment later.
+                if done.is_none() {
+                    SetTimer(Some(hwnd), 61, 30, None);
+                }
+            }
+            WM_TIMER if w.0 == 61 => {
+                _ = KillTimer(Some(hwnd), 61);
+                _ = PostMessageW(Some(hwnd), WM_TOGGLE, WPARAM(0), LPARAM(0));
             }
             WM_ACTIVATE => {
                 if w.0 & 0xFFFF == 0 {
