@@ -74,8 +74,9 @@ pub fn hide() {
         if std::fs::write(note(), state().to_string()).is_err() {
             return;
         }
-        set_state(ABS_AUTOHIDE);
     }
+    // Also when it is put away already: Windows' desktop may have begun anew since, with the taskbar as it was before.
+    set_state(ABS_AUTOHIDE);
     keep_hidden();
 }
 

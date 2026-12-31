@@ -100,6 +100,18 @@ foreach ($typed in "autohide", "color", "alt tab", "gap", "prayer", "zoom") {
   [Windows.Forms.SendKeys]::SendWait($typed); Start-Sleep 1; $n = @(State "DocktEdit" 0x803D "edit.txt" | Where-Object { $_ -match "^zone .*Found\(" }).Count; Check ($n -gt 0) "the settings find '$typed': $n"; if ($typed -eq "gap") { Picture "third-settings-found" }
   foreach ($k in 1..($typed.Length)) { [Windows.Forms.SendKeys]::SendWait("{BACKSPACE}") }; Start-Sleep -Milliseconds 500
 }
+# The search of the PC: plain things have an answer, in both languages, and an exact name comes first.
+$find = Window "DocktFind"; [void][W]::PostMessageW($find, 0x801E, $none, $none); Start-Sleep 5
+foreach ($ask in @("recycle bin", "Recycle Bin"), @("dark mode", "Dark mode"), @("https://example.com", "https://example.com"), @("C:\Windows", "C:\Windows"), @("sleep", "Sleep"), @("0627 0644 0645 0641 0643 0631 0629", "Notepad"), @("0627 0639 062F 0627 062F 0627 062A", "Settings"), @("show desktop", "Show desktop")) {
+  $typed = if ($ask[0] -match "^06") { -join ($ask[0] -split " " | ForEach-Object { [char][Convert]::ToInt32($_, 16) }) } else { $ask[0] }
+  foreach ($c in $typed.ToCharArray()) { [void][W]::PostMessageW($find, 0x102, [IntPtr][int]$c, $none) }; Start-Sleep 2
+  $got = @(State "DocktFind" 0x8022 "find.txt" | Where-Object { $_ -match "^found " })[0]; Check ("$got" -match "^found $([regex]::Escape($ask[1]))`t") "'$($ask[0])' finds first: $got"
+  if ($ask[0] -in "recycle bin", "sleep", "https://example.com") { Picture "third-find-$($ask[1] -replace '[^A-Za-z]', '')" }
+  foreach ($c in 1..($typed.Length)) { [void][W]::PostMessageW($find, 0x100, [IntPtr]8, $none) }; Start-Sleep -Milliseconds 600
+}
+foreach ($c in "notepad".ToCharArray()) { [void][W]::PostMessageW($find, 0x102, [IntPtr][int]$c, $none) }; Start-Sleep 2; $r = Rect "DocktFind"; Press (($r.l + $r.r) / 2 - 200) ($r.t + 140) $true; Start-Sleep 1; Picture "third-find-menu"
+Check ([W]::IsWindowVisible((Window "DocktMenu")) -and [W]::IsWindowVisible($find)) "a right press on a result brings its menu, and the search stays"
+[Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1; Check ([W]::IsWindowVisible($find) -and -not [W]::IsWindowVisible((Window "DocktMenu"))) "Escape closes that menu alone"; [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1; Check (-not [W]::IsWindowVisible($find)) "and the next one the search"
 # Words on small cards, Arabic, and high contrast.
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\alarms.txt", ""); Begin "language=ar`r`n" "clock`t1500`t160`t1`r`nnotes`t1500`t500`t1`r`nworld`t60`t160`t0`r`ntodo`t60`t400`t0`r`ncalendar`t400`t160`t0`r`n"
 $r = Rect "DocktDesk"; Press 1600 560 $false; Picture "third-arabic"; [Windows.Forms.SendKeys]::SendWait("{ESC}")
