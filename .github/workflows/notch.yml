@@ -575,6 +575,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force before | Out-Null; curl.exe -sSL -o before\Dockt.exe https://github.com/zBashar/Dockt/releases/download/test/Dockt.exe
           ./tools/flash.ps1 build\Dockt.exe -Old before\Dockt.exe
+  # What Windows says about the size of a window's picture, when a commit asks for it.
+  size:
+    if: contains(github.event.head_commit.message, 'picture sizes asked')
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: ./tools/size.ps1
   # The shadow somebody asks for lies where it should, when a commit asks for it.
   shade:
     needs: build
