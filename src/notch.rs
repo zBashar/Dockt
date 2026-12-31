@@ -1772,6 +1772,22 @@ impl Notch {
         crate::desk::under(0, over);
     }
 
+    /// A day of the month in full, for a screen reader: "Thursday 31 December, today, 2 entries".
+    fn day_said(&self, day: u32) -> String {
+        use windows::Win32::System::SystemInformation::GetLocalTime;
+        let now = unsafe { GetLocalTime() };
+        let when = windows::Win32::Foundation::SYSTEMTIME { wYear: now.wYear, wMonth: now.wMonth, wDay: day as u16, ..Default::default() };
+        let mut says = crate::bar::day_long(&when);
+        if day == now.wDay as u32 {
+            says += &format!("{}{}", crate::words::comma(), crate::words::said("today"));
+        }
+        let entries = crate::lists::days_of(&format!("{}-{:02}-", now.wYear, now.wMonth)).iter().filter(|d| **d == day).count();
+        if entries > 0 {
+            says += &format!("{}{}", crate::words::comma(), crate::words::count("{} entries", entries as u64));
+        }
+        says
+    }
+
     /// What is here for a screen reader.
     fn spoken(&self, shape: Rect) {
         if crate::speak::asked() {
@@ -1784,14 +1800,23 @@ impl Notch {
                     Hit::Next => "Next",
                     Hit::Sound => "Volume",
                     Hit::Mute => "Mute",
+                    // A screen without a brightness to set has the way to the night light in this place.
+                    Hit::Light if self.bright.is_none() => {
+                        p.name = format!("{}, {}", crate::words::said("Night light"), crate::words::said(if crate::system::warm_known() == Some(true) { "On" } else { "Off" }));
+                        return;
+                    }
                     Hit::Light => "Brightness",
+                    Hit::Day(day) => {
+                        p.name = self.day_said(day);
+                        return;
+                    }
                     Hit::Foot(n) => ["Search", "Settings", "Power", "Background apps"][n.min(3)],
                     Hit::Gone(_) => "Remove",
                     // Several of them stand here: each says what it is the rest of.
                     Hit::Arrow(i) => {
                         let of = match i {
                             6 => crate::words::said("Volume").into_owned(),
-                            7 => crate::words::said("Brightness").into_owned(),
+                            7 => crate::words::said(if self.bright.is_none() { "Night light" } else { "Brightness" }).into_owned(),
                             _ => self.zones.iter().find(|z| z.1 == Hit::Tile(i)).map(|z| self.canvas.words_on(z.0)).unwrap_or_default(),
                         };
                         p.name = format!("{}, {}", of.split(", ").next().unwrap_or_default(), crate::words::said("More"));
@@ -1800,7 +1825,7 @@ impl Notch {
                     _ => return,
                 };
                 p.name = name.into();
-                if matches!(hit, Hit::Sound | Hit::Light) {
+                if hit == Hit::Sound && self.given.now.volume.is_some() || hit == Hit::Light {
                     p.kind = crate::speak::Kind::Slider;
                     p.says = if hit == Hit::Light { self.bright } else { self.given.now.volume.map(|v| v as u32) }.map_or(String::new(), |v| format!("{v}%"));
                 }

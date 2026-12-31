@@ -20,7 +20,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
-use windows::Win32::UI::Shell::{DESKTOP_WALLPAPER_POSITION, DWPOS_FILL, DesktopWallpaper, FOLDERID_Pictures, IDesktopWallpaper};
+use windows::Win32::UI::Shell::{DESKTOP_SLIDESHOW_OPTIONS, DESKTOP_WALLPAPER_POSITION, DSS_SLIDESHOW, DWPOS_FILL, DesktopWallpaper, FOLDERID_Pictures, IDesktopWallpaper, SHCreateShellItemArrayFromIDLists, SHParseDisplayName, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -251,6 +251,80 @@ fn before_file() -> String {
     join(&crate::settings::folder(), "wallpaper-before.txt")
 }
 
+/// Windows' own copies of what is on the desktop: written over as soon as another picture is put there.
+fn windows_copy(d: Option<&IDesktopWallpaper>, id: &str, each: bool) -> Option<Vec<u8>> {
+    let folder = join(&std::env::var("APPDATA").ok()?, "Microsoft\\Windows\\Themes");
+    let read = |name: &str| std::fs::read(join(&folder, name)).ok().filter(|b| ending(b).is_some());
+    let place = d.filter(|_| each && !id.is_empty()).and_then(|d| unsafe { (0..d.GetMonitorDevicePathCount().ok()?).position(|i| d.GetMonitorDevicePathAt(i).is_ok_and(|p| taken(p) == id)) });
+    place.and_then(|n| read(&format!("Transcoded_{n:03}")).or_else(|| read(&format!("TranscodedWallpaper_{n:03}")))).or_else(|| read("TranscodedWallpaper"))
+}
+
+/// What a file of a picture ends with, by how it begins. None: no picture that Windows puts on the desktop.
+fn ending(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, ..] => Some("jpg"),
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [b'B', b'M', ..] => Some("bmp"),
+        [b'G', b'I', b'F', ..] => Some("gif"),
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => Some("tif"),
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => Some("heic"),
+        _ => None,
+    }
+}
+
+/// A copy of the picture of a screen in Dockt's own folder: people clear out their downloads, and Windows' own copy goes
+/// with the next picture. Empty when there is nothing to copy.
+fn own_copy(path: &str, copy: impl FnOnce() -> Option<Vec<u8>>, id: &str) -> String {
+    let small = std::fs::metadata(path).is_ok_and(|m| m.len() < 64 << 20);
+    let Some(bytes) = small.then(|| std::fs::read(path).ok()).flatten().filter(|b| ending(b).is_some()).or_else(copy) else { return String::new() };
+    let stem = format!("wallpaper-own-{:08x}", id.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)));
+    let to = join(&crate::settings::folder(), &format!("{stem}.{}", ending(&bytes).unwrap_or("jpg")));
+    if crate::base::keep(&to, &bytes).is_err() {
+        return String::new();
+    }
+    // One of an earlier time with another ending.
+    for old in ["jpg", "png", "bmp", "gif", "tif", "heic"].map(|e| join(&crate::settings::folder(), &format!("{stem}.{e}"))) {
+        if old != to {
+            _ = std::fs::remove_file(old);
+        }
+    }
+    to
+}
+
+/// The pictures Windows changes by itself, when it does: how, how often, and the folder or the files.
+fn slides(d: &IDesktopWallpaper) -> Option<String> {
+    unsafe {
+        if d.GetStatus().ok()?.0 & DSS_SLIDESHOW.0 == 0 {
+            return None;
+        }
+        let all = d.GetSlideshow().ok()?;
+        let paths: Vec<String> = (0..all.GetCount().ok()?.min(500)).filter_map(|i| Some(taken(all.GetItemAt(i).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?))).collect();
+        let (mut how, mut tick) = (DESKTOP_SLIDESHOW_OPTIONS(0), 0u32);
+        _ = d.GetSlideshowOptions(&mut how, &mut tick);
+        (!paths.is_empty()).then(|| format!("{}\t{tick}\t{}", how.0, paths.join("\t")))
+    }
+}
+
+fn slides_back(d: &IDesktopWallpaper, said: &str) -> bool {
+    unsafe {
+        let mut parts = said.split('\t');
+        let (Some(how), Some(tick)) = (parts.next().and_then(|n| n.parse().ok()), parts.next().and_then(|n| n.parse().ok())) else { return false };
+        let ids: Vec<*const windows::Win32::UI::Shell::Common::ITEMIDLIST> = parts
+            .filter_map(|path| {
+                let mut id = std::ptr::null_mut();
+                SHParseDisplayName(&h(path), None, &mut id, 0, None).ok()?;
+                Some(id as *const _)
+            })
+            .collect();
+        let done = !ids.is_empty() && SHCreateShellItemArrayFromIDLists(&ids).is_ok_and(|all| d.SetSlideshow(&all).is_ok());
+        if done && tick > 0 {
+            _ = d.SetSlideshowOptions(DESKTOP_SLIDESHOW_OPTIONS(how), tick);
+        }
+        ids.iter().for_each(|id| CoTaskMemFree(Some(*id as *const _)));
+        done
+    }
+}
+
 /// Remembers the person's own picture before one from here takes its place. One of ours is never "their own".
 fn remember() {
     let on = now_on();
@@ -263,11 +337,21 @@ fn remember() {
     // A screen that wears one of ours already keeps what was remembered for it.
     let before = std::fs::read_to_string(before_file()).unwrap_or_default();
     let known = |id: &str| before.lines().filter_map(|l| l.split_once('\t')).find(|l| l.0 == id).map(|l| l.1.to_string());
-    let way = desktop().and_then(|d| unsafe { d.GetPosition() }.ok()).map_or(DWPOS_FILL.0, |p| p.0);
+    let d = desktop();
+    let way = d.as_ref().and_then(|d| unsafe { d.GetPosition() }.ok()).map_or(DWPOS_FILL.0, |p| p.0);
     let mut out = format!("{way}\r\n");
+    let mixed = on.iter().any(|(_, path)| is_ours(path));
+    if let Some(slides) = if mixed { known("slides") } else { d.as_ref().and_then(slides) } {
+        out += &format!("slides\t{slides}\r\n");
+    }
+    let each = on.iter().any(|o| o.1 != on[0].1);
     for (id, path) in on {
-        let path = if is_ours(&path) { known(&id).unwrap_or(path) } else { path };
-        out += &format!("{id}\t{path}\r\n");
+        let line = match known(&id) {
+            Some(line) if is_ours(&path) => line,
+            _ if path.is_empty() || is_ours(&path) => path,
+            _ => format!("{path}\t{}", own_copy(&path, || windows_copy(d.as_ref(), &id, each), &id)),
+        };
+        out += &format!("{id}\t{line}\r\n");
     }
     _ = crate::base::keep(before_file(), out);
 }
@@ -277,32 +361,62 @@ pub fn can_go_back() -> bool {
     std::path::Path::new(&before_file()).exists()
 }
 
-/// The person's own picture is on the desktop again, as it was.
+/// The person's own picture is on the desktop again, as it was. False: neither its file nor a copy of it is there.
 pub fn go_back(done: impl FnOnce(bool) + Send + 'static) {
     still();
     std::thread::spawn(move || {
         let _com = Com::start();
-        let text = std::fs::read_to_string(before_file()).unwrap_or_default();
-        let mut lines = text.lines();
-        let way: i32 = lines.next().and_then(|w| w.parse().ok()).unwrap_or(DWPOS_FILL.0);
-        let Some(d) = desktop() else { return done(false) };
-        let mut fine = false;
-        for (id, path) in lines.filter_map(|l| l.split_once('\t')).filter(|(id, path)| std::path::Path::new(path).exists() || path.is_empty() && id.is_empty()) {
-            if path.is_empty() {
-                // There was only a colour.
+        done(back_again());
+    });
+}
+
+fn back_again() -> bool {
+    let there = |path: &str| std::path::Path::new(path).is_file();
+    let text = std::fs::read_to_string(before_file()).unwrap_or_default();
+    let mut lines = text.lines();
+    let way: i32 = lines.next().and_then(|w| w.parse().ok()).unwrap_or(DWPOS_FILL.0);
+    let Some(d) = desktop() else { return false };
+    let (mut fine, mut moves) = (false, false);
+    for (id, rest) in lines.filter_map(|l| l.split_once('\t')) {
+        if id == "slides" {
+            moves = slides_back(&d, rest);
+            continue;
+        }
+        let (path, copy) = rest.split_once('\t').unwrap_or((rest, ""));
+        if moves {
+            continue;
+        }
+        if path.is_empty() {
+            // There was only a colour.
+            if id.is_empty() {
                 let none = [0u16; 1];
                 fine |= unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(none.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }.is_ok();
-                continue;
             }
+            continue;
+        }
+        // Windows' own copy holds the picture of now, not the one of then.
+        let gone = !there(path) || path.to_lowercase().contains("\\microsoft\\windows\\themes\\");
+        let path = if gone && there(copy) { copy } else { path };
+        if there(path) {
             let name = h(id);
             fine |= unsafe { d.SetWallpaper(if id.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) }, &h(path)) }.is_ok();
         }
-        if fine {
-            unsafe { _ = d.SetPosition(DESKTOP_WALLPAPER_POSITION(way)) };
-            _ = std::fs::remove_file(before_file());
-        }
-        done(fine);
-    });
+    }
+    if fine || moves {
+        unsafe { _ = d.SetPosition(DESKTOP_WALLPAPER_POSITION(way)) };
+        _ = std::fs::remove_file(before_file());
+    }
+    fine || moves
+}
+
+/// For the tests: puts one of Dockt's own there, or goes back, and writes into `papers.txt` how it went.
+pub fn try_out(which: &str) {
+    let _com = Com::start();
+    let went = match which.parse::<usize>() {
+        Ok(n) => own_ones().get(n).map_or(String::new(), |w| work(w, Job::Set, 0, screen()).0),
+        Err(_) => format!("back {}", back_again()),
+    };
+    _ = std::fs::write(join(&crate::settings::folder(), "papers.txt"), format!("{went}\r\n{:?}\r\n{}", now_on(), std::fs::read_to_string(before_file()).unwrap_or_default()));
 }
 
 /// "Dockt wallpapers" in the menu of the desktop, where wallpapers are looked for. `on` false takes it away again.

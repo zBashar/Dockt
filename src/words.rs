@@ -62,6 +62,7 @@ pub fn measured(figure: impl std::fmt::Display, unit: &str) -> String {
 const COUNTS: &[(&str, &str, [&str; 4])] = &[
     ("{} files", "1 file", ["ملف واحد", "ملفان", "{} ملفات", "{} ملفًا"]),
     ("{} minutes", "1 minute", ["دقيقة واحدة", "دقيقتان", "{} دقائق", "{} دقيقة"]),
+    ("{} entries", "1 entry", ["بند واحد", "بندان", "{} بنود", "{} بندًا"]),
     ("{} hours", "1 hour", ["ساعة واحدة", "ساعتان", "{} ساعات", "{} ساعة"]),
     ("Timer for {} minutes", "Timer for 1 minute", ["مؤقّت لمدة دقيقة واحدة", "مؤقّت لمدة دقيقتين", "مؤقّت لمدة {} دقائق", "مؤقّت لمدة {} دقيقة"]),
     ("Full moon in {} days", "Full moon tomorrow", ["البدر غدًا", "البدر بعد يومين", "البدر بعد {} أيام", "البدر بعد {} يومًا"]),
@@ -1174,6 +1175,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Windows", "Windows"),
     ("Dockt", "Dockt"),
     ("Today", "اليوم"),
+    ("today", "اليوم"),
     ("{} more than yesterday", "أكثر من أمس بـ {}"),
     ("{} less than yesterday", "أقل من أمس بـ {}"),
     ("{}% lit  ·  day {} of 29", "مضاء {}%  ·  اليوم {} من 29"),
@@ -1378,6 +1380,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Use wallpaper", "استخدام الخلفية"),
     ("Applying...", "جارٍ التطبيق..."),
     ("By Dockt, drawn for your screen", "من Dockt، مرسومة لشاشتك"),
+    ("Couldn't restore your wallpaper, its file is gone", "تعذّرت استعادة خلفيتك، فملفها لم يعد موجودًا"),
     ("Restore my wallpaper", "استعادة خلفيتي"),
     ("More wallpapers", "المزيد من الخلفيات"),
     ("Live wallpapers", "خلفيات متحركة"),

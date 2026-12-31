@@ -200,11 +200,20 @@ pub struct Reply {
     pub hint: String,
 }
 
-/// A number of four to eight figures in a text that speaks of a code.
+/// A number of four to eight figures in a text that speaks of a code; also one written in two halves ("482 913").
 pub fn code(text: &str) -> String {
     let lower = text.to_lowercase();
-    if !["code", "otp", "verification", "passcode", "pin", "رمز", "كود", "التحقق"].iter().any(|w| lower.contains(w)) {
+    // Whole words: "shopping" speaks of no PIN, and a barcode is none to sign in with.
+    let speaks = lower.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "code" | "codes" | "otp" | "verification" | "passcode" | "pin")) || ["رمز", "كود", "التحقق"].iter().any(|w| lower.contains(w));
+    if !speaks {
         return String::new();
+    }
+    let text: String = text.chars().map(|c| char::from_digit(match c { '٠'..='٩' => c as u32 - '٠' as u32, '۰'..='۹' => c as u32 - '۰' as u32, _ => 10 }, 10).unwrap_or(c)).collect();
+    let all: Vec<char> = text.chars().collect();
+    let figures = |at: usize| all.get(at..at + 3).is_some_and(|p| p.iter().all(char::is_ascii_digit));
+    let ends = |at: Option<usize>| at.and_then(|at| all.get(at)).is_none_or(|c| !c.is_ascii_digit() && !matches!(c, '-' | '+'));
+    if let Some(at) = (0..all.len().saturating_sub(6)).find(|&at| figures(at) && matches!(all[at + 3], ' ' | '-') && figures(at + 4) && ends(at.checked_sub(1)) && ends(Some(at + 7)) && !(at > 1 && all[at - 1] == ' ' && all[at - 2].is_ascii_digit()) && !(all.get(at + 7) == Some(&' ') && all.get(at + 8).is_some_and(char::is_ascii_digit))) {
+        return all[at..at + 7].iter().filter(|c| c.is_ascii_digit()).collect();
     }
     let mut run = String::new();
     for c in text.chars().chain([' ']) {
@@ -593,6 +602,13 @@ pub fn try_out() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_code_is_one() {
+        for (text, is) in [("Your code is 482913", "482913"), ("G-482913 is your verification code.", "482913"), ("Your code: 482 913.", "482913"), ("Use 482-913 as your PIN", "482913"), ("رمز التحقق ٤٨٢٩", "4829"), ("Shopping: order 48291 is on its way", ""), ("Call 555 123 4567 for a code", "4567"), ("Barcode 48291", "")] {
+            assert_eq!(code(text), is, "{text}");
+        }
+    }
 
     #[test]
     fn a_notification_is_read_whole() {

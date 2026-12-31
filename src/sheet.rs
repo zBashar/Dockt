@@ -65,8 +65,6 @@ fn rest_words(seconds: u32) -> String {
 const PAD: f32 = 16.;
 /// The cards of the day: today, the month with its six weeks, and what waits.
 const TODAY: f32 = 2. * crate::rules::CARD_PAD + 78.;
-/// The line with the other calendar, which stands in its place within the notch.
-const OTHER: f32 = 26.;
 const WEEK: f32 = 32.;
 const MONTH: f32 = 2. * crate::rules::CARD_PAD + 34. + 24. + 6. * WEEK;
 
@@ -191,6 +189,13 @@ struct Host {
     from: Rect,
     at: RECT,
     push: f32,
+}
+
+impl Host {
+    /// How tall the page is that lies in the notch, in units.
+    fn tall(&self, scale: f32) -> f32 {
+        (self.at.bottom - self.at.top) as f32 / scale
+    }
 }
 
 /// The lengths offered for quiet and for staying awake, in minutes; 0 is until somebody ends it.
@@ -712,8 +717,19 @@ impl Sheet {
             let rows = self.tiles().len().div_ceil(2) as f32;
             2. * PAD + rows * 64. + (rows - 1.) * gap + 14. + 36. + if self.bright.is_some() { 36. + 22. } else { 0. } + if song { 22. + 58. } else { 0. }
         } else {
-            2. * PAD + if self.host.is_some() { OTHER } else { TODAY + gap } + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
+            2. * PAD + if self.host.is_some() { 0. } else { TODAY + gap } + self.month_tall() + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
+    }
+
+    /// How tall a week of the calendar is. Within the notch six of them fit into what is seen of the page at once: the whole
+    /// month is there without scrolling, today above all.
+    fn week_tall(&self) -> f32 {
+        // 44: the way back over it. 6: a little of what follows shows that there is more.
+        self.host.map_or(WEEK, |h| ((h.tall(self.canvas.scale()) - 44. - PAD - (MONTH - 6. * WEEK) - 6.) / 6.).clamp(22., WEEK))
+    }
+
+    fn month_tall(&self) -> f32 {
+        MONTH - 6. * (WEEK - self.week_tall())
     }
 
     /// After something on the panel changed: the surface goes to its new height, the edge at the bar stays.
@@ -2639,9 +2655,9 @@ impl Sheet {
         // together on one side of the month's name, whichever way the line is read.
         let hijri = crate::bar::hijri_of(Some(&SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: today as u16, ..Default::default() }));
         if self.host.is_some() {
-            // Within the notch the time and the day stand large right above: only the other calendar is new here.
-            self.canvas.text(&hijri, rect(l + 2., y - 4., r, y + OTHER - 4.), Font::Small, second);
-            y += OTHER;
+            // Within the notch the time and the day stand large right above: only the other calendar is new here. It stands
+            // beside the way back.
+            self.canvas.text_in(&hijri, rect(l + 90., whole.t + PAD - 44., r - 4., whole.t + PAD - 12.), Font::Small, second, Align::Right, false);
         } else {
             let card = rect(l, y, r, y + TODAY);
             self.plate(card, None, crate::rules::CARD, false);
@@ -2664,7 +2680,7 @@ impl Sheet {
 
         // ---- the month
         self.group(1);
-        let card = rect(l, y, r, y + MONTH);
+        let (card, week) = (rect(l, y, r, y + self.month_tall()), self.week_tall());
         self.plate(card, None, crate::rules::CARD, false);
         let (cl, cr) = (card.l + p, card.r - p);
         let mut cy = card.t + p;
@@ -2694,7 +2710,7 @@ impl Sheet {
         // stays, so that nothing jumps from month to month.
         for place in 0..((first + length + 6) / 7) * 7 {
             let day = place - first + 1;
-            let c = rect(cl + (place % 7) as f32 * cell, cy + (place / 7) as f32 * WEEK, cl + (place % 7 + 1) as f32 * cell, cy + (place / 7 + 1) as f32 * WEEK);
+            let c = rect(cl + (place % 7) as f32 * cell, cy + (place / 7) as f32 * week, cl + (place % 7 + 1) as f32 * cell, cy + (place / 7 + 1) as f32 * week);
             if day < 1 || day > length {
                 let other = if day < 1 { length_before + day } else { day - length };
                 self.canvas.text_in(&other.to_string(), c, Font::Body, alpha(look.text, look.text.a * 0.22), Align::Center, false);
@@ -2703,15 +2719,16 @@ impl Sheet {
             let is_today = self.month == 0 && day == today;
             if is_today {
                 let (cx, cy) = ((c.l + c.r) / 2., (c.t + c.b) / 2.);
+                let half = (week / 2. - 1.).min(14.);
                 if self.square {
-                    self.canvas.fill(rect(cx - 14., cy - 14., cx + 14., cy + 14.), look.accent, 0.);
+                    self.canvas.fill(rect(cx - half, cy - half, cx + half, cy + half), look.accent, 0.);
                 } else {
-                    self.canvas.circle(dot(cx, cy), 14., look.accent);
+                    self.canvas.circle(dot(cx, cy), half, look.accent);
                 }
             }
             self.canvas.text_in(&day.to_string(), c, if is_today { Font::Strong } else { Font::Body }, if is_today { look.on_accent } else { look.text }, Align::Center, false);
         }
-        y += MONTH + gap;
+        y += self.month_tall() + gap;
 
         // ---- the notifications that wait
         self.group(4);

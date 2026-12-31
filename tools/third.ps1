@@ -112,6 +112,23 @@ foreach ($ask in @("recycle bin", "Recycle Bin"), @("dark mode", "Dark mode"), @
 foreach ($c in "notepad".ToCharArray()) { [void][W]::PostMessageW($find, 0x102, [IntPtr][int]$c, $none) }; Start-Sleep 2; $r = Rect "DocktFind"; Press (($r.l + $r.r) / 2 - 200) ($r.t + 140) $true; Start-Sleep 1; Picture "third-find-menu"
 Check ([W]::IsWindowVisible((Window "DocktMenu")) -and [W]::IsWindowVisible($find)) "a right press on a result brings its menu, and the search stays"
 [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1; Check ([W]::IsWindowVisible($find) -and -not [W]::IsWindowVisible((Window "DocktMenu"))) "Escape closes that menu alone"; [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1; Check (-not [W]::IsWindowVisible($find)) "and the next one the search"
+# The page of the day in the notch: the whole month without scrolling.
+Mouse 60 700; Start-Sleep 2; Mouse 960 8; Start-Sleep 2; Press 960 60 $false; Start-Sleep 1; Picture "third-month"; Esc; Mouse 60 700; Start-Sleep 2
+# The person's own wallpaper comes back: with its file gone, a plain colour, and pictures that change by themselves.
+Add-Type -ReferencedAssemblies System.Runtime.InteropServices @"
+using System; using System.Runtime.InteropServices;
+public static class P { [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d); public static bool Set(string f) { return SystemParametersInfoW(20, 0, f, 3); } }
+"@
+function Paper($which) { Remove-Item "$env:DOCKT_FOLDER\papers.txt" -ErrorAction SilentlyContinue; Start-Process $Exe "--paper", $which -Wait; Start-Sleep 3; @(Get-Content "$env:DOCKT_FOLDER\papers.txt" -ErrorAction SilentlyContinue) }
+function Colour { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; $b = New-Object Drawing.Bitmap 1, 1; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(1700, 850, 0, 0, $b.Size); $g.Dispose(); $b.GetPixel(0, 0) }
+$was = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; $mine = "$env:TEMP\my own.png"; $b = New-Object Drawing.Bitmap 1920, 1080; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(200, 30, 60)); $g.Dispose(); $b.Save($mine)
+foreach ($kind in "kept", "gone") {
+  [void][P]::Set($mine); Start-Sleep 3; if ($kind -eq "gone") { Remove-Item $mine }
+  $put = Paper 0; $put; $seen = Colour; Check ("$($put[0])" -like "Wallpaper applied*" -and $seen.R -ne 200) "ours is on the desktop: $seen"
+  $back = Paper "back"; $back; $seen = Colour; Check ("$($back[0])" -eq "back true" -and [math]::Abs($seen.R - 200) -lt 6 -and [math]::Abs($seen.G - 30) -lt 6) "the own wallpaper is back, its file $kind`: $seen"
+}
+[void][P]::Set(""); Start-Sleep 2; $plain = Colour; $put = Paper 0; $put; $back = Paper "back"; $back; $seen = Colour; Check ("$($back[0])" -eq "back true" -and $seen -eq $plain) "a plain colour is back: $plain, $seen"
+[void][P]::Set($was); Start-Sleep 2
 # Words on small cards, Arabic, and high contrast.
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\alarms.txt", ""); Begin "language=ar`r`n" "clock`t1500`t160`t1`r`nnotes`t1500`t500`t1`r`nworld`t60`t160`t0`r`ntodo`t60`t400`t0`r`ncalendar`t400`t160`t0`r`n"
 $r = Rect "DocktDesk"; Press 1600 560 $false; Picture "third-arabic"; [Windows.Forms.SendKeys]::SendWait("{ESC}")

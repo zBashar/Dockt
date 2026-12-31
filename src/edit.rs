@@ -2218,7 +2218,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_PAPERED => {
                 with(|e| {
-                    e.paper = w.0;
+                    e.papers.gone = w.0 == papers_page::GONE;
+                    e.paper = if e.papers.gone { 0 } else { w.0 };
                     e.papered();
                     e.redraw();
                 });

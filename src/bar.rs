@@ -876,8 +876,17 @@ pub fn ramadan() -> bool {
 }
 
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
+    date_of(None, locale, shape)
+}
+
+/// A day with its name and its month: "Thursday 31 December".
+pub fn day_long(when: &windows::Win32::Foundation::SYSTEMTIME) -> String {
+    date_of(Some(when), crate::words::locale(), w!("dddd d MMMM"))
+}
+
+fn date_of(when: Option<&windows::Win32::Foundation::SYSTEMTIME>, locale: PCWSTR, shape: PCWSTR) -> String {
     let mut date = [0u16; 96];
-    unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, shape, Some(&mut date), None) };
+    unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), when.map(|w| w as *const _), shape, Some(&mut date), None) };
     crate::words::dated(text(&date))
 }
 
@@ -3274,6 +3283,7 @@ pub fn run() {
         Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
         Some("--eye") => return crate::eye::watch(arguments.get(1).map_or("eye.txt", String::as_str), arguments.get(2).and_then(|a| a.parse().ok()).unwrap_or(5.)),
         Some("--notes") => return crate::notes::try_out(),
+        Some("--paper") if std::env::var("DOCKT_FOLDER").is_ok() => return crate::walls::try_out(arguments.get(1).map_or("", String::as_str)),
         Some("--contrast") => {
             _ = std::fs::write(join(&folder(), "contrast.txt"), crate::look::contrast_report());
             return;
