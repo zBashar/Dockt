@@ -323,7 +323,12 @@ fn keep_folders(n: usize, all: &[String]) {
 
 fn add_folder(n: usize, folder: &str) {
     let mut all = folders(n);
-    if !all.iter().any(|f| f.eq_ignore_ascii_case(folder)) && all.len() < 8 {
+    if all.iter().any(|f| f.eq_ignore_ascii_case(folder)) {
+        return;
+    }
+    if all.len() >= 8 {
+        crate::notch::says(0xE8B7, "8 folders at most");
+    } else {
         all.push(folder.to_string());
         keep_folders(n, &all);
     }

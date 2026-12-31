@@ -317,6 +317,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("May sleep", "السكون مسموح"),
     ("Tiling on", "الترتيب مُفعّل"),
     ("Tiling off", "الترتيب متوقف"),
+    ("8 folders at most", "8 مجلدات كحد أقصى"),
     ("Open an app…", "فتح تطبيق…"),
     ("Play or pause", "تشغيل أو إيقاف مؤقت"),
     ("Hot corners on screen {}", "زوايا الشاشة {}"),
