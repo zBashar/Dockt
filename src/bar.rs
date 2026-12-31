@@ -3219,6 +3219,7 @@ pub fn run() {
     if (early || arguments.first().is_some_and(|a| a == "--run")) && taskbar::running() {
         return crate::began::done("left, a bar is there");
     }
+    crate::look::early();
     // Should the program ever stop on a fault of its own, the reason is left in a small file for whoever looks into it.
     std::panic::set_hook(Box::new(|what| {
         _ = std::fs::write(join(&folder(), "crash.txt"), format!("{} {what}", crate::VERSION));
@@ -3247,9 +3248,11 @@ pub fn run() {
                 }
             }
         }
+        crate::began::step("alone");
         let _com = Com::start();
         update::sweep_old_versions();
         crate::backup::begin();
+        crate::began::step("tidy");
         let settings = Settings::load();
         crate::words::choose(&settings.language);
         crate::fit::set(settings.fits());
@@ -3259,6 +3262,7 @@ pub fn run() {
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 48, None, None, Some(instance.into()), None) else { return };
         let theme = settings.theme_of(crate::settings::NOTCH);
+        crate::began::step("window");
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
         crate::began::step("canvas");
         let (keys, key_end) = channel();

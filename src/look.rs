@@ -938,19 +938,43 @@ thread_local! {
     static KNOWN: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The device that is being made since the program began.
+static EARLY: std::sync::Mutex<Option<std::thread::JoinHandle<Option<ID3D11Device>>>> = std::sync::Mutex::new(None);
+
+fn device() -> Option<ID3D11Device> {
+    let mut d3d: Option<ID3D11Device> = None;
+    for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
+        if unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None) }.is_ok() {
+            break;
+        }
+    }
+    d3d
+}
+
+/// Right after a sign-in the graphics driver and the list of fonts come from a cold disk. Both are asked for at once,
+/// beside the rest of the start; the first window then takes the device that is made here.
+pub fn early() {
+    *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::spawn(|| {
+        let made = device();
+        crate::began::step("(device)");
+        made
+    }));
+    std::thread::spawn(|| {
+        if let Ok(write) = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) } {
+            _ = installed(&write, &["Segoe Fluent Icons"]);
+        }
+        crate::began::step("(fonts)");
+    });
+}
+
 /// One device for all the windows of a thread. One that the graphics card took away is made anew.
 fn shared_device(factory: &ID2D1Factory1) -> Result<(ID3D11Device, ID2D1Device)> {
     unsafe {
         if let Some(d) = DEVICE.with(|d| d.borrow().clone()).filter(|d| d.0.GetDeviceRemovedReason().is_ok()) {
             return Ok(d);
         }
-        let mut d3d: Option<ID3D11Device> = None;
-        for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-            if D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None).is_ok() {
-                break;
-            }
-        }
-        let d3d = d3d.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
+        let early = EARLY.lock().unwrap_or_else(|e| e.into_inner()).take().and_then(|t| t.join().ok().flatten());
+        let d3d = early.or_else(device).ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
         let dxgi: IDXGIDevice1 = d3d.cast()?;
         let made = (d3d, factory.CreateDevice(&dxgi)?);
         DEVICE.with(|d| *d.borrow_mut() = Some(made.clone()));
@@ -1067,6 +1091,7 @@ impl Canvas {
                 pressed: Cell::new(None),
             };
             canvas.set_fonts(theme)?;
+            crate::began::first("letters");
             canvas.known();
             if plain || canvas.compose().is_err() {
                 canvas.composed.set(false);
