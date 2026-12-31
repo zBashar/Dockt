@@ -1079,6 +1079,14 @@ pub fn keyboard() -> u16 {
     }
 }
 
+/// The letter this key writes in the language the keyboard writes now, in small. None: it writes no letter.
+pub fn letter(key: u32) -> Option<char> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyExW};
+    let said = unsafe { MapVirtualKeyExW(key, MAPVK_VK_TO_CHAR, Some(writing().1)) };
+    // The highest bit says that it only waits for the next key.
+    char::from_u32(said & 0x7FFF_FFFF).filter(|c| said >> 31 == 0 && c.is_alphabetic()).and_then(|c| c.to_lowercase().next())
+}
+
 /// Its short name, as people know it from the keys: EN, FR, and for Arabic its own letter.
 pub fn keyboard_name(language: u16) -> String {
     if language & 0x3FF == 1 {

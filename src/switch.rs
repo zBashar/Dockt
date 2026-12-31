@@ -459,7 +459,9 @@ struct Switch {
     /// Where the frame of the chosen card is right now: it glides to the chosen one.
     glide: Option<[f32; 4]>,
     glide_at: u64,
+    /// What is typed, in the letters of the keyboard's language, and the same keys in Latin ones: either finds a name.
     typed: String,
+    latin: String,
     thumbs: Vec<isize>,
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
@@ -526,8 +528,9 @@ impl Switch {
         self.top = settings.top;
         (self.born, self.gone, self.hot) = (ticks(), 0, None);
         _ = self.canvas.set_fonts(&theme);
-        self.all = tasks::open_windows().into_iter().map(|(window, title, program, path)| Card { window, lower: format!("{} {}", title.to_lowercase(), program.to_lowercase()), title, program, path }).collect();
+        self.all = tasks::open_windows().into_iter().map(|(window, title, program, path)| Card { window, lower: crate::words::letters(&format!("{title} {program}")).to_lowercase(), title, program, path }).collect();
         self.typed.clear();
+        self.latin.clear();
         self.filter();
         // The window before this one is one press away.
         self.chosen = if self.shown.len() > 1 { 1 } else { 0 };
@@ -541,8 +544,9 @@ impl Switch {
     }
 
     fn filter(&mut self) {
-        let words: Vec<&str> = self.typed.split_whitespace().collect();
-        self.shown = (0..self.all.len()).filter(|&i| words.iter().all(|w| self.all[i].lower.contains(w))).collect();
+        let typed = crate::words::letters(&self.typed);
+        let found = |typed: &str, i: usize| typed.split_whitespace().all(|w| self.all[i].lower.contains(w));
+        self.shown = (0..self.all.len()).filter(|&i| found(&typed, i) || found(&self.latin, i) && !self.latin.trim().is_empty()).collect();
         self.chosen = 0;
         self.glide = None;
         self.lay_out();
@@ -688,10 +692,12 @@ impl Switch {
             VK_UP => self.step(-columns),
             VK_BACK => {
                 self.typed.pop();
+                self.latin.pop();
                 self.filter();
             }
             VK_SPACE => {
                 self.typed.push(' ');
+                self.latin.push(' ');
                 self.filter();
             }
             VK_DELETE => self.shut(self.chosen),
@@ -703,11 +709,15 @@ impl Switch {
                     self.close(true);
                 }
             }
-            _ if (0x30..=0x39).contains(&key) || (0x41..=0x5A).contains(&key) => {
-                self.typed.push((key as u8 as char).to_ascii_lowercase());
-                self.filter();
+            _ => {
+                let plain = ((0x30..=0x39).contains(&key) || (0x41..=0x5A).contains(&key)).then(|| (key as u8 as char).to_ascii_lowercase());
+                let own = if (0x30..=0x39).contains(&key) { plain } else { crate::system::letter(key).or(plain) };
+                if let Some(own) = own {
+                    self.typed.push(own);
+                    self.latin.push(plain.unwrap_or(own));
+                    self.filter();
+                }
             }
-            _ => {}
         }
     }
 
@@ -1010,7 +1020,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
+        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), latin: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);
