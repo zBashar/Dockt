@@ -239,13 +239,55 @@ pub fn open(file: &str, arguments: &str) -> bool {
     run(file, arguments)
 }
 
+/// The folder a program is started in: its own, as the File Explorer does it. Some look for their files where they are
+/// started, and Dockt itself often stands in a folder of Windows.
+pub fn place_of(file: &str) -> Option<windows::core::HSTRING> {
+    // A folder in the network may be away, and asking for it would take long.
+    if file.starts_with("\\\\") {
+        return None;
+    }
+    let file = std::path::Path::new(file);
+    (file.is_absolute() && file.is_file()).then(|| file.parent().map(|p| h(&p.to_string_lossy()))).flatten()
+}
+
+/// Something new was installed, or a variable was changed: what is started from here on gets the variables of now, as
+/// from the taskbar of Windows. Without this it would get those of the moment Dockt was started.
+pub fn variables_anew() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
+    use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock, SetEnvironmentVariableW};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token).is_err() {
+            return;
+        }
+        let mut block = std::ptr::null_mut();
+        if CreateEnvironmentBlock(&mut block, Some(token), false).is_ok() && !block.is_null() {
+            let mut at = block as *const u16;
+            while *at != 0 {
+                let line = PCWSTR(at).to_string().unwrap_or_default();
+                at = at.add(PCWSTR(at).len() + 1);
+                // The first letter may be a "=": such lines are Windows' own.
+                if let Some((name, value)) = line.split_once('=').filter(|l| !l.0.is_empty()) {
+                    _ = SetEnvironmentVariableW(PCWSTR(h(name).as_ptr()), PCWSTR(h(value).as_ptr()));
+                }
+            }
+            _ = DestroyEnvironmentBlock(block);
+        }
+        _ = CloseHandle(token);
+    }
+}
+
 fn run(file: &str, arguments: &str) -> bool {
+    let place = place_of(file);
     let (file, arguments) = (h(file), h(arguments));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_ASYNCOK | SEE_MASK_FLAG_LOG_USAGE | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: if arguments.is_empty() { PCWSTR::null() } else { PCWSTR(arguments.as_ptr()) },
+        lpDirectory: place.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };

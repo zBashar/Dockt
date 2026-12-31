@@ -232,6 +232,18 @@ pub fn read() {
     with(|s| s.settle());
 }
 
+/// Windows' desktop has started again and knows nothing of the strips: they ask for their room once more.
+pub fn again() {
+    with(|s| {
+        let top = s.top;
+        for x in &mut s.strips {
+            x.unplace();
+            x.place(top);
+        }
+    });
+    full();
+}
+
 /// Gives the room at the edge of each screen back, when Dockt goes.
 pub fn close() {
     with(|s| {
@@ -277,6 +289,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_TIMER => {
+                // Windows' own "show the desktop" puts the desktop above everything: the clock comes back above it.
+                let mut own = RECT::default();
+                if IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut own).is_ok() && crate::tasks::desktop_over((own.left + own.right) / 2, (own.top + own.bottom) / 2) {
+                    _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
                 with(|s| s.strips.iter().find(|x| x.hwnd == hwnd).map(|x| x.redraw()));
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -325,7 +342,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // A film or a game over the whole screen goes above it.
                 _ = SetWindowPos(hwnd, Some(if l.0 != 0 { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
-            WM_DISPLAYCHANGE => read(),
+            WM_DISPLAYCHANGE | WM_DPICHANGED => read(),
             WM_STATE => {
                 with(|s| {
                     let mut out = format!("strips {}\r\n", s.strips.len());

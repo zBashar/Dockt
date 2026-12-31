@@ -2529,6 +2529,7 @@ fn desktop_again() {
         b.place();
     });
     crate::dock::again();
+    crate::second::again();
     crate::live::read();
 }
 
@@ -3188,6 +3189,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The person chose other cursors or another size for them, or high contrast came or went.
                 if message == WM_SETTINGCHANGE && matches!(SYSTEM_PARAMETERS_INFO_ACTION(w.0 as u32), SPI_SETCURSORS | SPI_SETHIGHCONTRAST | SPI_SETCLIENTAREAANIMATION) || message == WM_THEMECHANGED {
                     crate::cursor::again();
+                }
+                if message == WM_SETTINGCHANGE && l.0 != 0 && w.0 == 0 && PCWSTR(l.0 as *const u16).to_string().is_ok_and(|s| s == "Environment") {
+                    crate::base::variables_anew();
                 }
                 with(|b| b.read_look());
             }

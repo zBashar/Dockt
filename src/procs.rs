@@ -143,6 +143,7 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
     let mut apps: HashMap<String, App> = HashMap::new();
     // Every process first: its number, the one that started it, its file, memory, time of the processor.
     let mut all: Vec<(u32, u32, String, u64, u64)> = Vec::new();
+    let mut born: HashMap<u32, u64> = HashMap::new();
     let windows: Vec<String> = crate::tasks::open_windows().into_iter().map(|w| w.3.to_lowercase()).collect();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
@@ -164,6 +165,7 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
             if path.is_empty() {
                 continue;
             }
+            born.insert(id, whole(made));
             all.push((id, parent, path, memory, used));
         }
         _ = CloseHandle(snap);
@@ -176,17 +178,29 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
         // One with a sign of its own by the clock is a program of its own, whoever started it.
         let signs = crate::tray::with_signs();
         let signed = |path: &str| signs.as_ref().is_some_and(|s| s.contains(&leaf(path).to_lowercase()));
+        // Start's list is read once; it says whether a press can open anything, and what is a program of its own.
+        static START: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+        let start = START.get_or_init(|| crate::find::programs().into_iter().map(|p| (p.lower, p.id.to_lowercase())).collect());
+        // A browser that a link in a chat has started is not a part of the chat: ending the chat must not end it. A
+        // helper lies in the folder of its program, or has neither a window nor a place in Start.
+        let alone = |path: &str, above: &str| {
+            let (path, above) = (path.to_lowercase(), above.to_lowercase());
+            let home = |p: &str| p.rsplit_once('\\').map_or(String::new(), |h| format!("{}\\", h.0));
+            let (own, over) = (home(&path), home(&above));
+            !own.starts_with(&over) && !over.starts_with(&own) && (windows.contains(&path) || start.iter().any(|p| p.1.ends_with(&format!("\\{}", leaf(&path)))))
+        };
         for (id, parent, path, memory, used) in &all {
             let mut top = path.clone();
-            let mut above = *parent;
+            let (mut above, mut below) = (*parent, *id);
             for _ in 0..8 {
                 if signed(&top) {
                     break;
                 }
                 match of(above) {
-                    Some(p) if p.0 != *id && !p.2.to_lowercase().starts_with(&system) && p.2.to_lowercase() != own => {
+                    // Windows gives numbers again: who came later cannot have started it.
+                    Some(p) if p.0 != *id && born.get(&p.0) <= born.get(&below) && !alone(&top, &p.2) && !p.2.to_lowercase().starts_with(&system) && p.2.to_lowercase() != own => {
                         top = p.2.clone();
-                        above = p.1;
+                        (above, below) = (p.1, p.0);
                     }
                     _ => break,
                 }
@@ -207,9 +221,6 @@ pub fn look(before: &[App], passed: u64) -> Vec<App> {
         GetSystemInfo(&mut info);
         let cores = info.dwNumberOfProcessors.max(1) as f32;
         let mut apps: Vec<App> = apps.into_values().collect();
-        // Start's list is read once; it only says whether a press can open anything.
-        static START: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-        let start = START.get_or_init(|| crate::find::programs().into_iter().map(|p| (p.lower, p.id.to_lowercase())).collect());
         for app in &mut apps {
             let (name, file) = (app.name.to_lowercase(), leaf(&app.path).to_lowercase());
             app.opens = app.window || signs.as_ref().is_none_or(|s| app.files.iter().any(|f| s.contains(f))) || start.iter().any(|p| p.0 == name || p.1.ends_with(&file));
@@ -234,8 +245,13 @@ pub fn background(apps: &[App]) -> Vec<App> {
 pub fn end(app: &App) {
     for &id in &app.ids {
         unsafe {
-            if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, id) {
-                _ = TerminateProcess(process, 1);
+            if let Ok(process) = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, id) {
+                // The number may belong to another program by now.
+                let mut name = [0u16; 520];
+                let mut len = name.len() as u32;
+                if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut len).is_ok() && app.files.contains(&leaf(&String::from_utf16_lossy(&name[..len as usize])).to_lowercase()) {
+                    _ = TerminateProcess(process, 1);
+                }
                 _ = CloseHandle(process);
             }
         }
