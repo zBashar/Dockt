@@ -650,7 +650,6 @@ pub static ASTRAY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// use. After a good half second the program that was used last gets it back, or the desktop when none is open.
 /// `lost`: since when it is so.
 pub fn find_front(lost: &mut u64) {
-    use windows::Win32::System::StationsAndDesktops::*;
     unsafe {
         let front = GetForegroundWindow();
         let mut cloaked = 0u32;
@@ -673,8 +672,9 @@ pub fn find_front(lost: &mut u64) {
         if GetGUIThreadInfo(0, &mut about).is_ok() && about.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE).0 != 0 {
             return;
         }
-        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) else { return };
-        _ = CloseDesktop(desktop);
+        if locked() {
+            return;
+        }
         *lost = now;
         let there = |w: &isize| {
             let w = HWND(*w as _);
@@ -685,6 +685,12 @@ pub fn find_front(lost: &mut u64) {
         ASTRAY.fetch_add(1, Ordering::Relaxed);
         show(to);
     }
+}
+
+/// The lock screen is up, or Windows asks for a yes with everything else dark: nobody sees the desktop.
+pub fn locked() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP).map(|d| _ = CloseDesktop(d)).is_err() }
 }
 
 /// The window in front, when it is one of the bar's.

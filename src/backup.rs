@@ -8,8 +8,8 @@ use crate::base::*;
 use std::io::{Read, Write};
 
 /// The files that go along, and the folders with pictures of one's own.
-const FILES: [&str; 29] = [
-    "settings.txt", "ways.txt", "pins.txt", "menu.txt", "folders.txt", "order.txt", "plain.txt", "drawn.txt", "sign.img", "own.txt", "layouts.txt", "cursors.txt", "shortcuts.txt", "panel-order.txt", "desk.txt", "desk-look.txt", "desk-screens.txt",
+const FILES: [&str; 30] = [
+    "settings.txt", "ways.txt", "pins.txt", "menu.txt", "folders.txt", "order.txt", "plain.txt", "drawn.txt", "sign.img", "own.txt", "layouts.txt", "lines.txt", "cursors.txt", "shortcuts.txt", "panel-order.txt", "desk.txt", "desk-look.txt", "desk-screens.txt",
     "note.txt", "world.txt", "photo.txt", "player.txt", "timer.txt", "todo.txt", "days.txt", "alarms.txt", "docks.txt", "dock-2.txt", "dock-3.txt", "dock-4.txt",
 ];
 const FOLDERS: [&str; 2] = ["icons", "own-cursors"];
@@ -251,11 +251,13 @@ fn clear(home: &str, which: Reset) {
         let text = crate::base::words_in(&settings).unwrap_or_default();
         _ = std::fs::write(&settings, text.lines().filter(|l| keep(l)).map(|l| format!("{l}\r\n")).collect::<String>());
     };
+    // What it was at the last start is not what is wanted back when little or nothing is left in the settings.
+    gone(&["settings-before.txt"]);
     match which {
         // The language is no matter of taste: who set it could not read the settings without it.
         Reset::Settings => {
             lines(|l| l.starts_with("language=") || l.starts_with("replace=") || l.starts_with("dock="));
-            gone(&["ways.txt", "shortcuts.txt", "panel-order.txt"]);
+            gone(&["ways.txt", "shortcuts.txt", "panel-order.txt", "lines.txt"]);
         }
         Reset::Dock => {
             lines(|l| !l.starts_with("dock_") && !l.starts_with("pack=") && !l.starts_with("fit="));

@@ -1459,7 +1459,7 @@ impl Bar {
             return;
         }
         self.full_screen = full;
-        crate::live::rest(full);
+        crate::live::rest(full || crate::system::saves());
         crate::dock::give_way(full, self.aside);
         crate::notch::give_way(full);
         if full {
@@ -2681,8 +2681,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 4 == 0 {
                         told_now();
                         alarms();
-                        // On a battery that is to be spared nothing moves on the desktop.
-                        crate::live::rest(b.full_screen || crate::system::saves());
+                        // On a battery that is to be spared nothing moves on the desktop, and none is seen while the PC is locked.
+                        crate::live::rest(b.full_screen || crate::system::saves() || tasks::locked());
                     }
                     // Another program made its style universal, or its language was chosen: Dockt takes it too.
                     if b.beat % 4 == 0 {
