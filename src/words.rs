@@ -69,6 +69,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Alarm", "منبه"),
     ("Alarms", "المنبهات"),
     ("Alignment", "المحاذاة"),
+    ("Another app uses {}", "تطبيق آخر يستخدم {}"),
     ("Another app uses these keys", "تطبيق آخر يستخدم هذه المفاتيح"),
     ("Always run as administrator", "التشغيل كمسؤول دائماً"),
     ("Appearance", "المظهر"),

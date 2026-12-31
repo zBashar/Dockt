@@ -369,7 +369,13 @@ impl Edit {
                 self.tap(r, Tap::Key(i));
             }
             y += tile::KEYS.len().div_ceil(2) as f32 * 44. + 4.;
-            self.chip(LEFT, y, "Reset shortcuts", Hit::Tile(Tap::Usual), false, false);
+            let x = self.chip(LEFT, y, "Reset shortcuts", Hit::Tile(Tap::Usual), false, false);
+            let others = tile::OTHERS.load(std::sync::atomic::Ordering::Relaxed);
+            let taken: Vec<String> = self.settings.tile_keys.iter().enumerate().filter(|(i, k)| others >> i & 1 == 1 && k.1 != 0).map(|(_, k)| key_name(*k)).collect();
+            if !taken.is_empty() {
+                let words = crate::words::with("Another app uses {}", &[&taken.join(", ")]);
+                self.canvas.text(&words, rect(x + 4., y, RIGHT, y + 28.), Font::Small, look.dim);
+            }
         }
     }
 

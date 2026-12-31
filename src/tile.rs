@@ -110,13 +110,16 @@ pub const KEYS: [(&str, u32, u32); 14] = [
     ("Move window up", 13, 0x26),
     ("Move window right", 13, 0x27),
     ("Move window down", 13, 0x28),
-    ("Take window out of tiling", 9, 0x46),
+    ("Take window out of tiling", 9, 0x4F),
     ("Next layout", 9, 0x4E),
     ("Tiling on or off", 9, 0x5A),
     ("Make main window", 9, 0x24),
     ("Main window wider", 9, 0xBB),
     ("Main window narrower", 9, 0xBD),
 ];
+
+/// Which of them another program has, one bit for each: the settings say so.
+pub static OTHERS: AtomicU32 = AtomicU32::new(0);
 
 /// The keys of the same things until December 2026.
 pub const KEYS_BEFORE: [(u32, u32); 14] = [(3, 0x25), (3, 0x26), (3, 0x27), (3, 0x28), (7, 0x25), (7, 0x26), (7, 0x27), (7, 0x28), (3, 0x46), (3, 0x4C), (3, 0x54), (3, 0x0D), (3, 0xBB), (3, 0xBD)];
@@ -2324,11 +2327,15 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             if plan.keys != keys {
                 (0..keys.len()).for_each(|i| _ = UnregisterHotKey(None, i as i32));
                 keys = plan.keys.clone();
+                let mut others = 0;
                 for (i, (with, key)) in keys.iter().enumerate().filter(|(_, k)| k.1 != 0) {
                     // Held down it says itself again only where that makes sense. One that is taken stays with its owner.
                     let again = if i >= 12 { HOT_KEY_MODIFIERS(0) } else { MOD_NOREPEAT };
-                    _ = RegisterHotKey(None, i as i32, HOT_KEY_MODIFIERS(*with) | again, *key);
+                    if RegisterHotKey(None, i as i32, HOT_KEY_MODIFIERS(*with) | again, *key).is_err() {
+                        others |= 1 << i;
+                    }
                 }
+                OTHERS.store(others, Ordering::Relaxed);
             }
             if tiles.gone.is_none() {
                 tiles.take(plan);
@@ -2397,12 +2404,12 @@ mod keys {
     #[test]
     fn only_untouched_keys_are_renewed() {
         let mut k = super::KEYS_BEFORE.to_vec();
-        (k[8], k[9], k[10]) = ((3, 0x47), (0, 0), (9, 0x46));
+        (k[8], k[9], k[10]) = ((3, 0x47), (0, 0), (9, 0x4F));
         super::renew(&mut k);
-        assert_eq!((k[8], k[9], k[10], k[0]), ((3, 0x47), (0, 0), (9, 0x46), (11, 0x25)));
+        assert_eq!((k[8], k[9], k[10], k[0]), ((3, 0x47), (0, 0), (9, 0x4F), (11, 0x25)));
         let mut k = super::KEYS_BEFORE.to_vec();
-        k[0] = (9, 0x46);
+        k[0] = (9, 0x4F);
         super::renew(&mut k);
-        assert_eq!((k[0], k[8]), ((9, 0x46), (0, 0)));
+        assert_eq!((k[0], k[8]), ((9, 0x4F), (0, 0)));
     }
 }
