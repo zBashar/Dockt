@@ -52,14 +52,18 @@ const ROW: f32 = 30.;
 const ROWS: usize = 12;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 18] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Music player", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
+const PAGES: [(&str, u16); 18] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Music player", 0xE8D6), ("Notch widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
 /// The order they stand in on the left.
 const ORDER: [usize; 15] = [0, 8, 11, 12, 1, 2, 9, 10, 3, 4, ways_page::ALARMS, 5, ways_page::BACKUP, 6, 7];
 
 impl Edit {
     /// What a section is called: the one of the bar goes by what stands at the top now.
     fn page_name(&self, page: usize) -> &'static str {
-        if page == 1 && self.settings.notched() { "Notch" } else { PAGES[page].0 }
+        match page {
+            1 if self.settings.notched() => "Notch",
+            4 if !self.settings.notched() => "Bar widgets",
+            _ => PAGES[page].0,
+        }
     }
 }
 
@@ -93,9 +97,9 @@ const FIND: [(&str, usize); 145] = [
     ("Make it universal", 0), ("Apply to all of Dockt", 0), ("Your styles", 0), ("Material and shape", 0), ("Save as your own style", 0), ("See-through", 0), ("Glow", 0), ("Motion speed", 0),
     ("Style", 0), ("Light", 0), ("Dark", 0), ("Colour", 0),
     ("Bar at the top", 1), ("Swap left and right", 1), ("Clock on the left", 1), ("Status on the left", 1), ("Clock on other screens", 1), ("Show on the bar", 1), ("Position", 1), ("Show seconds", 1), ("CPU and RAM", 1), ("Window title", 1),
-    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Pin here", 2), ("Move to the left", 2), ("Move to the right", 2),
+    ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Lock position", 2), ("Move to the left", 2), ("Move to the right", 2),
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
-    ("Widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 12), ("Widget spacing", 12), ("Widget size", 12), ("Timer", 12), ("Notes", 12),
+    ("Notch widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 12), ("Widget spacing", 12), ("Widget size", 12), ("Timer", 12), ("Notes", 12),
     ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
     ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
     ("Left click", 13), ("Middle click", 13), ("Right click", 13), ("Double click", 13), ("Show", 13), ("One icon per window", 13), ("Lock icons", 13), ("Icon opacity", 13), ("Shadow", 13), ("Reflection", 13),
@@ -205,6 +209,9 @@ enum Hit {
     /// The style of the dock's icons.
     Pack(usize),
 }
+
+/// The settings have the keyboard. Not kept in them: Windows says so while they are being opened.
+static AWAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct Edit {
     /// The style that is tried on, and how things were before the last changes.
@@ -890,6 +897,10 @@ impl Edit {
         self.canvas.icon(0xE721, rect(field.l + 2., field.t, field.l + 30., field.b), 12., look.dim);
         self.line_at = rect(field.l + 30., field.t, field.r - 8., field.b);
         let typed = self.typed.clone();
+        // One caret at a time: in the line one types in, and only while this window has the keyboard.
+        let awake = AWAKE.load(std::sync::atomic::Ordering::Relaxed);
+        self.line.quiet = self.focus != 0 || !awake;
+        self.other_line.iter_mut().for_each(|l| l.quiet = !awake);
         self.line.draw(&self.canvas, &typed, "Search", self.line_at, Font::Body, &look);
         self.zones.push((field, Hit::Find));
         let found = self.found();
@@ -987,9 +998,11 @@ impl Edit {
             desk_page::PAGE => self.desk_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
-                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0), (13, 0), (21, 0), (19, 0)], HEAD + 24.);
+                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0)], HEAD + 24.);
+                self.label("General", y + 8.);
+                let y = self.switches(&[(13, 0), (7, 0), (21, 0), (19, 0)], y + 32.);
                 self.label("Display", y + 8.);
-                let y = self.switches(&[(11, 0), (7, 0)], y + 32.);
+                let y = self.switches(&[(11, 0)], y + 32.);
                 let y = self.ways_of(&["Battery saver"], y + 8.);
                 self.label("From Windows", y + 8.);
                 let r = rect(LEFT, y + 32., RIGHT, y + 32. + 56.);
@@ -1441,7 +1454,7 @@ impl Edit {
             x = self.chip(x, y + 28., words, Hit::Stand(n), s.dock_side == n, false);
         }
         self.canvas.text("Or drag the dock from between two icons", rect(x + 8., y + 28., RIGHT, y + 56.), Font::Small, look.dim);
-        let y = self.group(&[(0, "Pin here", s.dock_pin, Hit::Pinned)], y + 68.);
+        let y = self.group(&[(0, "Lock position", s.dock_pin, Hit::Pinned)], y + 68.);
         let y = self.fits_of(true, y);
         self.label("Icon style", y + 4.);
         // Each style shows what it does to a sign: the same small sign, drawn in that style.
@@ -1811,6 +1824,10 @@ impl Edit {
 
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        if message == WM_ACTIVATE {
+            AWAKE.store(w.0 & 0xFFFF != 0, std::sync::atomic::Ordering::Relaxed);
+            _ = InvalidateRect(Some(hwnd), None, false);
+        }
         match message {
             WM_TIMER if w.0 == crate::look::WARM => {
                 _ = InvalidateRect(Some(hwnd), None, false);

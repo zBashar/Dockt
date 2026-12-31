@@ -3,6 +3,7 @@
 //! window; this keeps only where the caret is and where the selection began, counted in letters.
 use crate::look::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -16,8 +17,12 @@ pub struct Field {
     pub held: bool,
     /// When the mouse last went down in it, to tell a second press that comes at once.
     pressed: u64,
-    /// Where the text begins on the canvas, and with which letters, as it was drawn last.
+    /// Without a caret: the keyboard is somewhere else.
+    pub quiet: bool,
+    /// Where the left end of the writing is on the screen, how far it was moved to keep the caret in sight, and with
+    /// which letters it was drawn last.
     left: f32,
+    moved: f32,
     font: Option<Font>,
 }
 
@@ -195,25 +200,16 @@ impl Field {
         }
     }
 
-    /// In a mirrored window a text without Arabic letters is still written from left to right, against the window's
-    /// own direction: its letters are then counted from its other end.
-    fn turned(canvas: &Canvas, text: &str) -> bool {
-        canvas.mirrored() && !text.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'))
-    }
-
     /// Which letter stands at this place across the canvas, by where the line was drawn last.
     fn at(&self, canvas: &Canvas, text: &str, x: f32) -> usize {
-        let Some(font) = self.font else { return usize::MAX };
-        let x = if Self::turned(canvas, text) { self.left + canvas.measure(text, font) - (x - self.left) } else { x };
-        let mut before = 0.;
-        for (n, (byte, c)) in text.char_indices().enumerate() {
-            let upto = canvas.measure(&text[..byte + c.len_utf8()], font);
-            if x - self.left < (before + upto) / 2. {
-                return n;
-            }
-            before = upto;
+        let Some((layout, _)) = self.font.and_then(|f| canvas.typed(text, f, 40.)) else { return usize::MAX };
+        let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default());
+        if unsafe { layout.HitTestPoint(canvas.flip_x(x) - self.left, 20., &mut after, &mut inside, &mut m) }.is_err() {
+            return usize::MAX;
         }
-        usize::MAX
+        let unit = (m.textPosition + if after.as_bool() { m.length } else { 0 }) as usize;
+        let mut units = 0;
+        text.chars().take_while(|c| { units += c.len_utf16(); units <= unit }).count()
     }
 
     /// The mouse went down in the line: the caret goes there. With Shift the selection reaches there; a second press
@@ -240,26 +236,50 @@ impl Field {
     }
 
     /// Draws the line into this room: the text or, while there is none, the hint; the selection behind it; the caret.
+    /// A text longer than the room is moved so far that the caret is always seen.
     pub fn draw(&mut self, canvas: &Canvas, text: &str, hint: &str, r: Rect, font: Font, look: &Look) {
-        (self.left, self.font) = (r.l, Some(font));
-        let (from, to) = self.ends(text);
-        let len = text.chars().count();
-        let (turned, whole) = (Self::turned(canvas, text), canvas.measure(text, font));
-        let wide = |upto: usize| {
-            let w = if upto == 0 { 0. } else { canvas.measure(&text[..Self::byte(text, upto)], font) };
-            (if turned { whole - w } else { w }).min(r.w())
-        };
+        self.font = Some(font);
         let middle = (r.t + r.b) / 2.;
-        if from != to {
-            canvas.fill(rect(r.l + wide(from).min(wide(to)), middle - 10., r.l + wide(from).max(wide(to)) + 1., middle + 10.), alpha(look.accent, 0.38), 3.);
-        }
-        if text.is_empty() {
+        let Some((layout, whole)) = Some(text).filter(|t| !t.is_empty()).and_then(|t| canvas.typed(t, font, r.h())) else {
+            self.moved = 0.;
             // The caret stands before the hint, not on its first letter.
             canvas.text(hint, rect(r.l + 4., r.t, r.r, r.b), font, look.faint);
-        } else {
-            canvas.text(text, r, font, look.text);
+            if !self.quiet {
+                canvas.fill(rect(r.l - 1., middle - 9., r.l + 0.5, middle + 9.), look.accent, 0.);
+            }
+            return;
+        };
+        let units = |upto: usize| text.chars().take(upto).map(char::len_utf16).sum::<usize>() as u32;
+        let (len, caret) = (text.chars().count(), self.caret(text));
+        // Where the caret stands from the left end of the writing: before its letter, or behind the last one.
+        let (mut x, mut y, mut m) = (0., 0., DWRITE_HIT_TEST_METRICS::default());
+        _ = unsafe { layout.HitTestTextPosition(units(if caret == len { len - 1 } else { caret }), caret == len, &mut x, &mut y, &mut m) };
+        // On the screen, where a mirrored window begins at the right.
+        let room = canvas.flip(r);
+        let over = (whole + 3. - room.w()).max(0.);
+        let (home, least, most) = if canvas.mirrored() { (room.r - whole, 0., over) } else { (room.l, -over, 0.) };
+        let mut left = home + self.moved.clamp(least, most);
+        left -= (left + x - (room.r - 2.)).max(0.);
+        left += (room.l - (left + x)).max(0.);
+        self.moved = (left - home).clamp(least, most);
+        self.left = home + self.moved;
+        // A hair of room, for a caret at the very end.
+        canvas.push(rect(r.l - 3., r.t, r.r + 3., r.b));
+        let (from, to) = self.ends(text);
+        if from != to {
+            let mut parts = [DWRITE_HIT_TEST_METRICS::default(); 32];
+            let mut count = 0;
+            _ = unsafe { layout.HitTestTextRange(units(from), units(to) - units(from), 0., 0., Some(&mut parts), &mut count) };
+            for p in parts.iter().take(count as usize) {
+                canvas.fill(canvas.flip(rect(self.left + p.left, middle - 10., self.left + p.left + p.width, middle + 10.)), alpha(look.accent, 0.38), 3.);
+            }
         }
-        let caret = r.l + wide(self.caret.min(len)) + if self.caret.min(len) == 0 && !turned { -1. } else { 1. };
-        canvas.fill(rect(caret, middle - 9., caret + 1.5, middle + 9.), look.accent, 0.);
+        canvas.draw(&layout, dot(self.left, r.t), look.text);
+        if !self.quiet {
+            // Beside the writing at its ends, between two letters otherwise.
+            let at = self.left + if x < 0.5 { -2. } else if x > whole - 0.5 { whole + 0.5 } else { x - 0.5 };
+            canvas.fill(canvas.flip(rect(at, middle - 9., at + 1.5, middle + 9.)), look.accent, 0.);
+        }
+        canvas.pop();
     }
 }

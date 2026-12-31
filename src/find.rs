@@ -941,7 +941,7 @@ impl Find {
                 Some("weather" | "sun" | "prayer" | "rate") => {
                     // The city and the currencies are chosen in the settings, with chips and a line for any other.
                     self.hide();
-                    crate::edit::open_at("Widgets");
+                    crate::edit::open_at("Notch widgets");
                 }
                 Some("playing") => {
                     crate::bar::play_pause();
@@ -1064,6 +1064,15 @@ impl Find {
             }
         }
         if typed.chars().count() >= 2 {
+            // The folders everybody has, by their English and their Arabic name in either language.
+            for (name, sign, id) in PLACES {
+                if let Some(score) = [name, crate::words::in_arabic(name)].iter().filter_map(|n| fit(&n.to_lowercase())).max() {
+                    let path = known_folder(id);
+                    if !path.is_empty() {
+                        scored.push((score.max(270) + habit(&path), Found { name: name.into(), kind: "Folder".into(), icon: String::new(), sign, act: Do::Open(path) }));
+                    }
+                }
+            }
             for (name, page, words) in PAGES {
                 if name.to_lowercase().contains(&typed) || crate::words::said(name).contains(&typed) || words.split(' ').any(|w| w.starts_with(&typed)) {
                     scored.push((260 + habit(page), Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) }));

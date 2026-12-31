@@ -6,7 +6,7 @@ use crate::cursor::{OWN, own, own_drop, own_picture, own_point, own_spot, own_ta
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 pub const PAGE: usize = 8;
-const SIZES: [(u32, &str); 4] = [(100, "Windows default"), (125, "Larger"), (150, "Large"), (200, "Largest")];
+const SIZES: [(u32, &str); 4] = [(100, "Windows default"), (125, "Large"), (150, "Larger"), (200, "Largest")];
 /// The words for the cursors, in the order of `KINDS`.
 const NAMES: [&str; 14] = ["Normal select", "Link select", "Text select", "Busy", "Working in background", "Precision select", "Alternate select", "Diagonal resize 1", "Diagonal resize 2", "Horizontal resize", "Vertical resize", "Move", "Unavailable", "Help select"];
 /// The moods a set plays under the mouse: which cursor, and for how long.
@@ -205,13 +205,13 @@ impl Edit {
             let r = rect(l, t, l + each, t + 90.);
             let hot = matches!(self.hot, Some(Hit::Own(k) | Hit::Bare(k)) if k == i);
             self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), round);
-            let spot = rect((l + l + each) / 2. - 20., t + 14., (l + l + each) / 2. + 20., t + 54.);
+            let spot = rect((l + l + each) / 2. - 20., t + 9., (l + l + each) / 2. + 20., t + 49.);
             let there = own(KINDS[i].1).is_some();
             match self.own_shown(i) {
                 Some(b) => self.canvas.picture(&b, spot, 0., 1.),
                 None => self.canvas.icon(0xE710, spot, 14., look.faint),
             }
-            self.canvas.text_in(words, rect(l + 2., r.b - 28., r.r - 2., r.b - 8.), Font::Small, if there { look.text } else { look.dim }, Align::Center, false);
+            self.canvas.named(words, rect(l + 4., r.b - 36., r.r - 4., r.b - 3.), Font::Small, if there { look.text } else { look.dim });
             if there && hot {
                 let off = rect(r.r - 24., t + 2., r.r - 2., t + 24.);
                 self.canvas.icon(0xE711, off, 9., if self.hot == Some(Hit::Bare(i)) { look.text } else { look.dim });

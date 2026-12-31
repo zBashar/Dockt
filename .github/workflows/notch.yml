@@ -110,6 +110,18 @@ jobs:
         env:
           SAID: ${{ github.event.head_commit.message }}
         run: ./tools/widgets.ps1 build\Dockt.exe -Part ${{ matrix.part }}
+  # The pages, the search and an icon's menu in English and Arabic, when a commit asks for it.
+  tour:
+    needs: build
+    if: contains(github.event.head_commit.message, 'pages toured')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/tour.ps1 build\Dockt.exe
   # The room inside every panel, card and menu, in every style, when a commit asks for it.
   ruler:
     needs: build

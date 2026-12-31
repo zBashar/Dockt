@@ -1087,7 +1087,7 @@ impl Bar {
                 "disk" => all.push((0, "Disk".into(), crate::words::with("{} GB free", &[&format!("{:.0}", now.disk_free as f64 / (1u64 << 30) as f64)]), "disk")),
                 "uptime" => {
                     let minutes = ticks() / 60_000;
-                    all.push((0, "Uptime".into(), if minutes >= 1440 { format!("{}d {}h", minutes / 1440, minutes % 1440 / 60) } else { format!("{}h {:02}m", minutes / 60, minutes % 60) }, "uptime"));
+                    all.push((0, "Uptime".into(), if minutes >= 1440 { crate::words::with("{}d {}h", &[&(minutes / 1440).to_string(), &(minutes % 1440 / 60).to_string()]) } else { crate::usage::spoken(minutes as u32) }, "uptime"));
                 }
                 "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(crate::words::locale(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
                 "hijri" => all.push((0, "Hijri".into(), hijri(), "hijri")),
@@ -1118,10 +1118,10 @@ impl Bar {
                 "moon" => {
                     all.push((1, String::new(), moon().0.into(), "moon"));
                 }
-                "screen" => all.push((0, "Screen".into(), format!("{}h {:02}m", self.screen.1 / 60, self.screen.1 % 60), "screen")),
+                "screen" => all.push((0, "Screen".into(), crate::usage::spoken(self.screen.1 as u32), "screen")),
                 "battery" => {
                     if let Some(part) = now.battery {
-                        let left = now.battery_left.map_or(String::new(), |s| format!("  {}h {:02}m", s / 3600, s % 3600 / 60));
+                        let left = now.battery_left.map_or(String::new(), |s| format!("  {}", crate::usage::spoken(s as u32 / 60)));
                         all.push((0xE83F, String::new(), format!("{part}%{left}"), "battery"));
                     }
                 }

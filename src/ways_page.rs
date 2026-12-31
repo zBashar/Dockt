@@ -13,7 +13,7 @@ pub(super) const ALARMS: usize = 15;
 pub(super) const BACKUP: usize = 16;
 pub(super) const DOCKS: usize = 17;
 const DOCK: usize = 2;
-const TABS: [(usize, &str); 4] = [(DOCK, "Appearance"), (BEHAVES, "Behavior"), (APPS, "Apps and commands"), (DOCKS, "More docks")];
+const TABS: [(usize, &str); 4] = [(DOCK, "Appearance"), (BEHAVES, "Behaviour"), (APPS, "Apps and commands"), (DOCKS, "More docks")];
 /// Which of the lines one types into belong to these pages.
 const NAME: usize = 5;
 const WORDS: usize = 6;
@@ -133,8 +133,14 @@ impl Edit {
     /// Everything about these groups of ways, one under the other.
     pub(super) fn ways_of(&mut self, groups: &[&str], mut y: f32) -> f32 {
         for group in groups {
-            self.canvas.text(group, rect(LEFT + 2., y, RIGHT, y + 24.), Font::Strong, self.look.text);
-            y += 32.;
+            if self.page == 5 {
+                // Among the groups of that page it has the same heading as they have.
+                self.label(group, y);
+                y += 24.;
+            } else {
+                self.canvas.text(group, rect(LEFT + 2., y, RIGHT, y + 24.), Font::Strong, self.look.text);
+                y += 32.;
+            }
             if *group == "Auto-hide" {
                 y = self.switches(&[(10, 0)], y);
             }
@@ -155,7 +161,7 @@ impl Edit {
                             .filter_map(|&n| {
                                 let Kind::Slide(unit, least, most, _) = WAYS[n].kind else { return None };
                                 let now = ways::get(n);
-                                let says = if unit == "%" { format!("{now}%") } else { format!("{now} {unit}") };
+                                let says = crate::words::measured(now, unit);
                                 Some((Hit::Way(Tap::Way(n)), WAYS[n].words, (now - least) as f32 / (most - least) as f32, says))
                             })
                             .collect();
@@ -182,7 +188,7 @@ impl Edit {
 
     pub(super) fn behaves_page(&mut self) {
         let y = self.ways_of(&["Clicks", "Apps", "Names", "Window previews", "Icons", "Position", "Auto-hide", "Motion", "Menus"], HEAD);
-        self.chip(LEFT, y, "Back to usual", Hit::Way(Tap::Usual), false, ways::is_usual());
+        self.chip(LEFT, y, "Reset behaviour", Hit::Way(Tap::Usual), false, ways::is_usual());
         self.zones.push((rect(LEFT, y + 28., LEFT + 1., y + 36.), Hit::Find));
     }
 
@@ -318,8 +324,8 @@ impl Edit {
         y = self.chips(&rows, y + 24.);
         self.canvas.text("Or drag the dock anywhere on the screen", rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, look.dim);
         y += 32.;
-        y = self.sliders(&[(Hit::Way(Tap::DockSize), "Icon size", (own.size - 28) as f32 / 68., format!("{} px", own.size))], y);
-        let rows: Vec<(u16, &str, bool, Hit)> = [("Show the background", !own.bare), ("Auto-hide", own.hide), ("Keep windows clear of the dock", own.room), ("Pin here", own.pin)].into_iter().enumerate().map(|(k, (words, on))| (0, words, on, Hit::Way(Tap::DockTurn(k)))).collect();
+        y = self.sliders(&[(Hit::Way(Tap::DockSize), "Icon size", (own.size - 28) as f32 / 68., crate::words::measured(own.size, "px"))], y);
+        let rows: Vec<(u16, &str, bool, Hit)> = [("Show the background", !own.bare), ("Auto-hide", own.hide), ("Keep windows clear of the dock", own.room), ("Lock position", own.pin)].into_iter().enumerate().map(|(k, (words, on))| (0, words, on, Hit::Way(Tap::DockTurn(k)))).collect();
         y = self.group(&rows, y) + 4.;
 
         const EACH: f32 = 56.;

@@ -95,7 +95,7 @@ pub fn week() -> [u32; 7] {
 }
 
 pub fn spoken(minutes: u32) -> String {
-    if minutes >= 60 { format!("{}h {:02}m", minutes / 60, minutes % 60) } else { format!("{minutes}m") }
+    if minutes >= 60 { crate::words::with("{}h {}m", &[&(minutes / 60).to_string(), &format!("{:02}", minutes % 60)]) } else { crate::words::with("{}m", &[&minutes.to_string()]) }
 }
 
 /// A day as a number that grows by one each day.

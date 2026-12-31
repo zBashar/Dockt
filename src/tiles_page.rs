@@ -396,7 +396,7 @@ impl Edit {
             let part = (*px as f32 / crate::settings::PAD_MOST as f32).sqrt();
             let hit = Hit::Tile(Tap::Pad(*i));
             self.canvas.slider(track, part, &look, false, self.hot == Some(hit), self.tiles.pad == Some(*i));
-            self.canvas.text_in(&format!("{px} px"), rect(r.r - 64., r.t, r.r - 12., r.b), Font::Small, look.dim, Align::Right, false);
+            self.canvas.text_in(&crate::words::measured(px, "px"), rect(r.r - 64., r.t, r.r - 12., r.b), Font::Small, look.dim, Align::Right, false);
             self.tiles.tracks[*i] = track;
             self.zones.push((rect(track.l - 10., r.t, track.r + 10., r.b), hit));
         }

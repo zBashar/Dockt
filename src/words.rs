@@ -36,6 +36,23 @@ pub fn said(english: &str) -> Cow<'_, str> {
     if arabic() && let Some(arabic) = table().get(english) { Cow::Borrowed(arabic) } else { Cow::Borrowed(english) }
 }
 
+/// The Arabic for it, whatever language is chosen.
+pub fn in_arabic(english: &'static str) -> &'static str {
+    table().get(english).copied().unwrap_or(english)
+}
+
+/// A figure with its unit: "16 px", "80%".
+pub fn measured(figure: impl std::fmt::Display, unit: &str) -> String {
+    let figure = figure.to_string();
+    match unit.trim() {
+        "%" => figure + "%",
+        "px" => with("{} px", &[&figure]),
+        "ms" => with("{} ms", &[&figure]),
+        "" => figure,
+        other => format!("{figure} {other}"),
+    }
+}
+
 /// Whether there is Arabic for it.
 pub fn knows(english: &str) -> bool {
     table().contains_key(english)
@@ -77,7 +94,17 @@ const ARABIC: &[(&str, &str)] = &[
     ("At the end", "في النهاية"),
     ("At the start", "في البداية"),
     ("Battery saver", "توفير البطارية"),
-    ("Behavior", "السلوك"),
+    ("Behaviour", "السلوك"),
+    ("Reset appearance", "إعادة ضبط المظهر"),
+    ("Reset behaviour", "إعادة ضبط السلوك"),
+    ("Lock position", "قفل الموضع"),
+    ("Dock options", "خيارات شريط الإرساء"),
+    ("General", "عام"),
+    ("Folder", "مجلد"),
+    ("{} ms", "{} م.ث"),
+    ("{}h {}m", "{} س {} د"),
+    ("{}m", "{} د"),
+    ("{}d {}h", "{} ي {} س"),
     ("Behind windows", "خلف النوافذ"),
     ("Below 20%", "أقل من 20٪"),
     ("Bounce", "ارتداد"),
@@ -294,7 +321,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("{}% lit", "مضاء {}٪"),
     ("Widget spacing", "المسافة بين الأدوات"),
     ("Widget size", "حجم الأدوات"),
-    ("Widgets", "الأدوات"),
+    ("Notch widgets", "أدوات النوتش"),
+    ("Bar widgets", "أدوات الشريط"),
     ("Start with Windows", "التشغيل مع Windows"),
     ("Version {} is ready", "الإصدار {} جاهز"),
     ("A new version is ready", "إصدار جديد جاهز"),
@@ -956,7 +984,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Total solar eclipse", "كسوف كلي للشمس"),
     ("Partial lunar eclipse", "خسوف جزئي للقمر"),
     ("Total lunar eclipse", "خسوف كلي للقمر"),
-    ("Match Windows", "حسب Windows"),
+    ("Match Windows", "كما في Windows"),
     ("Music player", "مشغّل الموسيقى"),
     ("This folder is empty", "هذا المجلد فارغ"),
     ("Test versions", "النسخ التجريبية"),
@@ -976,7 +1004,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Size and spacing", "الحجم والمسافات"),
     ("Dot", "نقطة"),
     ("Line", "خط"),
-    ("Back to usual", "العودة إلى المعتاد"),
     ("Show handle between windows", "إظهار المقبض بين النوافذ"),
     ("Subtle", "خفيف"),
     ("Accent colour", "لون التمييز"),
@@ -1013,7 +1040,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Or drag the dock anywhere on the screen", "أو اسحب الشريط إلى أي مكان على الشاشة"),
     ("Or drop apps, files and folders on the dock", "أو أفلت التطبيقات والملفات والمجلدات على الشريط"),
     ("Another dock holds the apps, commands and folders you choose", "يضم الشريط الإضافي ما تختاره من تطبيقات وأوامر ومجلدات"),
-    ("Pin here", "تثبيت هنا"),
     ("Move to the bottom", "نقل إلى الأسفل"),
     ("Move to the left", "نقل إلى اليسار"),
     ("Move to the right", "نقل إلى اليمين"),

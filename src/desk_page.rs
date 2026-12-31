@@ -71,8 +71,8 @@ impl Edit {
             if on {
                 self.canvas.stroke(tile.inset(0.5, 0.5), alpha(look.accent_edge, 0.8), round, 1.);
             }
-            self.canvas.icon(kind.2, rect(tile.l, tile.t + 8., tile.r, tile.t + 36.), 18., look.text);
-            self.canvas.text_in(kind.1, rect(tile.l + 4., tile.t + 36., tile.r - 4., tile.b - 6.), Font::Small, look.text, Align::Center, false);
+            self.canvas.icon(kind.2, rect(tile.l, tile.t + 5., tile.r, tile.t + 30.), 18., look.text);
+            self.canvas.named(kind.1, rect(tile.l + 4., tile.t + 30., tile.r - 4., tile.b - 1.), Font::Small, look.text);
             self.zones.push((tile, hit(Tap::Card(i))));
         }
         let mut y = HEAD + 28. + 2. * (tall + 8.) + 12.;

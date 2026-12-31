@@ -44,7 +44,7 @@ impl Edit {
             let f = &FITS[i];
             // The dock's corners are the style's own until they are set.
             let part = if now[i] < f.least { 0.5 } else { (now[i] - f.least) as f32 / (f.most - f.least) as f32 };
-            let says = if now[i] < f.least { crate::words::said("Style").to_string() } else if f.unit == "%" { format!("{}%", now[i]) } else { format!("{} {}", now[i], f.unit) };
+            let says = if now[i] < f.least { crate::words::said("Style").to_string() } else { crate::words::measured(now[i], f.unit) };
             (Hit::Fit(i), f.words, part, says)
         }).collect();
         let usual = of(dock).iter().all(|&i| now[i] == FITS[i].usual);
@@ -64,7 +64,7 @@ impl Edit {
         } else {
             y = self.group(&[(0, "Auto-hide", now[fit::HIDE] == 1, Hit::Turn(fit::HIDE, 1 - now[fit::HIDE]))], y + 4.);
         }
-        self.chip(LEFT, y + 4., "Back to usual", Hit::Usual(dock), false, usual);
+        self.chip(LEFT, y + 4., "Reset appearance", Hit::Usual(dock), false, usual);
         y + 48.
     }
 

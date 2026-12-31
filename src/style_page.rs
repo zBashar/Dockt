@@ -365,7 +365,7 @@ impl Edit {
             let says = match own {
                 None => crate::words::said("Style").to_string(),
                 Some(v) if unit == "%" => format!("{}%", (v * 100.).round()),
-                Some(v) => format!("{v}{unit}"),
+                Some(v) => crate::words::measured(v, unit),
             };
             (Hit::Knob(n), words, (v - least) / (most - least), says)
         }).collect();

@@ -1201,6 +1201,13 @@ impl Dock {
         if n.is_some() {
             lines.push(line(12, 0xE76F, "Add a separator"));
         }
+        // On an app, a folder or a separator the menu is about that alone. What is about the dock is one step further.
+        if matches!(n.and_then(|n| self.items.get(n)).map(|i| i.what), Some(What::Task(_) | What::Folder(_) | What::Rule(_))) {
+            lines.push(rule());
+            lines.push(line(35, 0xE90E, "Dock options"));
+            self.menu_for = n;
+            return self.show_menu(lines);
+        }
         lines.push(line(14, 0xE710, "Add a command"));
         lines.push(line(8, 0xE8F4, "Add a folder"));
         lines.push(rule());
@@ -1212,7 +1219,7 @@ impl Dock {
         if crate::tile::screens().len() > 1 {
             lines.push(line(34, 0xE7F4, "Move to the next screen"));
         }
-        let mut pin = line(33, 0xE718, "Pin here");
+        let mut pin = line(33, 0xE718, "Lock position");
         pin.on = self.settings.dock_pin;
         lines.push(pin);
         lines.push(rule());
@@ -1256,6 +1263,7 @@ impl Dock {
         });
         unsafe {
             match chosen {
+                35 => self.menu(None),
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
                         self.starts(n);

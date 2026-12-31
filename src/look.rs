@@ -2949,6 +2949,24 @@ impl Canvas {
         unsafe { self.write.CreateTextLayout(&units, &fonts[font as usize], width.max(0.), height.max(0.)).ok() }
     }
 
+    /// What somebody types, exactly as wide as it is, and how wide that is. It is never put into another language, and
+    /// in an Arabic window a text with Arabic in it reads from the right.
+    pub fn typed(&self, text: &str, font: Font, height: f32) -> Option<(IDWriteTextLayout, f32)> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let fonts = self.fonts.borrow();
+        let layout = unsafe { self.write.CreateTextLayout(&units, &fonts[font as usize], 100_000., height.max(0.)) }.ok()?;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            layout.GetMetrics(&mut m).ok()?;
+            if self.rtl.get() && text.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}')) {
+                _ = layout.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+            }
+            _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            _ = layout.SetMaxWidth(m.widthIncludingTrailingWhitespace);
+        }
+        Some((layout, m.widthIncludingTrailingWhitespace))
+    }
+
     /// How tall a text is when it is wrapped into this width.
     pub fn tall(&self, text: &str, font: Font, width: f32) -> f32 {
         let Some(layout) = self.layout(text, font, width, 4000.) else { return 0. };
@@ -3024,6 +3042,12 @@ impl Canvas {
         unsafe {
             t.DrawTextLayout(dot(r.l, r.t), &layout, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
+    }
+
+    /// The name under a sign, in the middle: on two lines where one is too short for it.
+    pub fn named(&self, text: &str, r: Rect, font: Font, color: Color) {
+        let long = self.measure(text, font) > r.w();
+        self.text_in(text, r, font, color, Align::Center, long);
     }
 
     pub fn text(&self, text: &str, r: Rect, font: Font, color: Color) {
