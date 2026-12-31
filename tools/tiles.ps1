@@ -201,13 +201,13 @@ Set-Lines "tile_pads=0:10,10,10,10,10", "tile_fill=0"; Start-Sleep 2; $g = Rects
 Check (@("One", "Two", "Four", "Five" | Where-Object { -not (Close-To $k[$_] $g[$_]) }).Count -eq 0) "a place can stay empty: $(Text $k)"
 [L]::ShowWindow((Find "Three"), 9) | Out-Null; Start-Sleep 2; $k = Rects; Check (Close-To $k["Three"] $g["Three"]) "and its window comes back to it"; Set-Lines "tile_fill=1"; Start-Sleep 2; $r2 = Rects
 # ---- the gap pulled: both sides go with it
-$left = $r2["Two"]; $x = $left[2] + 3; $y = [int](($left[1] + $left[3]) / 2)
+$left = $r2["Two"]; $next = $names | Where-Object { [Math]::Abs($r2[$_][0] - $left[2] - 10) -le 3 } | Select-Object -First 1; $x = $left[2] + 3; $y = [int](($left[1] + $left[3]) / 2)
 [L]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 400; [L]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
 foreach ($n in 1..25) { [L]::SetCursorPos($x - 8 * $n, $y) | Out-Null; Start-Sleep -Milliseconds 20 }
 Start-Sleep -Milliseconds 700; $live = Rects; Picture "tiles-gap"
 [L]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; $r3 = Rects
-Check (($left[2] - $live["Two"][2]) -gt 150 -and ($r2["One"][0] - $live["One"][0]) -gt 150) "while the gap is pulled both sides follow: $(Text $live)"
-Check ((Clear-Apart $r3) -and ($left[2] - $r3["Two"][2]) -gt 150 -and ($r2["Five"][2] - $r3["Five"][2]) -gt 90) "and it stays there: $(Text $r3)"
+Check (($left[2] - $live["Two"][2]) -gt 150 -and $next -and ($r2[$next][0] - $live[$next][0]) -gt 150) "while the gap is pulled both sides follow: $(Text $live)"
+Check ((Clear-Apart $r3) -and ($left[2] - $r3["Two"][2]) -gt 150 -and $next -and ($r2[$next][0] - $r3[$next][0]) -gt 150) "and it stays there: $(Text $r3)"
 # ---- the other layouts
 Set-Tiling 1 1; "One goes: $([L]::Follow((Find "One"), 1300))"; $r = Rects; Picture "tiles-rails"; Check ((Clear-Apart $r) -and (Tiles) -contains "tiling 2") "centre and rails: $(Text $r)"
 Set-Tiling 1 2; Start-Sleep -Milliseconds 350; Picture "tiles-on-the-way"; Start-Sleep 1; $r = Rects; Picture "tiles-rows"; Check ((Clear-Apart $r) -and (Tiles) -contains "tiling 3") "rows: $(Text $r)"
