@@ -486,7 +486,7 @@ Check $sun "sunrise and sunset come with the weather"
 $state = State; $state | Where-Object { $_ -match "^widget" }
 Check (($state | Where-Object { $_ -match "^widget \d+ prayer (Fajr|Dhuhr|Asr|Maghrib|Isha)( . Calculated)? \d\d:\d\d" }).Count -eq 1) "the next prayer of the town"
 Check (($state | Where-Object { $_ -match "^widget \d+ moon  \S+" }).Count -eq 1) "the moon"
-Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen \d+h \d\dm" }).Count -eq 1) "time at the screen"
+Check (($state | Where-Object { $_ -match "^widget \d+ screen Screen (\d+h \d\dm|\d+m)" }).Count -eq 1) "time at the screen"
 Shot "widgets-sky"
 
 # ---- may a plain program read notifications? (only finding out)
