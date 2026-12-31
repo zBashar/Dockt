@@ -14,7 +14,12 @@ pub fn read(list: &str) -> Vec<String> {
     if let Some(k) = kept.iter().find(|k| k.0 == list && ticks().saturating_sub(k.1) < 1000) {
         return k.2.clone();
     }
-    let bytes = std::fs::read(join(&folder(), list)).unwrap_or_default();
+    let bytes = match crate::base::bytes_in(join(&folder(), list)) {
+        Ok(bytes) => bytes,
+        // Another program holds it: what was read last still stands.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound && let Some(k) = kept.iter().find(|k| k.0 == list) => return k.2.clone(),
+        Err(_) => Vec::new(),
+    };
     let lines: Vec<String> = String::from_utf8_lossy(&bytes).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     kept.retain(|k| k.0 != list);
     kept.push((list.into(), ticks(), lines.clone()));

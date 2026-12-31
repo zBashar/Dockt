@@ -137,7 +137,7 @@ fn all_of(home: &str) -> Vec<Entry> {
         inside.sort();
         names.extend(inside);
     }
-    let mut out: Vec<Entry> = names.into_iter().filter_map(|name| Some(Entry { bytes: std::fs::read(join(home, &name.replace('/', "\\"))).ok().filter(|b| b.len() <= LARGEST)?, name })).collect();
+    let mut out: Vec<Entry> = names.into_iter().filter_map(|name| Some(Entry { bytes: crate::base::bytes_in(join(home, &name.replace('/', "\\"))).ok().filter(|b| b.len() <= LARGEST)?, name })).collect();
     if let Some(bytes) = crate::kit::own_file().and_then(|f| std::fs::read(f).ok()).filter(|b| !b.is_empty()) {
         out.push(Entry { name: STYLES.into(), bytes });
     }
@@ -194,7 +194,7 @@ pub fn bring(from: &str) -> bool {
     if std::fs::metadata(from).map_or(true, |m| m.len() as usize > MOST) {
         return false;
     }
-    let Ok(bytes) = std::fs::read(from) else { return false };
+    let Ok(bytes) = crate::base::bytes_in(from) else { return false };
     unpack(&bytes).is_some() && save_first() && std::fs::write(later(), bytes).is_ok()
 }
 
@@ -210,7 +210,7 @@ pub fn begin() {
         _ = std::fs::remove_file(reset_later());
         clear(&home, match which.trim() { "Settings" => Reset::Settings, "Dock" => Reset::Dock, "All" => Reset::All, _ => return });
     }
-    if let Ok(zip) = std::fs::read(later()) {
+    if let Ok(zip) = crate::base::bytes_in(later()) {
         _ = std::fs::remove_file(later());
         if let Some(all) = unpack(&zip) {
             put(&home, &all);
