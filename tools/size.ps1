@@ -59,6 +59,7 @@ if (-not $Exe) { exit 0 }
 $on.Close(); Get-Process msedge, notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; $own.Close(); (New-Object -ComObject Shell.Application).MinimizeAll(); Wait 1500
 function Program($name, $x) { $f = "$PWD\$name.ps1"; [IO.File]::WriteAllText($f, "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$b = New-Object Drawing.Bitmap 64, 64; `$g = [Drawing.Graphics]::FromImage(`$b); `$g.Clear('White'); `$g.FillRectangle([Drawing.Brushes]::Navy, 0, 0, 32, 32); `$g.FillRectangle([Drawing.Brushes]::Navy, 32, 32, 32, 32); `$f = New-Object Windows.Forms.Form -Property @{ Text = '$name'; StartPosition = 'Manual'; BackgroundImage = `$b }; `$f.Bounds = New-Object Drawing.Rectangle $x, 120, 420, 400; [Windows.Forms.Application]::Run(`$f)"); Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru }
 $fails = 0; $nul = [NullString]::Value
+Get-Process SystemPropertiesAdvanced, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 foreach ($turn in @(@($Old, "before"), @($Exe, "now")) | Where-Object { $_[0] }) {
   $two = @((Program "Stays" 60), (Program "Goes" 520)); Wait 5000
   $env:DOCKT_FOLDER = "$PWD\size-$($turn[1])"; $env:KASHKOOL_STYLE = "$PWD\size-style"; $env:DOCKT_QUIET = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null
@@ -90,6 +91,7 @@ foreach ($dark in 1, 0) {
   [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Clear`r`ndark=$dark`r`ndock=1`r`ncursors=0`r`ntile_used=1`r`n"); $mid = [int]([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width / 2)
   foreach ($under in "desktop", "page") {
     $page = if ($under -eq "page") { Start-Process powershell "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $f -PassThru } else { $null }
+    if ($under -eq "desktop") { (New-Object -ComObject Shell.Application).MinimizeAll() }
     Wait 4000; Start-Process $Exe; Wait 9000
     [void][S]::SetCursorPos($mid, 300); Wait 300; [void][S]::SetCursorPos($mid, 14); Wait 300; [void][S]::SetCursorPos(($mid + 4), 16); Wait 2500; Look "clear-$dark-$under-notch"
     [void][S]::SetCursorPos(30, 700); Wait 2500; Tap 0x5B; Wait 2500; [Windows.Forms.SendKeys]::SendWait("set"); Wait 2500; Look "clear-$dark-$under-search"; Tap 0x1B; Tap 0x1B; Wait 800
