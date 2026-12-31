@@ -50,6 +50,16 @@ pub fn begin(how: &str) {
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, crate::VERSION, if how.is_empty() { "by hand" } else { how }, seconds(on, run)
     );
     *STEPS.lock().unwrap_or_else(|e| e.into_inner()) = Some((run, head));
+    // Until here Windows was loading the program itself.
+    step("loaded");
+}
+
+/// A step that comes again with every window: only its first time counts.
+pub fn first(what: &str) {
+    let again = STEPS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|s| s.1.contains(&format!(" {what} ")));
+    if !again {
+        step(what);
+    }
 }
 
 /// A step is done. The number is seconds since Windows ran the program.
