@@ -19,7 +19,7 @@ const fn part(name: &'static str, words: &'static str, sign: u16, least: f32, wi
 
 /// The last ones, from "todo" on, are cards: a sign, a name, and what it says now.
 pub const PARTS: [Part; 28] = [
-    part("music", "Now playing", 0xE8D6, 224., 380., 68.),
+    part("music", "Music player", 0xE8D6, 224., 380., 68.),
     part("switches", "Settings", 0xE713, 224., 380., 302.),
     part("calendar", "Calendar", 0xE787, 224., 256., 170.),
     part("notes", "Notifications", 0xEA8F, 224., 256., 68.),

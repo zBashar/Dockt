@@ -52,7 +52,7 @@ const ROW: f32 = 30.;
 const ROWS: usize = 12;
 const LIST: f32 = HEAD + 28.;
 /// The sections: their words and their sign (0 to 2 are drawn here: the bar, the dock, the panes of Windows).
-const PAGES: [(&str, u16); 18] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Song", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
+const PAGES: [(&str, u16); 18] = [("Style", 0xE790), ("Bar", 0), ("Dock", 1), ("Music player", 0xE8D6), ("Widgets", 0xE71D), ("Windows", 2), ("Language", 0xE774), ("About", 0xE946), ("Cursors", 0xE8B0), ("Tiling", 0xF0E2), ("Hot corners", 0xE744), ("Wallpapers", 0xE8B9), ("Desktop widgets", 0xECA5), ("Dock", 1), ("Dock", 1), ("Alarms", 0xEA8F), ("Backup", 0xE777), ("Dock", 1)];
 /// The order they stand in on the left.
 const ORDER: [usize; 15] = [0, 8, 11, 12, 1, 2, 9, 10, 3, 4, ways_page::ALARMS, 5, ways_page::BACKUP, 6, 7];
 
@@ -220,7 +220,7 @@ struct Edit {
     square: bool,
     settings: Settings,
     /// The colours of every look, for the tiles.
-    looks: Vec<Look>,
+    looks: Vec<style_page::Little>,
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
     /// The row that is being pulled.
@@ -273,7 +273,7 @@ struct Edit {
     part: Option<usize>,
     suit: crate::kit::Made,
     pick: usize,
-    mine: Vec<(Look, crate::kit::Made)>,
+    mine: Vec<(style_page::Little, crate::kit::Made)>,
     tried: u64,
     /// Which line the keyboard writes into: 0 the search, 1 another city, 2 another pair of currencies; and those two.
     focus: usize,
@@ -618,7 +618,7 @@ impl Edit {
                 crate::base::open("https://github.com/sponsors/zBashar", "");
                 return;
             }
-            Hit::Language(i) => s.language = ["", "en", "ar"][i].into(),
+            Hit::Language(i) => s.choose_language(crate::tongue::ALL[i]),
             Hit::Row(_) => return,
             Hit::Side(i) if s.notched() => {
                 // Beside the clock at rest, or not. Two at the most: a third takes the place of the first.
@@ -1025,16 +1025,9 @@ impl Edit {
                 self.canvas.fill(card, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
                 self.canvas.text(crate::NAME, rect(card.l + 16., card.t + 12., card.r, card.t + 48.), Font::Title, look.text);
                 self.canvas.text(&crate::words::with("Version {}", &[crate::VERSION]), rect(card.l + 16., card.t + 52., card.r, card.t + 72.), Font::Small, look.dim);
-                let mut x = card.r - 16.;
-                for (words, what) in [("Quit Dockt", crate::bar::QUIT), ("Restart Dockt", crate::bar::RESTART)] {
-                    x -= self.canvas.measure(&crate::words::said(words), Font::Small) + 24.;
-                    self.chip(x, card.t + 34., words, Hit::Ends(what), false, false);
-                    x -= 8.;
-                }
-                let r = rect(LEFT, card.b + 8., RIGHT, card.b + 8. + 56.);
-                self.newer(r, true);
+                // Looking for a new version, a new start and leaving stand at the left, on every page.
                 // One quiet line, here and nowhere else.
-                let r = rect(LEFT, r.b + 12., RIGHT, r.b + 12. + 56.);
+                let r = rect(LEFT, card.b + 8., RIGHT, card.b + 8. + 56.);
                 let hot = self.hot == Some(Hit::Donate);
                 self.canvas.fill(r, alpha(look.text, if hot { 0.10 } else { 0.06 }), if self.square { 0. } else { rules::CARD });
                 self.canvas.icon(0xEB51, rect(r.l + 8., r.t, r.l + 44., r.b), 15., look.dim);
@@ -1373,7 +1366,7 @@ impl Edit {
             let mid = (card.l + card.r) / 2.;
             pill(&self.canvas, mid - 50., mid + 50.);
             self.canvas.fill(rect(mid - 43., t + 5., mid - 29., b - 5.), look.accent, 3.);
-            self.canvas.text("Song", rect(mid - 23., t, mid + 26., b), Font::Small, look.text);
+            self.canvas.text("Music", rect(mid - 23., t, mid + 26., b), Font::Small, look.text);
             for k in 0..3 {
                 self.canvas.fill(rect(mid + 28. + k as f32 * 5., t + 7. + k as f32 * 2., mid + 31. + k as f32 * 5., b - 7. - k as f32 * 2.), look.accent, 1.5);
             }

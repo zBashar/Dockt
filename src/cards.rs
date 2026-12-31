@@ -16,7 +16,7 @@ pub const KINDS: [(&str, &str, u16, bool); 14] = [
     ("clock", "Clock", 0xE823, false),
     ("calendar", "Calendar", 0xE787, true),
     ("weather", "Weather", 0xE706, false),
-    ("song", "Now playing", 0xE8D6, false),
+    ("song", "Music player", 0xE8D6, false),
     ("pc", "This PC", 0xE7F4, false),
     ("todo", "To do", 0xE73A, true),
     ("timer", "Timer", 0xE916, false),

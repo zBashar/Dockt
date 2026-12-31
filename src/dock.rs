@@ -1085,6 +1085,10 @@ impl Dock {
     /// when it has left both the sign and the pictures. False: there is nothing to watch any more.
     fn peek(&mut self) -> bool {
         let Some(peek) = crate::bar::peek_window() else { return true };
+        // Never over the menu: they come again when it is gone.
+        if crate::menu::up() {
+            return true;
+        }
         // Asked for by a click they come in any case.
         let asked = self.rested == 0;
         let task = self.hot.and_then(|n| match self.items.get(n).map(|i| i.what) {
@@ -1132,6 +1136,23 @@ impl Dock {
             (self.hot, self.rested) = (Some(n), 0);
             self.peek();
         }
+    }
+
+    /// The menu takes the place of the pictures and stands beyond the shelf, whichever edge the dock is at.
+    fn show_menu(&mut self, lines: Vec<crate::menu::Line>) {
+        use crate::menu::Clear;
+        if self.peeked.take().is_some()
+            && let Some(peek) = crate::bar::peek_window()
+        {
+            crate::peek::hide(peek);
+        }
+        let shelf = self.on_screen(rect(0., self.deep() - under() - self.shelf(), 1., self.deep())).map(|v| v as i32);
+        let clear = match self.side() {
+            Side::Bottom => Clear::Above(shelf[1]),
+            Side::Left => Clear::RightOf(shelf[2]),
+            Side::Right => Clear::LeftOf(shelf[0]),
+        };
+        crate::menu::show_clear(self.hwnd, WM_MENU, lines, clear);
     }
 
     fn menu(&mut self, n: Option<usize>) {
@@ -1206,7 +1227,7 @@ impl Dock {
             lines.push(line(3, 0xE771, "Customize this dock"));
             lines.push(line(17, 0xE74D, "Remove this dock"));
             self.menu_for = n;
-            return crate::menu::show(self.hwnd, WM_MENU, lines, !self.side().upright());
+            return self.show_menu(lines);
         }
         let mut zoom = line(5, 0xE8A3, "Magnify on hover");
         zoom.on = self.settings.dock_zoom;
@@ -1219,7 +1240,7 @@ impl Dock {
         lines.push(line(crate::bar::RESTART, 0xE72C, "Restart Dockt"));
         lines.push(line(crate::bar::QUIT, 0xE7E8, "Quit Dockt"));
         self.menu_for = n;
-        crate::menu::show(self.hwnd, WM_MENU, lines, !self.side().upright());
+        self.show_menu(lines);
     }
 
     /// What was chosen in the menu, for the sign it was opened on.

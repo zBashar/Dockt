@@ -3,6 +3,7 @@
 
 pub mod items;
 pub mod kit;
+pub mod little;
 pub mod lens;
 pub mod liquid;
 pub mod acts;
@@ -81,6 +82,7 @@ pub mod docks;
 pub mod ways;
 pub mod weather;
 pub mod weigh;
+pub mod tongue;
 pub mod words;
 
 /// The name is not decided yet. It is written here and in res/app.rc, Cargo.toml and the build files, nowhere else.

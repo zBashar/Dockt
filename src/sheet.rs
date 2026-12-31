@@ -2097,7 +2097,7 @@ impl Sheet {
                         let small = if self.square { 0. } else { 5. };
                         self.canvas.fill(place, alpha(look.text, if self.hot == Some(Hit::Screen(i)) { 0.18 } else { 0.10 }), small);
                         match plan(screens[i].1) {
-                            Some(n) => mini(&self.canvas, self.canvas.flip(place).inset(4., 4.), &crate::layout::build(n, crate::layout::shown(n, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
+                            Some(n) => mini(&self.canvas, place.inset(4., 4.), &crate::layout::build(n, crate::layout::shown(n, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
                             None => self.canvas.text_in("Off", place, Font::Small, second, Align::Center, false),
                         }
                         if self.screen.is_none_or(|s| s == i) {

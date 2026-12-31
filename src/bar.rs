@@ -2629,8 +2629,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         // On a battery that is to be spared nothing moves on the desktop.
                         crate::live::rest(b.full_screen || crate::system::saves());
                     }
-                    // Another program made its style universal: Dockt takes it too.
+                    // Another program made its style universal, or its language was chosen: Dockt takes it too.
                     if b.beat % 4 == 0 {
+                        if b.settings.take_language() {
+                            _ = PostMessageW(Some(hwnd), WM_READ, WPARAM(0), LPARAM(0));
+                        }
                         let written = crate::kit::written();
                         if written != b.kit_written {
                             b.kit_written = written;
@@ -3172,6 +3175,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
     }
 }
 
+/// Opens the search or the settings of the Dockt that runs, whichever program asks.
+fn open_part(what: &str) {
+    match what {
+        "--settings" => crate::edit::open(),
+        "--search" if !crate::find::shown() => crate::find::toggle(),
+        _ => {}
+    }
+}
+
 pub fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
@@ -3205,6 +3217,11 @@ pub fn run() {
         Some("--wallpapers") if unsafe { FindWindowW(crate::walls::CLASS, None) }.is_ok() => {
             unsafe { _ = AllowSetForegroundWindow(ASFW_ANY) };
             return crate::walls::open_at(10);
+        }
+        // From our other programs: a Dockt that runs opens its search or its settings, else it starts and opens them then.
+        Some(what @ ("--search" | "--settings")) if unsafe { FindWindowW(CLASS, None) }.is_ok() => {
+            unsafe { _ = AllowSetForegroundWindow(ASFW_ANY) };
+            return open_part(what);
         }
         Some("--guard") => return taskbar::wait_for(arguments.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
         _ => {}
@@ -3253,7 +3270,8 @@ pub fn run() {
         update::sweep_old_versions();
         crate::backup::begin();
         crate::began::step("tidy");
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+        settings.take_language();
         crate::words::choose(&settings.language);
         crate::fit::set(settings.fits());
         let instance = GetModuleHandleW(None).unwrap_or_default();
@@ -3407,6 +3425,7 @@ pub fn run() {
         crate::second::start();
         crate::handle::start(&bar.settings);
         crate::edit::start();
+        open_part(arguments.first().map_or("", String::as_str));
         crate::switch::set_win(bar.settings.win_key);
         crate::switch::set_aside(bar.settings.aside);
         crate::switch::start(bar.settings.alt_tab);

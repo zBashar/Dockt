@@ -130,6 +130,8 @@ pub fn mini(canvas: &Canvas, r: Rect, tree: &Node, ink: Color, soft: Color, squa
     let mut all = Vec::new();
     layout::lay(tree, [r.l, r.t, r.r, r.b], 1.25, &|_, at| at, &[], &mut all);
     for (i, p) in all {
+        // Left is left on the screen, in a window laid out from right to left too.
+        let p = if canvas.mirrored() { [r.l + r.r - p[2], p[1], r.l + r.r - p[0], p[3]] } else { p };
         canvas.fill(rect(p[0], p[1], p[2], p[3]), if i == 0 { ink } else { soft }, if square { 0. } else { 2.5 });
     }
 }
@@ -199,7 +201,7 @@ impl Edit {
                 self.canvas.fill(r, alpha(look.text, if hot { 0.16 } else { 0.10 }), small);
                 let plan = if self.settings.tiling { self.settings.tile_screens.iter().find(|s| s.0 == screens[i].1).map_or(Some(self.settings.layout), |s| s.1) } else { None };
                 match plan {
-                    Some(l) => mini(&self.canvas, self.canvas.flip(r).inset(5., 5.), &layout::build(l, layout::shown(l, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
+                    Some(l) => mini(&self.canvas, r.inset(5., 5.), &layout::build(l, layout::shown(l, &own), &own), look.accent, alpha(look.accent, 0.55), self.square),
                     None => self.canvas.text_in("Off", r, Font::Small, look.dim, Align::Center, false),
                 }
                 if chosen {
@@ -437,6 +439,10 @@ impl Edit {
         let l = LEFT + (RIGHT - LEFT - wide) / 2.;
         let board = rect(l, y, l + wide, y + tall);
         self.tiles.board = board;
+        // The board shows the screen as it is, so it is drawn from left to right in every language.
+        let under = board;
+        let board = self.canvas.flip(board);
+        let turned = self.canvas.mirror(false, crate::edit::WIDE);
         self.canvas.fill(board, alpha(look.text, 0.06), if self.square { 0. } else { rules::CARD });
         let area = [board.l + 4., board.t + 4., board.r - 4., board.b - 4.];
         let (mut places, mut lines) = (Vec::new(), Vec::new());
@@ -486,7 +492,10 @@ impl Edit {
                 }
             }
         }
+        self.canvas.mirror(turned, crate::edit::WIDE);
+        let over: Vec<(Rect, Hit)> = over.into_iter().map(|(r, hit)| (self.canvas.flip(r), hit)).collect();
         self.zones.extend(over);
+        let board = under;
         self.tap(board, Tap::Draw);
         // ---- its name, and keeping it
         let t = board.b + 10.;
@@ -517,7 +526,7 @@ impl Edit {
         layout::lines(&own.tree, [board.l + 4., board.t + 4., board.r - 4., board.b - 4.], &mut lines);
         if let Some((_, down, _, r)) = lines.iter().find(|l| l.0 == line) {
             let i = *down as usize;
-            let mut part = ((if *down { p.y } else { p.x }) - r[i]) / (r[i + 2] - r[i]).max(1.);
+            let mut part = ((if *down { p.y } else if self.canvas.mirrored() { board.l + board.r - p.x } else { p.x }) - r[i]) / (r[i + 2] - r[i]).max(1.);
             // It holds on to the halves, thirds and quarters a little.
             for stop in [0.25, 1. / 3., 0.5, 2. / 3., 0.75] {
                 if (part - stop).abs() < 0.012 {

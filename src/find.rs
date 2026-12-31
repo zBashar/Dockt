@@ -222,6 +222,17 @@ pub struct Program {
     pub lower: String,
 }
 
+/// Kept is installed and in the list, so it is what a search for the file explorer finds.
+fn kept_there(all: &[Program]) -> bool {
+    kept().is_some() && all.iter().any(|p| p.lower == "kept")
+}
+
+/// What people type for a file explorer.
+const FILE_EXPLORER: [&str; 4] = ["file explorer", "windows explorer", "files", "مستكشف الملفات"];
+
+/// How the list of Windows names its own file explorer.
+const EXPLORER_ID: &str = "Microsoft.Windows.Explorer";
+
 /// Every program in the list of Windows (the same that its own Start shows), by name.
 pub fn programs() -> Vec<Program> {
     let mut found: Vec<Program> = Vec::new();
@@ -249,8 +260,7 @@ pub fn programs() -> Vec<Program> {
     // The same program listed twice under one name shows once.
     found.dedup_by(|a, b| a.id == b.id || a.lower == b.lower);
     // With Kept installed, Kept is the file explorer: the one of Windows steps back.
-    let kept = std::env::var("ProgramFiles").is_ok_and(|p| std::path::Path::new(&format!("{p}\\Kept\\Kept.exe")).is_file());
-    if kept {
+    if kept_there(&found) {
         found.retain(|p| p.lower != "file explorer");
     }
     found
@@ -803,8 +813,13 @@ impl Find {
         for pin in &self.menu {
             match pin.strip_prefix("shell:AppsFolder\\") {
                 Some(id) => {
-                    if let Some(i) = self.all.iter().position(|p| p.id.eq_ignore_ascii_case(id)) {
-                        grid.push(program(i));
+                    // The pin of Windows' own file explorer stands for Kept while Kept is there.
+                    let here = self.all.iter().position(|p| p.id.eq_ignore_ascii_case(id));
+                    if let Some(i) = here.or_else(|| if id.eq_ignore_ascii_case(EXPLORER_ID) { self.all.iter().position(|p| p.lower == "kept") } else { None }) {
+                        let item = program(i);
+                        if !grid.contains(&item) {
+                            grid.push(item);
+                        }
                     }
                 }
                 None => {
@@ -1023,11 +1038,13 @@ impl Find {
         let mut scored: Vec<(i32, Found)> = Vec::new();
         if !typed.is_empty() {
             let mut programs: Vec<(i32, usize)> = Vec::new();
+            let kept = kept_there(&self.all);
             for (i, p) in self.all.iter().enumerate() {
                 let path = format!("shell:AppsFolder\\{}", p.id);
                 let own = self.shortcuts.get(&typed).is_some_and(|id| *id == p.id);
                 let learnt = habit(&path);
-                let Some(fit) = fit(&p.lower).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
+                let explorer = if kept && p.lower == "kept" { FILE_EXPLORER.iter().filter_map(|w| fit(w)).filter(|f| *f >= 400).max() } else { None };
+                let Some(fit) = fit(&p.lower).max(explorer).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
                 programs.push((fit + self.uses.get(&p.id).copied().unwrap_or(0).min(40) as i32 * 3 + learnt + if own { 5000 } else { 0 }, i));
             }
             programs.sort_by(|a, b| b.0.cmp(&a.0));

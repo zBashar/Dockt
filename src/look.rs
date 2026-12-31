@@ -497,6 +497,12 @@ fn hard(r: Rect) -> f32 {
     if r.h() < 64. { 3. } else { 5. }
 }
 
+/// The colours of a style as the little picture of it wants them: its glass is always shown as glass.
+pub fn tints_of(own: &crate::kit::Own) -> crate::kit::Tints {
+    let dark = registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), 1) == 0;
+    crate::kit::tints(own, dark, (windows_accent(false), windows_accent(true)), true)
+}
+
 impl Look {
     /// The line around a ground, for the styles that are held together by one.
     pub fn outline(&self) -> Color {
@@ -2778,6 +2784,30 @@ impl Canvas {
         }
     }
 
+    /// A plain box from the little picture of a style: exactly these colours and corners, whatever style is worn now.
+    pub fn little(&self, p: &crate::little::Piece, at: Dot) {
+        let r = self.flip(rect(at.x + p.l, at.y + p.t, at.x + p.r, at.y + p.b));
+        let there = self.arriving.get().0;
+        let ink = |t: crate::kit::Tint| { let c = tint(t); Color { a: c.a * there, ..c } };
+        let shape = |r: Rect, round: f32| D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: round, radiusY: round };
+        unsafe {
+            if p.from == p.to {
+                self.t().FillRoundedRectangle(&shape(r, p.round), &self.brush(&self.t(), ink(p.from)));
+            } else {
+                // Halfway stands on the line between the two other corners.
+                let (w, h) = (r.w().max(1.), r.h().max(1.));
+                let long = 2. / (1. / (w * w) + 1. / (h * h));
+                let (from, way) = if self.rtl.get() { (dot(r.r, r.t), -1.) } else { (dot(r.l, r.t), 1.) };
+                if let Some(b) = self.run(from, dot(from.x + way * long / w, from.y + long / h), &[(0., ink(p.from)), (1., ink(p.to))]) {
+                    self.t().FillRoundedRectangle(&shape(r, p.round), &b);
+                }
+            }
+            if p.thick > 0. {
+                self.t().DrawRoundedRectangle(&shape(r.inset(p.thick / 2., p.thick / 2.), (p.round - p.thick / 2.).max(0.)), &self.brush(&self.t(), ink(p.line)), p.thick, None);
+            }
+        }
+    }
+
     /// Light that runs along a line: at `at` (0 to 1 of the box) its head, behind it a tail that fades.
     pub fn streak(&self, r: Rect, head: f32, tail: f32, color: Color, bright: Color) {
         let there = self.arriving.get().0;
@@ -3063,9 +3093,14 @@ impl Canvas {
 
     /// Words at any size, for the few places that show something large: the time on the desktop, a temperature.
     pub fn large(&self, text: &str, r: Rect, size: f32, strong: bool, color: Color, align: Align) {
+        self.lettered(text, r, size, strong, false, color, align);
+    }
+
+    /// The same, in the letters of a typewriter where `mono` says so.
+    pub fn lettered(&self, text: &str, r: Rect, size: f32, strong: bool, mono: bool, color: Color, align: Align) {
         let mut formats = self.icons.borrow_mut();
-        let format = formats.entry(-((size * 4.) as i32) * 2 - strong as i32 - 1).or_insert_with(|| unsafe {
-            let family = installed(&self.write, &["Segoe UI Variable Display"]);
+        let format = formats.entry(-((size * 4.) as i32) * 2 - strong as i32 - 1 - if mono { 100_000 } else { 0 }).or_insert_with(|| unsafe {
+            let family = installed(&self.write, if mono { &["Cascadia Mono", "Consolas"] } else { &["Segoe UI Variable Display"] });
             let weight = if strong { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
             let f = self.write.CreateTextFormat(&h(&family), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("")).expect("a font");
             _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

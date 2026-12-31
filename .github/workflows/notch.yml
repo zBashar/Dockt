@@ -188,6 +188,20 @@ jobs:
         run: |
           curl.exe -sSL -o Kept-Setup.exe https://github.com/zBashar/Kept/releases/latest/download/Kept-Setup.exe
           ./tools/drag.ps1 build\Dockt.exe -Kept "$PWD\Kept-Setup.exe"
+  # Dockt beside the real Kept: one sign for the file explorer, the menus, the command line, the language.
+  mates:
+    needs: build
+    if: contains(github.event.head_commit.message, 'beside the others')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: |
+          curl.exe -sSL -o Kept-Setup.exe https://github.com/zBashar/Kept/releases/latest/download/Kept-Setup.exe
+          ./tools/mates.ps1 build\Dockt.exe "$PWD\Kept-Setup.exe"
   # The panel of the Recycle Bin, when a commit asks for it.
   bin:
     needs: build

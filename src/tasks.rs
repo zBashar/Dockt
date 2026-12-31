@@ -219,6 +219,31 @@ fn pins_file() -> String {
 /// the ones pinned to the taskbar of Windows; from then on the list is our own, changed by pulling a sign to another
 /// place or from its menu.
 fn pins() -> Vec<Task> {
+    stood_in(pins_written(), kept_stands_in())
+}
+
+/// While Kept stands in the place of File Explorer, the pin of File Explorer is shown as Kept, once. In the list it
+/// stays what it was, so it is there again when Kept is gone or gives the place back.
+fn stood_in(mut pins: Vec<Task>, kept: Option<String>) -> Vec<Task> {
+    let Some(kept) = kept else { return pins };
+    if let Some(at) = pins.iter().position(|t| is_explorer(&t.path)) {
+        let key = kept.to_lowercase();
+        let was = pins[at].path.clone();
+        pins[at] = Task { key: key.clone(), name: "Kept".into(), path: kept, pin: was, windows: Vec::new() };
+        let mut n = 0;
+        pins.retain(|t| {
+            n += 1;
+            n - 1 == at || t.key != key
+        });
+    }
+    pins
+}
+
+fn is_explorer(path: &str) -> bool {
+    leaf(path).eq_ignore_ascii_case("explorer.exe")
+}
+
+fn pins_written() -> Vec<Task> {
     match std::fs::read_to_string(pins_file()) {
         Ok(text) => {
             let mut found: Vec<Task> = text
@@ -268,7 +293,7 @@ fn pins() -> Vec<Task> {
 pub fn bring() {
     let mut all = pins();
     for pin in pins_of_windows() {
-        if !all.iter().any(|t| t.key == pin.key) {
+        if !all.iter().any(|t| t.key == pin.key || t.pin == pin.pin) {
             all.push(pin);
         }
     }
@@ -276,7 +301,19 @@ pub fn bring() {
 }
 
 fn keep(pins: &[Task]) {
-    let text: String = pins.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
+    // A pin of Kept of its own, hidden beside the one it stands in for, stays written too.
+    let own: Vec<Task> = if pins.iter().any(|t| is_explorer(&t.pin) && !is_explorer(&t.path)) { pins_written() } else { Vec::new() };
+    let mut text = String::new();
+    for t in pins {
+        if is_explorer(&t.pin) && !is_explorer(&t.path) {
+            text += &format!("{}\tFile Explorer\t{}\r\n", t.pin.to_lowercase(), t.pin);
+            if let Some(k) = own.iter().find(|o| o.key == t.key) {
+                text += &format!("{}\t{}\t{}\r\n", k.key, k.name, k.path);
+            }
+        } else {
+            text += &format!("{}\t{}\t{}\r\n", t.key, t.name, t.path);
+        }
+    }
     _ = std::fs::write(pins_file(), text);
 }
 
@@ -294,9 +331,11 @@ pub fn let_go(key: &str) {
 /// Puts a program at this place among the kept ones, and keeps it if it was not. Answers with where it is now.
 pub fn place(task: &Task, at: usize) -> usize {
     let mut all = pins();
+    // The one that stands in for File Explorer stays that, wherever it is put.
+    let pin = all.iter().find(|t| t.key == task.key && is_explorer(&t.pin)).map_or(task.path.clone(), |t| t.pin.clone());
     all.retain(|t| t.key != task.key);
     let at = at.min(all.len());
-    all.insert(at, Task { pin: task.path.clone(), windows: Vec::new(), ..task.clone() });
+    all.insert(at, Task { pin, windows: Vec::new(), ..task.clone() });
     keep(&all);
     at
 }

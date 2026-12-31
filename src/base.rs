@@ -199,6 +199,11 @@ pub fn kept() -> Option<String> {
     std::path::Path::new(&path).exists().then_some(path)
 }
 
+/// Kept, while it stands in the place of File Explorer: chosen in Kept, which notes it for this person.
+pub fn kept_stands_in() -> Option<String> {
+    reg_text("Software\\Kept", "Program").filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
+}
+
 /// Opens a file, a program or an address the way a double click would. A folder and the Recycle Bin open in Kept
 /// when Kept is installed, and in File Explorer when it is not.
 pub fn open(file: &str, arguments: &str) -> bool {

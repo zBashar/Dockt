@@ -47,17 +47,27 @@ fn usual(m: &Made, n: usize) -> f32 {
 /// How often the dock and the notch follow a knob in the hand, in thousandths of a second.
 const FOLLOW: u64 = 45;
 
+/// The picture on the tile of a style, the same in all our programs.
+pub(super) type Little = (Vec<crate::little::Piece>, crate::little::Letters);
+
+/// How wide a tile is, and how high its picture.
+const TILE: (f32, f32) = ((RIGHT - LEFT - 3. * 12.) / 4., 100.);
+
+fn little(own: &crate::kit::Own) -> Little {
+    crate::little::picture(own, &crate::look::tints_of(own), TILE.0, TILE.1)
+}
+
 impl Edit {
     /// The styles as the tiles show them: each of the eight in the colour that is chosen, and the ones that were kept.
     pub(super) fn dress(&mut self) {
         self.suit = self.settings.worn(self.part);
-        self.mine = crate::kit::saved().into_iter().map(|m| (Look::read(&self.settings.theme_made(&m)), m)).collect();
+        self.mine = crate::kit::saved().into_iter().map(|m| (little(&self.settings.theme_made(&m).own), m)).collect();
         self.tiles_of_eight();
     }
 
     fn tiles_of_eight(&mut self) {
         let (colour, dark) = (self.suit.colour, self.suit.dark);
-        self.looks = STYLES.iter().map(|s| Look::read(&self.settings.theme_made(&Made { base: s.name.into(), colour, dark, ..Default::default() }))).collect();
+        self.looks = STYLES.iter().map(|s| little(&self.settings.theme_made(&Made { base: s.name.into(), colour, dark, ..Default::default() }).own)).collect();
     }
 
     /// The colour the wheel turns.
@@ -258,24 +268,19 @@ impl Edit {
     }
 
     /// One style as a tile: the desktop, the notch at its top, and an opened panel under it.
-    fn style_tile(&mut self, l: f32, t: f32, each: f32, name: &str, its: &Look, chosen: bool, hit: Hit, tried: bool) {
+    fn style_tile(&mut self, l: f32, t: f32, each: f32, name: &str, its: &Little, chosen: bool, hit: Hit, tried: bool) {
         let look = self.look;
         let hot = self.hot == Some(hit) || tried;
         let tile = rect(l, t, l + each, t + 100.);
-        self.canvas.backdrop_of(tile, 12., true);
-        self.canvas.push(tile);
-        let small = rect(l + each / 2. - 26., t + 7., l + each / 2. + 26., t + 21.);
-        self.canvas.surface(small, 7., its);
-        self.canvas.circle(dot(small.r - 9., (small.t + small.b) / 2.), 2.2, its.second);
-        let panel = rect(l + 18., t + 28., l + each - 18., t + 92.);
-        self.canvas.surface(panel, 14., its);
-        self.canvas.text_in("Aa", rect(panel.l + 12., panel.t + 7., panel.l + 44., panel.t + 31.), Font::Strong, its.text, Align::Left, false);
-        let round = if its.square { 0. } else { 4. };
-        let row = rect(panel.l + 10., panel.t + 36., panel.r - 14., panel.t + 52.);
-        self.canvas.fill(row, its.chosen, round);
-        self.canvas.fill(rect(row.l + 7., row.t + 6., row.l + 48., row.t + 10.), its.on_chosen, if its.square { 0. } else { 2. });
-        self.canvas.fill(rect(panel.r - 40., panel.t + 12., panel.r - 16., panel.t + 26.), its.accent, round);
-        self.canvas.pop();
+        let cut = self.canvas.within(tile, if self.square { 0. } else { 12. });
+        for p in &its.0 {
+            self.canvas.little(p, dot(l, t));
+        }
+        let aa = &its.1;
+        // The letters are laid by the middle of their line, a little above the line they stand on.
+        let middle = t + aa.y - aa.size * 0.41;
+        self.canvas.lettered("Aa", rect(l + aa.x, middle - aa.size, l + aa.x + 60., middle + aa.size), aa.size, true, aa.mono, rgb(aa.ink, 1.), Align::Left);
+        self.canvas.whole_again(cut);
         self.canvas.stroke(tile, if chosen { look.accent_edge } else if hot { look.dim } else { look.line }, if self.square { 0. } else { 12. }, if chosen { 2.5 } else { 1. });
         self.canvas.text_in(name, rect(l, t + 104., l + each, t + 124.), Font::Small, if chosen || hot { look.text } else { look.dim }, Align::Center, false);
         if chosen {
@@ -309,11 +314,11 @@ impl Edit {
         }
         y += 44.;
         // ---- the eight, and the ones that were made here
-        let each = (RIGHT - LEFT - 3. * 12.) / 4.;
+        let each = TILE.0;
         let place = |n: usize, top: f32| (LEFT + (n % 4) as f32 * (each + 12.), top + (n / 4) as f32 * 132.);
         for (i, style) in STYLES.iter().enumerate() {
             let (l, t) = place(i, y);
-            let its = self.looks.get(i).copied().unwrap_or(look);
+            let Some(its) = self.looks.get(i).cloned() else { continue };
             let chosen = self.suit.name.is_empty() && self.suit.base == style.name;
             self.style_tile(l, t, each, style.name, &its, chosen, Hit::Look(i), self.tries == Some(i));
         }

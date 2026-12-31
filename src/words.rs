@@ -41,6 +41,11 @@ pub fn knows(english: &str) -> bool {
     table().contains_key(english)
 }
 
+/// A version or a figure with signs in it, put into Arabic: kept together, or its parts change places.
+fn apart(w: &str) -> Cow<'_, str> {
+    if w.chars().any(|c| c.is_ascii_digit()) && w.chars().any(|c| !c.is_alphanumeric()) { Cow::Owned(format!("\u{2068}{w}\u{2069}")) } else { Cow::Borrowed(w) }
+}
+
 /// With every `{}` filled in, in order.
 pub fn with(english: &str, fill: &[&str]) -> String {
     let said = said(english);
@@ -49,7 +54,7 @@ pub fn with(english: &str, fill: &[&str]) -> String {
     for w in fill {
         let Some((before, after)) = rest.split_once("{}") else { break };
         out += before;
-        out += w;
+        out += &if arabic() { apart(w) } else { Cow::Borrowed(*w) };
         rest = after;
     }
     out + rest
@@ -287,8 +292,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Widget size", "حجم الأدوات"),
     ("Widgets", "الأدوات"),
     ("Start with Windows", "التشغيل مع Windows"),
-    ("Version {} is ready", "النسخة {} جاهزة"),
-    ("A new version is ready", "نسخة جديدة جاهزة"),
+    ("Version {} is ready", "الإصدار {} جاهز"),
+    ("A new version is ready", "إصدار جديد جاهز"),
     ("Task Manager", "مدير المهام"),
     ("Open", "فتح"),
     ("New window", "نافذة جديدة"),
@@ -753,7 +758,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Partial lunar eclipse", "خسوف جزئي للقمر"),
     ("Total lunar eclipse", "خسوف كلي للقمر"),
     ("Match Windows", "حسب Windows"),
-    ("Song", "أغنية"),
+    ("Music player", "مشغّل الموسيقى"),
     ("This folder is empty", "هذا المجلد فارغ"),
     ("Test versions", "النسخ التجريبية"),
     ("Add to bar", "إضافة إلى الشريط"),
@@ -838,7 +843,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Window title", "عنوان النافذة"),
     ("Swap left and right", "تبديل اليمين واليسار"),
     ("Status on the left", "الحالة على اليسار"),
-    ("Now playing", "يُعرض الآن"),
     ("Replace in Windows", "استبدال في Windows"),
     ("Language", "اللغة"),
     ("Show on the bar", "إظهار على الشريط"),

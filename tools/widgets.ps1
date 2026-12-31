@@ -66,9 +66,9 @@ if ($Part -eq "column") {
 Begin "column" "look=Windows`r`n" @("clock`t1626`t60`t1", "weather`t1626`t214`t1", "song`t1626`t366`t1", "pc`t1626`t520`t1", "todo`t1626`t680`t1")
 $right = @("clock", "weather", "song", "pc", "todo"); Say "column"
 Even 16 "the old places"; InLine $right 2 "their right edges are one line"
-[L]::PostMessageW((Window "Now playing"), 0x806F, [IntPtr]3, $none) | Out-Null; Start-Sleep -Milliseconds 90; Say "growing"; Start-Sleep 1; Say "grown"
+[L]::PostMessageW((Window "Music player"), 0x806F, [IntPtr]3, $none) | Out-Null; Start-Sleep -Milliseconds 90; Say "growing"; Start-Sleep 1; Say "grown"
 Even 16 "one made large pushes the others"; $b = Boxes; $song = $b["song"]; Check (($song[2] - $song[0]) -eq 336) "it is large: $($song[2] - $song[0])"; InLine @("clock", "weather", "song", "pc") 2 "the right edges are still one line"
-[L]::PostMessageW((Window "Now playing"), 0x806F, [IntPtr]2, $none) | Out-Null; Start-Sleep 1; Even 16 "and back"; InLine $right 2 "and all in line again"
+[L]::PostMessageW((Window "Music player"), 0x806F, [IntPtr]2, $none) | Out-Null; Start-Sleep 1; Even 16 "and back"; InLine $right 2 "and all in line again"
 
 # ---- one is carried: the others make way while it is held, and it is not pressed by that
 $b = Boxes; $c = $b["clock"]; $page = Told "clock"; To ([int](($c[0] + $c[2]) / 2)) ([int](($c[1] + $c[3]) / 2)); [L]::mouse_event(2, 0, 0, 0, $none); Start-Sleep -Milliseconds 80

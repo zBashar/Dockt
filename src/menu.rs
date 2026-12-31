@@ -58,6 +58,15 @@ struct Menu {
     wide: f32,
     /// Whether it grows upwards from the mouse (asked from the dock) or downwards.
     up: bool,
+    clear: Option<Clear>,
+}
+
+/// The line a menu keeps clear of, on the screen: the edge of a dock. It stands wholly beyond it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Clear {
+    Above(i32),
+    RightOf(i32),
+    LeftOf(i32),
 }
 
 thread_local! {
@@ -89,12 +98,12 @@ impl Menu {
         self.top(self.lines.len()) + PAD
     }
 
-    fn show(&mut self, owner: HWND, answer: u32, lines: Vec<Line>, up: bool) {
+    fn show(&mut self, owner: HWND, answer: u32, lines: Vec<Line>, up: bool, clear: Option<Clear>) {
         let theme = Settings::load().theme_of(crate::settings::MENUS);
         self.look = Look::read(&theme);
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
-        (self.owner, self.answer, self.lines, self.up, self.hot) = (owner, answer, lines, up, None);
+        (self.owner, self.answer, self.lines, self.up, self.clear, self.hot) = (owner, answer, lines, up, clear, None);
         (self.born, self.gone) = (ticks(), 0);
         self.canvas.fit([0.88, 1., 1.2][crate::ways::get(crate::ways::MENU).clamp(0, 2) as usize]);
         self.canvas.resize();
@@ -105,8 +114,19 @@ impl Menu {
             let mut at = POINT::default();
             _ = GetCursorPos(&mut at);
             let screen = monitor_of(at);
-            let x = (at.x - if crate::words::arabic() { w } else { 0 }).clamp(screen.left + 8, (screen.right - w - 8).max(screen.left + 8));
-            let y = (if up { at.y - h - 8 } else { at.y + 8 }).clamp(screen.top + 8, (screen.bottom - h - 8).max(screen.top + 8));
+            let x = match self.clear {
+                Some(Clear::RightOf(edge)) => edge + 8,
+                Some(Clear::LeftOf(edge)) => edge - w - 8,
+                _ => at.x - if crate::words::arabic() { w } else { 0 },
+            }
+            .clamp(screen.left + 8, (screen.right - w - 8).max(screen.left + 8));
+            let y = match self.clear {
+                Some(Clear::Above(edge)) => edge - h - 8,
+                Some(_) => at.y - h / 2,
+                None if up => at.y - h - 8,
+                None => at.y + 8,
+            }
+            .clamp(screen.top + 8, (screen.bottom - h - 8).max(screen.top + 8));
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
             self.canvas.resize();
             self.canvas.ready(self.look.sees());
@@ -347,7 +367,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::MENUS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let menu = Menu { hwnd, canvas, look: Look::read(&theme), square: false, lines: Vec::new(), owner: HWND::default(), answer: 0, hot: None, born: 0, gone: 0, wide: 200., up: false };
+        let menu = Menu { hwnd, canvas, look: Look::read(&theme), square: false, lines: Vec::new(), owner: HWND::default(), answer: 0, hot: None, born: 0, gone: 0, wide: 200., up: false, clear: None };
         THE.with(|s| *s.borrow_mut() = Some(menu));
     }
 }
@@ -377,7 +397,12 @@ pub fn up() -> bool {
 
 /// Shows the menu at the mouse. The chosen line's number comes to `owner` as `answer`.
 pub fn show(owner: HWND, answer: u32, lines: Vec<Line>, up: bool) {
-    with(|m| m.show(owner, answer, lines, up));
+    with(|m| m.show(owner, answer, lines, up, None));
+}
+
+/// The same for a dock: the menu stands beyond the dock's edge, so neither hides anything of the other.
+pub fn show_clear(owner: HWND, answer: u32, lines: Vec<Line>, clear: Clear) {
+    with(|m| m.show(owner, answer, lines, matches!(clear, Clear::Above(_)), Some(clear)));
 }
 
 /// Takes the menu away: something else is used.
