@@ -669,7 +669,7 @@ impl Card {
             let mut apps = self.apps.clone();
             apps.sort_by(|a, b| if memory { b.memory.cmp(&a.memory) } else { b.cpu.total_cmp(&a.cpu) });
             // Three on the usual card, as many as there is room for on one that has grown.
-            let each = (WIDE / 2. - 2. * PAD - 32.) / 3.;
+            let each = (WIDE / 2. - 2. * PAD - 32.) / 3. + (inner.b - top - 100.).max(0.) * 0.0163;
             let room = (((inner.b - top - 4.) / each + 0.05) as usize).max(3);
             if apps.is_empty() {
                 p.small("Loading…", rect(inner.l, top + 4., inner.r, top + 4. + each), p.look.dim, Align::Left);
@@ -1062,18 +1062,19 @@ impl Card {
         next.sort_by_key(|n| n.0);
         let each = below.w() / 4.;
         for (n, (days, turn, name)) in next.into_iter().enumerate() {
-            let (x, top) = (below.l + n as f32 * each, below.t + 12.);
-            p.c.moon(dot(x + each / 2., top + 19.), 19., turn);
-            p.c.text_in(name, rect(x - 4., top + 42., x + each + 4., top + 60.), Font::Small, p.look.text, Align::Center, false);
+            let (x, top) = (below.l + n as f32 * each, below.t + 16.);
+            p.c.moon(dot(x + each / 2., top + 20.), 20., turn);
+            p.big(name, rect(x + 1., top + 46., x + each - 1., top + 64.), 12.5, false, p.look.text, Align::Center);
             let says = match days { 0 => words::said("Tonight").to_string(), 1 => words::said("Tomorrow").to_string(), d => crate::sheet::date_said(d) };
-            p.c.text_in(&says, rect(x, top + 59., x + each, top + 77.), Font::Small, p.look.dim, Align::Center, false);
+            p.c.text_in(&says, rect(x, top + 63., x + each, top + 81.), Font::Small, p.look.dim, Align::Center, false);
         }
-        let (top, each) = (below.t + 100., below.w() / 7.);
+        // The nights end where the card's edge begins, once it is as tall as it gets.
+        let (top, each) = ((below.b - 46.).max(below.t + 108.), below.w() / 7.);
         for n in 0..7 {
             let x = below.l + n as f32 * each;
             let turn = (crate::bar::moon_round() + n as f64 / 29.530588).rem_euclid(1.);
             p.c.text_in(&crate::sheet::day_said(n), rect(x, top, x + each, top + 18.), Font::Small, if n == 0 { p.look.text } else { p.look.dim }, Align::Center, false);
-            p.c.moon(dot(x + each / 2., top + 34.), 11., turn);
+            p.c.moon(dot(x + each / 2., top + 35.), 11., turn);
         }
     }
 
