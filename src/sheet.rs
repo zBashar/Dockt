@@ -1717,7 +1717,7 @@ impl Sheet {
             // The arrow: its own place to press, lit by itself under the mouse.
             let arrow = rect(tile.r - 38., tile.t + 6., tile.r - 6., tile.b - 6.);
             if self.hot == Some(Hit::Page(page)) {
-                self.canvas.fill(arrow, alpha(ink, 0.14), crate::rules::ROW);
+                self.canvas.fill(arrow, alpha(ink, 0.14), self.curve());
             }
             self.canvas.icon(0xE76C, arrow, 11., quiet);
             self.zones.push((arrow, Hit::Page(page)));
@@ -2084,7 +2084,7 @@ impl Sheet {
         let second = alpha(look.text, look.text.a * crate::rules::SECOND);
         let spot = rect(l, y, l + 36., y + 36.);
         if self.hot == Some(mute) {
-            self.canvas.fill(spot, look.hover, crate::rules::ROW);
+            self.canvas.fill(spot, look.hover, self.curve());
         }
         self.canvas.icon(sign, spot, 16., if now.is_some() { look.text } else { second });
         self.zones.push((spot, mute));
@@ -2147,6 +2147,23 @@ impl Sheet {
             });
         }
         self.redraw();
+    }
+
+    /// How round a row is: not at all in the styles with corners.
+    fn curve(&self) -> f32 {
+        if self.square { 0. } else { crate::rules::ROW }
+    }
+
+    /// A switch, on or off, in the shape of the style.
+    fn lever(&self, r: Rect, on: bool) {
+        let look = self.look;
+        let (at, ink) = (dot(if on { r.r - 10. } else { r.l + 10. }, (r.t + r.b) / 2.), if on { look.on_accent } else { look.text });
+        self.canvas.fill(r, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
+        if self.square {
+            self.canvas.fill(rect(at.x - 6., at.y - 6., at.x + 6., at.y + 6.), ink, 0.);
+        } else {
+            self.canvas.circle(at, 7., ink);
+        }
     }
 
     /// A small page inside the quick panel: a back arrow and its name, what it sets, and a quiet line that leads on to
@@ -2254,7 +2271,7 @@ impl Sheet {
                     for (i, (_, name, now, off)) in self.mixes.clone().into_iter().enumerate() {
                         let spot = rect(l, y, l + 36., y + 36.);
                         if self.hot == Some(Hit::MixOff(i)) {
-                            self.canvas.fill(spot, look.hover, crate::rules::ROW);
+                            self.canvas.fill(spot, look.hover, self.curve());
                         }
                         self.canvas.icon(if off || now == 0 { 0xE74F } else { 0xE767 }, spot, 14., if off { second } else { look.text });
                         self.zones.push((spot, Hit::MixOff(i)));
@@ -2308,8 +2325,7 @@ impl Sheet {
                     self.plate(row.inset(0., 1.), Some(Hit::Hdr), crate::rules::ROW, false);
                     self.canvas.text("HDR", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
                     let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.lever(switch, on);
                     self.zones.push((row, Hit::Hdr));
                     y += 40.;
                 }
@@ -2324,8 +2340,7 @@ impl Sheet {
                         self.canvas.text_in("This screen doesn't allow it", rect(row.l + 100., row.t, row.r - 12., row.b), Font::Small, second, Align::Right, false);
                     } else {
                         let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                        self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                        self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                        self.lever(switch, on);
                     }
                     self.zones.push((row, Hit::Warm));
                     y += 40.;
@@ -2350,8 +2365,7 @@ impl Sheet {
                     self.plate(row.inset(0., 1.), Some(Hit::Darken), crate::rules::ROW, false);
                     self.canvas.text("Dark mode", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
                     let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
-                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.lever(switch, on);
                     self.zones.push((row, Hit::Darken));
                     y += 40.;
                 }
@@ -2365,7 +2379,7 @@ impl Sheet {
                     if self.trial.is_some() {
                         self.canvas.text("Keep these settings? Reverting in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
                         let keep = rect(r - 142., y + 4., r - 74., y + 32.);
-                        self.canvas.fill(keep, look.accent, crate::rules::ROW);
+                        self.canvas.fill(keep, look.accent, self.curve());
                         self.canvas.text_in("Keep", keep, Font::Strong, look.on_accent, Align::Center, false);
                         self.zones.push((keep, Hit::Keep));
                         let undo = rect(r - 68., y + 4., r, y + 32.);
@@ -2386,8 +2400,7 @@ impl Sheet {
                 self.plate(row.inset(0., 1.), Some(Hit::Bluetooth), crate::rules::ROW, false);
                 self.canvas.text("Bluetooth", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
                 let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                self.lever(switch, on);
                 self.zones.push((row, Hit::Bluetooth));
                 y += 40.;
                 match (&self.blues.clone(), on) {
@@ -2468,7 +2481,7 @@ impl Sheet {
                 y += 24.;
                 // The line to write in stays at the top, however many there are.
                 let field = rect(l, y, r - 44., y + 36.);
-                self.canvas.fill(field, look.plate(), crate::rules::ROW);
+                self.canvas.fill(field, look.plate(), self.curve());
                 let entry = self.entry.clone();
                 self.field.draw(&self.canvas, &entry, &crate::words::with("{} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
                 self.zones.push((field, Hit::Write));
@@ -2480,7 +2493,7 @@ impl Sheet {
                 for (line, words) in crate::lists::on_day(&day_name(self.date)) {
                     let row = rect(l, y, r, y + 36.);
                     let hot = matches!(self.hot, Some(Hit::Off(n)) if n == line);
-                    self.canvas.fill(row, look.plate(), crate::rules::ROW);
+                    self.canvas.fill(row, look.plate(), self.curve());
                     let mut from = l + 12.;
                     let mut says = words.as_str();
                     if let Some((at, rest)) = crate::lists::time_of(&words) {
@@ -2695,14 +2708,14 @@ impl Sheet {
                     if asked && self.asks() {
                         // The password is typed right under the network: no other window.
                         let field = rect(l + 36., y + 2., r - 76., y + 32.);
-                        self.canvas.fill(field, look.card, crate::rules::ROW);
-                        self.canvas.stroke(field, look.accent_edge, 1., crate::rules::ROW);
+                        self.canvas.fill(field, look.card, self.curve());
+                        self.canvas.stroke(field.inset(0.5, 0.5), look.accent_edge, self.curve(), 1.);
                         let dots: String = "\u{2022}".repeat(self.secret.chars().count());
                         self.field.draw(&self.canvas, &dots, "Password", field.inset(10., 0.), Font::Body, &look);
                         self.zones.push((field, Hit::Secret));
                         let join = rect(r - 68., y + 2., r, y + 32.);
                         let ready = self.secret.chars().count() >= 8;
-                        self.canvas.fill(join, if ready { look.accent } else { look.line }, crate::rules::ROW);
+                        self.canvas.fill(join, if ready { look.accent } else { look.line }, self.curve());
                         self.canvas.text_in("Join", join, Font::Strong, if ready { look.on_accent } else { look.dim }, Align::Center, false);
                         self.zones.push((join, Hit::Join));
                         y += 38.;
@@ -2885,7 +2898,7 @@ impl Sheet {
             let row = rect(cl - 6., cy, cr + 6., cy + 44.);
             let hot = self.hot == Some(Hit::Note(i)) || self.hot == Some(Hit::NoteGone(i));
             if hot {
-                self.canvas.fill(row, look.hover, crate::rules::ROW);
+                self.canvas.fill(row, look.hover, self.curve());
             }
             let first = i == 0 || notes[i - 1].from != note.from || notes[i - 1].app != note.app;
             if first {
