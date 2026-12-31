@@ -1414,8 +1414,7 @@ impl Notch {
     }
 
     fn pull(&mut self, hit: Hit, x: f32) {
-        let (from, to) = self.tracks[(hit == Hit::Light) as usize];
-        let part = ((x - from) / (to - from).max(1.)).clamp(0., 1.);
+        let part = pulled_to(self.tracks[(hit == Hit::Light) as usize], x);
         if hit == Hit::Light {
             let to = (part * 100.).round() as u32;
             self.bright = Some(to);
@@ -1800,6 +1799,7 @@ impl Notch {
                 p.name = name.into();
                 if matches!(hit, Hit::Sound | Hit::Light) {
                     p.kind = crate::speak::Kind::Slider;
+                    p.says = if hit == Hit::Light { self.bright } else { self.given.now.volume.map(|v| v as u32) }.map_or(String::new(), |v| format!("{v}%"));
                 }
             });
             self.canvas.mirror(false, self.most + 2. * ROOM);
@@ -3304,6 +3304,24 @@ fn uncovered() -> bool {
         _ = GetCursorPos(&mut p);
         let count = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut class).max(0) as usize;
         matches!(String::from_utf16_lossy(&class[..count]).as_str(), "Dockt" | "DocktNotch" | "DocktSecond" | "DocktToast" | "DocktPop")
+    }
+}
+
+/// How far along a slider the mouse is. In Arabic it runs from the right to the left, so its end lies before its start.
+fn pulled_to((from, to): (f32, f32), x: f32) -> f32 {
+    let long = to - from;
+    if long.abs() < 1. { 0. } else { ((x - from) / long).clamp(0., 1.) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pulled_to;
+
+    #[test]
+    fn a_slider_runs_both_ways() {
+        for (track, x, is) in [((10., 110.), 60., 0.5), ((110., 10.), 60., 0.5), ((110., 10.), 85., 0.25), ((110., 10.), 200., 0.), ((110., 10.), 0., 1.), ((5., 5.), 9., 0.)] {
+            assert_eq!(pulled_to(track, x), is, "{track:?} {x}");
+        }
     }
 }
 
