@@ -130,7 +130,8 @@ fn numbers(text: &str, name: &str) -> Vec<f32> {
     let key = format!("\"{name}\":[");
     let Some(at) = text.find(&key) else { return Vec::new() };
     let rest = &text[at + key.len()..];
-    rest[..rest.find(']').unwrap_or(0)].split(',').filter_map(|n| n.trim().parse().ok()).collect()
+    // A place that isn't known ("null") keeps its place, or every later day would move up by one.
+    rest[..rest.find(']').unwrap_or(0)].split(',').filter(|n| !n.trim().is_empty()).map(|n| n.trim().parse().unwrap_or(0.)).collect()
 }
 
 /// The number after `"name":` in a text, from `from` on.

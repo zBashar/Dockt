@@ -115,6 +115,12 @@ pub fn demo() -> bool {
     *ON.get_or_init(|| std::env::var("DOCKT_DEMO").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
 }
 
+/// For the test that presses everything: the PC is not locked, darkened or shut down under it.
+pub fn harmless() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DOCKT_HARMLESS").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
+}
+
 /// A made-up cover for the test pictures: a sunset over dunes, drawn here.
 pub fn demo_cover() -> Picture {
     let side = 256i32;
@@ -347,5 +353,23 @@ pub fn await_desktop() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Holds a value between two others like `clamp`, but never stops the program when the two have crossed, which happens
+/// where something has less room than it needs, or by the last digit of a sum. Then the upper one counts.
+pub trait Between {
+    fn between(self, least: Self, most: Self) -> Self;
+}
+
+impl Between for f32 {
+    fn between(self, least: f32, most: f32) -> f32 {
+        self.max(least).min(most)
+    }
+}
+
+impl Between for i32 {
+    fn between(self, least: i32, most: i32) -> i32 {
+        self.max(least).min(most)
     }
 }

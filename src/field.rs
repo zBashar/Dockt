@@ -1,6 +1,7 @@
 //! A line of text one types into, as every window of this program has it: a caret that can stand anywhere, a
 //! selection made with the mouse or with Shift, Ctrl+A, and cut, copy and paste. The text itself stays with the
 //! window; this keeps only where the caret is and where the selection began, counted in letters.
+use crate::base::Between;
 use crate::look::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -269,10 +270,10 @@ impl Field {
         let room = canvas.flip(r);
         let over = (whole + 3. - room.w()).max(0.);
         let (home, least, most) = if canvas.mirrored() { (room.r - whole, 0., over) } else { (room.l, -over, 0.) };
-        let mut left = home + self.moved.clamp(least, most);
+        let mut left = home + self.moved.between(least, most);
         left -= (left + x - (room.r - 2.)).max(0.);
         left += (room.l - (left + x)).max(0.);
-        self.moved = (left - home).clamp(least, most);
+        self.moved = (left - home).between(least, most);
         self.left = home + self.moved;
         // A hair of room, for a caret at the very end.
         canvas.push(rect(r.l - 3., r.t, r.r + 3., r.b));

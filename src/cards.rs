@@ -793,7 +793,7 @@ impl Card {
             p.small("Nothing to do", rect(inner.l, room.t, inner.r, room.t + ROW), p.look.dim, Align::Left);
         }
         self.most = (things.len() as f32 * ROW - room.h()).max(0.);
-        self.scroll = self.scroll.clamp(0., self.most);
+        self.scroll = self.scroll.between(0., self.most);
         let passed = ticks().saturating_sub(self.stepped).min(40) as f32;
         self.stepped = ticks();
         // The one that is pulled takes the place it is over; the others make way.
@@ -824,7 +824,7 @@ impl Card {
             }
         }
         if let Some((n, y)) = held {
-            let y = y.clamp(room.t, room.b - ROW);
+            let y = y.between(room.t, room.b - ROW);
             self.rows.insert(things[n].words.clone(), (y - room.t + self.scroll, 0.));
             self.task(p, room, &things[n], y, keys, true);
         }
@@ -1013,9 +1013,9 @@ impl Card {
             && std::mem::take(&mut self.follow)
         {
             let (_, y, high) = t.place(self.line.caret(&self.typed));
-            self.scroll = self.scroll.clamp((y + high + 4. - inner.h()).max(0.), y.max(0.));
+            self.scroll = self.scroll.between((y + high + 4. - inner.h()).max(0.), y.max(0.));
         }
-        self.scroll = self.scroll.clamp(0., self.most);
+        self.scroll = self.scroll.between(0., self.most);
         if let Some(t) = &text {
             let (from, to) = self.line.span(&self.typed);
             let top = inner.t - self.scroll;
@@ -1234,7 +1234,7 @@ impl Card {
                 timer::step(unit, by > 0.);
             }
             "calendar" if self.day == 0 => (self.month, self.turned) = (self.month - by.signum() as i32, ticks()),
-            _ if self.most > 0. => self.scroll = (self.scroll - by * ROW * 1.5).clamp(0., self.most),
+            _ if self.most > 0. => self.scroll = (self.scroll - by * ROW * 1.5).between(0., self.most),
             _ => return false,
         }
         true

@@ -867,7 +867,7 @@ impl Find {
         let words = if self.menu.iter().any(|p| p.eq_ignore_ascii_case(what)) { "Right-click to unpin" } else { "Right-click to pin" };
         let (look, high) = (self.look, 26.);
         let half = self.canvas.measure(&crate::words::said(words), Font::Small) / 2. + 12.;
-        let middle = ((cell.l + cell.r) / 2.).clamp(whole.l + PAD + half, whole.r - PAD - half);
+        let middle = ((cell.l + cell.r) / 2.).between(whole.l + PAD + half, whole.r - PAD - half);
         let plate = rect(middle - half, cell.t - high + 2., middle + half, cell.t + 2.);
         let round = if self.square { 0. } else { high / 2. };
         self.canvas.part(crate::peek::ease(come.min(1.)), 0.);
@@ -917,6 +917,9 @@ impl Find {
 
     fn power_off(&mut self, i: usize) {
         self.hide();
+        if harmless() {
+            return;
+        }
         match i {
             0 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
             1 => _ = open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),

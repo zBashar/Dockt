@@ -992,6 +992,22 @@ fn shared_device(factory: &ID2D1Factory1) -> Result<(ID3D11Device, ID2D1Device)>
     }
 }
 
+/// The graphics card was taken away (its driver was renewed or hung, or the PC slept) and with it every picture that stood
+/// still: all windows let go of what they kept and paint themselves anew. `all`: also when nothing seems to be wrong.
+pub fn revive(all: bool) {
+    if !all && DEVICE.with(|d| d.borrow().as_ref().is_none_or(|d| unsafe { d.0.GetDeviceRemovedReason() }.is_ok())) {
+        return;
+    }
+    DEVICE.with(|d| *d.borrow_mut() = None);
+    KNOWN.with(|k| {
+        let Ok(mut k) = k.try_borrow_mut() else { return };
+        for (window, _, empty) in k.iter_mut() {
+            _ = empty();
+            unsafe { _ = InvalidateRect(Some(HWND(*window as _)), None, false) };
+        }
+    });
+}
+
 /// Now and then: a window that has been hidden for a while gives back everything it keeps for drawing. It is made anew
 /// when the window is next shown, within its first picture.
 pub fn rest() {
@@ -1664,7 +1680,10 @@ impl Canvas {
                 b.clone()
             }
             None => {
-                let b = unsafe { t.CreateSolidColorBrush(&color, None) }.expect("a brush");
+                // A card that has just been taken away gives none. One from elsewhere makes this picture fail, and the next is
+                // painted with a new card.
+                let elsewhere = || unsafe { self.factory.CreateDCRenderTarget(&Default::default()).and_then(|t| t.CreateSolidColorBrush(&color, None)) };
+                let b = unsafe { t.CreateSolidColorBrush(&color, None) }.or_else(|_| elsewhere()).expect("a brush");
                 *slot = Some(b.clone());
                 b
             }

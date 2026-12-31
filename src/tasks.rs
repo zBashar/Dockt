@@ -58,7 +58,7 @@ pub fn program_of(window: HWND) -> String {
 /// ("Kept.exe.old..."). It is the program at its proper place all the same: so its sign and its pin are found.
 pub fn proper(path: String) -> String {
     // The old file may be gone already, and the new one not yet there: the name it has when all is done counts.
-    let path = match path.to_lowercase().find(".exe.") {
+    let path = match path.to_ascii_lowercase().find(".exe.") {
         Some(at) => path[..at + 4].to_string(),
         None => path,
     };
@@ -754,7 +754,7 @@ fn icon_of_window(path: &str) -> Option<Picture> {
 /// The name Windows knows a program from the Store by, read from the list that lies in its folder: with it the
 /// shell hands out the big picture of the program instead of the small one inside its file.
 fn store_name(path: &str) -> Option<String> {
-    let low = path.to_lowercase();
+    let low = path.to_ascii_lowercase();
     let at = low.find("\\windowsapps\\")? + 13;
     let end = at + low[at..].find('\\')?;
     let package = &path[at..end];

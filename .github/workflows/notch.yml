@@ -591,6 +591,34 @@ jobs:
         run: |
           gh release download test --repo "$env:GITHUB_REPOSITORY" --pattern Dockt.exe --dir old
           ./tools/size.ps1 build\Dockt.exe old\Dockt.exe
+  # Other sizes and scales of the screen, another theme, the desktop restarting, when a commit asks for it.
+  rough:
+    needs: build
+    if: contains(github.event.head_commit.message, 'a rough week')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/rough.ps1 build\Dockt.exe
+  # A hand that knows nothing presses everything for a long time, and every kept file is spoiled, when a commit asks for it.
+  monkey:
+    needs: build
+    if: contains(github.event.head_commit.message, 'a hand that knows nothing')
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/monkey.ps1 build\Dockt.exe -Seed ${{ matrix.seed }}
   # The shadow somebody asks for lies where it should, when a commit asks for it.
   shade:
     needs: build

@@ -115,14 +115,14 @@ impl Dock {
         let most = (long - total - room).max(room);
         if self.n > 0 {
             let at = self.own.along.map_or((long - total) / 2., |a| a * long - total / 2.);
-            return if total + 2. * room >= long { (long - total) / 2. } else { at.clamp(room, most) };
+            return if total + 2. * room >= long { (long - total) / 2. } else { at.between(room, most) };
         }
         let at = match ways::get(ways::ALIGN) {
             0 => room,
             2 => most,
             _ => (long - total) / 2.,
         };
-        if total + 2. * room >= long { (long - total) / 2. } else { (at + ways::get(ways::SHIFT) as f32).clamp(room, most) }
+        if total + 2. * room >= long { (long - total) / 2. } else { (at + ways::get(ways::SHIFT) as f32).between(room, most) }
     }
 
     /// Above the windows, among them, or under them.
@@ -430,7 +430,7 @@ impl Dock {
             let l = if side == Side::Left { spot.r + 12. } else { spot.l - 12. - w };
             rect(l, y, l + w, y + high)
         } else {
-            let middle = ((spot.l + spot.r) / 2.).clamp(w / 2. + 4., (wide - w / 2. - 4.).max(w / 2. + 4.));
+            let middle = ((spot.l + spot.r) / 2.).between(w / 2. + 4., (wide - w / 2. - 4.).max(w / 2. + 4.));
             let top = (spot.t - high - 8.).max(2.);
             rect(middle - w / 2., top, middle + w / 2., top + high)
         };

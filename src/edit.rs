@@ -1097,12 +1097,12 @@ impl Edit {
             }
             self.zones.extend(kept);
             let most = (self.deep - view.b).max(0.);
-            self.slide_to = self.slide_to.clamp(0., most);
+            self.slide_to = self.slide_to.between(0., most);
             if std::mem::take(&mut self.led_fresh)
                 && let Some(y) = self.led_at.get()
             {
                 // The setting the search led to comes into sight.
-                self.slide_to = (y - 220.).clamp(0., most);
+                self.slide_to = (y - 220.).between(0., most);
                 crate::beat::on(self.hwnd, 5);
             }
             if most > 0. {

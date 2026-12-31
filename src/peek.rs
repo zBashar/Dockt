@@ -159,8 +159,8 @@ impl Peek {
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let gap = (10. * scale) as i32;
             let (x, y) = match self.about.side {
-                Side::Bottom => (((l + r - pw) / 2).clamp(on.left, (on.right - pw).max(on.left)), if self.about.top { b + gap } else { t - gap - ph }),
-                side => (if side == Side::Left { r + gap } else { l - gap - pw }, ((t + b - ph) / 2).clamp(on.top + gap, (on.bottom - ph - gap).max(on.top + gap))),
+                Side::Bottom => (((l + r - pw) / 2).between(on.left, (on.right - pw).max(on.left)), if self.about.top { b + gap } else { t - gap - ph }),
+                side => (if side == Side::Left { r + gap } else { l - gap - pw }, ((t + b - ph) / 2).between(on.top + gap, (on.bottom - ph - gap).max(on.top + gap))),
             };
             self.rest = (x, y);
             self.born = ticks();

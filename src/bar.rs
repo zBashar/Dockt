@@ -52,6 +52,8 @@ pub const WM_PANEL: u32 = WM_APP + 10;
 pub const WM_READ: u32 = WM_APP + 11;
 /// The time a paused song keeps its pill may be over: look again.
 const WM_RESTED: u32 = WM_APP + 97;
+/// For a test: as if the graphics card had been taken away.
+const WM_REVIVE: u32 = WM_APP + 154;
 /// Something came to the front: look whether it fills the screen.
 const WM_FULL: u32 = WM_APP + 98;
 /// The open programs are known anew. And whether they are being asked for: 0 no, 1 yes, 2 once more.
@@ -1294,7 +1296,7 @@ impl Bar {
         self.island(r);
         for n in 0..self.desktops.1 {
             let cell = rect(r.l + 4. + n as f32 * CELL, r.t + 4., r.l + 4. + (n + 1) as f32 * CELL, r.b - 4.).inset(1., 0.);
-            let round = (self.round_of(r) - 4.).clamp(0., cell.h() / 2.);
+            let round = (self.round_of(r) - 4.).between(0., cell.h() / 2.);
             let now = n == self.desktops.0;
             if now {
                 self.canvas.fill(cell, self.look.accent, round);
@@ -1910,7 +1912,7 @@ impl Bar {
         if let Some((which, _, into)) = self.grab.filter(|_| self.carrying)
             && let Some((r, ..)) = spots.iter().find(|s| s.1 == which)
         {
-            let l = (self.carry_at - into).clamp(EDGE, (wide - EDGE - r.w()).max(EDGE));
+            let l = (self.carry_at - into).between(EDGE, (wide - EDGE - r.w()).max(EDGE));
             let r = rect(l, r.t, l + r.w(), r.b);
             self.piece_draw(which, &widgets, r);
             self.light(r, self.round_of(r), 1.);
@@ -2586,6 +2588,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 16 == 0 {
                         crate::look::rest();
                     }
+                    if b.beat % 4 == 0 {
+                        crate::look::revive(false);
+                    }
                     b.full();
                     // Windows can forget the strip the bar keeps (its shell started anew, the PC slept, the bar was there
                     // first): then windows would lie under the bar, so the strip is asked for again.
@@ -3110,6 +3115,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.redraw();
                 });
             }
+            WM_REVIVE => crate::look::revive(true),
             WM_SET_TIMER => {
                 with(|b| {
                     crate::timer::start(w.0 as u64 * 1000);

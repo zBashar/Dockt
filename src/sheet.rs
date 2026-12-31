@@ -1125,7 +1125,7 @@ impl Sheet {
         // A panel gets the way back over it; the small pages bring their own.
         let head = if self.kind == 0 { 0. } else { 44. };
         let need = (self.needed() + head).max(tall);
-        let push = h.push.clamp(0., need - tall);
+        let push = h.push.between(0., need - tall);
         // What goes on beyond the edge fades out there instead of being cut.
         let fades = need > tall + 1. && self.canvas.fading(shape, push > 1., push < need - tall - 1.);
         self.canvas.nudge(0., -push);
@@ -3541,7 +3541,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         return s.redraw();
                     }
                     if let Some(h) = s.host.as_mut().filter(|h| need > (h.at.bottom - h.at.top) as f32 / scale + 1.) {
-                        h.push = (h.push + if up { -48. } else { 48. }).clamp(0., need - (h.at.bottom - h.at.top) as f32 / scale);
+                        h.push = (h.push + if up { -48. } else { 48. }).between(0., need - (h.at.bottom - h.at.top) as f32 / scale);
                     } else if s.kind == 1 {
                         s.month += if up { -1 } else { 1 };
                     } else if s.kind >= 2 {

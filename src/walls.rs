@@ -1489,7 +1489,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|s| {
                     if s.open.is_none() {
                         let turned = (w.0 >> 16) as i16 as f32 / 120.;
-                        s.aim = (s.aim - turned * 150.).clamp(0., s.reach());
+                        s.aim = (s.aim - turned * 150.).between(0., s.reach());
                         if !s.moving && s.aim > s.reach() - 300. {
                             s.more();
                         }

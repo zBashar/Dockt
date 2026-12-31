@@ -438,7 +438,7 @@ impl Notch {
                 _ = self.canvas.set_fonts(&theme);
             }
             let screen = on.right - on.left;
-            self.most = (screen as f32 / scale - 64.).clamp(MIDDLE, MOST).floor();
+            self.most = (screen as f32 / scale - 64.).between(MIDDLE, MOST).floor();
             if self.pulled.is_none() {
                 self.board = Board::read(&self.settings.board);
             }
@@ -1458,7 +1458,7 @@ impl Notch {
         let own = if large { self.zones.iter().find(|z| z.1 == hit).map(|z| z.0) } else { self.place_of(owner) };
         let Some(own) = own else { return };
         let half = (own.w() / 2. + 18.).max(if large { 200. } else if under { 160. } else { 0. }).min(b.w() / 2. - 14.);
-        let middle = ((own.l + own.r) / 2.).clamp(b.l + 14. + half, b.r - 14. - half);
+        let middle = ((own.l + own.r) / 2.).between(b.l + 14. + half, b.r - 14. - half);
         // The large clock stays free: a page steps to its side, or goes under it where there is no room for that.
         let (time, _) = self.small();
         let (m, clock) = (self.middle(), self.canvas.figures_wide(&time) * self.tall() / 2. + 16.);

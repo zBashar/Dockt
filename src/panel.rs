@@ -359,7 +359,7 @@ impl Panel {
             let scale = self.canvas.scale();
             let (w, h) = ((WIDTH * scale) as i32, (self.height() * scale) as i32);
             let [l, t, r, b] = self.about.pill;
-            let x = ((l + r - w) / 2).clamp(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
+            let x = ((l + r - w) / 2).between(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
             // It lies under the pill (or above it, at the bottom of the screen) and comes out of it: the pill itself
             // stays in sight on the bar.
             let gap = (crate::rules::GAP * scale) as i32;

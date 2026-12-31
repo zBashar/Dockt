@@ -75,7 +75,7 @@ impl Knob {
     fn step(self, value: f32) -> f32 {
         let (_, _, from, to) = self.about();
         let step = match self { Knob::Gap | Knob::Round => 1., Knob::Size => 0.02, _ => 0.05 };
-        ((value / step).round() * step).clamp(from, to)
+        ((value / step).round() * step).between(from, to)
     }
 }
 const KNOBS: [Knob; 4] = [Knob::Size, Knob::Round, Knob::Clear, Knob::Text];
@@ -153,7 +153,7 @@ impl Styles {
                     if what == "colour" {
                         own.colour = Some(u32::from_str_radix(v, 16).ok());
                     } else if let (Some(n), Ok(v)) = (KNOBS.iter().position(|k| k.about().0 == what), v.parse::<f32>()) {
-                        own.knobs[n] = Some(v.clamp(KNOBS[n].about().2, KNOBS[n].about().3));
+                        own.knobs[n] = Some(v.between(KNOBS[n].about().2, KNOBS[n].about().3));
                     }
                 }
                 _ => {}
