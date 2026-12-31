@@ -103,6 +103,8 @@ pub enum Wish {
     /// Another card.
     Card(&'static str),
     Photo,
+    /// More room, to show the rest right here; asked for once more, the room it had.
+    Grow,
 }
 
 pub struct Card {
@@ -131,6 +133,8 @@ pub struct Card {
     pub hot: Option<Hit>,
     /// Something on it still moved when it was drawn last.
     pub moves: bool,
+    /// It has the room of a tall card for a while, to show more.
+    pub grown: bool,
 }
 
 /// The programs that use the PC most, when they were read, and whether somebody reads them now.
@@ -289,6 +293,7 @@ impl Card {
             zones: Vec::new(),
             hot: None,
             moves: false,
+            grown: false,
         }
     }
 
@@ -297,13 +302,25 @@ impl Card {
     }
 
     /// How it stands, for the tests.
+    /// Whether what it shows now has more to it, for which it can grow.
+    pub fn grows(&self) -> bool {
+        self.name() == "sky" || self.name() == "pc" && self.page > 0
+    }
+
     pub fn told(&self) -> String {
-        format!("page {} month {} day {} typing {:?} scroll {}", self.page, self.month, self.day, self.typing, self.scroll)
+        format!("grown {} page {} month {} day {} typing {:?} scroll {}", self.grown as u8, self.page, self.month, self.day, self.typing, self.scroll)
     }
 
     /// The pictures belong to a drawing that is gone.
     pub fn lost(&mut self) {
         self.picture = None;
+    }
+
+    /// It grows now: what comes with that comes softly.
+    pub fn opened(&mut self) {
+        if self.name() == "sky" {
+            self.turned = ticks();
+        }
     }
 
     fn turn(&mut self, page: usize) {
@@ -348,7 +365,7 @@ impl Card {
             }
             "notes" => self.notes(&mut p, whole, inner, keys),
             "prayer" => self.prayer(&mut p, inner, keys),
-            "sky" => self.sky(&mut p, whole, inner),
+            "sky" => self.sky(&mut p, whole, rect(inner.l, inner.t, inner.r, WIDE / 2. - PAD)),
             "cells" => self.cells(&mut p, whole, inner),
             _ => self.photo(&mut p, whole, corner),
         }
@@ -651,11 +668,13 @@ impl Card {
             self.read_apps();
             let mut apps = self.apps.clone();
             apps.sort_by(|a, b| if memory { b.memory.cmp(&a.memory) } else { b.cpu.total_cmp(&a.cpu) });
-            let each = (inner.b - top - 4.) / 3.;
+            // Three on the usual card, as many as there is room for on one that has grown.
+            let each = (WIDE / 2. - 2. * PAD - 32.) / 3. + (inner.b - top - 100.).max(0.) * 0.0163;
+            let room = (((inner.b - top - 4.) / each + 0.05) as usize).max(3);
             if apps.is_empty() {
                 p.small("Loading…", rect(inner.l, top + 4., inner.r, top + 4. + each), p.look.dim, Align::Left);
             }
-            for (n, app) in apps.iter().take(3).enumerate() {
+            for (n, app) in apps.iter().take(room).enumerate() {
                 let row = rect(inner.l - 8., top + 4. + n as f32 * each, inner.r + 8., top + 4. + (n + 1) as f32 * each);
                 if p.over((What::App, n)) {
                     p.c.fill(row, p.look.hover, p.round(10.));
@@ -1032,6 +1051,31 @@ impl Card {
             }
         }
         p.zone(whole, (What::Sky, 0));
+        if whole.h() < WIDE / 2. + 24. {
+            return;
+        }
+        // Grown: the four phases that come next, each with its day, and the seven nights ahead.
+        let below = rect(inner.l, inner.b + 12., inner.r, whole.b - PAD);
+        let come = rules::content(ticks().saturating_sub(self.turned), 2);
+        p.c.fill(rect(below.l, below.t - 1., below.r, below.t), alpha(p.look.text, 0.12 * come), 0.);
+        let mut next = [(0., "New moon"), (0.25, "First quarter"), (0.5, "Full moon"), (0.75, "Last quarter")].map(|(turn, name)| (crate::bar::moon_in(turn), turn, name));
+        next.sort_by_key(|n| n.0);
+        let each = below.w() / 4.;
+        for (n, (days, turn, name)) in next.into_iter().enumerate() {
+            let (x, top) = (below.l + n as f32 * each, below.t + 16.);
+            p.c.moon(dot(x + each / 2., top + 20.), 20., turn);
+            p.big(name, rect(x + 1., top + 46., x + each - 1., top + 64.), 12.5, false, p.look.text, Align::Center);
+            let says = match days { 0 => words::said("Tonight").to_string(), 1 => words::said("Tomorrow").to_string(), d => crate::sheet::date_said(d) };
+            p.c.text_in(&says, rect(x, top + 63., x + each, top + 81.), Font::Small, p.look.dim, Align::Center, false);
+        }
+        // The nights end where the card's edge begins, once it is as tall as it gets.
+        let (top, each) = ((below.b - 46.).max(below.t + 108.), below.w() / 7.);
+        for n in 0..7 {
+            let x = below.l + n as f32 * each;
+            let turn = (crate::bar::moon_round() + n as f64 / 29.530588).rem_euclid(1.);
+            p.c.text_in(&crate::sheet::day_said(n), rect(x, top, x + each, top + 18.), Font::Small, if n == 0 { p.look.text } else { p.look.dim }, Align::Center, false);
+            p.c.moon(dot(x + each / 2., top + 35.), 11., turn);
+        }
     }
 
     fn cells(&mut self, p: &mut Pen, whole: Rect, inner: Rect) {
@@ -1213,7 +1257,7 @@ impl Card {
                 let what = crate::bar::player().or_else(|| Some(last.trim().to_string()).filter(|l| !l.is_empty())).unwrap_or_else(|| "mswindowsmusic:".into());
                 open(&what, "");
             }
-            What::App if self.name() == "pc" => crate::sheet::ask(3),
+            What::App if self.name() == "pc" => return Wish::Grow,
             What::App => {}
             What::Ring => lists::cross(n),
             What::Words => {
@@ -1262,7 +1306,7 @@ impl Card {
                 self.point(c, x, y, false);
                 return Wish::Keys;
             }
-            What::Sky => crate::sheet::ask(crate::sheet::LARGE + 5),
+            What::Sky => return Wish::Grow,
             What::Cells => _ = open("ms-settings:bluetooth", ""),
             What::Photo if n == 1 => _ = open(kept("photo.txt").trim(), ""),
             What::Photo => return Wish::Photo,
