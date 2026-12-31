@@ -1,7 +1,7 @@
 # Tries the Windows key next to the real Kept and Typt: installs both from their public pages, starts Dockt before or
 # after them, and presses Windows+E, Windows+S and the Windows key alone, several times over more than a minute
 # (each of the three sets its listening to the keyboard anew now and then, so who listens first changes).
-param([string]$Exe = ".\Dockt.exe", [string]$Order = "dockt-last")
+param([string]$Exe = ".\Dockt.exe", [string]$Order = "dockt-last", [int]$Rounds = 4)
 $ErrorActionPreference = "Continue"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -69,7 +69,7 @@ Away
 # Kept's very first window takes a fresh machine a while: that is Kept's own start, so it is waited for before anything is judged.
 With 0x45; $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 90 -and @(Others) -notcontains "Kept") { Start-Sleep 1 }; "Kept's first window after $([int]$w.Elapsed.TotalSeconds) s"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3
-foreach ($round in 1..4) {
+foreach ($round in 1..$Rounds) {
   "round $round"
   With 0x45; foreach ($n in 1..5) { Start-Sleep 3; if ($n -gt 1 -or $round -gt 1) { if (@(Others) -contains "Kept") { break } } } # its first window takes a slow machine a while
   $f = Finder; $o = @(Others)
@@ -90,7 +90,7 @@ foreach ($round in 1..4) {
   Tap 0x5B; $seen = Seen
   "after the key again: $seen, in front $(Front)"
   if ($round -le 2) { Picture "again-$round" }
-  if ($round -eq 1 -or $script:bad) { Get-Content "$env:DOCKT_FOLDER\keys.txt" -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { "heard: $_" } }
+  if ($round -eq 1 -or $script:bad) { Get-Content "$env:DOCKT_FOLDER\keys.txt" -ErrorAction SilentlyContinue | Select-Object -Last 60 | ForEach-Object { "heard: $_" } }
   Check (-not (Finder)) "and pressed again closes it"
   Check ((Front) -notmatch "SearchHost|StartMenuExperienceHost|SearchApp") "and Windows' own Start or search did not come: in front $(Front)"
   if ((Front) -match "SearchHost|StartMenuExperienceHost|SearchApp") { Tap 0x1B; Start-Sleep 1 }

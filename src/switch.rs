@@ -54,6 +54,8 @@ static WIN: AtomicBool = AtomicBool::new(false);
 static WIN_USED: AtomicBool = AtomicBool::new(false);
 /// Says to this program's window that the Windows key was let go, as far as is known alone.
 const WM_ALONE: u32 = WM_APP + 61;
+/// The moment after it is over.
+const WM_MOMENT: u32 = WM_APP + 62;
 static WAITS: AtomicBool = AtomicBool::new(false);
 /// For the tests (`DOCKT_KEYS_TEST`): what was heard of the Windows key and what was made of it, written to `keys.txt`.
 static TOLD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -860,13 +862,21 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if WAITS.swap(true, Ordering::Relaxed) {
                     crate::find::toggle();
                 }
-                _ = SetTimer(Some(hwnd), 61, 30, None);
+                note(format!("heard of at {}", ticks()));
+                // Not by a timer: Windows hands those out only when nothing else is waiting, however long that takes.
+                let own = hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    _ = PostMessageW(Some(HWND(own as *mut _)), WM_MOMENT, WPARAM(0), LPARAM(0));
+                });
                 // Should the search not come, nothing that was typed stays held.
                 _ = SetTimer(Some(hwnd), 62, 950, None);
             }
-            WM_TIMER if w.0 == 61 => {
-                _ = KillTimer(Some(hwnd), 61);
-                WAITS.store(false, Ordering::Relaxed);
+            WM_MOMENT => {
+                // Two presses close together: the moment of the first settles both.
+                if !WAITS.swap(false, Ordering::Relaxed) {
+                    return LRESULT(0);
+                }
                 // Alone means: no key was heard since the Windows key went down, and no window came to the front.
                 if !WIN_USED.load(Ordering::Relaxed) && same_front() {
                     crate::find::toggle();

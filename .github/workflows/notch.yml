@@ -528,6 +528,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ./tools/board.ps1 build\Dockt.exe
+  # The Windows key alone, many times beside Kept and Typt, when a commit asks for it.
+  alone:
+    needs: build
+    if: contains(github.event.head_commit.message, 'key alone')
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        env:
+          DOCKT_QUIET: 1
+        run: |
+          curl.exe -sSL -o Kept-Setup.exe https://github.com/zBashar/Kept/releases/latest/download/Kept-Setup.exe
+          curl.exe -sSL -o Typt-Setup.exe https://github.com/zBashar/Typt/releases/latest/download/Typt-Setup.exe
+          ./tools/keys.ps1 -Exe build\Dockt.exe -Order dockt-first -Rounds 7
   # Two windows stay in sight while the line between them is pulled, when a commit asks for it.
   flash:
     needs: build

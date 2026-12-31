@@ -48,7 +48,7 @@ function Attempt($name, $exe, $rest, $carry) {
   $a = [F]::Where("One"); $b = [F]::Where("Two"); $l, $r = if ($a[0] -lt $b[0]) { $a, $b } else { $b, $a }; "${name}: left $l right $r" | Out-Host
   $x = $l[2] + 3; $y = [int](($l[1] + $l[3]) / 2) + 90; if ($rest) { Go $x $y; Start-Sleep -Milliseconds 900 } else { Go ($x - 200) $y; Start-Sleep -Milliseconds 400; Go $x $y; Start-Sleep -Milliseconds 40 }
   # Or a window is carried by its title over the other and back, again and again: the two change places each time.
-  $far = -260; if ($carry) { $far = 420; $x = $l[0] + 220; $y = $l[1] + 14; Go $x $y; Start-Sleep -Milliseconds 400 }
+  $far = -260; if ($carry) { $far = 600; $x = $l[0] + 220; $y = $l[1] + 14; Go $x $y; Start-Sleep -Milliseconds 400 }
   [F]::Watch($s.Width); [F]::mouse_event(2, 0, 0, 0, $none)
   foreach ($k in 1..360) { Go ($x + $far - $far * [Math]::Cos($k / $(if ($carry) { 26 } else { 12 }))) $y; Start-Sleep -Milliseconds 16 }
   Go ($x - 150) $y; Start-Sleep -Milliseconds 300; [F]::mouse_event(4, 0, 0, 0, $none); Start-Sleep -Milliseconds 100; [F]::End(); Start-Sleep 1

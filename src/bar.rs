@@ -807,6 +807,10 @@ fn took(m: &MSG, long: u64) {
         let class = if unsafe { IsWindow(Some(m.hwnd)) }.as_bool() { tasks::class_of(m.hwnd) } else { String::new() };
         format!("message {} {:x}:{:x}", if class.starts_with("Dockt") { &class } else { "other" }, m.message, if m.message == WM_TIMER { m.wParam.0 } else { 0 })
     });
+    if long > 250_000 {
+        let class = if unsafe { IsWindow(Some(m.hwnd)) }.as_bool() { tasks::class_of(m.hwnd) } else { String::new() };
+        crate::switch::note(format!("held for {} ms until {} by {class} {:x}:{:x}", long / 1000, ticks(), m.message, m.wParam.0 & 0xFFFF));
+    }
     if long > 5_000 && std::env::var_os("DOCKT_FOLDER").is_some() {
         let class = if unsafe { IsWindow(Some(m.hwnd)) }.as_bool() { tasks::class_of(m.hwnd) } else { String::new() };
         TOOK.with(|h| {
