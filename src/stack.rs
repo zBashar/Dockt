@@ -310,6 +310,10 @@ fn newest(folder: &str, tell: impl Fn(Ready)) {
             .flatten()
             .filter_map(|f| {
                 let about = f.metadata().ok()?;
+                // What Windows hides stays hidden here.
+                if std::os::windows::fs::MetadataExt::file_attributes(&about) & 2 != 0 {
+                    return None;
+                }
                 Some((secs(about.modified()), f.file_name().to_string_lossy().to_string(), f.path().to_string_lossy().to_string(), about.is_dir()))
             })
             .filter(|f| !f.1.starts_with('.') && f.1.to_lowercase() != "desktop.ini")
@@ -848,6 +852,10 @@ impl Stack {
             self.all = found.all;
         }
         let (first, before) = (self.things.is_empty() && self.kept == 0, self.size());
+        // What the hand or a menu is on stays the same thing, also when something new has come before it.
+        let path = |i: usize| self.things.get(i).map(|t| t.1.clone());
+        let (pressed, asked) = (self.down.and_then(|d| Some((path(d.0)?, d.1, d.2))), self.menu_for.and_then(path));
+        let (last, anchor) = (path(self.last), path(self.anchor));
         let mut old: HashMap<String, Picture> = std::mem::take(&mut self.things).into_iter().map(|t| (t.1, t.2)).collect();
         self.things = found.things;
         if self.folder == BIN {
@@ -867,6 +875,10 @@ impl Stack {
         self.bitmaps = self.things.iter().map(|t| if t.2.pixels.is_empty() { None } else { self.canvas.bitmap(&t.2) }).collect();
         self.into = None;
         self.chosen.retain(|p| self.things.iter().any(|t| t.1 == *p));
+        let now = |path: Option<String>| path.and_then(|p| self.things.iter().position(|t| t.1 == p));
+        let down = pressed.and_then(|(path, x, y)| Some((now(Some(path))?, x, y)));
+        (self.menu_for, self.last, self.anchor) = (now(asked), now(last).unwrap_or(0), now(anchor).unwrap_or(0));
+        self.down = down;
         if first && !self.things.is_empty() {
             self.born = ticks();
             self.spots.clear();

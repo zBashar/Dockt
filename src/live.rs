@@ -286,7 +286,10 @@ impl Live {
             self.canvas.resize();
         }
         match self.scene.strip_prefix("video:").map(String::from) {
-            Some(path) => self.play(&path),
+            Some(path) => {
+                self.play(&path);
+                self.give_up();
+            }
             None => match crate::space::number(&self.scene) {
                 Some(n) => {
                     self.space = crate::space::Face::new(self.hwnd, n, self.size());
@@ -346,6 +349,14 @@ impl Live {
                 }
                 _ => self.refused = true,
             }
+        }
+        self.give_up();
+    }
+
+    /// A video that cannot be played, or is there no more: the picture of the desktop is better than a black one.
+    fn give_up(&mut self) {
+        if self.refused {
+            unsafe { _ = ShowWindow(self.hwnd, SW_HIDE) }
         }
     }
 

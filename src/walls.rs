@@ -105,6 +105,9 @@ fn decent(w: &Wall) -> bool {
 }
 
 
+/// The last question found nobody to answer it.
+static OFFLINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// `best`: only what the people of Commons chose as their featured pictures.
 fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
     // "cm:" before the words: asked just as written.
@@ -118,7 +121,9 @@ fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
         (page - 1) * 30,
         escaped(&ask)
     );
-    let Some(answer) = crate::update::fetch(&place, 4 << 20) else { return Vec::new() };
+    let answer = crate::update::fetch(&place, 4 << 20);
+    OFFLINE.store(answer.is_none(), Ordering::Relaxed);
+    let Some(answer) = answer else { return Vec::new() };
     let Some(json) = Json::read(&String::from_utf8_lossy(&answer)) else { return Vec::new() };
     let mut found: Vec<(f64, Wall)> = json
         .get("query")
@@ -250,15 +255,21 @@ fn before_file() -> String {
 fn remember() {
     let on = now_on();
     let ours = pictures_folder().to_lowercase();
-    if on.iter().all(|(_, path)| path.is_empty() || path.to_lowercase().starts_with(&ours)) {
+    let is_ours = |path: &str| path.to_lowercase().starts_with(&ours);
+    // No picture at all, only a colour, is worth remembering too.
+    if on.iter().all(|(_, path)| path.is_empty() || is_ours(path)) && on.iter().any(|(_, path)| is_ours(path)) {
         return;
     }
+    // A screen that wears one of ours already keeps what was remembered for it.
+    let before = std::fs::read_to_string(before_file()).unwrap_or_default();
+    let known = |id: &str| before.lines().filter_map(|l| l.split_once('\t')).find(|l| l.0 == id).map(|l| l.1.to_string());
     let way = desktop().and_then(|d| unsafe { d.GetPosition() }.ok()).map_or(DWPOS_FILL.0, |p| p.0);
     let mut out = format!("{way}\r\n");
     for (id, path) in on {
+        let path = if is_ours(&path) { known(&id).unwrap_or(path) } else { path };
         out += &format!("{id}\t{path}\r\n");
     }
-    _ = std::fs::write(before_file(), out);
+    _ = crate::base::keep(before_file(), out);
 }
 
 /// Whether there is a picture of the person's own to go back to.
@@ -276,7 +287,13 @@ pub fn go_back(done: impl FnOnce(bool) + Send + 'static) {
         let way: i32 = lines.next().and_then(|w| w.parse().ok()).unwrap_or(DWPOS_FILL.0);
         let Some(d) = desktop() else { return done(false) };
         let mut fine = false;
-        for (id, path) in lines.filter_map(|l| l.split_once('\t')).filter(|(_, path)| std::path::Path::new(path).exists()) {
+        for (id, path) in lines.filter_map(|l| l.split_once('\t')).filter(|(id, path)| std::path::Path::new(path).exists() || path.is_empty() && id.is_empty()) {
+            if path.is_empty() {
+                // There was only a colour.
+                let none = [0u16; 1];
+                fine |= unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(none.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }.is_ok();
+                continue;
+            }
             let name = h(id);
             fine |= unsafe { d.SetWallpaper(if id.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) }, &h(path)) }.is_ok();
         }
@@ -721,6 +738,9 @@ impl Walls {
         }
         if self.found.is_empty() && !self.waiting {
             self.ask(KINDS[self.kind].1.to_string());
+        } else if self.open.is_none() && !self.waiting && self.small.iter().any(|s| s.is_none()) {
+            // Without the internet some pictures stayed empty: asked for once more.
+            self.ask(self.asked.clone());
         }
         self.stir();
     }
@@ -781,7 +801,7 @@ impl Walls {
         self.ended = !self.waiting && !self.came;
         let first = self.found.len();
         let fresh: Vec<Wall> = walls.into_iter().filter(|w| !self.found.iter().any(|f| f.full == w.full)).collect();
-        if self.found.is_empty() && fresh.is_empty() && !self.waiting {
+        if self.found.is_empty() && fresh.is_empty() && !self.waiting && OFFLINE.load(Ordering::Relaxed) {
             self.note = "No internet connection".into();
         }
         // The small pictures are fetched four at a time, away from the window.
@@ -1148,7 +1168,7 @@ impl Walls {
             self.zones.push((rect(r.l, r.t.max(room.t), r.r, r.b.min(room.b)), Hit::Tile(i)));
         }
         if self.found.is_empty() {
-            let words = if self.waiting { "Searching…" } else { "No results. Try another search." };
+            let words = if self.waiting { "Searching…" } else if OFFLINE.load(Ordering::Relaxed) { "No internet connection" } else { "No results. Try another search." };
             self.canvas.text_in(words, room, Font::Body, look.dim, Align::Center, false);
         }
     }

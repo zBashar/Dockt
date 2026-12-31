@@ -30,6 +30,8 @@ pub struct Weather {
     pub hours: Vec<(u32, f32, u32, f32)>,
     /// When it was read, in seconds of the world's clock.
     pub at: u64,
+    /// How far the clock there is ahead of the world's, in seconds.
+    pub ahead: Option<i32>,
     /// It could not be read again since.
     pub offline: bool,
 }
@@ -46,9 +48,14 @@ fn file() -> String {
 impl Weather {
     /// Whether it is dark there now, by its own sunrise and sunset.
     pub fn night(&self) -> bool {
-        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         let clock = |at: &str| at.split_once(':').and_then(|(h, m)| Some(h.parse::<u16>().ok()? * 60 + m.parse::<u16>().ok()?));
-        let now = now.wHour * 60 + now.wMinute;
+        let now = match self.ahead {
+            Some(ahead) => ((unix() as i64 + ahead as i64).rem_euclid(86400) / 60) as u16,
+            None => {
+                let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+                now.wHour * 60 + now.wMinute
+            }
+        };
         now < clock(&self.sunrise).unwrap_or(360) || now >= clock(&self.sunset).unwrap_or(1080)
     }
 
@@ -63,6 +70,7 @@ impl Weather {
         for (i, d) in self.days.iter().enumerate() {
             out += &format!("day\t{}\t{}\t{}\t{}\n", d.0, d.1, d.2, self.rains.get(i).unwrap_or(&0.));
         }
+        self.ahead.iter().for_each(|a| out += &format!("ahead\t{a}\n"));
         self.hours.iter().for_each(|h| out += &format!("hour\t{}\t{}\t{}\t{}\n", h.0, h.1, h.2, h.3));
         self.prayers.iter().for_each(|p| out += &format!("prayer\t{}\t{}\n", p.0, p.1));
         out
@@ -82,6 +90,7 @@ impl Weather {
                     w.days.push((n(1), n(2), n(3) as u32));
                     w.rains.push(n(4));
                 }
+                "ahead" => w.ahead = p.get(1)?.parse().ok(),
                 "hour" => w.hours.push((n(1) as u32, n(2), n(3) as u32, n(4))),
                 "prayer" => w.prayers.push((p.get(1)?.to_string(), p.get(2)?.to_string())),
                 _ => {}
@@ -194,7 +203,7 @@ pub fn read(town: &str) -> Option<Weather> {
         }
         found
     } else { Vec::new() };
-    Some(Weather { rains, hours, feels: number(now, "apparent_temperature").unwrap_or(0.), at: unix(), offline: false, humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers, worked })
+    Some(Weather { ahead: number(&sky, "utc_offset_seconds").map(|a| a as i32), rains, hours, feels: number(now, "apparent_temperature").unwrap_or(0.), at: unix(), offline: false, humidity: number(now, "relative_humidity_2m").unwrap_or(0.), wind: number(now, "wind_speed_10m").unwrap_or(0.), days, town: town.into(), degrees: number(now, "temperature_2m")?, code: number(now, "weather_code")? as u32, sunrise: hour(&sky, "sunrise"), sunset: hour(&sky, "sunset"), prayers, worked })
 }
 
 /// A word and a sign from the icon font for each kind of sky.
@@ -247,7 +256,7 @@ pub fn watch(window: Win, message: u32, towns: Receiver<String>) {
 
 #[test]
 fn what_was_read_last_is_read_back() {
-    let w = Weather { town: "Kuwait City".into(), degrees: 21.5, code: 61, sunrise: "06:39".into(), sunset: "17:00".into(), days: vec![(22., 11., 3), (20., 9.5, 61)], rains: vec![0., 70.], feels: 20., hours: vec![(23, 14., 0, 5.), (0, 13., 2, 0.)], humidity: 40., wind: 12., at: unix() - 60, ..Default::default() };
+    let w = Weather { town: "Kuwait City".into(), degrees: 21.5, code: 61, sunrise: "06:39".into(), sunset: "17:00".into(), days: vec![(22., 11., 3), (20., 9.5, 61)], rains: vec![0., 70.], feels: 20., hours: vec![(23, 14., 0, 5.), (0, 13., 2, 0.)], humidity: 40., wind: 12., ahead: Some(-18000), at: unix() - 60, ..Default::default() };
     assert_eq!(Weather::from(&w.written()), Some(w));
 }
 
