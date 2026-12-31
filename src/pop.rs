@@ -847,7 +847,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
-            WM_MOUSEWHEEL => _ = with(|p| if p.kind == Kind::Sound { p.press(if (w.0 >> 16) as i16 > 0 { LOUDER } else { QUIETER }) }),
+            WM_MOUSEWHEEL => _ = with(|p| if p.kind == Kind::Sound { {
+                let turned = clicks(w);
+                (0..turned.abs()).for_each(|_| p.press(if turned > 0 { LOUDER } else { QUIETER }));
+            } }),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             _ => return DefWindowProcW(hwnd, message, w, l),
         }

@@ -2253,18 +2253,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEWHEEL => {
                 with(|e| {
-                    let up = (w.0 >> 16) as i16 > 0;
-                    if e.corner_wheel(up) {
+                    let (by, turned) = (rolled(w), clicks(w));
+                    if e.corner_wheel(turned) {
                         return;
                     }
                     if scrolls(e.page) {
-                        e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
+                        e.slide_to = (e.slide_to - 88. * by).max(0.);
                         e.slid_at = ticks();
                         // The beat carries the scrolling until it has arrived.
                         crate::beat::on(e.hwnd, 5);
                     }
                     let most = e.rows().saturating_sub(ROWS);
-                    e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };
+                    e.first = e.first.saturating_add_signed(-turned as isize).min(most);
                     e.redraw();
                 });
             }

@@ -2885,9 +2885,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| {
                     let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: (l.0 >> 16 & 0xFFFF) as i16 as i32 };
                     _ = ScreenToClient(hwnd, &mut p);
-                    let turned = (w.0 >> 16) as i16;
+                    let turned = clicks(w);
+                    if turned == 0 {
+                        return;
+                    }
                     match b.at(LPARAM((p.y as isize) << 16 | (p.x as isize & 0xFFFF))) {
-                        Some(Act::Status) => _ = b.sound.send(Sound::Turn(if turned > 0 { 2 } else { -2 })),
+                        Some(Act::Status) => _ = b.sound.send(Sound::Turn(2 * turned)),
                         Some(Act::Pill) if b.song.is_some() => _ = b.keys.send(if turned > 0 { Key::Previous } else { Key::Next }),
                         _ => {}
                     }

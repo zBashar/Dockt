@@ -1248,13 +1248,15 @@ impl Card {
     }
 
     /// The wheel over the card. True: it was meant for it.
-    pub fn wheel(&mut self, by: f32) -> bool {
+    /// `by`: how far, for what glides; `clicks`: the whole ones, for what goes step by step.
+    pub fn wheel(&mut self, by: f32, clicks: i32) -> bool {
         match self.name() {
             "timer" if !timer::rang() => {
                 let unit = self.hot.filter(|h| matches!(h.0, What::Length | What::More | What::Less) && timer::end().is_none()).map_or(60, |h| h.1 as u64);
-                timer::step(unit, by > 0.);
+                (0..clicks.abs()).for_each(|_| timer::step(unit, clicks > 0));
             }
-            "calendar" if self.day == 0 => (self.month, self.turned) = (self.month - by.signum() as i32, ticks()),
+            "calendar" if self.day == 0 && clicks == 0 => {}
+            "calendar" if self.day == 0 => (self.month, self.turned) = (self.month - clicks, ticks()),
             _ if self.most > 0. => self.scroll = (self.scroll - by * ROW * 1.5).between(0., self.most),
             _ => return false,
         }

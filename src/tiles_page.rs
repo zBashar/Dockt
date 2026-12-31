@@ -748,12 +748,12 @@ impl Edit {
     }
 
     /// The wheel over the open list of programs. True: it was for the list.
-    pub(super) fn corner_wheel(&mut self, up: bool) -> bool {
+    pub(super) fn corner_wheel(&mut self, clicks: i32) -> bool {
         if self.page != CORNERS || !self.tiles.picks {
             return false;
         }
         let most = self.picked().len().saturating_sub(SEEN);
-        self.tiles.from = if up { self.tiles.from.saturating_sub(3) } else { (self.tiles.from + 3).min(most) };
+        self.tiles.from = self.tiles.from.saturating_add_signed(-3 * clicks as isize).min(most);
         self.redraw();
         true
     }

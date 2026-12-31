@@ -88,6 +88,28 @@ pub fn filmed() -> bool {
     *FILMED.get_or_init(|| std::env::var("DOCKT_FILM").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
 }
 
+/// How far the wheel was turned, in its clicks: a touchpad sends many small parts of one.
+pub fn rolled(w: WPARAM) -> f32 {
+    (w.0 >> 16) as i16 as f32 / 120.
+}
+
+/// The whole clicks the wheel was turned, for what goes step by step. The small parts of a touchpad are added up until
+/// they make one; a rest, or the other way, begins anew.
+pub fn clicks(w: WPARAM) -> i32 {
+    static REST: std::sync::Mutex<(i32, u64)> = std::sync::Mutex::new((0, 0));
+    let Ok(mut rest) = REST.lock() else { return 0 };
+    let (by, now) = ((w.0 >> 16) as i16 as i32, ticks());
+    rest.0 = added(if now.saturating_sub(rest.1) > 400 { 0 } else { rest.0 }, by);
+    rest.1 = now;
+    let whole = rest.0 / 120;
+    rest.0 %= 120;
+    whole
+}
+
+fn added(rest: i32, by: i32) -> i32 {
+    if rest.signum() * by.signum() < 0 { by } else { rest + by }
+}
+
 pub fn ticks() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     // For looking at what moves, a test can let time pass more slowly (DOCKT_SLOW=6: six times slower).
@@ -466,5 +488,14 @@ impl Between for f32 {
 impl Between for i32 {
     fn between(self, least: i32, most: i32) -> i32 {
         self.max(least).min(most)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn small_parts_of_the_wheel_make_a_click() {
+        assert_eq!((0..10).fold(0, |rest, _| super::added(rest, 12)), 120);
+        assert_eq!(super::added(90, -30), -30);
     }
 }

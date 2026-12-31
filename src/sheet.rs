@@ -3722,24 +3722,24 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEWHEEL => {
                 with(|s| {
-                    let up = (w.0 >> 16) as i16 > 0;
+                    let (by, turned) = (rolled(w), clicks(w));
                     let need = s.needed();
                     let scale = s.canvas.scale();
                     // Over the time of the timer the wheel turns that part of it.
                     if let Some(Hit::Time(unit)) = s.hot.filter(|_| s.sub == 9 && s.timing == 0) {
-                        crate::timer::step(unit, up);
+                        (0..turned.abs()).for_each(|_| crate::timer::step(unit, turned > 0));
                         crate::notch::changed(false);
                         return s.redraw();
                     }
                     if let Some(h) = s.host.as_mut().filter(|h| need > (h.at.bottom - h.at.top) as f32 / scale + 1.) {
-                        h.push = (h.push + if up { -48. } else { 48. }).between(0., need - (h.at.bottom - h.at.top) as f32 / scale);
+                        h.push = (h.push - 48. * by).between(0., need - (h.at.bottom - h.at.top) as f32 / scale);
                     } else if s.kind == 1 {
-                        s.month += if up { -1 } else { 1 };
-                    } else if s.kind >= 2 {
+                        s.month -= turned;
+                    } else if s.kind >= 2 || turned == 0 {
                     } else if let Some(now) = s.bright.filter(|_| s.sub == 2 || s.hot == Some(Hit::Glow)) {
-                        s.dim_to((now as i32 + if up { 5 } else { -5 }).clamp(0, 100) as u32);
+                        s.dim_to((now as i32 + 5 * turned).clamp(0, 100) as u32);
                     } else if let Some(v) = crate::bar::glance().and_then(|g| g.now.volume) {
-                        crate::system::set_volume((v as f32 + if up { 2. } else { -2. }) / 100.);
+                        crate::system::set_volume((v as f32 + 2. * turned as f32) / 100.);
                         crate::bar::look_again();
                     }
                     s.redraw();

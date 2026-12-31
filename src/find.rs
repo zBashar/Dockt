@@ -2612,8 +2612,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|s| {
                     if s.every && s.typed.is_empty() {
-                        let up = (w.0 >> 16) as i16 > 0;
-                        s.first = if up { s.first.saturating_sub(1) } else { s.first + 1 };
+                        s.first = s.first.saturating_add_signed(-clicks(w) as isize);
                         s.redraw();
                     }
                 });

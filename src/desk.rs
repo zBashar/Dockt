@@ -1126,7 +1126,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|d| {
                     let Some(x) = d.at(hwnd) else { return };
-                    if x.card.wheel((w.0 >> 16) as i16 as f32 / 120.) {
+                    if x.card.wheel(rolled(w), clicks(w)) {
                         crate::beat::on(hwnd, MOVES);
                         x.redraw();
                     }
