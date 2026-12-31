@@ -222,9 +222,9 @@ pub struct Program {
     pub lower: String,
 }
 
-/// Kept is installed and in the list, so it is what a search for the file explorer finds.
+/// Kept stands in the place of File Explorer and is in the list, so it is what a search for the file explorer finds.
 fn kept_there(all: &[Program]) -> bool {
-    kept().is_some() && all.iter().any(|p| p.lower == "kept")
+    kept_stands_in().is_some() && all.iter().any(|p| p.lower == "kept")
 }
 
 /// What people type for a file explorer.
@@ -259,7 +259,7 @@ pub fn programs() -> Vec<Program> {
     found.sort_by(|a, b| a.lower.cmp(&b.lower));
     // The same program listed twice under one name shows once.
     found.dedup_by(|a, b| a.id == b.id || a.lower == b.lower);
-    // With Kept installed, Kept is the file explorer: the one of Windows steps back.
+    // While Kept stands in its place, the file explorer of Windows steps back.
     if kept_there(&found) {
         found.retain(|p| p.lower != "file explorer");
     }
@@ -1278,7 +1278,7 @@ impl Find {
                 self.hide();
                 let what = program_file(what).unwrap_or(what.as_str());
                 // Kept shows a file in its folder when it is given the file itself.
-                match crate::base::kept() {
+                match kept_stands_in() {
                     Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
                     None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
                 }

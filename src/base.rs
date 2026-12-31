@@ -192,23 +192,16 @@ impl Drop for Com {
     }
 }
 
-/// Kept, our file explorer, when it is installed on this PC.
-pub fn kept() -> Option<String> {
-    let files = std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into());
-    let path = format!("{files}\\Kept\\Kept.exe");
-    std::path::Path::new(&path).exists().then_some(path)
-}
-
 /// Kept, while it stands in the place of File Explorer: chosen in Kept, which notes it for this person.
 pub fn kept_stands_in() -> Option<String> {
     reg_text("Software\\Kept", "Program").filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
 }
 
 /// Opens a file, a program or an address the way a double click would. A folder and the Recycle Bin open in Kept
-/// when Kept is installed, and in File Explorer when it is not.
+/// while Kept stands in the place of File Explorer, and in File Explorer itself when it does not.
 pub fn open(file: &str, arguments: &str) -> bool {
     if arguments.is_empty()
-        && let Some(kept) = kept()
+        && let Some(kept) = kept_stands_in()
     {
         if file.eq_ignore_ascii_case("shell:RecycleBinFolder") {
             return run(&kept, "--bin");

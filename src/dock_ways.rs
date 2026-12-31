@@ -3,6 +3,7 @@
 use super::*;
 use crate::acts::{self, Act};
 use crate::{items, ways};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Between the name of a program and the number of its window, when every window has an icon of its own.
 const PART: char = '\u{1}';
@@ -11,6 +12,8 @@ pub const KNOCK: usize = 12;
 /// How long the dock stays out for an app that calls.
 const CALLED: u64 = 4000;
 pub const KEY: i32 = 71;
+/// The keys that show and hide the dock belong to another program.
+pub static TAKEN: AtomicBool = AtomicBool::new(false);
 
 pub fn plain(key: &str) -> &str {
     key.split(PART).next().unwrap_or(key)
@@ -206,13 +209,16 @@ impl Dock {
         self.key = which;
         unsafe {
             _ = UnregisterHotKey(Some(self.hwnd), KEY);
+            TAKEN.store(false, Ordering::Relaxed);
             let (with, key) = match which {
                 1 => (MOD_CONTROL | MOD_ALT, 0x44),
                 2 => (MOD_CONTROL | MOD_ALT, 0x20),
                 3 => (MOD_WIN | MOD_ALT, 0x44),
                 _ => return,
             };
-            _ = RegisterHotKey(Some(self.hwnd), KEY, with | MOD_NOREPEAT, key);
+            // Another program may have them already: then the settings say so, beside the choice.
+            TAKEN.store(RegisterHotKey(Some(self.hwnd), KEY, with | MOD_NOREPEAT, key).is_err(), Ordering::Relaxed);
+            crate::edit::told();
         }
     }
 

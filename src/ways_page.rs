@@ -167,6 +167,10 @@ impl Edit {
                         self.label(WAYS[n].words, y);
                         let rows: Vec<(&str, Hit, bool)> = WAYS[n].choices().into_iter().enumerate().map(|(k, words)| (words, Hit::Way(Tap::To(n, k as i32)), ways::get(n) == k as i32)).collect();
                         y = self.chips(&rows, y + 24.) + 4.;
+                        if n == ways::KEY && crate::dock::TAKEN.load(std::sync::atomic::Ordering::Relaxed) {
+                            self.canvas.text("Another app uses these keys", rect(LEFT + 2., y, RIGHT, y + 20.), Font::Small, self.look.dim);
+                            y += 28.;
+                        }
                         at += 1;
                     }
                 }

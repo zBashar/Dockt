@@ -16,6 +16,8 @@ public static class L {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int i, uint m, uint k);
+  [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int i);
   public static int[] Where(IntPtr h) { R r; GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r, r.b }; }
 }
 "@
@@ -87,6 +89,8 @@ Page 1; Picture "mates-styles"; Page 4; Picture "mates-music"
 
 # ---- Kept gives the place back
 Start-Process $k "--default off"; Start-Sleep 6; $i = Items; Check ($i -contains "File Explorer") "File Explorer is back: $($i -join ', ')"
+Start-Process $Exe "--search"; Start-Sleep 2; foreach ($c in "file explorer".ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr][int]$c, [IntPtr]::Zero) | Out-Null }; Start-Sleep 1
+$found = @((Ask "DocktFind" 0x8022 "find.txt") -match "^found "); Check ($found[0] -match "^found File Explorer`t") "and the search finds it again: $($found[0])"; Escape; Escape; Start-Process $Exe "--settings"; Start-Sleep 2
 
 # ---- the language another program was given
 [IO.File]::WriteAllText("$env:KASHKOOL_STYLE\language.txt", "language=ar`r`nstamp=77`r`nby=Kept`r`n"); Start-Sleep 6
@@ -98,6 +102,11 @@ $t = Get-Content "$env:KASHKOOL_STYLE\language.txt"; Check ($t -contains "langua
 
 # ---- none runs: it starts, and opens what was asked for
 [L]::PostMessageW((Window "Dockt"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+# Its keys for showing and hiding the dock belong to another program meanwhile, this one.
+"these keys are ours: $([L]::RegisterHotKey([IntPtr]::Zero, 5, 3, 0x44))"; Add-Content "$own\ways.txt" "key=1"
 Start-Process $Exe "--settings"; Start-Sleep 9; Check (Shown "DocktEdit") "--settings starts Dockt where none runs, with the settings open"
+Check ((Dock) -contains "taken 1") "Dockt knows that its keys are taken"; Page 14; $r = [L]::Where((Window "DocktEdit")); To (($r[0] + $r[2]) / 2 + 60) (($r[1] + $r[3]) / 2)
+foreach ($n in 1..4) { foreach ($k in 1..4) { [L]::mouse_event(0x800, 0, 0, -120, [IntPtr]::Zero); Start-Sleep -Milliseconds 80 }; Start-Sleep -Milliseconds 700; Picture "mates-keys$n" }
+[L]::UnregisterHotKey([IntPtr]::Zero, 5) | Out-Null
 Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Process $Exe "--restore"; Start-Sleep 2
 "$fails failed"; if ($fails) { exit 1 }

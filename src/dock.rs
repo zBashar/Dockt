@@ -25,7 +25,7 @@ mod haul;
 pub use haul::{stand, stand_dock};
 #[path = "dock_ways.rs"]
 mod dock_ways;
-pub use dock_ways::{all, anew, calls, follow, picture_of, renamed};
+pub use dock_ways::{TAKEN, all, anew, calls, follow, picture_of, renamed};
 
 pub const CLASS: PCWSTR = w!("DocktDock");
 /// Above the desktop again, after Windows was told to show it.
@@ -1377,7 +1377,7 @@ impl Dock {
         let (x, y) = self.middle();
         let covered = tasks::desktop_over(x, y);
         out += &format!("side {:?}\r\npinned {}\r\nshelf {}\r\n", self.side(), self.settings.dock_pin as u8, self.on_screen(self.shelf_at).map(|v| format!("{v:.0}")).join(" "));
-        out += &format!("covered {}\r\nhops {}\r\n", covered as u8, self.items.iter().filter(|i| i.hop > 0).count());
+        out += &format!("covered {}\r\ntaken {}\r\nhops {}\r\n", covered as u8, dock_ways::TAKEN.load(std::sync::atomic::Ordering::Relaxed) as u8, self.items.iter().filter(|i| i.hop > 0).count());
         out += &format!("out {}\r\nhand {:?}\r\ncalls {}\r\nregion {:?}\r\n", self.out as u8, self.hand, self.called.len(), self.open);
         for (r, n) in &self.zones {
             let i = &self.items[*n];
