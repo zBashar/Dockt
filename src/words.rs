@@ -703,6 +703,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Best performance", "أفضل أداء"),
     ("Battery {}%, charging", "البطارية {}%، قيد الشحن"),
     ("Battery {}%", "البطارية {}%"),
+    ("Turn on location to see networks", "شغّل الموقع لرؤية الشبكات"),
     ("No networks found", "لم يُعثر على شبكات"),
     ("Power", "الطاقة"),
     ("Output", "الإخراج"),

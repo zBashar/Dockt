@@ -165,6 +165,8 @@ enum Hit {
     Off(usize),
     /// On the page of what there is to do: this line of it is done, or not after all.
     Task(usize),
+    /// Windows' switch for the location, without which it lists no networks.
+    Place,
     Media(usize),
     Month(i32),
     Clear,
@@ -411,6 +413,8 @@ fn radio_turn(kind: RadioKind, on: bool) {
 
 /// The Wi-Fi networks in reach, the one in use first, then the strongest. With `join`, asks Windows to go onto the
 /// network it knows by that name instead.
+///
+/// Windows 11 tells nobody about networks while location is off for programs: `UNSEEN` says so then.
 fn networks(join: Option<&str>) -> Vec<Net> {
     let mut found: Vec<Net> = Vec::new();
     unsafe {
@@ -428,7 +432,9 @@ fn networks(join: Option<&str>) -> Vec<Net> {
                     WlanConnect(wlan, &card, &how, None);
                 } else {
                     let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
-                    if WlanGetAvailableNetworkList(wlan, &card, 0, None, &mut list) == 0 && !list.is_null() {
+                    let answer = WlanGetAvailableNetworkList(wlan, &card, 0, None, &mut list);
+                    UNSEEN.store(answer == ERROR_ACCESS_DENIED.0, std::sync::atomic::Ordering::Relaxed);
+                    if answer == 0 && !list.is_null() {
                         for n in std::slice::from_raw_parts((*list).Network.as_ptr(), (*list).dwNumberOfItems as usize) {
                             let name = String::from_utf8_lossy(&n.dot11Ssid.ucSSID[..(n.dot11Ssid.uSSIDLength as usize).min(32)]).into_owned();
                             if name.is_empty() {
@@ -458,6 +464,8 @@ fn networks(join: Option<&str>) -> Vec<Net> {
     found.truncate(5);
     found
 }
+
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What can be done with the Wi-Fi from the page of the network.
 enum Wifi {
@@ -2652,7 +2660,14 @@ impl Sheet {
                 }
             }
             4 => {
-                if self.facts.nets.is_empty() {
+                if self.facts.nets.is_empty() && self.facts.wifi == Some(true) && UNSEEN.load(std::sync::atomic::Ordering::Relaxed) {
+                    let row = rect(l, y, r, y + 34.);
+                    self.plate(row.inset(0., 1.), Some(Hit::Place), crate::rules::ROW, false);
+                    self.canvas.icon(0xE707, rect(l, y, l + 32., y + 34.), 15., second);
+                    self.canvas.text("Turn on location to see networks", rect(l + 38., y, r - 8., y + 34.), Font::Body, look.text);
+                    self.zones.push((row, Hit::Place));
+                    y += 38.;
+                } else if self.facts.nets.is_empty() {
                     let says = if self.facts.wifi.is_none() && glance.now.online { "Connected via Ethernet" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
                     self.canvas.icon(if glance.now.online { 0xE839 } else { 0xF384 }, rect(l, y, l + 32., y + 34.), 15., second);
                     self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
@@ -3203,6 +3218,11 @@ impl Sheet {
             }
             Hit::Month(by) => self.month += by,
             Hit::Write => {}
+            Hit::Place => {
+                self.hide();
+                crate::notch::done();
+                open("ms-settings:privacy-location", "");
+            }
             Hit::Put if self.sub == 12 => {
                 let words = std::mem::take(&mut self.entry);
                 if !words.trim().is_empty() {
