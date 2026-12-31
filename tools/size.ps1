@@ -29,7 +29,7 @@ $own.Location = New-Object Drawing.Point 520, 60; $own.ClientSize = New-Object D
 $edge = Start-Process "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" "--no-first-run --user-data-dir=$env:TEMP\edge --app=data:text/html,<title>one</title>two --window-size=836,592 --window-position=100,100" -PassThru
 $pad = Start-Process notepad -PassThru
 Wait 9000
-$all = @(@("pattern", $own.Handle)) + @(Get-Process msedge, notepad -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { , @($_.ProcessName, $_.MainWindowHandle) })
+$all = @(, @("pattern", $own.Handle)) + @(Get-Process msedge, notepad -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { , @($_.ProcessName, $_.MainWindowHandle) })
 foreach ($one in $all) {
   $h = $one[1]; $r = New-Object S+R; $e = New-Object S+R; $z = New-Object S+Z; $k = [IntPtr]::Zero
   [void][S]::GetWindowRect($h, [ref]$r); [void][S]::DwmGetWindowAttribute($h, 9, [ref]$e, 16)
