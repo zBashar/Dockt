@@ -70,7 +70,7 @@ fn address() -> [u8; 4] {
     found().unwrap_or_default()
 }
 
-fn bin() -> u64 {
+pub fn bin() -> u64 {
     let mut info = windows::Win32::UI::Shell::SHQUERYRBINFO { cbSize: size_of::<windows::Win32::UI::Shell::SHQUERYRBINFO>() as u32, ..Default::default() };
     unsafe { _ = windows::Win32::UI::Shell::SHQueryRecycleBinW(None, &mut info) }
     info.i64NumItems.max(0) as u64
@@ -330,7 +330,7 @@ pub fn brightness(set: Option<u32>) -> Option<u32> {
                     now = to;
                 }
             }
-            out = Some((now - least) * 100 / (most - least));
+            out = Some((now.saturating_sub(least) * 100 / (most - least)).min(100));
         }
         free(n, all.as_mut_ptr());
         out

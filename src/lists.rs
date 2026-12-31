@@ -22,7 +22,7 @@ pub fn read(list: &str) -> Vec<String> {
 }
 
 fn write(list: &str, lines: &[String]) {
-    _ = std::fs::write(join(&folder(), list), lines.join("\r\n"));
+    _ = crate::base::keep(join(&folder(), list), lines.join("\r\n"));
     KEPT.lock().unwrap().retain(|k| k.0 != list);
 }
 

@@ -100,7 +100,7 @@ fn with<R>(f: impl FnOnce(&mut Kept) -> R) -> R {
     let before = kept.clone();
     let out = f(kept);
     if *kept != before {
-        _ = std::fs::write(file(), kept.written());
+        _ = crate::base::keep(file(), kept.written());
     }
     out
 }

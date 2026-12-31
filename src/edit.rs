@@ -759,7 +759,7 @@ impl Edit {
         self.canvas.text_in(words, r, Font::Small, if asleep { look.faint } else if on { look.on_accent } else { look.text }, Align::Center, false);
         if !asleep {
             self.zones.push((r, hit));
-            self.walk.about.push((hit, Kind::Button, words.into(), String::new(), on));
+            self.walk.about.push((hit, if on { Kind::Choice } else { Kind::Button }, words.into(), String::new(), on));
         }
         r.r + 8.
     }
@@ -839,6 +839,7 @@ impl Edit {
         }
         self.canvas.text_in(words, rect(r.l + 4., r.b - 26., r.r - 4., r.b - 6.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
         self.zones.push((r, hit));
+        self.walk.about.push((hit, Kind::Choice, words.into(), String::new(), on));
         rect(r.l, r.t + 6., r.r, r.b - 28.)
     }
 
@@ -1639,6 +1640,7 @@ impl Edit {
                 self.canvas.fill(side, if on { look.accent } else if self.hot == Some(Hit::Side(n)) { look.selected } else { look.hover }, if self.square { 0. } else { 10. });
                 self.canvas.text_in("By the clock", side, Font::Small, if on { look.on_accent } else { look.dim }, Align::Center, false);
                 self.zones.push((side, Hit::Side(n)));
+                self.walk.about.push((Hit::Side(n), Kind::Choice, format!("{}{}{}", crate::words::said(part.words), crate::words::comma(), crate::words::said("By the clock")), String::new(), on));
                 end = side.l - 6.;
             }
             let room = rect(row.l + 34., row.t, end, row.b);
@@ -2015,6 +2017,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.redraw();
                     }
                     VK_ESCAPE if e.tiles.corner.is_some() || e.tiles.drawing.is_some() => {
+                        if let Some(c) = e.tiles.corner {
+                            e.walk.on = Some((Hit::Tile(tiles_page::Tap::Corner(c)), 0));
+                        }
                         (e.tiles.corner, e.tiles.picks, e.tiles.drawing, e.focus) = (None, false, None, 0);
                         e.redraw();
                     }
@@ -2146,6 +2151,23 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if let Some(hit) = e.at(l) {
                         e.press(hit);
                     }
+                });
+            }
+            // Something else took the mouse away while a knob was in the hand: it is let go where it is.
+            WM_CAPTURECHANGED => {
+                with(|e| {
+                    e.line.held = false;
+                    if e.turning.take().is_some() {
+                        return if e.page == 0 { e.put_on() } else { e.apply() };
+                    }
+                    if e.tiles.pad.take().is_some() {
+                        return e.apply();
+                    }
+                    if let Some(hit) = e.slide.take() {
+                        return e.slid_out(hit);
+                    }
+                    (e.cards.knob, e.tiles.line, e.pulled) = (None, None, None);
+                    e.redraw();
                 });
             }
             WM_ACTIVATE if w.0 & 0xFFFF == 0 => {

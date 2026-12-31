@@ -4,7 +4,7 @@
 param([string]$Exe = ".\Dockt.exe", [int]$Seed = 1, [int]$Minutes = 20)
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @"
+Add-Type @"
 using System; using System.Text; using System.Diagnostics; using System.Threading; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class M {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
@@ -57,6 +57,7 @@ public static class M {
   }
 }
 "@
+if (-not ("M" -as [type])) { "FAILED  the hand was not made"; exit 1 }
 [void][M]::SetProcessDPIAware(); $fails = 0; $nul = [NullString]::Value; $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 function Picture($name) { $a = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $a.Width, $a.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $m = New-Object IO.MemoryStream; $b.Save($m, $jpeg, $null); $b.Dispose(); "LOOK $name " + ([Convert]::ToBase64String($m.ToArray()) -replace "(.{40})", '$1.') }
 $env:DOCKT_FOLDER = "$PWD\monkey"; $env:KASHKOOL_STYLE = "$PWD\monkey-style"; $env:DOCKT_QUIET = "1"; $env:DOCKT_HARMLESS = "1"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null

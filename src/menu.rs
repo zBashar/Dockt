@@ -71,6 +71,7 @@ pub enum Clear {
 
 thread_local! {
     static THE: RefCell<Option<Menu>> = const { RefCell::new(None) };
+    static AT: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Menu) -> R) -> Option<R> {
@@ -106,13 +107,17 @@ impl Menu {
         (self.owner, self.answer, self.lines, self.up, self.clear, self.hot) = (owner, answer, lines, up, clear, None);
         (self.born, self.gone) = (ticks(), 0);
         self.canvas.fit([0.88, 1., 1.2][crate::ways::get(crate::ways::MENU).clamp(0, 2) as usize]);
-        self.canvas.resize();
+        let mut at = POINT::default();
+        unsafe { _ = GetCursorPos(&mut at) };
+        // Asked for with a key it stands where it belongs, not where the mouse happens to be.
+        if let Some((x, y)) = AT.take() {
+            at = POINT { x, y };
+        }
+        self.canvas.settle(at.x, at.y);
         self.wide = self.lines.iter().map(|l| self.canvas.measure(&l.words, Font::Body)).fold(120., f32::max) + 44. + 40.;
         unsafe {
             let scale = self.canvas.scale();
             let (w, h) = ((self.wide * scale) as i32, (self.high() * scale) as i32);
-            let mut at = POINT::default();
-            _ = GetCursorPos(&mut at);
             let screen = monitor_of(at);
             let x = match self.clear {
                 Some(Clear::RightOf(edge)) => edge + 8,
@@ -403,6 +408,11 @@ pub fn up() -> bool {
 /// Shows the menu at the mouse. The chosen line's number comes to `owner` as `answer`.
 pub fn show(owner: HWND, answer: u32, lines: Vec<Line>, up: bool) {
     with(|m| m.show(owner, answer, lines, up, None));
+}
+
+/// The next one stands here instead of at the mouse.
+pub fn at(x: i32, y: i32) {
+    AT.set(Some((x, y)));
 }
 
 /// The same for a dock: the menu stands beyond the dock's edge, so neither hides anything of the other.

@@ -81,7 +81,7 @@ pub fn change(path: &str, with: impl FnOnce(&mut Own)) {
         }
         write(a)
     });
-    _ = std::fs::write(file(), text);
+    _ = crate::base::keep(file(), text);
 }
 
 /// The apps that are not to be on the dock.

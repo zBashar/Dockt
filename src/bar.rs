@@ -443,11 +443,16 @@ fn told_now() {
     static LAST: std::sync::Mutex<Option<(String, u32)>> = std::sync::Mutex::new(None);
     let before = LAST.lock().unwrap().replace((day.clone(), minute));
     // The first look only notes the time; after that every minute gone by is looked at once, also after a sleep.
-    let Some((_, from)) = before.filter(|b| b.0 == day && b.1 < minute) else { return };
+    // Another day than at the last look: its first minute counts too.
+    let from = match before {
+        Some((d, m)) if d == day && m < minute => m as i64,
+        Some((d, _)) if d < day => -1,
+        _ => return,
+    };
     for (_, line) in crate::lists::on_day(&day) {
-        if let Some((at, words)) = crate::lists::time_of(&line).filter(|t| t.0 > from && t.0 <= minute) {
+        if let Some((at, words)) = crate::lists::time_of(&line).filter(|t| t.0 as i64 > from && t.0 <= minute) {
             let title = if words.is_empty() { crate::words::said("Calendar").into_owned() } else { words.to_string() };
-            crate::toast::show(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(at), long: true, ..Default::default() });
+            crate::toast::show(crate::notes::ours(title, time_said(at)));
             crate::system::ring(Settings::load().ring);
         }
     }
@@ -458,7 +463,7 @@ fn alarms() {
     for alarm in crate::alarms::due() {
         let title = if alarm.words.is_empty() { crate::words::said("Alarm").into_owned() } else { alarm.words.clone() };
         // Do Not Disturb does not hold it back: Windows lets alarms through too.
-        crate::toast::made(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(alarm.at), long: true, ..Default::default() });
+        crate::toast::made(crate::notes::ours(title, time_said(alarm.at)));
         // An alarm is there to be heard, also when timers are silent.
         crate::system::ring(Settings::load().ring.min(2));
         if !alarm.opens.is_empty() {
@@ -1402,7 +1407,7 @@ impl Bar {
                     self.peek_rested = ticks();
                 }
                 // Once pictures are up, the next program's come at once.
-                if self.peeked.is_some() || ticks() - self.peek_rested >= 400 {
+                if self.peeked.is_some() || ticks().saturating_sub(self.peek_rested) >= 400 {
                     let Some(zone) = self.zones.iter().find(|z| z.1 == Act::Task(i)).map(|z| z.0) else { return };
                     let s = self.canvas.scale();
                     let zone = self.canvas.flip(zone);
@@ -2512,6 +2517,21 @@ fn told_of_window(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
     LRESULT(answer)
 }
 
+static BORN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+const DESKTOP_AGAIN: usize = 77;
+
+/// What Windows' desktop forgets when it ends and starts again: that its taskbar is away, which strips of the screen are
+/// ours, and the moving wallpaper that lay in it.
+fn desktop_again() {
+    taskbar::again();
+    with(|b| {
+        b.unplace();
+        b.place();
+    });
+    crate::dock::again();
+    crate::live::read();
+}
+
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
@@ -2528,6 +2548,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TASKS => {
                 let tasks = take::<Vec<tasks::Task>>(l);
                 with(|b| b.refreshed(*tasks));
+            }
+            WM_TIMER if w.0 == DESKTOP_AGAIN => {
+                _ = KillTimer(Some(hwnd), DESKTOP_AGAIN);
+                desktop_again();
             }
             WM_TIMER if w.0 == LOOK_AGAIN => {
                 _ = KillTimer(Some(hwnd), LOOK_AGAIN);
@@ -2668,6 +2692,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                                 b.panel_show();
                             }
                             crate::system::ring(b.settings.ring);
+                            // The small notch says it itself. Open, it shows other things, and so does the bar's place on a page.
+                            let note = crate::notes::ours(crate::words::said("Time is up").into_owned(), crate::timer::said(crate::timer::whole() / 1000));
+                            if crate::notch::opened() {
+                                crate::toast::made(note);
+                            }
                         }
                         if b.awake_until > 0 && ticks() >= b.awake_until {
                             b.keep_awake(false);
@@ -2738,6 +2767,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => {
+                with(|b| {
+                    if b.grab.take().is_some() {
+                        b.carrying = false;
+                        b.canvas.let_go();
+                        b.redraw();
+                    }
+                });
+            }
             WM_MOUSEMOVE if with(|b| b.grab.is_some()) == Some(true) => {
                 let moved = with(|b| {
                     let x = b.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / b.canvas.scale());
@@ -2758,8 +2796,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_LBUTTONUP if with(|b| b.grab.is_some()) == Some(true) => {
-                _ = ReleaseCapture();
                 with(|b| {
+                    // In here, so that losing the mouse by our own doing is not taken for losing it.
+                    _ = ReleaseCapture();
                     b.canvas.let_go();
                     let Some((which, _, into)) = b.grab.take() else { return };
                     if !b.carrying {
@@ -3038,7 +3077,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     b.wants();
                     // The times of prayer are only asked for where somebody wants them: from now on they may be.
-                    let prays = crate::desk::PRAYS.load(Ordering::Relaxed) && b.weather.prayers.is_empty() && !b.settings.town.is_empty();
+                    let prays = weather::PRAYERS.load(Ordering::Relaxed) && b.weather.prayers.is_empty() && !b.settings.town.is_empty();
                     if b.weather.town.is_empty() || prays {
                         _ = b.towns.send(b.settings.town.clone());
                     }
@@ -3132,6 +3171,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     _ => {}
                 });
+            }
+            // Windows' desktop has started again. Once more after a while: at first not all of it is there.
+            _ if message == *BORN.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated"))) => {
+                desktop_again();
+                _ = SetTimer(Some(hwnd), DESKTOP_AGAIN, 4000, None);
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 with(|b| b.place());
@@ -3285,6 +3329,7 @@ pub fn run() {
         let _com = Com::start();
         update::sweep_old_versions();
         crate::backup::begin();
+        crate::settings::note_sound();
         crate::began::step("tidy");
         let mut settings = Settings::load();
         settings.take_language();

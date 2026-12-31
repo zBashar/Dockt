@@ -355,6 +355,7 @@ impl Panel {
         self.badge = None;
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
+        self.canvas.settle(8, 8);
         unsafe {
             let scale = self.canvas.scale();
             let (w, h) = ((WIDTH * scale) as i32, (self.height() * scale) as i32);

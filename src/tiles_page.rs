@@ -12,7 +12,7 @@ const JOINS: [&str; 3] = ["Last place", "Main place", "Next to the active window
 const CLOSES: [&str; 2] = ["Others fill the space", "Keep the space empty"];
 
 /// How many programs the list of a corner shows at once, and all there are: what Windows starts and the name.
-const SEEN: usize = 8;
+pub(super) const SEEN: usize = 8;
 static PROGRAMS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// What can be pressed on these pages.
@@ -734,8 +734,13 @@ impl Edit {
         }
     }
 
+    /// What this corner of the shown screen does now, as a line of its list.
+    pub(super) fn corner_now(&self, corner: usize) -> usize {
+        tile::screens().get(self.tiles.beside).map_or(0, |s| self.settings.corners_of(s.1)[corner.min(3)]).min(crate::corners::APP)
+    }
+
     /// The programs whose name holds what is typed; those that begin with it come first.
-    fn picked(&self) -> Vec<(String, String)> {
+    pub(super) fn picked(&self) -> Vec<(String, String)> {
         let want = self.other[2].trim().to_lowercase();
         let mut all: Vec<_> = PROGRAMS.lock().unwrap().iter().filter(|p| p.1.to_lowercase().contains(&want)).cloned().collect();
         all.sort_by_key(|p| !p.1.to_lowercase().starts_with(&want));
@@ -878,11 +883,19 @@ impl Edit {
                     }
                 }
             }
+            for (r, hit) in &over {
+                if let Hit::Tile(t @ (Tap::Does(_) | Tap::App(_))) = hit {
+                    let on = matches!(t, Tap::Does(n) if *n == now[c].min(crate::corners::APP));
+                    self.walk.about.push((*hit, crate::speak::Kind::MenuLine, self.canvas.words_on(*r), String::new(), on));
+                }
+            }
             over.push((list, Hit::Tile(Tap::Draw)));
             self.zones.extend(over);
         }
         for (i, f) in fields.into_iter().enumerate() {
             self.tap(f, Tap::Corner(i));
+            let place = ["Top left", "Top right", "Bottom left", "Bottom right"][i.min(3)];
+            self.walk.about.push((Hit::Tile(Tap::Corner(i)), crate::speak::Kind::Button, format!("{}{}{}", crate::words::said(place), crate::words::comma(), self.canvas.words_on(f)), String::new(), self.tiles.corner == Some(i)));
         }
     }
 }

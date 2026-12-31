@@ -162,6 +162,20 @@ pub fn join(folder: &str, name: &str) -> String {
     if folder.ends_with('\\') { format!("{folder}{name}") } else { format!("{folder}\\{name}") }
 }
 
+/// Writes a file beside its place and then puts it there: whoever reads it never finds half of it, and on a full disk the
+/// old one stays.
+pub fn keep(file: impl AsRef<std::path::Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let file = file.as_ref();
+    let mut beside = file.as_os_str().to_owned();
+    beside.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let done = std::fs::write(&beside, text.as_ref()).and_then(|_| std::fs::rename(&beside, file));
+    if done.is_err() {
+        _ = std::fs::remove_file(&beside);
+    }
+    done
+}
+
 /// The last part of a path.
 pub fn leaf(path: &str) -> &str {
     path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path)
@@ -271,8 +285,26 @@ pub fn come_here(window: HWND) -> Screen {
         if now.left < a.left || now.left >= a.right || now.top < a.top || now.top >= a.bottom {
             _ = SetWindowPos(window, None, a.left + 8, a.top + 8, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        settle(window, a.left + 8, a.top + 8);
     }
     screen
+}
+
+/// The window has the letters and lines of the screen this place is on. (Hidden ones miss it when that screen's scale is
+/// changed, or when they were last on another one.)
+pub fn settle(window: HWND, x: i32, y: i32) {
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::*};
+    let (mut dpi, mut other, mut now) = (96, 96, RECT::default());
+    unsafe {
+        if GetDpiForMonitor(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut other).is_err() || GetDpiForWindow(window) == dpi {
+            return;
+        }
+        _ = GetWindowRect(window, &mut now);
+        // To the same place would be no movement at all.
+        let x = x + ((now.left, now.top) == (x, y)) as i32;
+        _ = SetWindowPos(window, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 
 // ---------------------------------------------------------------- the registry, only the person's own part

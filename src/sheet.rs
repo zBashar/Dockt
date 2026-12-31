@@ -928,6 +928,7 @@ impl Sheet {
         if self.host.is_some() {
             return;
         }
+        self.canvas.settle(8, 8);
         unsafe {
             let scale = self.canvas.scale();
             let mut area = RECT::default();
@@ -1433,7 +1434,10 @@ impl Sheet {
         let card = rect(l, y, r, y + 92.);
         self.canvas.fill(card, look.plate(), corner);
         let each = (card.w() - 16.) / 7.;
-        for (n, h) in w.hours.iter().skip((age / 3600) as usize).take(7).enumerate() {
+        let over = w.gone();
+        for (n, h) in w.hours.iter().skip(over).take(7).enumerate() {
+            // "Now" is what stands above it, not what was expected for this hour.
+            let h = &if n == 0 && over == 0 { (h.0, w.degrees, w.code, h.3) } else { *h };
             let x = card.l + 8. + n as f32 * each;
             let when = if n == 0 && !w.offline { crate::words::said("Now").to_string() } else { crate::bar::time_said(h.0 * 60).replace(":00", "") };
             self.canvas.text_in(&when, rect(x, card.t + 8., x + each, card.t + 26.), Font::Small, if n == 0 { look.text } else { label }, Align::Center, false);
@@ -3517,6 +3521,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 open(page, "");
                 with(|s| s.hide());
             }
+            WM_CAPTURECHANGED => _ = with(|s| (s.held, s.bright_held, s.mic_held, s.mix_held) = (false, false, false, None)),
             WM_LBUTTONUP => {
                 with(|s| {
                     s.canvas.let_go();

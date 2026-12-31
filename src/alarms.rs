@@ -96,7 +96,7 @@ pub fn change<R>(f: impl FnOnce(&mut Vec<Alarm>) -> R) -> R {
     state(|s| {
         let out = f(&mut s.all);
         s.all.truncate(MOST);
-        _ = std::fs::write(file(), write(&s.all));
+        _ = crate::base::keep(file(), write(&s.all));
         out
     })
 }
@@ -115,7 +115,7 @@ pub fn due() -> Vec<Alarm> {
         let once: Vec<usize> = which.into_iter().filter(|&n| s.all[n].days == 0).collect();
         if !once.is_empty() {
             once.into_iter().for_each(|n| s.all[n].on = false);
-            _ = std::fs::write(file(), write(&s.all));
+            _ = crate::base::keep(file(), write(&s.all));
         }
         out
     })

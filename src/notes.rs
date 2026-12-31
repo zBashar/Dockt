@@ -26,7 +26,24 @@ pub fn recent() -> Vec<Note> {
             one("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Build finished", "No errors, 2 warnings", 5400, 4),
         ];
     }
-    RECENT.lock().map(|r| r.clone()).unwrap_or_default()
+    let mut all = OURS.lock().map(|r| r.clone()).unwrap_or_default();
+    all.extend(RECENT.lock().map(|r| r.clone()).unwrap_or_default());
+    all.sort_by_key(|n| std::cmp::Reverse(n.when));
+    all
+}
+
+/// What this program itself has to say: an alarm, a day's reminder, a timer that is over. Windows knows nothing of these, so
+/// they are kept here until they are taken away or this run ends.
+static OURS: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
+pub fn ours(title: String, body: String) -> Note {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0xF000_0000);
+    let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let note = Note { app: crate::NAME.into(), title, body, id: NEXT.fetch_add(1, Ordering::Relaxed), when, long: true, ..Default::default() };
+    if let Ok(mut all) = OURS.lock() {
+        all.insert(0, note.clone());
+        all.truncate(12);
+    }
+    note
 }
 
 /// Whether what arrives can be read and shown here right now. If not, Windows shows it as ever.
@@ -44,6 +61,7 @@ pub fn allowed() -> bool {
 
 /// Takes every notification out of the list of Windows.
 pub fn clear() {
+    OURS.lock().map(|mut r| r.clear()).unwrap_or_default();
     let gone = RECENT.lock().map(|mut r| std::mem::take(&mut *r)).unwrap_or_default();
     hide(gone.iter().map(|n| n.id).collect());
     std::thread::spawn(move || {
@@ -60,6 +78,13 @@ pub fn clear() {
 
 /// Takes one notification out of the list of Windows.
 pub fn remove(id: u32) {
+    if id >= 0xF000_0000
+        && let Ok(mut r) = OURS.lock()
+        && let Some(i) = r.iter().position(|n| n.id == id)
+    {
+        r.remove(i);
+        return;
+    }
     let mut gone = None;
     if let Ok(mut r) = RECENT.lock()
         && let Some(i) = r.iter().position(|n| n.id == id)

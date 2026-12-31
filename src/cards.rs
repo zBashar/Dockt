@@ -145,7 +145,7 @@ fn kept(name: &str) -> String {
 }
 
 fn keep(name: &str, what: &str) {
-    _ = std::fs::write(join(&folder(), name), what);
+    _ = crate::base::keep(join(&folder(), name), what);
 }
 
 /// This program plays now: "Open player" opens it again when nothing plays any more.
@@ -179,6 +179,8 @@ struct Pen<'a> {
     look: &'a Look,
     /// How large the words are to be: 1 is usual.
     words: f32,
+    /// How high the small words must be here at least, in the card's own points, so that they are 11 on the screen.
+    least: f32,
     hot: Option<Hit>,
     zones: Vec<(Rect, Hit)>,
 }
@@ -221,6 +223,10 @@ impl Pen<'_> {
     }
 
     fn small(&self, text: &str, r: Rect, color: Color, align: Align) {
+        // On a small card the words stay large enough to be read.
+        if self.least > 14. {
+            return self.big(text, r, self.least / self.words, false, color, align);
+        }
         self.c.text_in(text, r, Font::Body, color, align, false);
     }
 
@@ -252,7 +258,7 @@ impl Pen<'_> {
     fn chip(&mut self, r: Rect, says: &str, on: bool, hit: Hit) {
         let round = self.round(10.);
         self.c.fill(r, if on { self.look.accent } else { alpha(self.look.text, if self.over(hit) { 0.16 } else { 0.08 }) }, round);
-        self.c.text_in(says, r.inset(3., 0.), if on { Font::Strong } else { Font::Body }, if on { self.look.on_accent } else { self.look.text }, Align::Center, false);
+        self.big(says, r.inset(4., 0.), 14f32.max(self.least / self.words), on, if on { self.look.on_accent } else { self.look.text }, Align::Center);
         self.zone(r, hit);
     }
 
@@ -344,7 +350,7 @@ impl Card {
     pub fn paint(&mut self, c: &Canvas, look: &Look, w: f32, h: f32, text: f32, corner: f32, keys: bool) -> bool {
         let whole = rect(0., 0., w, h);
         let inner = whole.inset(PAD, PAD);
-        let mut p = Pen { c, look, words: text, hot: self.hot, zones: Vec::new() };
+        let mut p = Pen { c, look, words: text, least: 11. / c.size_now().max(0.3), hot: self.hot, zones: Vec::new() };
         let turning = rules::ease(ticks().saturating_sub(self.turned) as f32 / TURN);
         let begun = c.faint(turning);
         let mut moves = turning < 1.;
@@ -431,7 +437,7 @@ impl Card {
         if side > 0. {
             p.big(rest, rect(inner.r - side, inner.t, inner.r, inner.t + 28.), 18., true, p.look.dim, Align::Right);
         }
-        let date = format!("{}, {} {}", words::said(DAYS[now.wDayOfWeek.min(6) as usize]), now.wDay, words::said(MONTHS[now.wMonth.clamp(1, 12) as usize - 1]));
+        let date = format!("{}{} {} {}", words::said(DAYS[now.wDayOfWeek.min(6) as usize]), words::comma(), now.wDay, words::said(MONTHS[now.wMonth.clamp(1, 12) as usize - 1]));
         p.big(&date, rect(inner.l + 2., inner.b - 32., inner.r - 44., inner.b), 18., false, p.look.dim, Align::Left);
         p.sign(rect(inner.r - 24., inner.b - 32., inner.r + 8., inner.b), 0xE916, 16., (What::Timer, 0));
         p.zone(whole, (What::Face, 1));
@@ -591,7 +597,9 @@ impl Card {
                 let hours = self.page == 1;
                 let few: Vec<(String, f32, Option<f32>, u32, f32)> = if hours {
                     // Every third hour, so that a card reaches over most of a day.
-                    w.hours.iter().step_by(3).take(5).enumerate().map(|(n, h)| (if n == 0 { "Now".into() } else { crate::bar::time_said(h.0 * 60).replace(":00", "") }, h.1, None, h.2, h.3)).collect()
+                    // What was read some hours ago begins with the hour it is now, and "now" is what the first page says.
+                    let gone = w.gone();
+                    w.hours.iter().skip(gone).step_by(3).take(5).enumerate().map(|(n, h)| if n == 0 && gone == 0 { ("Now".into(), w.degrees, None, w.code, h.3) } else { (crate::bar::time_said(h.0 * 60).replace(":00", ""), h.1, None, h.2, h.3) }).collect()
                 } else {
                     let day = today();
                     w.days.iter().enumerate().take(5).map(|(n, d)| (if n == 0 { "Today".to_string() } else { words::said(DAYS[week_day(day + n as i64)]).chars().take(if words::arabic() { 12 } else { 3 }).collect() }, d.0, Some(d.1), d.2, w.rains.get(n).copied().unwrap_or(0.))).collect()
@@ -788,7 +796,12 @@ impl Card {
             p.zone(clear, (What::Clear, 0));
         }
         let field = self.entry(p, inner, keys, Typing::Task, "Add a task");
-        let room = rect(inner.l - 8., inner.t + 38., inner.r + 8., field.t - 8.);
+        let mut room = rect(inner.l - 8., inner.t + 38., inner.r + 8., field.t - 8.);
+        // With more of them than there is room for, whole rows are seen, and a thin line at the side says that more follow.
+        let more = things.len() as f32 * ROW > room.h() + 1.;
+        if more {
+            room.b = room.t + (room.h() / ROW).floor().max(1.) * ROW;
+        }
         if things.is_empty() {
             p.small("Nothing to do", rect(inner.l, room.t, inner.r, room.t + ROW), p.look.dim, Align::Left);
         }
@@ -829,6 +842,11 @@ impl Card {
             self.task(p, room, &things[n], y, keys, true);
         }
         p.c.pop();
+        if more {
+            let long = (room.h() * room.h() / (things.len() as f32 * ROW)).max(18.);
+            let y = room.t + (room.h() - long) * (self.scroll / self.most.max(1.)).clamp(0., 1.);
+            p.c.fill(rect(room.r + 3., y, room.r + 6., y + long), alpha(p.look.text, 0.35), p.round(1.5));
+        }
         moves
     }
 
@@ -1486,7 +1504,7 @@ impl Lines {
         use windows::Win32::Graphics::DirectWrite::*;
         let layout = c.layout(text, Font::Body, wide, 40_000.)?;
         let mut m = DWRITE_TEXT_METRICS::default();
-        let right = text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'));
+        let right = text.chars().find(|c| c.is_alphabetic()).map_or(crate::words::arabic(), |c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'));
         unsafe {
             _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);

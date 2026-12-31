@@ -253,6 +253,20 @@ pub fn sides(theirs: bool) {
     }
 }
 
+/// The windows that lie in the layouts now, for the keys: they are heard on another thread.
+static LIE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+/// Whether the window in front lies in a layout.
+pub fn holds_front() -> bool {
+    let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }.0 as isize;
+    LIE.try_lock().is_ok_and(|l| l.contains(&front))
+}
+
+/// The window in front goes a place on: 0 left, 1 up, 2 right, 3 down.
+pub fn onward(way: usize) {
+    unsafe { _ = PostThreadMessageW(THREAD.load(Ordering::Relaxed), WM_HOTKEY, WPARAM(4 + way.min(3)), LPARAM(0)) };
+}
+
 fn ask(what: Ask) {
     ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(what);
     wake();
@@ -396,7 +410,7 @@ pub fn own_layouts() -> Vec<Own> {
 
 pub fn keep_layouts(all: &[Own]) {
     let text: String = all.iter().map(|o| format!("{}\t{}\t{}\r\n", o.id, write(&o.tree), o.name.replace(['\t', '\r', '\n'], " "))).collect();
-    _ = std::fs::write(own_file(), text);
+    _ = crate::base::keep(own_file(), text);
 }
 
 /// What a layout is called.
@@ -1725,7 +1739,7 @@ impl Tiles {
                     None if n >= 4 => {
                         let empty: Vec<(usize, Four)> = screens().iter().enumerate().filter(|(_, s)| s.0 != screen).map(|(i, s)| (i, s.2)).collect();
                         if let Some(to) = beside(&empty, from, n % 4) {
-                            self.all[at].screen = screens()[to].0;
+                            self.all[at].screen = screens().get(to).map_or(screen, |s| s.0);
                             self.settles(at, screen);
                             self.lay(false);
                         }
@@ -2354,6 +2368,12 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             }
             if tiles.gone.is_none() {
                 tiles.take(plan);
+            }
+            if let Ok(mut l) = LIE.lock() {
+                l.clear();
+                if tiles.plan.on && tiles.gone.is_none() {
+                    l.extend(tiles.all.iter().filter(|t| t.here && t.tiled).map(|t| t.window));
+                }
             }
             let listen = tiles.plan.on || tiles.gone.is_some();
             if listen && hooks.is_empty() {

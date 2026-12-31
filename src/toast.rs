@@ -197,6 +197,8 @@ impl Toast {
             _ = self.canvas.set_fonts(&theme);
             self.signs.clear();
             self.stepped = now;
+            // The faces of earlier ones are not kept: in a month there would be thousands.
+            self.pictures.retain(|name, _| name.contains("AppsFolder") || name.to_lowercase().ends_with(".exe"));
         }
         // The same one again, or a newer word of it: it takes the place of the old one.
         let was = self.cards.iter().position(|c| c.note.id == note.id || (!note.tag.is_empty() && c.note.tag == note.tag && c.note.from == note.from && c.note.group == note.group));
@@ -288,6 +290,7 @@ impl Toast {
             let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let screen = FindWindowW(crate::bar::CLASS, None).map_or_else(|_| MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), |b| MonitorFromWindow(b, MONITOR_DEFAULTTOPRIMARY));
             _ = GetMonitorInfoW(screen, &mut about);
+            self.canvas.settle(about.rcWork.left + 8, about.rcWork.top + 8);
             let scale = self.canvas.scale();
             let (w, h, gap) = ((WIDE * scale).ceil() as i32, (tall * scale).ceil() as i32, (GAP * scale) as i32);
             let area = about.rcWork;

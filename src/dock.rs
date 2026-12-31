@@ -317,7 +317,7 @@ fn keep_folders(n: usize, all: &[String]) {
     if n > 0 {
         return docks::change(n, |o| o.folders = all.to_vec());
     }
-    _ = std::fs::write(folders_file(), all.iter().map(|f| format!("{f}\r\n")).collect::<String>());
+    _ = crate::base::keep(folders_file(), all.iter().map(|f| format!("{f}\r\n")).collect::<String>());
 }
 
 fn add_folder(n: usize, folder: &str) {
@@ -560,6 +560,9 @@ impl Dock {
         }
         let (pack, dark, grown) = (self.settings.pack.clone(), self.look.dark, self.base() * self.grows());
         self.take_settings();
+        if self.n == 0 {
+            ANSWERS.store(self.settings.dock && self.settings.replace, std::sync::atomic::Ordering::Relaxed);
+        }
         // The person's own picture for the first sign is read anew: it may be another one now.
         self.pictures.remove(&sign_file());
         self.icons.remove(&sign_file());
@@ -663,6 +666,9 @@ impl Dock {
             }
         }
         self.items = items;
+        // A press can come before the next drawing: what is gone cannot be pressed any more.
+        let there = self.items.len();
+        self.zones.retain(|z| z.1 < there);
         // As big as a sign gets under the mouse, so that it is never stretched.
         let size = (self.base() * self.grows() * self.canvas.scale()).ceil() as i32;
         let wanted: Vec<String> = self.items.iter().map(|i| i.icon.clone()).filter(|p| !p.is_empty() && !self.pictures.contains_key(p)).collect();
@@ -1207,15 +1213,26 @@ impl Dock {
             lines.push(line(13, 0xE74D, "Remove separator"));
             lines.push(rule());
         }
+        let what = n.and_then(|n| self.items.get(n)).map(|i| i.what);
+        if what == Some(What::Sign) {
+            lines = start_lines();
+        }
+        if matches!(what, Some(What::Folder(_) | What::Downloads | What::Bin)) {
+            lines.push(line(19, 0xE8DA, "Open"));
+            if what == Some(What::Bin) && crate::system::bin() > 0 {
+                lines.push(line(24, 0xE74D, "Empty Recycle Bin"));
+            }
+            lines.push(rule());
+        }
         if folder {
             lines.push(line(7, 0xE74D, "Remove from the dock"));
             lines.push(rule());
         }
-        if n.is_some() {
+        if n.is_some() && what != Some(What::Sign) {
             lines.push(line(12, 0xE76F, "Add a separator"));
         }
         // On an app, a folder or a separator the menu is about that alone. What is about the dock is one step further.
-        if matches!(n.and_then(|n| self.items.get(n)).map(|i| i.what), Some(What::Task(_) | What::Folder(_) | What::Rule(_))) {
+        if matches!(n.and_then(|n| self.items.get(n)).map(|i| i.what), Some(What::Task(_) | What::Folder(_) | What::Rule(_) | What::Sign | What::Downloads | What::Bin)) {
             lines.push(rule());
             lines.push(line(35, 0xE90E, "Dock options"));
             self.menu_for = n;
@@ -1279,6 +1296,9 @@ impl Dock {
         unsafe {
             match chosen {
                 35 => self.menu(None),
+                19 => n.and_then(|n| self.items.get(n)).map(|i| i.icon.clone()).into_iter().for_each(|f| _ = open(&f, "")),
+                24 => _ = std::thread::spawn(|| _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), windows::Win32::UI::Shell::SHERB_NOSOUND)),
+                60..=71 => start_does(chosen as usize - 60),
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
                         self.starts(n);
@@ -1745,6 +1765,79 @@ pub fn set(tasks: &[Task], front: isize) {
 /// The settings have changed.
 pub fn read() {
     each(|d| d.read());
+}
+
+/// Whether the first dock stands for Windows' taskbar, with its keys: the settings say so. Asked for by the thread of the keys.
+static ANSWERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn answers() -> bool {
+    ANSWERS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The app with this number, counted from 0 as they stand there: started, brought to the front, or made small.
+pub fn nth(n: usize) {
+    first(|d| {
+        if let Some(at) = d.items.iter().enumerate().filter(|(_, i)| matches!(i.what, What::Task(_))).nth(n).map(|i| i.0) {
+            d.act(at, crate::acts::Act::Switch);
+        }
+    });
+}
+
+/// The menu of the Start button, over the dock.
+pub fn start_menu() {
+    first(|d| {
+        let sign = d.items.iter().position(|i| i.what == What::Sign);
+        let zone = d.zones.iter().find(|z| Some(z.1) == sign).or(d.zones.first()).map(|z| z.0);
+        if let Some(zone) = zone {
+            let r = d.on_screen(rect(zone.l, d.deep() - under() - d.shelf(), zone.r, d.deep())).map(|v| v as i32);
+            crate::menu::at((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+        }
+        d.menu_for = sign;
+        d.show_menu(start_lines());
+    });
+}
+
+/// What Windows has behind its own Start button.
+const START: [(&str, u16, &str, &str); 12] = [
+    ("Installed apps", 0xE71D, "ms-settings:appsfeatures", ""),
+    ("Device Manager", 0xE772, "devmgmt.msc", ""),
+    ("Disk Management", 0xEDA2, "diskmgmt.msc", ""),
+    ("Terminal", 0xE756, "wt.exe", ""),
+    ("Terminal (administrator)", 0xE7EF, "wt.exe", "admin"),
+    ("Task Manager", 0xE9D9, "taskmgr.exe", ""),
+    ("Windows settings", 0xE713, "ms-settings:", ""),
+    ("Run", 0xE756, "explorer.exe", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"),
+    ("Sleep", 0xE708, "", "1"),
+    ("Sign out", 0xF3B1, "", "4"),
+    ("Restart", 0xE777, "", "2"),
+    ("Shut down", 0xE7E8, "", "3"),
+];
+fn start_lines() -> Vec<crate::menu::Line> {
+    use crate::menu::{line, rule};
+    let mut lines: Vec<_> = START.iter().enumerate().map(|(n, s)| line(60 + n, s.1, s.0)).collect();
+    lines.insert(8, rule());
+    lines.insert(6, rule());
+    lines.insert(3, rule());
+    lines
+}
+fn start_does(n: usize) {
+    match START[n] {
+        // Each asks first.
+        (_, _, "", which) => crate::find::ask(which.parse().unwrap_or(3)),
+        (_, _, "wt.exe", with) => {
+            // Without Windows' terminal its older one.
+            let there = exists(&format!("{}\\Microsoft\\WindowsApps\\wt.exe", std::env::var("LOCALAPPDATA").unwrap_or_default()));
+            _ = crate::items::launch(if there { "wt.exe" } else { "powershell.exe" }, "", with == "admin");
+        }
+        (_, _, file, with) => _ = open(file, with),
+    }
+}
+
+/// Windows' desktop began anew and knows nothing of the strips it gave the docks.
+pub fn again() {
+    each(|d| {
+        d.give_room();
+        d.read();
+    });
 }
 
 /// A style is being made in the settings: the dock wears it while the knob is still in the hand.

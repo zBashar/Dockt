@@ -21,6 +21,11 @@ pub fn choose(language: &str) {
     ARABIC_ON.store(arabic, Ordering::Relaxed);
 }
 
+/// The comma between two parts of a line, with the space after it.
+pub fn comma() -> &'static str {
+    if arabic() { "، " } else { ", " }
+}
+
 /// Arabic is on: the words are Arabic and everything is laid out from right to left.
 pub fn arabic() -> bool {
     ARABIC_ON.load(Ordering::Relaxed)
@@ -365,6 +370,17 @@ const ARABIC: &[(&str, &str)] = &[
     ("A new version is ready", "إصدار جديد جاهز"),
     ("Task Manager", "مدير المهام"),
     ("Open", "فتح"),
+    ("Top left", "أعلى اليسار"),
+    ("Top right", "أعلى اليمين"),
+    ("Bottom left", "أسفل اليسار"),
+    ("Bottom right", "أسفل اليمين"),
+    ("Device Manager", "إدارة الأجهزة"),
+    ("Disk Management", "إدارة الأقراص"),
+    ("Terminal", "الطرفية"),
+    ("Terminal (administrator)", "الطرفية (مسؤول)"),
+    ("Sign out", "تسجيل الخروج"),
+    ("Sign out of this PC?", "تسجيل الخروج من هذا الحاسوب؟"),
+    ("Nothing new", "لا جديد"),
     ("New window", "نافذة جديدة"),
     ("Close window", "إغلاق النافذة"),
     ("Close all windows", "إغلاق كل النوافذ"),

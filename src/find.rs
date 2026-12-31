@@ -298,13 +298,14 @@ const PAGES: [(&str, &str, &str); 22] = [
 ];
 
 /// What the card says before each of them: the sign, the question, what will happen, the word on the button.
-const ASKS: [(u16, &str, &str, &str); 4] = [
+const ASKS: [(u16, &str, &str, &str); 5] = [
     (0xE72E, "Lock this PC?", "Your apps stay open. Sign in to continue.", "Lock"),
     (0xE708, "Put this PC to sleep?", "Your apps stay open and the PC uses very little power.", "Sleep"),
     (0xE777, "Restart this PC?", "All apps will close. Save your work first.", "Restart"),
     (0xE7E8, "Shut down this PC?", "All apps will close. Save your work first.", "Shut down"),
+    (0xF3B1, "Sign out of this PC?", "All apps will close. Save your work first.", "Sign out"),
 ];
-const POWER: [(&str, u16, &str); 4] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off")];
+const POWER: [(&str, u16, &str); 5] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off"), ("Sign out", 0xF3B1, "sign out signout log out logout log off logoff")];
 
 // ---------------------------------------------------------------- sums
 
@@ -883,7 +884,7 @@ impl Find {
             Some(at) => _ = self.menu.remove(at),
             None => self.menu.push(what.to_string()),
         }
-        _ = std::fs::write(join(&folder(), "menu.txt"), self.menu.join("\r\n"));
+        _ = crate::base::keep(join(&folder(), "menu.txt"), self.menu.join("\r\n"));
     }
 
     fn want(&mut self, wanted: Vec<String>) {
@@ -909,7 +910,7 @@ impl Find {
             *self.uses.entry(id.to_string()).or_insert(0) += 1;
             let mut lines: Vec<String> = self.uses.iter().map(|(id, n)| format!("{n}\t{id}")).collect();
             lines.sort();
-            _ = std::fs::write(uses_file(), lines.join("\r\n"));
+            _ = crate::base::keep(uses_file(), lines.join("\r\n"));
         }
         self.hide();
         open(what, "");
@@ -922,8 +923,10 @@ impl Find {
         }
         match i {
             0 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
-            1 => _ = open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
+            // Asked for directly: by way of rundll32 the PC would hibernate wherever that is switched on.
+            1 => _ = std::thread::spawn(|| _ = unsafe { windows::Win32::System::Power::SetSuspendState(0, 0, 0) }),
             2 => _ = open("shutdown.exe", "/r /t 0"),
+            4 => _ = open("shutdown.exe", "/l"),
             _ => _ = open("shutdown.exe", "/s /t 0"),
         }
     }
@@ -1358,7 +1361,7 @@ impl Find {
                     *habit = (habit.0 + 1, now);
                     let mut lines: Vec<String> = self.habits.iter().map(|(k, v)| format!("{}\t{}\t{}\t{}", v.0, v.1, k.0, k.1)).collect();
                     lines.sort();
-                    _ = std::fs::write(join(&folder(), "habits.txt"), lines.join("\r\n"));
+                    _ = crate::base::keep(join(&folder(), "habits.txt"), lines.join("\r\n"));
                 }
                 self.launch(&what);
             }
@@ -1366,7 +1369,7 @@ impl Find {
                 if id.is_empty() { self.shortcuts.remove(&word) } else { self.shortcuts.insert(word, id) };
                 let mut lines: Vec<String> = self.shortcuts.iter().map(|(w, id)| format!("{w}\t{id}")).collect();
                 lines.sort();
-                _ = std::fs::write(join(&folder(), "shortcuts.txt"), lines.join("\r\n"));
+                _ = crate::base::keep(join(&folder(), "shortcuts.txt"), lines.join("\r\n"));
                 self.typed.clear();
                 self.search();
             }
@@ -1771,7 +1774,7 @@ impl Find {
         let round = |r: f32| if self.square { 0. } else { r };
         self.canvas.part(1., 0.);
         self.canvas.fill(whole, rgb(0, 0.5), round(rules::PANEL));
-        let (sign, title, says, does) = ASKS[i.min(3)];
+        let (sign, title, says, does) = ASKS[i.min(ASKS.len() - 1)];
         let (w, h) = (380f32.min(whole.w() - 40.), 196.);
         let card = rect((whole.l + whole.r - w) / 2., (whole.t + whole.b - h) / 2., (whole.l + whole.r + w) / 2., (whole.t + whole.b + h) / 2.);
         self.canvas.surface(card, round(rules::PANEL - 4.), &look);
@@ -2188,7 +2191,7 @@ impl Find {
         if self.typed.is_empty() {
             all.extend(parts(&self.canvas, self.zones.iter().map(|z| (z.0, z.1)), |hit, p| {
                 match hit {
-                    Hit::Power(n) => p.name = ["Lock", "Sleep", "Restart", "Shut down"][n.min(3)].into(),
+                    Hit::Power(n) => p.name = ["Lock", "Sleep", "Restart", "Shut down", "Sign out"][n.min(4)].into(),
                     Hit::Yours => p.name = "Dockt settings".into(),
                     Hit::Walls => p.name = "Wallpapers".into(),
                     Hit::Turn(_, on) => p.name = if on { "Next" } else { "Previous" }.into(),
@@ -2261,18 +2264,30 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TOGGLE => {
                 let done = with(|s| {
                     let was = s.visible();
-                    if was { s.hide() } else { s.show() }
+                    match w.0 {
+                        0 if was => s.hide(),
+                        0 => s.show(),
+                        // Asked for from outside: only the card that asks first.
+                        n => {
+                            if !was {
+                                s.show();
+                            }
+                            s.power = Some((n - 1).min(ASKS.len() - 1));
+                            s.redraw();
+                        }
+                    }
                     was
                 });
                 crate::switch::note(format!("search asked for: {}, shown now {}", done.map_or("busy", |was| if was { "was open" } else { "was closed" }), IsWindowVisible(hwnd).as_bool()));
                 // In the middle of something: the press is not lost, it counts a moment later.
                 if done.is_none() {
+                    LATER.store(w.0, std::sync::atomic::Ordering::Relaxed);
                     SetTimer(Some(hwnd), 61, 30, None);
                 }
             }
             WM_TIMER if w.0 == 61 => {
                 _ = KillTimer(Some(hwnd), 61);
-                _ = PostMessageW(Some(hwnd), WM_TOGGLE, WPARAM(0), LPARAM(0));
+                _ = PostMessageW(Some(hwnd), WM_TOGGLE, WPARAM(LATER.load(std::sync::atomic::Ordering::Relaxed)), LPARAM(0));
             }
             WM_ACTIVATE => {
                 if w.0 & 0xFFFF == 0 {
@@ -2407,6 +2422,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => _ = with(|s| s.field.held = false),
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.field.held) == Some(true) => {
                 with(|s| {
                     s.field.pull(&s.canvas, &s.typed, s.mouse(l).x);
@@ -2563,10 +2579,21 @@ pub fn shown() -> bool {
 }
 
 pub fn toggle() {
+    called(0);
+}
+
+/// Lock, sleep, restart, shut down or sign out (0 to 4) was asked for elsewhere: the card asks first, as ever.
+pub fn ask(which: usize) {
+    called(which + 1);
+}
+
+static LATER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn called(what: usize) {
     crate::panel::fold();
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
-            _ = PostMessageW(Some(window), WM_TOGGLE, WPARAM(0), LPARAM(0));
+            _ = PostMessageW(Some(window), WM_TOGGLE, WPARAM(what), LPARAM(0));
         }
     }
 }

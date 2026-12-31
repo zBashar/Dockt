@@ -525,7 +525,8 @@ fn make(place: RECT, began: u64) -> Option<Live> {
 /// Without a moving wallpaper there is no window at all.
 fn read_here() {
     let wanted = if Settings::load().live.is_empty() { Vec::new() } else { places() };
-    let same = THE.with(|s| s.try_borrow().is_ok_and(|s| s.iter().map(|l| l.place).eq(wanted.iter().copied())));
+    // When Windows' desktop ends, the windows that lay in it are gone with it.
+    let same = THE.with(|s| s.try_borrow().is_ok_and(|s| s.iter().map(|l| l.place).eq(wanted.iter().copied()) && s.iter().all(|l| unsafe { IsWindow(Some(l.hwnd)).as_bool() })));
     if !same {
         leave_here();
         let began = ticks();

@@ -94,7 +94,7 @@ pub fn change(n: usize, how: impl FnOnce(&mut Own)) {
         let before = o.clone();
         how(o);
         if *o != before {
-            _ = std::fs::write(file(n), write(o));
+            _ = crate::base::keep(file(n), write(o));
         }
     });
 }

@@ -603,6 +603,18 @@ jobs:
           name: notch
       - shell: pwsh
         run: ./tools/rough.ps1 build\Dockt.exe
+  # What the reviewer found in 1.0.1 is tried again, when a commit asks for it.
+  third:
+    needs: build
+    if: contains(github.event.head_commit.message, 'the third look')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/third.ps1 build\Dockt.exe
   # A hand that knows nothing presses everything for a long time, and every kept file is spoiled, when a commit asks for it.
   monkey:
     needs: build

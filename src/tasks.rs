@@ -277,7 +277,7 @@ fn pins_written() -> Vec<Task> {
             // What was set right stays right: the list is written anew, once.
             let now: String = found.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
             if now != text && !found.is_empty() {
-                _ = std::fs::write(pins_file(), now);
+                _ = crate::base::keep(pins_file(), now);
             }
             found
         }
@@ -314,7 +314,7 @@ fn keep(pins: &[Task]) {
             text += &format!("{}\t{}\t{}\r\n", t.key, t.name, t.path);
         }
     }
-    _ = std::fs::write(pins_file(), text);
+    _ = crate::base::keep(pins_file(), text);
 }
 
 pub fn kept(key: &str) -> bool {

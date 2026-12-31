@@ -1680,7 +1680,10 @@ impl Notch {
             let part = crate::board::number(name)?;
             let (_, _, says, _) = crate::bar::said(std::slice::from_ref(name)).into_iter().next()?;
             let says = if name == "weather" { says.split("  ").next().unwrap_or_default().to_string() } else { crate::words::said(&says).to_string() };
-            Some((part, PARTS[part].sign, says))
+            // The weather's own sign is what the sky is now, and at night no sun.
+            let w = &self.given.weather;
+            let sign = if name != "weather" || w.town.is_empty() { PARTS[part].sign } else if w.code == 0 && w.night() { 0xE708 } else { crate::weather::sky(w.code).1 };
+            Some((part, sign, says))
         }).collect();
         if near != self.near {
             self.near = near;
@@ -2719,7 +2722,7 @@ impl Notch {
                 (0xEA8F, title, n.body.lines().next().unwrap_or_default().to_string(), if notes.len() > 1 { format!("+{}", notes.len() - 1) } else { crate::notes::ago(n.when) })
             }
             None if !todo.is_empty() => (0xE73A, crate::words::said("To do").to_string(), todo[0].clone(), if todo.len() > 1 { format!("+{}", todo.len() - 1) } else { String::new() }),
-            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("No new notifications").to_string(), String::new()),
+            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("Nothing new").to_string(), String::new()),
         };
         let spot = rect(card.l + 14., card.t + 14., card.l + 54., card.b - 14.);
         self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });
@@ -2747,7 +2750,7 @@ impl Notch {
             self.closer(sign, 0.);
             self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
             self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
-            let day = if w.offline { format!(", {}", crate::bar::weather_read(&w)) } else { w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1)) };
+            let day = if w.offline { format!("{}{}", crate::words::comma(), crate::bar::weather_read(&w)) } else { w.days.first().map_or(String::new(), |d| format!("{}{:.0}° / {:.0}°", crate::words::comma(), d.0, d.1)) };
             self.canvas.text(&format!("{}{day}", crate::words::said(&w.town)), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
         }
     }
@@ -3487,7 +3490,7 @@ pub fn escape() {
 
 /// The sky in colour: a sun, clouds, rain, snow or lightning.
 pub fn weather_sign(c: &Canvas, at: Dot, code: u32, night: bool) {
-    let clouded = code >= 2;
+    let clouded = code >= 1;
     let sun = if clouded { dot(at.x - 8., at.y - 6.) } else { at };
     if code <= 2 {
         if night {

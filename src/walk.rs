@@ -235,11 +235,72 @@ impl Edit {
         if self.page == 0 { self.put_on() } else { self.apply() }
     }
 
+    /// A key while the list of a corner is open. True: it was for the list.
+    fn listed(&mut self, corner: usize, key: VIRTUAL_KEY) -> bool {
+        use tiles_page::Tap;
+        let ring = |t: Tap| Some((Hit::Tile(t), 0));
+        if self.tiles.picks {
+            let count = self.picked().len();
+            let at = match self.walk.on {
+                Some((Hit::Tile(Tap::App(n)), _)) => Some(n),
+                _ => None,
+            };
+            match key {
+                VK_DOWN | VK_UP if count > 0 => match (key == VK_DOWN, at) {
+                    (true, _) => self.walk.on = ring(Tap::App(at.map_or(0, |n| (n + 1).min(count - 1)))),
+                    (false, Some(n)) if n > 0 => self.walk.on = ring(Tap::App(n - 1)),
+                    _ => self.walk.on = None,
+                },
+                VK_RETURN if count > 0 => {
+                    self.press(Hit::Tile(Tap::App(at.unwrap_or(0).min(count - 1))));
+                    self.walk.on = ring(Tap::Corner(corner));
+                }
+                VK_RETURN => {}
+                _ => return false,
+            }
+            if let Some((Hit::Tile(Tap::App(n)), _)) = self.walk.on {
+                self.tiles.from = self.tiles.from.min(n).max((n + 1).saturating_sub(tiles_page::SEEN));
+            }
+        } else {
+            let all: Vec<usize> = crate::corners::DOES.iter().flat_map(|g| g.iter().map(|d| d.0)).collect();
+            let on = match self.walk.on {
+                Some((Hit::Tile(Tap::Does(n)), _)) => n,
+                _ => self.corner_now(corner),
+            };
+            let at = all.iter().position(|n| *n == on).unwrap_or(0);
+            let to = match key {
+                VK_DOWN => (at + 1) % all.len(),
+                VK_UP => (at + all.len() - 1) % all.len(),
+                VK_HOME => 0,
+                VK_END => all.len() - 1,
+                VK_RETURN | VK_SPACE => {
+                    self.walk.eaten = key == VK_SPACE;
+                    self.press(Hit::Tile(Tap::Does(all[at])));
+                    self.walk.on = if self.tiles.picks { None } else { ring(Tap::Corner(corner)) };
+                    self.redraw();
+                    return true;
+                }
+                _ => return false,
+            };
+            self.walk.on = ring(Tap::Does(all[to]));
+        }
+        self.redraw();
+        true
+    }
+
     /// A key was pressed. True: it was for walking, and means nothing else.
     pub(super) fn walked(&mut self, key: VIRTUAL_KEY) -> bool {
         let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
         if down(VK_CONTROL) || down(VK_MENU) {
             return false;
+        }
+        if let Some(corner) = self.tiles.corner {
+            if key == VK_TAB {
+                (self.tiles.corner, self.tiles.picks, self.focus) = (None, false, 0);
+                self.walk.on = Some((Hit::Tile(tiles_page::Tap::Corner(corner)), 0));
+            } else if self.listed(corner, key) {
+                return true;
+            }
         }
         if key == VK_TAB {
             // Out of a line that is being typed in: what stands there stays.
@@ -275,6 +336,13 @@ impl Edit {
                 self.walk.eaten = key == VK_SPACE;
                 if !matches!(hit, Hit::Wheel | Hit::Light) && !self.slides.iter().chain(&self.walk.knobs).any(|s| s.0 == hit) {
                     self.press(hit);
+                    // A list that opened: the keys are in it from here on.
+                    if let Hit::Tile(tiles_page::Tap::Corner(c)) = hit
+                        && self.tiles.corner == Some(c)
+                    {
+                        self.walk.on = Some((Hit::Tile(tiles_page::Tap::Does(self.corner_now(c))), 0));
+                        self.redraw();
+                    }
                 }
                 true
             }

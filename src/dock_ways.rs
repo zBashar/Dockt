@@ -389,7 +389,7 @@ impl Dock {
         if self.n > 0 {
             return docks::change(self.n, |o| o.order = self.order.iter().filter(|o| !o.contains(PART)).cloned().collect());
         }
-        _ = std::fs::write(order_file(), self.order.iter().filter(|o| !o.contains(PART)).map(|o| format!("{o}\r\n")).collect::<String>());
+        _ = crate::base::keep(order_file(), self.order.iter().filter(|o| !o.contains(PART)).map(|o| format!("{o}\r\n")).collect::<String>());
     }
 
     // ------------------------------------------------------------ how a sign looks

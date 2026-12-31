@@ -44,6 +44,20 @@ fn file() -> String {
 }
 
 impl Weather {
+    /// Whether it is dark there now, by its own sunrise and sunset.
+    pub fn night(&self) -> bool {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let clock = |at: &str| at.split_once(':').and_then(|(h, m)| Some(h.parse::<u16>().ok()? * 60 + m.parse::<u16>().ok()?));
+        let now = now.wHour * 60 + now.wMinute;
+        now < clock(&self.sunrise).unwrap_or(360) || now >= clock(&self.sunset).unwrap_or(1080)
+    }
+
+    /// How many of the hours are over since it was read.
+    pub fn gone(&self) -> usize {
+        let since = |at: u64| at / 3600;
+        (since(unix()).saturating_sub(since(self.at)) as usize).min(self.hours.len().saturating_sub(1))
+    }
+
     fn written(&self) -> String {
         let mut out = format!("town\t{}\nat\t{}\nnow\t{}\t{}\t{}\t{}\t{}\nsun\t{}\t{}\n", self.town, self.at, self.degrees, self.code, self.humidity, self.wind, self.feels, self.sunrise, self.sunset);
         for (i, d) in self.days.iter().enumerate() {
@@ -223,7 +237,7 @@ pub fn watch(window: Win, message: u32, towns: Receiver<String>) {
                 let new = read(&town);
                 rest = if new.is_some() { 1800 } else if rest >= 1800 { 60 } else { (rest * 2).min(900) };
                 if let Some(new) = &new {
-                    _ = std::fs::write(file(), new.written());
+                    _ = crate::base::keep(file(), new.written());
                 }
                 window.send(message, 0, new.unwrap_or_default());
             }

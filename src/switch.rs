@@ -279,6 +279,13 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                // Ctrl+Esc is the Windows key for keyboards without one.
+                if k.vkCode == VK_ESCAPE.0 as u32 && down && GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 && GetAsyncKeyState(VK_SHIFT.0 as i32) >= 0 && GetAsyncKeyState(VK_MENU.0 as i32) >= 0 {
+                    if LAST.swap(k.vkCode, Ordering::Relaxed) != k.vkCode {
+                        tell(WM_ALONE, 19);
+                    }
+                    return LRESULT(1);
+                }
                 // Let go it may be pressed again at once.
                 if !down {
                     _ = LAST.compare_exchange(k.vkCode, 0, Ordering::Relaxed, Ordering::Relaxed);
@@ -338,6 +345,11 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         b'S' | b'Q' => Some(9),
                         // The desktop, with the windows moved aside.
                         b'D' if ASIDE.load(Ordering::Relaxed) => Some(31),
+                        // While windows lie in a layout the arrows move the one in front in it. Windows would pull it out.
+                        way @ 0x25..=0x28 if crate::tile::holds_front() => Some(100 + (way - 0x25) as usize),
+                        // The apps of the dock by their number, and what Windows' own Start button has behind it.
+                        n @ b'1'..=b'9' if crate::dock::answers() => Some(110 + (n - b'1') as usize),
+                        b'X' if crate::dock::answers() => Some(120),
                         _ => None,
                     };
                     if let Some(which) = ours.filter(|_| !more) {
@@ -854,6 +866,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_ALONE if w.0 == 41 => crate::tile::desktop(),
+            WM_ALONE if (110..114).contains(&w.0) => crate::tile::onward(w.0 - 110),
+            WM_ALONE if (120..129).contains(&w.0) => crate::dock::nth(w.0 - 120),
+            WM_ALONE if w.0 == 130 => crate::dock::start_menu(),
             WM_ALONE if w.0 >= 40 => crate::corners::act(w.0 - 40),
             WM_ALONE if w.0 == 19 => crate::find::toggle(),
             WM_ALONE if w.0 >= 10 => crate::sheet::ask(w.0 - 10),

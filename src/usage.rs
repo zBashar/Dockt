@@ -47,7 +47,7 @@ pub fn note() {
     let mut hours = hours();
     let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize % 24;
     hours[hour] = (hours[hour] + 1).min(60);
-    _ = std::fs::write(join(&crate::settings::folder(), "hours.txt"), format!("{} {}", day(0), hours.map(|h| h.to_string()).join(" ")));
+    _ = crate::base::keep(join(&crate::settings::folder(), "hours.txt"), format!("{} {}", day(0), hours.map(|h| h.to_string()).join(" ")));
     let path = crate::tasks::program_of(unsafe { GetForegroundWindow() });
     if path.is_empty() {
         return;
@@ -61,7 +61,7 @@ pub fn note() {
         None => all.push((today, path, 1)),
     }
     let out: String = all.iter().map(|l| format!("{}\t{}\t{}\r\n", l.0, l.1, l.2)).collect();
-    _ = std::fs::write(file(), out);
+    _ = crate::base::keep(file(), out);
 }
 
 /// The name a program is shown under: its file's name without the ending, with a capital.

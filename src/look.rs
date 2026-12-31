@@ -1336,6 +1336,18 @@ impl Canvas {
         self.fit.set(by.clamp(0.25, 3.));
     }
 
+    /// How much smaller or larger than usual all is drawn.
+    pub fn size_now(&self) -> f32 {
+        self.fit.get()
+    }
+
+    /// A window nobody sees learns that its screen shows things larger or smaller only when it is moved: what is measured
+    /// before that would be cut off or lost in too much room. Its place comes right after this.
+    pub fn settle(&self, x: i32, y: i32) {
+        crate::base::settle(self.window, x, y);
+        self.resize();
+    }
+
     pub fn resize(&self) {
         self.dpi.set(unsafe { GetDpiForWindow(self.window) } as f32 * self.fit.get());
         let (width, height) = self.size();

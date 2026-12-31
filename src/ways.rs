@@ -173,7 +173,7 @@ pub fn put(which: usize, value: i32) {
 }
 
 pub fn keep() {
-    _ = std::fs::write(file(), write(&std::array::from_fn(get)));
+    _ = crate::base::keep(file(), write(&std::array::from_fn(get)));
 }
 
 /// Everything as it was at first.

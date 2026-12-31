@@ -282,7 +282,7 @@ impl Pop {
     /// Says which language is written now: the notch does it beside its clock, and without the notch all of them show here.
     fn writes(&mut self, all: Vec<(isize, String, String)>, from: usize) {
         follow(STAYS);
-        let new = &all[self.chosen];
+        let Some(new) = all.get(self.chosen) else { return };
         if crate::notch::writes(&new.1, &new.2, 1800) {
             if self.there() && self.kind == Kind::Language {
                 self.leave();
@@ -455,6 +455,7 @@ impl Pop {
             let screen = if front.is_invalid() { MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY) };
             let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             _ = GetMonitorInfoW(screen, &mut about);
+            self.canvas.settle(about.rcWork.left + 8, about.rcWork.top + 8);
             let scale = self.canvas.scale();
             let (w, h) = ((self.size.0.max(self.to.0) * scale).ceil() as i32, (self.size.1.max(self.to.1) * scale).ceil() as i32);
             if self.spout.is_some()
@@ -822,6 +823,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => _ = with(|p| p.held = false),
             WM_LBUTTONUP => {
                 with(|p| {
                     p.canvas.let_go();

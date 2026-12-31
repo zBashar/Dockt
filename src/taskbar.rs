@@ -79,6 +79,14 @@ pub fn hide() {
     keep_hidden();
 }
 
+/// Windows' desktop began anew and its taskbar with it, as it was set before: it would keep its strip of the screen.
+pub fn again() {
+    if away() && !bars().is_empty() {
+        set_state(ABS_AUTOHIDE);
+        keep_hidden();
+    }
+}
+
 /// Windows shows its taskbar again by itself now and then, for instance when its Start menu opens.
 pub fn keep_hidden() {
     if !away() || glimpsing() {

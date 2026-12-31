@@ -278,7 +278,7 @@ fn keep_order(folder: &str, names: Option<&[String]>) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         lines.push(format!("{folder}\t{now}\t{}", names.join("\t")));
     }
-    _ = std::fs::write(order_file(), lines.join("\r\n"));
+    _ = crate::base::keep(order_file(), lines.join("\r\n"));
 }
 
 /// Newest first; in a folder with an order of its own what is newer than that order, then the order, then the rest.
@@ -597,6 +597,9 @@ impl Stack {
     }
 
     fn place(&mut self, from: Option<(i32, i32)>) {
+        if let Some(from) = from {
+            self.canvas.settle(from.0, from.1);
+        }
         unsafe {
             let scale = self.canvas.scale();
             let (w, h) = self.size();

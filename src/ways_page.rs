@@ -128,6 +128,7 @@ impl Edit {
             self.canvas.text(if typed.is_empty() { hint } else { &typed }, room, Font::Body, if typed.is_empty() { look.faint } else { look.text });
         }
         self.zones.push((field, Hit::Other(n)));
+        self.walk.about.push((Hit::Other(n), crate::speak::Kind::Line, words.into(), String::new(), on));
     }
 
     /// Everything about these groups of ways, one under the other.
@@ -566,7 +567,7 @@ impl Edit {
             }
             Tap::Alarm(n) => self.wake(n),
             Tap::Ring(n) => {
-                alarms::change(|all| all[n].on = !all[n].on);
+                alarms::change(|all| if let Some(a) = all.get_mut(n) { a.on = !a.on });
             }
             Tap::Another => {
                 let n = alarms::change(|all| {

@@ -154,7 +154,7 @@ fn from_commons(words: &str, page: u32, best: bool) -> Vec<Wall> {
 /// The wallpaper of a style.
 fn of_style(n: usize, dark: bool) -> Wall {
     let (style, title) = crate::scenes::SCENES[n];
-    let title = format!("{}, {} ({})", crate::words::said(title), crate::words::said(if dark { "Dark" } else { "Light" }).to_lowercase(), crate::words::said(style));
+    let title = format!("{}{}{} ({})", crate::words::said(title), crate::words::comma(), crate::words::said(if dark { "Dark" } else { "Light" }).to_lowercase(), crate::words::said(style));
     let full = format!("drawn:style {n} {}", if dark { "dark" } else { "light" });
     Wall { title, author: "Dockt".into(), licence: "Free to use".into(), small: full.clone(), full, wide: 7680, tall: 4320, from: "Made by Dockt".into(), ..Default::default() }
 }
@@ -1221,7 +1221,7 @@ impl Walls {
 
     fn paint_one(&mut self, i: usize, room: Rect) {
         let look = self.look;
-        let wall = self.found[i].clone();
+        let Some(wall) = self.found.get(i).cloned() else { return };
         let come = crate::peek::ease((ticks() - self.opened) as f32 / 240.);
         let round = if self.square { 0. } else { crate::rules::CARD };
         self.chip(room.l, room.t, "‹  All pictures", Hit::Back, false, false);
@@ -1458,6 +1458,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => _ = with(|s| s.line.held = false),
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.line.held) == Some(true) => {
                 with(|s| {
                     let scale = s.canvas.scale();

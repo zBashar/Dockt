@@ -251,6 +251,24 @@ fn file() -> String {
     join(&folder(), "settings.txt")
 }
 
+fn before_file() -> String {
+    join(&folder(), "settings-before.txt")
+}
+
+fn whole(bytes: &[u8]) -> bool {
+    bytes.contains(&b'=') && !bytes.contains(&0)
+}
+
+/// At every start: what is sound now is there should the file ever be found empty.
+pub fn note_sound() {
+    if let Ok(bytes) = std::fs::read(file()).map_err(|_| ())
+        && whole(&bytes)
+        && std::fs::read(before_file()).ok().as_ref() != Some(&bytes)
+    {
+        _ = crate::base::keep(before_file(), &bytes);
+    }
+}
+
 /// The parts of Dockt that can wear a style of their own: what they are called in the settings file, and in words.
 /// What all of Dockt and each of its parts would wear, while a knob of the settings is in the hand.
 static IN_HAND: std::sync::RwLock<Option<(Made, [Option<Made>; PARTS.len()])>> = std::sync::RwLock::new(None);
@@ -304,10 +322,18 @@ impl Settings {
     pub fn load() -> Settings {
         let mut s = Settings::default();
         let mut old: Vec<String> = Vec::new();
-        let Ok(bytes) = std::fs::read(file()) else {
+        let Ok(mut bytes) = std::fs::read(file()) else {
             s.offer();
             return s;
         };
+        // The power went away while it was written: there is nothing in it. Then it is as it was at the last start.
+        if !whole(&bytes)
+            && let Ok(before) = std::fs::read(before_file())
+            && whole(&before)
+        {
+            _ = crate::base::keep(file(), &before);
+            bytes = before;
+        }
         // The style in the words of the kit, which also knows every old name and every old number of a colour. A colour
         // chosen by hand counts more than the one an old name brings along, wherever its line stands.
         let mut own = Own::default();
@@ -647,7 +673,7 @@ impl Settings {
             , self.tile_screens.iter().map(|(k, l)| format!("{k}:{}", l.map_or("off".into(), |l| l.to_string()))).collect::<Vec<_>>().join(";"), self.tile_pads.iter().map(|(k, p)| format!("{k}:{}", p.map(|n| n.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.tile_drag, self.tile_speed, self.tile_join_at, b(self.tile_fill), self.tile_float.join("|"), self.tile_big, b(self.tile_join), b(self.tile_alone), self.tile_keys.iter().map(|(a, k)| format!("{a}+{k}")).collect::<Vec<_>>().join(","), b(self.tile_keys_on), b(self.tile_used || self.tiling), b(self.aside), self.corners.map(|c| c.to_string()).join(","), self.corner_key
             , self.corner_screens.iter().map(|(k, c)| format!("{k}:{}", c.map(|c| c.to_string()).join(","))).collect::<Vec<_>>().join(";"), self.corner_apps.iter().map(|(id, name)| format!("{id}>{name}")).collect::<Vec<_>>().join("|"));
         let made: String = self.made.iter().map(|m| format!("made={}\r\n", m.line())).chain(self.wears.iter().zip(PARTS).filter_map(|(w, p)| Some(format!("wears_{}={}\r\n", p.0, w.as_ref()?.line())))).collect();
-        _ = std::fs::write(file(), text + &format!("tile_handle={}\r\ntile_line={}\r\n", self.tile_handle as u8, self.tile_line) + &made);
+        _ = crate::base::keep(file(), text + &format!("tile_handle={}\r\ntile_line={}\r\n", self.tile_handle as u8, self.tile_line) + &made);
         self.tell();
         self.look = worn;
     }
