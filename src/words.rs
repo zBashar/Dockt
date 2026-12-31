@@ -41,9 +41,11 @@ pub fn knows(english: &str) -> bool {
     table().contains_key(english)
 }
 
-/// A version or a figure with signs in it, put into Arabic: kept together, or its parts change places.
+/// A version or a figure with signs in it, put into Arabic: kept together, or its parts change places. By the old
+/// signs for it, U+202A and U+202C: Windows' drawing of text doesn't know the newer ones.
 fn apart(w: &str) -> Cow<'_, str> {
-    if w.chars().any(|c| c.is_ascii_digit()) && w.chars().any(|c| !c.is_alphanumeric()) { Cow::Owned(format!("\u{2068}{w}\u{2069}")) } else { Cow::Borrowed(w) }
+    let arabic = w.chars().any(|c| ('\u{590}'..'\u{900}').contains(&c));
+    if !arabic && w.chars().any(|c| c.is_ascii_digit()) && w.chars().any(|c| !c.is_alphanumeric()) { Cow::Owned(format!("\u{202A}{w}\u{202C}")) } else { Cow::Borrowed(w) }
 }
 
 /// With every `{}` filled in, in order.

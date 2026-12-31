@@ -16,6 +16,8 @@ use windows::core::*;
 pub const CLASS: PCWSTR = w!("DocktPeek");
 const WM_SHOW: u32 = WM_APP + 50;
 const WM_HIDE: u32 = WM_APP + 51;
+/// The timer that looks whether the windows in the pictures are still there.
+const GONE: usize = 9;
 
 const CARD: f32 = 216.;
 const SHOT: f32 = 128.;
@@ -172,7 +174,19 @@ impl Peek {
                 self.thumbs.push(filling(self.hwnd, window, self.canvas.flip(rect(l, PAD + NAME, l + CARD, PAD + NAME + SHOT)), scale, 0));
             }
             crate::beat::on(self.hwnd, 1);
+            SetTimer(Some(self.hwnd), GONE, 200, None);
             _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    /// A window that was closed meanwhile takes its picture with it, and the last one everything.
+    fn look_after(&mut self) {
+        let before = self.about.windows.len();
+        self.about.windows.retain(|&w| unsafe { IsWindow(Some(HWND(w as *mut _))).as_bool() && IsWindowVisible(HWND(w as *mut _)).as_bool() });
+        if self.about.windows.is_empty() {
+            self.hide();
+        } else if self.about.windows.len() < before {
+            self.show();
         }
     }
 
@@ -200,6 +214,7 @@ impl Peek {
         self.drop_thumbs();
         unsafe {
             crate::beat::off(self.hwnd, 1);
+            _ = KillTimer(Some(self.hwnd), GONE);
             _ = ShowWindow(self.hwnd, SW_HIDE);
         }
     }
@@ -269,6 +284,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_HIDE => _ = with(|p| p.hide()),
+            WM_TIMER if w.0 == GONE => _ = with(|p| p.look_after()),
             WM_TIMER => {
                 if with(|p| p.rise()) == Some(false) {
                     crate::beat::off(hwnd, 1);

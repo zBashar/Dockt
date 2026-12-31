@@ -261,7 +261,7 @@ pub fn programs() -> Vec<Program> {
     found.dedup_by(|a, b| a.id == b.id || a.lower == b.lower);
     // While Kept stands in its place, the file explorer of Windows steps back.
     if kept_there(&found) {
-        found.retain(|p| p.lower != "file explorer");
+        found.retain(|p| p.lower != "file explorer" && !p.id.eq_ignore_ascii_case(EXPLORER_ID));
     }
     found
 }
@@ -810,16 +810,22 @@ impl Find {
             return (0..self.all.len()).map(program).collect();
         }
         let mut grid: Vec<(String, String)> = Vec::new();
+        // While Kept stands in its place, every pin of Windows' own file explorer stands for Kept, whichever way it
+        // was written: as Windows lists it, or as a shortcut.
+        let kept = if kept_there(&self.all) { self.all.iter().position(|p| p.lower == "kept") } else { None };
+        let explorer = |pin: &str| {
+            let name = leaf(pin).to_lowercase();
+            name == "file explorer.lnk" || name == "explorer.exe" || name == EXPLORER_ID.to_lowercase()
+        };
         for pin in &self.menu {
+            if let Some(i) = kept.filter(|_| explorer(pin)) {
+                grid.push(program(i));
+                continue;
+            }
             match pin.strip_prefix("shell:AppsFolder\\") {
                 Some(id) => {
-                    // The pin of Windows' own file explorer stands for Kept while Kept is there.
-                    let here = self.all.iter().position(|p| p.id.eq_ignore_ascii_case(id));
-                    if let Some(i) = here.or_else(|| if id.eq_ignore_ascii_case(EXPLORER_ID) { self.all.iter().position(|p| p.lower == "kept") } else { None }) {
-                        let item = program(i);
-                        if !grid.contains(&item) {
-                            grid.push(item);
-                        }
+                    if let Some(i) = self.all.iter().position(|p| p.id.eq_ignore_ascii_case(id)) {
+                        grid.push(program(i));
                     }
                 }
                 None => {
@@ -830,12 +836,14 @@ impl Find {
                 }
             }
         }
+        let mut seen = Vec::new();
+        grid.retain(|g| !seen.contains(&g.0) && { seen.push(g.0.clone()); true });
         // What was opened most from here comes next; before anything was, what is pinned to the taskbar.
         let mut rest: Vec<usize> = (0..self.all.len()).collect();
         rest.sort_by_key(|&i| std::cmp::Reverse((self.uses.get(&self.all[i].id).copied().unwrap_or(0), self.pinned.contains(&self.all[i].lower))));
         for i in rest {
             let item = program(i);
-            if !grid.iter().any(|g| g.0.eq_ignore_ascii_case(&item.0)) {
+            if !grid.iter().any(|g| g.0.eq_ignore_ascii_case(&item.0)) && !(kept.is_some() && explorer(&item.0)) {
                 grid.push(item);
             }
         }
@@ -2135,6 +2143,9 @@ impl Find {
         out += &format!("origin {:.0} {:.0}\r\n", from.x, from.y);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, (r.l + r.r) / 2., (r.t + r.b) / 2.);
+        }
+        if self.typed.is_empty() {
+            self.grid().iter().for_each(|g| out += &format!("shown {}\r\n", g.1));
         }
         for f in &self.found {
             out += &format!("found {}\t{}\t{:?}\r\n", f.name, f.kind, f.act);

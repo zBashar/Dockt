@@ -26,6 +26,8 @@ jobs:
       - run: rustc --edition 2024 -A dead_code --test src/board.rs -o /tmp/board && /tmp/board
       - run: rustc --edition 2024 -A dead_code --test src/layout.rs -o /tmp/layout && /tmp/layout
       - run: rustc --edition 2024 -A dead_code --test src/place.rs -o /tmp/place && /tmp/place
+      # Named as the test versions are, so that pictures show what people see. Higher than any, so it looks for no update.
+      - run: sed -i '0,/^version/s/^version = .*/version = "0.1.0-test.99999"/' Cargo.toml
       - run: ./build.sh
       - uses: actions/upload-artifact@v7
         with:

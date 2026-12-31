@@ -56,6 +56,8 @@ Start-Process $k "--default off"; Start-Sleep 6; "Kept stands in: '$(Stands)'"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
 $files = "$env:SystemRoot\explorer.exe"; $own = $env:DOCKT_FOLDER
 [IO.File]::WriteAllText("$own\settings.txt", "look=Liquid Glass`r`ndark=1`r`ndock=1`r`nlanguage=en`r`n")
+$lnk = "$env:USERPROFILE\File Explorer.lnk"; $made = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk); $made.TargetPath = $files; $made.Save()
+[IO.File]::WriteAllText("$own\menu.txt", "$lnk`r`nshell:AppsFolder\Microsoft.Windows.Explorer`r`n"); [IO.File]::WriteAllText("$own\brought.txt", "0")
 [IO.File]::WriteAllText("$own\pins.txt", "$($files.ToLower())`tFile Explorer`t$files`r`n$($k.ToLower())`tKept`t$k`r`n")
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process $Exe; Start-Sleep 9
 
@@ -78,6 +80,7 @@ New-Item -ItemType Directory -Force "$([Environment]::GetFolderPath("MyDocuments
 # ---- asked for by another program
 $before = (Get-Process Dockt).Id; Start-Process $Exe "--search"; Start-Sleep 2; Check (Shown "DocktFind") "--search opens the search"
 Check ("$((Get-Process Dockt).Id)" -eq "$before") "the Dockt that ran goes on, alone"
+$shown = @((Ask "DocktFind" 0x8022 "find.txt") -match "^shown "); Check (@($shown -eq "shown Kept").Count -eq 1 -and $shown -notcontains "shown File Explorer") "Kept once among the pinned apps: $($shown -join ', ')"; Picture "mates-pinned"
 foreach ($typed in "file explorer", "files", "explorer") {
   foreach ($c in $typed.ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr][int]$c, [IntPtr]::Zero) | Out-Null }; Start-Sleep -Milliseconds 900
   $found = @((Ask "DocktFind" 0x8022 "find.txt") -match "^found "); Check ($found[0] -match "^found Kept`t") "'$typed' finds: $($found[0])"; if ($typed -eq "file explorer") { Picture "mates-search" }
@@ -86,6 +89,11 @@ foreach ($typed in "file explorer", "files", "explorer") {
 foreach ($c in "sample".ToCharArray()) { [L]::PostMessageW((Window "DocktFind"), 0x102, [IntPtr][int]$c, [IntPtr]::Zero) | Out-Null }; Start-Sleep 1; Picture "mates-folder"; Escape; Escape; Start-Sleep 1
 Start-Process $Exe "--settings"; Start-Sleep 2; Check (Shown "DocktEdit") "--settings opens the settings"
 Page 1; Picture "mates-styles"; Page 4; Picture "mates-music"
+
+# ---- its window closed while the mouse rests on its sign
+$at = Item "Kept"; To $at[0] $at[1]; Start-Sleep 2; Check (Shown "DocktPeek") "the preview is there"
+Get-Process Kept | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 2
+Check (-not (Shown "DocktPeek")) "the preview goes with the window"; Picture "mates-closed"; To 300 300; Start-Sleep 1
 
 # ---- Kept gives the place back
 Start-Process $k "--default off"; Start-Sleep 6; $i = Items; Check ($i -contains "File Explorer") "File Explorer is back: $($i -join ', ')"
