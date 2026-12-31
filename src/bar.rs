@@ -1037,6 +1037,7 @@ impl Bar {
         }
         tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, size);
         crate::dock::set(&self.tasks, self.front);
+        crate::peek::follow(self.peek, self.tasks.iter().map(|t| t.windows.clone()).filter(|w| !w.is_empty()).collect());
         self.redraw();
     }
 

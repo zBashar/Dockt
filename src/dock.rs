@@ -930,7 +930,7 @@ impl Dock {
         }
 
         // ---- the name of what is under the mouse, above it
-        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty() && crate::ways::on(crate::ways::NAMES) && !crate::menu::up()) {
+        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty() && !(self.peeked.is_some() && crate::bar::peek_window().is_some_and(|p| unsafe { IsWindowVisible(p.hwnd()).as_bool() })) && crate::ways::on(crate::ways::NAMES) && !crate::menu::up()) {
             self.name_plate(&name, spot);
         }
         self.zones = zones;
@@ -1126,6 +1126,7 @@ impl Dock {
                     let slot = self.on_screen(rect(zone.l, self.deep() - under() - self.shelf() - 8., zone.r, self.deep())).map(|v| v as i32);
                     crate::peek::show(peek, crate::peek::About { windows: self.tasks[t].windows.clone(), slot, top: false, side: self.side() });
                     self.peeked = Some(t);
+                    self.redraw();
                 }
                 return true;
             }
@@ -1143,6 +1144,7 @@ impl Dock {
                 }
                 crate::peek::hide(peek);
                 self.peeked = None;
+                self.redraw();
             }
             self.hot.is_some()
         }
@@ -1762,7 +1764,10 @@ pub fn set(tasks: &[Task], front: isize) {
         if !d.settings.dock {
             return;
         }
+        // Pictures that are up belong to a program, not to its number in the row.
+        let shown = d.peeked.and_then(|t| d.tasks.get(t)).map(|t| t.key.clone());
         if d.sort_out() {
+            d.peeked = shown.and_then(|key| d.tasks.iter().position(|t| t.key == key)).or(d.peeked.map(|_| usize::MAX));
             d.called.retain(|c| tasks.iter().any(|t| t.windows.contains(&c.0)));
             d.fill();
         }

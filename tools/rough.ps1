@@ -96,7 +96,7 @@ Mouse 60 500; Start-Sleep 3; $rest = Grey; [void][W]::PostMessageW((Window "Dock
 Get-Process dwm | Stop-Process -Force; Start-Sleep 12; "size $([W]::Size(1920, 1080))"; Start-Sleep 8; $d = Alike $rest (Grey); Check ($d -le 6) "the dock is there after the compositor restarted: $d percent of its points differ"; Places "after the compositor restarted"; Picture "dwm"; Pages "dwm" $false
 # It stops on a fault of its own: a new one comes by itself.
 function Owner { [uint32]$p = 0; [void][W]::GetWindowThreadProcessId((Window "DocktNotch"), [ref]$p); $p }
-$was = Owner; [void][W]::End($was, [uint32]3221226505); Start-Sleep 14; $now = Owner; Check ($was -and $now -and $now -ne $was) "it comes back after a fault of its own: $was, $now"; Places "after a fault"
+$was = Owner; $ended = [W]::End([int]$was, [uint32]3221226505); Start-Sleep 14; $now = Owner; Check ($was -and $now -and $now -ne $was) "it comes back after a fault of its own: $was, $now"; Places "after a fault"
 # It is ended from outside: the taskbar of Windows must come back by itself.
 Get-Process Dockt | Sort-Object WorkingSet64 -Descending | Select-Object -First 1 | Stop-Process -Force; Start-Sleep 8; $h = [W]::GetSystemMetrics(1); $t = Rect "Shell_TrayWnd"; "after it was killed: $([W]::Ours())"; Check ([W]::IsWindowVisible((Window "Shell_TrayWnd")) -and $t.t -lt $h - 20) "Windows' taskbar comes back after Dockt was ended from outside"; Picture "killed"
 Get-ChildItem $env:DOCKT_FOLDER -Recurse | Where-Object { $_.Name -match "crash|panic|error" } | ForEach-Object { "$($_.Name):"; Get-Content $_.FullName -TotalCount 30; $fails++ }

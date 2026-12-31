@@ -52,7 +52,14 @@ foreach ($size in @(1920, 1080), @(2560, 1440), @(5120, 1440)) {
       if (-not $half) { break }; Start-Sleep 2 }
     $line = "$($size -join 'x'), $($all.Count) windows: $($half.Count) lie half over another ($($half -join '; ')), $($shared.Count) share a place ($($shared -join '; ')), the smallest $((($all | ForEach-Object { "$($_.r - $_.l)x$($_.b - $_.t)" }) | Sort-Object { [int]($_ -split 'x')[0] * [int]($_ -split 'x')[1] } | Select-Object -First 1))"
     if ($half) { "FAILED  $line"; $script:fails++; $all | ForEach-Object { "          $($_.l) $($_.t) $($_.r) $($_.b) $($_.name)" } } else { "ok      $line" }
+    $small = @($all | Where-Object { $_.r - $_.l -lt 460 -or $_.b - $_.t -lt 300 }); if ($all.Count -le 6 -and $small) { "FAILED  as small as a stamp: $(($small | ForEach-Object { "$($_.name) $($_.r - $_.l)x$($_.b - $_.t)" }) -join '; ')"; $script:fails++ }
     if ($count -in 3, 6, 9, 12) { Say "$($size[0])-$count" } }
+  # Dockt starts again, as after an update: every window keeps its place.
+  function Places { [M]::All($at.Left, $at.Top, $at.Right, $at.Bottom) | ForEach-Object { $v = $_ -split ' ', 5; [pscustomobject]@{ v = [int[]]$v[0..3]; name = $v[4] } } }
+  $stood = @(Places); [M]::PostMessageW([M]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 4; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; $between = @(Places); Start-Process $Exe; Start-Sleep 10; $now = @(Places); $off = @()
+  foreach ($s in $stood) { $far = ($now | Where-Object { $_.name -eq $s.name } | ForEach-Object { $n = $_; (0..3 | ForEach-Object { [Math]::Abs($n.v[$_] - $s.v[$_]) } | Measure-Object -Maximum).Maximum } | Measure-Object -Minimum).Minimum; if ($null -eq $far -or $far -gt 4) { $off += "$($s.name) $($s.v -join ',') by $far" } }
+  if ($off) { "FAILED  $($size -join 'x'): $($off.Count) of $($stood.Count) windows moved when Dockt started again: $($off -join '; ')"; $script:fails++; $between | ForEach-Object { "          between: $($_.v -join ',') $($_.name)" }; $now | ForEach-Object { "          now: $($_.v -join ',') $($_.name)" } } else { "ok      $($size -join 'x'): all $($stood.Count) windows stand where they stood when Dockt starts again" }
+  Say "$($size[0])-again"
   [M]::PostMessageW([M]::FindWindowW("Dockt", $nul), 0x10, $none, $none) | Out-Null; Start-Sleep 3; Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; $own | ForEach-Object { Stop-Process $_.Id -Force -ErrorAction SilentlyContinue }; Get-Process notepad, mspaint, msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   $shell = New-Object -ComObject Shell.Application; $shell.Windows() | ForEach-Object { try { $_.Quit() } catch {} }; Start-Sleep 2
 }

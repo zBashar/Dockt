@@ -94,6 +94,12 @@ if ($p) { $p = $p -split " "; Mouse $p[1] $p[2]; Start-Sleep 3; $r = Rect "Dockt
   Mouse ($r.l + 120) ($r.t + 80); Start-Sleep 1; Mouse ($r.l + 212) ($r.t + 27); Start-Sleep -Milliseconds 500; [W]::mouse_event(2, 0, 0, 0, $none); [W]::mouse_event(4, 0, 0, 0, $none); Start-Sleep 2; Picture "third-many-less"
   $left = @($many | Where-Object { -not $_.HasExited }).Count; Check ($left -eq 13 -and [W]::IsWindowVisible((Window "DocktPeek"))) "one closed by its cross, the others stay: $left" } else { "FAILED  no Notepad on the dock"; $fails++ }
 $many | Stop-Process -Force -ErrorAction SilentlyContinue; Mouse 60 700; Start-Sleep 3
+# A second window opens while the mouse rests on the sign: it gets its picture too.
+$many = @(Start-Process notepad "$env:TEMP\A long name that all of them share, number 2.txt" -PassThru); Start-Sleep 3
+$p = State "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item .*otepad" } | Select-Object -First 1
+if ($p) { $p = $p -split " "; Mouse $p[1] $p[2]; Start-Sleep 3; $one = Rect "DocktPeek"; $many += Start-Process notepad "$env:TEMP\A long name that all of them share, number 3.txt" -PassThru; Start-Sleep 3; $two = Rect "DocktPeek"; Picture "third-second-window"
+  Check ([W]::IsWindowVisible((Window "DocktPeek")) -and $two.r - $two.l -gt ($one.r - $one.l) + 100) "a window that opens joins the pictures: $($one.r - $one.l) wide, then $($two.r - $two.l)" } else { "FAILED  no Notepad on the dock"; $fails++ }
+$many | Stop-Process -Force -ErrorAction SilentlyContinue; Mouse 60 700; Start-Sleep 3
 # The search in the settings: words as people type them.
 Start-Process $Exe "--settings"; Start-Sleep 5
 foreach ($typed in "autohide", "color", "alt tab", "gap", "prayer", "zoom") {
@@ -116,7 +122,7 @@ Check ([W]::IsWindowVisible((Window "DocktMenu")) -and [W]::IsWindowVisible($fin
 Mouse 60 700; Start-Sleep 2; Mouse 960 8; Start-Sleep 2; Press 960 60 $false; Start-Sleep 1; Picture "third-month"; Esc; Mouse 60 700; Start-Sleep 2
 # With nothing new, the card of the notifications leads to what there is to do: written, done and tidied there. Then the other pages, to their foot.
 function Zone($hit) { $l = @(State "DocktNotch" 0x8069 "notch.txt") -match "^zone .* $([regex]::Escape($hit))$" | Select-Object -First 1; if ($l) { $p = $l -split " "; , @([int](([int]$p[1] + [int]$p[3]) / 2), [int](([int]$p[2] + [int]$p[4]) / 2)) } }
-[IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "Call the printer`r`nSend the DUNE menu`r`n"); Mouse 960 8; Start-Sleep 3; Picture "third-board"; $z = Zone "Note"
+Remove-Item "$env:DOCKT_FOLDER\alarms.txt" -ErrorAction SilentlyContinue; Begin "language=en`r`n" "notes`t60`t160`t1`r`n"; [IO.File]::WriteAllText("$env:DOCKT_FOLDER\todo.txt", "Call the printer`r`nSend the DUNE menu`r`n"); Mouse 960 8; Start-Sleep 3; Picture "third-board"; $z = Zone "Note"
 if ($z) {
   Press $z[0] $z[1] $false; Start-Sleep 1; Picture "third-tasks"
   if ("$(Get-Content "$env:DOCKT_FOLDER\notch.txt" -Raw)" -and [W]::IsWindowVisible((Window "DocktSheet"))) { [Windows.Forms.SendKeys]::SendWait("Buy cups{ENTER}"); Start-Sleep 1; Picture "third-tasks-more"; Check ((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw) -match "Buy cups") "a task is written in the notch: $((Get-Content "$env:DOCKT_FOLDER\todo.txt" -Raw) -replace "`r?`n", ' / ')" } else { "FAILED  the tasks did not open"; $fails++ }
@@ -133,7 +139,7 @@ function Colour { (New-Object -ComObject Shell.Application).MinimizeAll(); Start
 $was = (Get-ItemProperty "HKCU:\Control Panel\Desktop").WallPaper; $mine = "$env:TEMP\my own.png"; $b = New-Object Drawing.Bitmap 1920, 1080; $g = [Drawing.Graphics]::FromImage($b); $g.Clear([Drawing.Color]::FromArgb(200, 30, 60)); $g.Dispose(); $b.Save($mine)
 foreach ($kind in "kept", "gone") {
   [void][P]::Set($mine); Start-Sleep 3; if ($kind -eq "gone") { Remove-Item $mine }
-  $put = Paper 0; $put; $seen = Colour; Check ("$($put[0])" -like "Wallpaper applied*" -and $seen.R -ne 200) "ours is on the desktop: $seen"
+  $put = Paper 0; $put; $seen = Colour; Check ("$($put[0])" -like "Wallpaper applied*" -and [math]::Abs($seen.G - 30) -gt 20) "ours is on the desktop: $seen"
   $back = Paper "back"; $back; $seen = Colour; Check ("$($back[0])" -eq "back true" -and [math]::Abs($seen.R - 200) -lt 6 -and [math]::Abs($seen.G - 30) -lt 6) "the own wallpaper is back, its file $kind`: $seen"
 }
 [void][P]::Set(""); Start-Sleep 2; $plain = Colour; $put = Paper 0; $put; $back = Paper "back"; $back; $seen = Colour; Check ("$($back[0])" -eq "back true" -and $seen -eq $plain) "a plain colour is back: $plain, $seen"

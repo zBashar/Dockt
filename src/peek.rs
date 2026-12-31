@@ -16,6 +16,7 @@ use windows::core::*;
 pub const CLASS: PCWSTR = w!("DocktPeek");
 const WM_SHOW: u32 = WM_APP + 50;
 const WM_HIDE: u32 = WM_APP + 51;
+const WM_FOLLOW: u32 = WM_APP + 52;
 /// The timer that looks whether the windows in the pictures are still there.
 const GONE: usize = 9;
 
@@ -221,7 +222,7 @@ impl Peek {
             let room = columns * rows;
             self.more = if count > room { count - (room - 1).max(1) } else { 0 };
             self.about.windows = self.all.iter().copied().take(if self.more > 0 { count - self.more } else { count }).collect();
-            self.titles = apart(self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect());
+            self.titles = self.named();
             let (w, h) = (2. * PAD + columns as f32 * (card_w + GAP) - GAP, 2. * PAD + rows as f32 * (NAME + shot + GAP) - GAP);
             let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
             let gap = (10. * scale) as i32;
@@ -230,9 +231,12 @@ impl Peek {
                 side => (if side == Side::Left { r + gap } else { l - gap - pw }, ((t + b - ph) / 2).between(on.top + gap, (on.bottom - ph - gap).max(on.top + gap))),
             };
             self.rest = (x, y);
-            if !IsWindowVisible(self.hwnd).as_bool() {
+            // Laid out anew while they are up, the pictures are there at once.
+            let stood = IsWindowVisible(self.hwnd).as_bool();
+            if !stood {
                 self.born = ticks();
             }
+            let seen = if stood { (self.risen() * 255.) as u8 } else { 0 };
             self.hot = None;
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y + self.shift(), pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             self.canvas.resize();
@@ -243,12 +247,29 @@ impl Peek {
                 self.zones.push((card, rect(card.r - 28., card.t + 2., card.r - 2., card.t + NAME - 2.)));
                 self.canvas.mirror(crate::words::arabic(), w);
                 if let Some(&window) = self.about.windows.get(n) {
-                    self.thumbs.push(filling(self.hwnd, window, self.canvas.flip(rect(l, t + NAME, l + card_w, t + NAME + shot)), scale, 0));
+                    self.thumbs.push(filling(self.hwnd, window, self.canvas.flip(rect(l, t + NAME, l + card_w, t + NAME + shot)), scale, seen));
                 }
             }
             crate::beat::on(self.hwnd, 1);
             SetTimer(Some(self.hwnd), GONE, 200, None);
             _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    fn named(&self) -> Vec<String> {
+        apart(self.about.windows.iter().map(|&w| tasks::title_of(HWND(w as *mut _))).collect())
+    }
+
+    /// The program has opened a window, or closed one: the pictures are laid out anew, each in the order it had.
+    fn follow(&mut self, programs: &[Vec<isize>]) {
+        if !unsafe { IsWindowVisible(self.hwnd).as_bool() } {
+            return;
+        }
+        let Some(now) = programs.iter().find(|p| p.iter().any(|w| self.all.contains(w))) else { return };
+        let new: Vec<isize> = now.iter().copied().filter(|w| !self.all.contains(w)).collect();
+        if !new.is_empty() {
+            self.all.extend(new);
+            self.show();
         }
     }
 
@@ -263,6 +284,11 @@ impl Peek {
         } else if self.all.len() < before {
             self.closing = None;
             self.show();
+        } else if let titles = self.named()
+            && titles != self.titles
+        {
+            self.titles = titles;
+            unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
         }
     }
 
@@ -365,6 +391,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     p.show();
                 });
             }
+            WM_FOLLOW => {
+                let programs = take::<Vec<Vec<isize>>>(l);
+                with(|p| p.follow(&programs));
+            }
             WM_HIDE => _ = with(|p| p.hide()),
             WM_TIMER if w.0 == GONE => _ = with(|p| p.look_after()),
             WM_TIMER => {
@@ -432,6 +462,11 @@ pub fn show(peek: Win, about: About) {
         return;
     }
     peek.send(WM_SHOW, 0, about);
+}
+
+/// The windows of each program, whenever they have changed.
+pub fn follow(peek: Win, programs: Vec<Vec<isize>>) {
+    peek.send(WM_FOLLOW, 0, programs);
 }
 
 pub fn hide(peek: Win) {
