@@ -268,8 +268,9 @@ struct Dock {
     shift: HashMap<String, f32>,
     /// Files hang over this sign since then, and whether resting there has already done its work.
     over: Option<(usize, u64, bool)>,
-    /// The sign the menu was opened on.
+    /// The sign the menu was opened on, and what it is: signs may come and go while the menu is open.
     menu_for: Option<usize>,
+    menu_token: String,
     /// Where the mouse is over the dock, along it.
     mouse: Option<f32>,
     hot: Option<usize>,
@@ -1169,6 +1170,7 @@ impl Dock {
             Side::Left => Clear::RightOf(shelf[2]),
             Side::Right => Clear::LeftOf(shelf[0]),
         };
+        self.menu_token = self.menu_for.and_then(|n| self.items.get(n)).map_or(String::new(), |i| self.token(i));
         crate::menu::show_clear(self.hwnd, WM_MENU, lines, clear);
         // The name over the sign would lie on the menu: it goes.
         self.redraw();
@@ -1284,7 +1286,8 @@ impl Dock {
 
     /// What was chosen in the menu, for the sign it was opened on.
     fn chosen(&mut self, chosen: i32) {
-        let n = self.menu_for.take();
+        let token = std::mem::take(&mut self.menu_token);
+        let n = self.menu_for.take().and_then(|_| self.items.iter().position(|i| self.token(i) == token));
         let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
             Some(What::Task(t)) => self.tasks.get(t).cloned(),
             _ => None,
@@ -1356,12 +1359,6 @@ impl Dock {
                         let mut all = folders(self.n);
                         all.retain(|f| f != folder);
                         keep_folders(self.n, &all);
-                        self.fill();
-                    }
-                }
-                8 => {
-                    if let Some(folder) = pick_folder(self.hwnd) {
-                        add_folder(self.n, &folder);
                         self.fill();
                     }
                 }
@@ -1575,6 +1572,8 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         _ = ReleaseCapture();
                     }
                     let pulled = d.pulled;
+                    // What was pressed is meant, also when the signs have moved under the mouse meanwhile.
+                    let pressed = d.held.as_ref().filter(|_| message == WM_LBUTTONUP).map(|h| h.0.clone());
                     // Let go, the sign settles softly into its place from where the mouse left it.
                     if pulled && let (Some((held, _)), Some(m)) = (d.held.clone(), d.mouse) {
                         let places = d.places();
@@ -1593,7 +1592,11 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if pulled {
                         return;
                     }
-                    if let (_, Some(n)) = d.at(l) {
+                    let meant = match pressed {
+                        Some(token) => d.at(l).1.and_then(|_| d.items.iter().position(|i| d.token(i) == token)),
+                        None => d.at(l).1,
+                    };
+                    if let Some(n) = meant {
                         match message {
                             WM_LBUTTONUP => d.clicked(n),
                             _ if matches!(d.items[n].what, What::Task(_)) => d.act(n, crate::ways::click(1)),
@@ -1629,6 +1632,16 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         n => d.menu(n),
                     }
                 });
+            }
+            // Asked for with the dock free: it goes on living while the window for choosing is open.
+            WM_MENU if w.0 == 8 => {
+                with(|d| d.menu_for = None);
+                if let Some(folder) = pick_folder(hwnd) {
+                    with(|d| {
+                        add_folder(d.n, &folder);
+                        d.fill();
+                    });
+                }
             }
             WM_MENU => {
                 with(|d| d.chosen(w.0 as i32));
@@ -1711,7 +1724,7 @@ fn make(n: usize) {
         let settings = Settings::load();
         let theme = settings.theme_of(crate::settings::DOCK);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { n, own: docks::of(n), opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), known: Vec::new(), hand: None, key: 0, big: false, shy: false, waits: None, called: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: if n > 0 { docks::of(n).order } else { std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect() }, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { n, own: docks::of(n), opened: None, over: None, shift: HashMap::new(), menu_for: None, menu_token: String::new(), hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), known: Vec::new(), hand: None, key: 0, big: false, shy: false, waits: None, called: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: if n > 0 { docks::of(n).order } else { std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect() }, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s[n].borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, [drops_of::<0>, drops_of::<1>, drops_of::<2>, drops_of::<3>][n]());

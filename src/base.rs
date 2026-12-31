@@ -243,11 +243,10 @@ pub fn open(file: &str, arguments: &str) -> bool {
 /// started, and Dockt itself often stands in a folder of Windows.
 pub fn place_of(file: &str) -> Option<windows::core::HSTRING> {
     // A folder in the network may be away, and asking for it would take long.
-    if file.starts_with("\\\\") {
-        return None;
-    }
-    let file = std::path::Path::new(file);
-    (file.is_absolute() && file.is_file()).then(|| file.parent().map(|p| h(&p.to_string_lossy()))).flatten()
+    let own = std::path::Path::new(file);
+    let place = (!file.starts_with("\\\\") && own.is_absolute() && own.is_file()).then(|| own.parent().map(|p| p.to_string_lossy().into_owned())).flatten();
+    // A terminal and the like begin where the person has their things.
+    place.or_else(|| std::env::var("USERPROFILE").ok()).map(|p| h(&p))
 }
 
 /// Something new was installed, or a variable was changed: what is started from here on gets the variables of now, as
