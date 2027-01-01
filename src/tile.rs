@@ -1445,8 +1445,13 @@ impl Tiles {
         if self.landed == 0 {
             self.landed = now.max(1);
         }
-        if self.stage.up() && now - self.landed < if self.all.iter().any(|t| t.blank && self.stage.printed(t.window)) { DRAWN } else { SETTLE } {
-            return;
+        if self.stage.up() {
+            let printed = self.all.iter().any(|t| t.blank && self.stage.printed(t.window));
+            // With a large file open it can take far longer until it has drawn itself: nobody sees it empty.
+            let drew = !printed || self.stage.drew(self.landed);
+            if !drew || now - self.landed < if printed { DRAWN } else { SETTLE } {
+                return;
+            }
         }
         let back: Vec<isize> = self.all.iter().filter(|t| t.full && t.here && !t.tiled && t.aim.is_some()).map(|t| t.window).collect();
         for t in self.all.iter_mut().filter(|t| !t.tiled) {
@@ -2666,6 +2671,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             tiles.keep_order();
             if ticks().saturating_sub(cared) > 500 {
                 cared = ticks();
+                tiles.stage.forget();
                 // Windows did not say that it was let go, or the word was lost: without this the windows would wait for ever.
                 let hangs = tiles.held.as_ref().is_some_and(|h| !crate::base::pressed() && !carried(h.window));
                 lone = if hangs { lone + 1 } else { 0 };
