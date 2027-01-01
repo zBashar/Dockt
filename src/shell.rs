@@ -133,7 +133,15 @@ pub fn windows_desktop() {
         return;
     }
     _ = std::fs::write(note("shell-off.txt"), sign_in());
+    whole_screens();
     explorer();
+}
+
+/// Windows' desktop does not ask what was kept free before it came: every screen is given back whole first.
+fn whole_screens() {
+    for mut screen in screens() {
+        unsafe { _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut screen as *mut _ as *mut _), SPIF_SENDCHANGE) };
+    }
 }
 
 /// After the bar is up. Where Dockt is the desktop and no other is there, everything a desktop owes the other
@@ -315,6 +323,11 @@ fn engine_here(window: HWND, start: bool, stays: bool) {
         DESK.store(0, Relaxed);
         _ = DestroyWindow(window);
         if start {
+            // The bar and the dock ask Windows' taskbar for their strips anew once it is there.
+            if let Ok(mut strips) = STRIPS.lock() {
+                strips.clear();
+            }
+            whole_screens();
             explorer();
         }
     }
@@ -398,6 +411,8 @@ unsafe extern "system" fn desk(window: HWND, message: u32, w: WPARAM, l: LPARAM)
                     // Another desktop is there after all: ours makes way.
                     return { engine_here(window, false, true); LRESULT(0) };
                 }
+                // Under the widgets of the desktop too, which go to the bottom themselves.
+                _ = SetWindowPos(window, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 // An app from the Store has opened, and nothing frames it.
                 if let Some((app, id)) = unframed() {
                     // Begun without a frame it stays empty even in one: it is ended, and opened anew once Windows'

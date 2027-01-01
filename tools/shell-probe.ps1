@@ -100,5 +100,10 @@ if ($phase -eq "4") {
   State "after removing Dockt"; Shot "4-2-removed"
   Say "shell value: '$((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon').Shell)', Dockt's files there: $(Test-Path "$env:ProgramFiles\Dockt\Dockt.exe")"
   Say "processes: $(Procs)"
+  # The installer's window at a first installing, with its three boxes.
+  Start-Process C:\shell\Dockt-Setup.exe; Start-Sleep 6; Shot "4-3-installer"
+  $env:SETUP_LANGUAGE = "ar"; Get-Process Dockt-Setup -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Process C:\shell\Dockt-Setup.exe; Start-Sleep 6; Shot "4-4-installer-arabic"
+  Get-Process Dockt-Setup -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 "done" | Set-Content C:\shell\probe.txt
