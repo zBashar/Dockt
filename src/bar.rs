@@ -1114,7 +1114,8 @@ impl Bar {
                 "network" => all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up)), "network")),
                 "disk" => all.push((0, "Disk".into(), crate::words::with("{} GB free", &[&format!("{:.0}", now.disk_free as f64 / (1u64 << 30) as f64)]), "disk")),
                 "uptime" => {
-                    let minutes = ticks() / 60_000;
+                    // Since the PC was started, not since Dockt was.
+                    let minutes = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 60_000;
                     all.push((0, "Uptime".into(), if minutes >= 1440 { crate::words::with("{}d {}h", &[&(minutes / 1440).to_string(), &(minutes % 1440 / 60).to_string()]) } else { crate::usage::spoken(minutes as u32) }, "uptime"));
                 }
                 "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(crate::words::locale(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
