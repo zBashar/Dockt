@@ -496,6 +496,19 @@ pub fn undisturbed() -> bool {
     matches!(now, Some(1 | 2)) || matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
 }
 
+/// Windows' own Do Not Disturb is on, by a person's hand or by a rule of Windows. Asked at most once a second.
+pub fn calmed() -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let (last, now) = (LAST.load(Relaxed), ticks().max(1));
+    if last > 0 && now.saturating_sub(last >> 1) < 1000 {
+        return last & 1 == 1;
+    }
+    let is = matches!(calm().0, Some(1 | 2));
+    LAST.store(now << 1 | is as u64, Relaxed);
+    is
+}
+
 /// Windows' own word for Do Not Disturb (0 off, 1 only what matters, 2 only alarms), and what it says fills the screen.
 fn calm() -> (Option<u32>, windows::Win32::UI::Shell::QUERY_USER_NOTIFICATION_STATE) {
     use windows::Win32::System::LibraryLoader::*;

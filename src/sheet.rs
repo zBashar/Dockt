@@ -756,7 +756,8 @@ impl Sheet {
                 9 => 54. + 48. + 22. + (crate::timer::quick().len() + 1).min(crate::timer::QUICKS).div_ceil(4) as f32 * 42. + 26. + 38.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
-            return 2. * PAD + 40. + body + 10. + 36.;
+            let calm = if matches!(self.sub, 7 | 11) && crate::notes::calmed() { 42. } else { 0. };
+            return 2. * PAD + 40. + calm + body + 10. + 36.;
         }
         if self.kind == 0 && self.mac && self.sub == 0 {
             return self.mac_tall();
@@ -2199,6 +2200,15 @@ impl Sheet {
         self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
         y += 40.;
         self.group(1);
+        if matches!(self.sub, 7 | 11) && crate::notes::calmed() {
+            // Windows' own holds the cards back too, and only Windows ends it: a press opens its page.
+            let row = rect(l, y, r, y + 36.);
+            self.plate(row, Some(Hit::Go), crate::rules::ROW, false);
+            self.canvas.icon(0xE7ED, rect(row.l + 6., row.t, row.l + 34., row.b), 13., look.accent_text);
+            self.canvas.text("Do Not Disturb is on in Windows", rect(row.l + 40., row.t, row.r - 8., row.b), Font::Small, look.text);
+            self.zones.push((row, Hit::Go));
+            y += 42.;
+        }
         match self.sub {
             6 => {
                 let settings = crate::settings::Settings::load();

@@ -301,6 +301,8 @@ struct Edit {
     /// When the style was made universal here.
     shared: u64,
     shared_all: bool,
+    /// When a style was last saved: its button says so for a moment.
+    stored: u64,
     /// The page of the styles: the part that is dressed, what it wears, which of its colours the wheel turns, the
     /// styles made here, and when the dock and the notch last followed a knob.
     part: Option<usize>,
@@ -2286,7 +2288,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, down: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, down: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, stored: 0, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

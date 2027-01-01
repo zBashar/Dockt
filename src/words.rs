@@ -1262,6 +1262,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Reset", "إعادة الضبط"),
     ("Drag to rearrange, click to add", "اسحب لإعادة الترتيب، وانقر للإضافة"),
     ("On", "مفعّل"),
+    ("On in Windows", "مفعّل في Windows"),
+    ("Do Not Disturb is on in Windows", "«عدم الإزعاج» مفعّل في Windows"),
     ("Focus", "التركيز"),
     ("No new notifications", "لا توجد إشعارات جديدة"),
     ("Full moon today", "البدر اليوم"),

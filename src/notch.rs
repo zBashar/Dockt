@@ -1527,6 +1527,11 @@ impl Notch {
                     None => self.page(if i == 0 { 4 } else { 3 }, hit),
                 }
             }
+            // Only Windows ends its own: its page for it opens.
+            Hit::Tile(2) if !crate::toast::is_quiet() && crate::notes::calmed() => {
+                self.done();
+                _ = open("ms-settings:notifications", "");
+            }
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
             Hit::Tile(3) => crate::bar::awake(!self.given.awake),
             Hit::Tile(4) if self.nightly() => {
@@ -2565,7 +2570,8 @@ impl Notch {
     fn switches(&mut self, r: Rect) {
         let look = self.look;
         let on = |on: bool| crate::words::said(if on { "On" } else { "Off" }).to_string();
-        let quiet = crate::toast::is_quiet();
+        // Windows' own Do Not Disturb holds the cards back just as well, so the tile never says "Off" then.
+        let (quiet, calm) = (crate::toast::is_quiet(), crate::notes::calmed());
         let wired = self.air.0.is_none();
         let net = if wired { crate::words::said(if self.given.now.online { "Ethernet" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
         let layout = if self.settings.tiling { crate::words::said(&crate::tile::name_of(self.settings.layout, &crate::tile::own_layouts())).to_string() } else { on(false) };
@@ -2575,7 +2581,7 @@ impl Notch {
         let tiles: [(u16, &str, String, bool); 6] = [
             (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
-            (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
+            (if quiet || calm { 0xE7ED } else { 0xEA8F }, "Focus", if !quiet && calm { crate::words::said("On in Windows").to_string() } else { on(quiet) }, quiet || calm),
             (0xE708, "Awake", on(self.given.awake), self.given.awake),
             if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available here").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::timer::spoken(crate::timer::whole()), |_| self.beside()), self.given.timer.is_some()) },
             (0xF0E2, "Tiling", layout, self.settings.tiling),
@@ -3446,6 +3452,8 @@ pub fn lend() -> Option<Lent> {
         n.come = Way::rest(1.);
         n.canvas.slide(&[0.], 1.);
         n.shut();
+        // The search draws the shape from here on, and brings its own shadow.
+        crate::shade::lies(n.hwnd, Vec::new(), Default::default(), 0);
         Some(Lent { shape: n.on_screen(shape), round, open, hangs: if n.visits.is_some() { !n.settings.second } else { fit::hides() }, apart: false })
     })
     .flatten()
