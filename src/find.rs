@@ -720,6 +720,9 @@ fn fits(name: &str, typed: &str) -> Option<i32> {
         Some(420)
     } else if name.contains(typed) {
         Some(320)
+    } else if typed.contains(' ') && typed.split_whitespace().all(|t| name.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(t))) {
+        // "visual code" for "Visual Studio Code": each word begins one of the name.
+        Some(310)
     } else if near(typed, name) {
         Some(220)
     } else {
@@ -1315,14 +1318,17 @@ impl Find {
             self.habits.iter().filter(|(k, _)| k.1 == key && !typed.is_empty() && k.0.starts_with(&typed)).map(|(k, v)| (if k.0 == typed { 600 } else { 250 }) + v.0.min(10) as i32 * 20 + if now.saturating_sub(v.1) < 86_400 { 30 } else { 0 }).max().unwrap_or(0)
         };
         let other = other_keys(&typed);
-        let fit = |name: &str| -> Option<i32> { fits(name, &typed).or_else(|| if other != typed { fits(name, &other).map(|f| f - 20) } else { None }) };
+        // The key of the letter b writes two letters in Arabic, the same ones as g and h.
+        let another = if other != typed && other.contains("gh") { other.replace("gh", "b") } else { String::new() };
+        let others = |f: &dyn Fn(&str) -> Option<i32>| [&other, &another].into_iter().filter(|o| !o.is_empty() && **o != typed).filter_map(|o| f(o).map(|f| f - 20)).max();
+        let fit = |name: &str| -> Option<i32> { fits(name, &typed).or_else(|| others(&|o| fits(name, o))) };
         let mut scored: Vec<(i32, Found)> = Vec::new();
         if !typed.is_empty() {
             let mut programs: Vec<(i32, usize)> = Vec::new();
             // What only sounds like it is for when nothing is written like it.
             let place = typed.chars().count() >= 2 && PLACES.iter().any(|(name, ..)| [&*name.to_lowercase(), crate::words::in_arabic(name), crate::words::in_arabic(name).trim_start_matches("ال")].into_iter().any(|n| n.starts_with(&typed) || n.starts_with(&other)));
             let named = |p: &Program| {
-                let also = fits_also(p.also, &typed).or_else(|| if other != typed { fits_also(p.also, &other).map(|f| f - 20) } else { None });
+                let also = fits_also(p.also, &typed).or_else(|| others(&|o| fits_also(p.also, o)));
                 fit(&p.lower).map(|f| f + if same(&p.lower, &typed) { WHOLE } else { 0 }).max(also).max(fits_file(&p.file, &typed))
             };
             let written = place || self.all.iter().any(|p| named(p).is_some_and(|f| f > SOUNDS));
@@ -2681,6 +2687,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             s.act(s.chosen);
                         }
                     }
+                    VK_TAB if !s.found.is_empty() && GetKeyState(VK_SHIFT.0 as i32) < 0 => {
+                        s.chosen = (s.chosen + s.found.len() - 1) % s.found.len();
+                        (s.armed, s.copied) = (false, false);
+                        s.redraw();
+                    }
                     VK_DOWN | VK_TAB if !s.found.is_empty() => {
                         s.chosen = (s.chosen + 1) % s.found.len();
                         (s.armed, s.copied) = (false, false);
@@ -3046,6 +3057,8 @@ mod tests {
         assert_eq!(fits("whatsapp", "واتس"), Some(200));
         assert_eq!(fits("whatsapp", "whatsap"), Some(500));
         assert_eq!(fits("zoom", "زوم"), Some(200));
+        assert_eq!(fits("visual studio code", "visual code"), Some(310));
+        assert_eq!(fits("visual studio code", "visual paint"), None);
         assert_eq!(fits("get started", "سطح"), None);
         assert_eq!(fits("inno setup compiler", "سطح"), None);
         assert_eq!(fits("whatsapp", "whtasapp"), None.or(fits("whatsapp", "whtasapp")));
