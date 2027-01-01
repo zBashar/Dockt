@@ -77,6 +77,7 @@ $a, $b | Stop-Process -Force; Start-Sleep 2
 Keys 0x5B, 0x58; Start-Sleep 2; $m = Menu; $d = Rect "DocktDock"; Check ($m.up) "Win+X opens the menu"; Check ($m.b -le $d.b - 40 -and $m.t -gt 40) "it stands over the dock: $($m.l),$($m.t),$($m.r),$($m.b)"; Picture "third-win-x"; Esc
 $names = @(State "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item .* Task" }); $names; $before = @(Get-Process msedge -ErrorAction SilentlyContinue).Count
 Keys 0x5B, 0x31; Start-Sleep 7; Check (@(Get-Process msedge -ErrorAction SilentlyContinue).Count -gt $before) "Win+1 starts the first app"; Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Keys 0x5B, 0x54; Start-Sleep 2; $one = State "DocktFind" 0x8022 "find.txt" | Where-Object { $_ -like "keyed *" }; Keys 0x5B, 0x54; Start-Sleep 1; $two = State "DocktFind" 0x8022 "find.txt" | Where-Object { $_ -like "keyed *" }; Check ($one -like "keyed 1*Grid(0)*" -and $two -like "keyed 1*" -and $two -ne $one) "Win+T goes through the pinned apps: $one, $two"; Picture "third-win-t"; Esc; Esc
 Keys 0xA2, 0x1B; Start-Sleep 2; Check ([W]::IsWindowVisible((Window "DocktFind"))) "Ctrl+Esc opens the search"; Picture "third-ctrl-esc"; Esc; Esc
 # Shut down in the menu of the Start button asks first.
 Keys 0x5B, 0x58; Start-Sleep 2; $r = Rect "DocktMenu"; Press (($r.l + $r.r) / 2) ($r.b - 24) $false; Start-Sleep 2; $asks = State "DocktFind" 0x8022 "find.txt" | Where-Object { $_ -like "ask *" }; Check ($asks -like "ask 3*") "Shut down asks first: $asks"; Picture "third-asks"; Esc; Esc; Start-Sleep 1

@@ -378,6 +378,8 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // The apps of the dock by their number, and what Windows' own Start button has behind it.
                         n @ b'1'..=b'9' if crate::dock::answers() => Some(110 + (n - b'1') as usize),
                         b'X' if crate::dock::answers() => Some(120),
+                        // The apps by the keys alone: Windows' own taskbar is away, and would take the keys unseen.
+                        b'T' if crate::dock::answers() && crate::taskbar::away() => Some(122),
                         // The icons by the clock: Windows' own taskbar comes for them.
                         b'B' if crate::dock::answers() && crate::taskbar::away() => Some(121),
                         _ => None,
@@ -936,6 +938,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_ALONE if (120..129).contains(&w.0) => crate::dock::nth(w.0 - 120, l.0 == 1),
             WM_ALONE if w.0 == 130 => crate::dock::start_menu(),
             WM_ALONE if w.0 == 131 => crate::taskbar::glimpse(),
+            WM_ALONE if w.0 == 132 => crate::find::apps(),
             WM_ALONE if w.0 >= 40 => crate::corners::act(w.0 - 40),
             WM_ALONE if w.0 == 19 => crate::find::toggle(),
             WM_ALONE if w.0 >= 10 => crate::sheet::ask(w.0 - 10),

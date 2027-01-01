@@ -43,6 +43,9 @@ const WM_MENU: u32 = WM_APP + 37;
 const WM_RUN: u32 = WM_APP + 38;
 /// While that menu is up: is the search still wanted?
 const MENU_UP: usize = 13;
+/// The pinned programs by the keys, and the timer that waits until they are drawn.
+const APPS: usize = 100;
+const FIRST: usize = 62;
 const WIDTH: f32 = 700.;
 /// As one piece with the notch: the row at its top with the clock, and how tall its window is, all in all.
 const HEAD: f32 = 46.;
@@ -2602,6 +2605,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     match w.0 {
                         0 if was => s.hide(),
                         0 => s.show(),
+                        // The pinned programs by the keys: the first of them, and each time the next.
+                        APPS => {
+                            if !was {
+                                s.show();
+                            }
+                            SetTimer(Some(hwnd), FIRST, if was { 10 } else { 120 }, None);
+                        }
                         // Asked for from outside: only the card that asks first.
                         n => {
                             if !was {
@@ -2618,6 +2628,21 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 if done.is_none() {
                     LATER.store(w.0, std::sync::atomic::Ordering::Relaxed);
                     SetTimer(Some(hwnd), 61, 30, None);
+                }
+            }
+            WM_TIMER if w.0 == FIRST => {
+                // Once they are drawn there is a place to go to.
+                let waits = with(|s| {
+                    if s.visible() && s.typed.is_empty() && s.zones.is_empty() {
+                        return true;
+                    }
+                    if s.visible() && s.typed.is_empty() {
+                        s.go(if s.keyed && s.hot.is_some() { VK_TAB } else { VK_DOWN }, false);
+                    }
+                    false
+                });
+                if waits == Some(false) {
+                    _ = KillTimer(Some(hwnd), FIRST);
                 }
             }
             WM_TIMER if w.0 == 61 => {
@@ -3006,6 +3031,11 @@ pub fn shown() -> bool {
 
 pub fn toggle() {
     called(0);
+}
+
+/// The pinned programs by the keys: opens with the first of them chosen, and goes to the next when asked again.
+pub fn apps() {
+    called(APPS);
 }
 
 /// Lock, sleep, restart, shut down or sign out (0 to 4) was asked for elsewhere: the card asks first, as ever.

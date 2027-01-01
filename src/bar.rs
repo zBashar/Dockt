@@ -3050,7 +3050,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_UPDATE => {
                 let answer = take::<update::Answer>(l);
                 // What nobody asked for is told only when there is something new.
-                if answer.asked || answer.what == update::What::Ready {
+                // Asked for while one was under way already, that one answers.
+                if answer.asked || answer.what == update::What::Ready || update::stand() == update::Stand::Looking {
                     update::stands(update::Stand::Found(answer.what, answer.version.clone()));
                 }
                 let ready = with(|b| {

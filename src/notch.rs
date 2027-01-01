@@ -1012,7 +1012,7 @@ impl Notch {
     /// Works the way out from where all stands now, and hands it over.
     fn play(&mut self, now: u64) {
         const EVERY: u64 = 8;
-        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells);
+        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted, self.near_at);
         let mut film = vec![self.moment()];
         for n in 1..160 {
             let moves = self.glide(now + n * EVERY, false);
@@ -1021,7 +1021,7 @@ impl Notch {
                 break;
             }
         }
-        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells) = was;
+        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted, self.near_at) = was;
         if !self.canvas.stage_play(&film, EVERY as f32) {
             self.staged = None;
             self.redraw();
