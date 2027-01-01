@@ -113,6 +113,8 @@ struct Stack {
     name: String,
     /// Name, path and picture of each thing, newest first.
     things: Vec<Thing>,
+    /// The folder has been read since it was opened.
+    known: bool,
     /// The file the mouse went down on, and where: pulled a little from there, it is carried away.
     down: Option<(usize, i32, i32)>,
     /// The button it went down on. Let go on another one, nothing was meant.
@@ -183,6 +185,10 @@ pub const BIN: &str = "shell:RecycleBinFolder";
 fn thrown() -> Vec<(u64, String, String)> {
     let mut all = Vec::new();
     for drive in b'A'..=b'Z' {
+        // Only drives of this PC have one; asking a network drive that is away would take long.
+        if !matches!(unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&h(&format!("{}:\\", drive as char))) }, 2 | 3) {
+            continue;
+        }
         let bin = format!("{}:\\$Recycle.Bin", drive as char);
         // Only this person's own folder in it can be read; the others answer with nothing.
         for folder in std::fs::read_dir(&bin).into_iter().flatten().flatten() {
@@ -644,6 +650,7 @@ impl Stack {
         self.side = about.side;
         (self.folder, self.name, self.hot) = (about.folder.clone(), about.name, None);
         self.things.clear();
+        self.known = false;
         self.bitmaps.clear();
         self.spots.clear();
         self.chosen.clear();
@@ -834,6 +841,7 @@ impl Stack {
 
     /// A reading of the folder has come in.
     fn ready(&mut self, found: Ready) {
+        self.known = true;
         if !found.all.is_empty() {
             if let Some(landing) = &mut self.landing {
                 let new: Vec<String> = found.all.iter().filter(|n| !landing.before.contains(*n)).cloned().collect();
@@ -979,7 +987,7 @@ impl Stack {
                 _ => plate(n, r, "Undo", quiet(n), look.text),
             }
         }
-        if self.things.is_empty() {
+        if self.things.is_empty() && self.known {
             self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "This folder is empty" }, rect(0., HEAD, w, h - PAD - if self.footed() { FOOT } else { 0. }), Font::Small, look.dim, Align::Center, false);
         }
         if self.footed() {
@@ -1509,7 +1517,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, button: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), known: false, down: None, button: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));
         crate::drops::listen(
             hwnd,

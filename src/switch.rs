@@ -566,7 +566,9 @@ impl Switch {
         self.latin.clear();
         self.filter();
         // The window before this one is one press away.
-        self.chosen = if self.shown.len() > 1 { 1 } else { 0 };
+        // On the bare desktop it is the first one: no window is in use there.
+        let bare = unsafe { matches!(tasks::class_of(GetForegroundWindow()).as_str(), "Progman" | "WorkerW") };
+        self.chosen = if self.shown.len() > 1 && !bare { 1 } else { 0 };
         self.glide = None;
         let size = (32. * self.canvas.scale()).round() as i32;
         let wanted: Vec<String> = self.all.iter().map(|c| c.path.clone()).filter(|p| !self.pictures.contains_key(p)).collect();
@@ -1013,6 +1015,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     } else {
                         s.open();
                         if w.0 == 1 {
+                            s.chosen = 1.min(s.shown.len().saturating_sub(1));
                             s.step(-2);
                         }
                     }
