@@ -1149,6 +1149,9 @@ impl Tiles {
         (t.moving, t.asked, t.again, t.late, t.owed) = (true, None, 0, 0, false);
         self.landed = 0;
         if smooth && t.blank && !t.new {
+            if !self.stage.slow.contains(&t.window) {
+                self.stage.slow.push(t.window);
+            }
             self.stage.print(&[t.window]);
         }
     }
@@ -1449,6 +1452,15 @@ impl Tiles {
             let printed = self.all.iter().any(|t| t.blank && self.stage.printed(t.window));
             // With a large file open it can take far longer until it has drawn itself: nobody sees it empty.
             let drew = !printed || self.stage.drew(self.landed);
+            if !drew && now - self.landed >= SETTLE {
+                // All the others can be used meanwhile.
+                if !self.stage.narrow {
+                    self.narrow();
+                } else if !self.stage.beside() {
+                    self.stage.down();
+                }
+                return;
+            }
             if !drew || now - self.landed < if printed { DRAWN } else { SETTLE } {
                 return;
             }
@@ -1483,6 +1495,12 @@ impl Tiles {
             self.all.clear();
             self.settled = false;
         }
+    }
+
+    /// Only programs that draw late keep their still picture.
+    fn narrow(&mut self) {
+        let late: Vec<isize> = self.all.iter().filter(|t| t.blank && self.stage.printed(t.window)).map(|t| t.window).collect();
+        self.stage.only(&late);
     }
 
     /// Puts down how smooth the movement was: how many pictures, how long each took, and how many came late.
@@ -2017,7 +2035,7 @@ impl Tiles {
             return;
         }
         // What tiles still have to do is done first.
-        self.finish();
+        self.finish(0);
         let screens: Vec<(isize, u32, Four)> = screens();
         let rects: Vec<Four> = screens.iter().map(|s| s.2).collect();
         let order = crate::glide::ordinary(&rects);
@@ -2196,7 +2214,13 @@ impl Tiles {
                 unsafe { _ = windows::Win32::Graphics::Dwm::DwmFlush() };
             }
             self.stage.over = false;
-            self.stage.down();
+            if self.plan.on && self.all.iter().any(|t| t.blank && t.here && self.stage.printed(t.window)) {
+                // It was given its size anew and has not drawn itself: its picture stays until it has.
+                self.narrow();
+                self.landed = now;
+            } else {
+                self.stage.down();
+            }
             self.count("home");
             if let Some(g) = g {
                 g.all.iter().for_each(|a| plain(a.0, self.all.iter().any(|t| t.window == a.0 && t.tiled && !t.float)));
@@ -2220,7 +2244,8 @@ impl Tiles {
     }
 
     /// What is on its way arrives now.
-    fn finish(&mut self) {
+    /// `pressed`: on the picture of this window.
+    fn finish(&mut self, pressed: isize) {
         if self.all.iter().any(|t| t.moving) {
             for t in &mut self.all {
                 if let Some(aim) = t.aim.filter(|_| t.moving) {
@@ -2231,7 +2256,15 @@ impl Tiles {
         }
         self.owe();
         if self.stage.up() && self.gone.is_none() {
-            self.stage.down();
+            // Pictures of programs that have not drawn themselves lie over those alone: they are in nobody's way.
+            if self.all.iter().any(|t| t.blank && t.window != pressed && self.stage.printed(t.window)) {
+                if !self.stage.narrow {
+                    self.narrow();
+                    self.landed = ticks();
+                }
+            } else {
+                self.stage.down();
+            }
             self.all.iter().for_each(|t| plain(t.window, t.tiled && t.here && !t.float));
             self.count("cut short");
         }
@@ -2539,7 +2572,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         }
                         match event {
                             EVENT_SYSTEM_MOVESIZESTART => {
-                                tiles.finish();
+                                tiles.finish(0);
                                 if let Some(t) = tiles.all.iter_mut().find(|t| t.window == window && t.here) {
                                     t.moving = false;
                                     let place = t.tiled.then_some((t.screen, window));
@@ -2564,7 +2597,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         if tiles.gone.is_some() {
                             tiles.desktop(Some(m.wParam.0 as isize));
                         } else {
-                            tiles.finish();
+                            tiles.finish(m.wParam.0 as isize);
                         }
                     }
                     WM_WAKE => {}
