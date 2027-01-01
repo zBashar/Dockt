@@ -718,6 +718,7 @@ impl Panel {
             self.canvas.text(&crate::bar::sky_waits(), low, Font::Body, look.faint);
         } else {
             let (says, sign) = crate::weather::sky(weather.code);
+            let sign = if weather.code == 0 && weather.night() { 0xE708 } else { sign };
             let degrees = format!("{:.0}°", weather.degrees);
             let w = self.canvas.measure(&degrees, Font::Strong);
             self.canvas.text(&degrees, rect(low.l, low.t, low.l + w + 2., low.b), Font::Strong, look.text);
@@ -853,6 +854,7 @@ impl Panel {
                     self.canvas.text("Reading the weather...", rect(l, y, r, y + 30.), Font::Body, second);
                 } else {
                     let (says, sign) = crate::weather::sky(weather.code);
+            let sign = if weather.code == 0 && weather.night() { 0xE708 } else { sign };
                     self.canvas.icon(sign, rect(l, y, l + 44., y + 44.), 28., look.text);
                     self.canvas.text(&format!("{:.0}°", weather.degrees), rect(l + 52., y, l + 130., y + 44.), Font::Title, look.text);
                     self.canvas.text_in(says, rect(l + 130., y, r, y + 22.), Font::Strong, look.text, Align::Right, false);

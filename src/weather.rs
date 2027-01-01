@@ -61,7 +61,8 @@ impl Weather {
 
     /// How many of the hours are over since it was read.
     pub fn gone(&self) -> usize {
-        let since = |at: u64| at / 3600;
+        // By the clock there: in some places the hour begins at the half of ours.
+        let since = |at: u64| at.saturating_add_signed(self.ahead.unwrap_or(0) as i64) / 3600;
         (since(unix()).saturating_sub(since(self.at)) as usize).min(self.hours.len().saturating_sub(1))
     }
 

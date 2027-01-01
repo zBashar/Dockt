@@ -1403,7 +1403,7 @@ impl Sheet {
         let x = card.l + 132.;
         self.canvas.text("Moon tonight", rect(x, card.t + 14., card.r - 8., card.t + 32.), Font::Small, label);
         self.canvas.text(name, rect(x, card.t + 32., card.r - 8., card.t + 62.), Font::Title, look.text);
-        self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
+        self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).min(29).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
         let to = crate::bar::moon_in;
         self.canvas.text(&crate::words::with("Full moon  {}", &[&on(to(0.5), w!("ddd d MMM"))]), rect(x, card.t + 86., card.r - 8., card.t + 104.), Font::Small, look.text);
         self.canvas.text(&crate::words::with("New moon  {}", &[&on(to(0.), w!("ddd d MMM"))]), rect(x, card.t + 104., card.r - 8., card.t + 122.), Font::Small, look.text);
