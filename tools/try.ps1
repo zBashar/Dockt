@@ -647,7 +647,7 @@ if (-not $env:DOCKT_COVERED) {
   Remove-Item "$env:DOCKT_FOLDER\menu-state.txt" -ErrorAction SilentlyContinue
   [W]::PostMessageW($own, 0x8083, 0, 0) | Out-Null; Wait { Test-Path "$env:DOCKT_FOLDER\menu-state.txt" } 5 | Out-Null; Start-Sleep -Milliseconds 200
   $ms = Get-Content "$env:DOCKT_FOLDER\menu-state.txt" -ErrorAction SilentlyContinue
-  Check (($ms -contains "visible 1") -and @($ms | Where-Object { $_ -match "Customize Dockt" }).Count -eq 1) "a right press opens the menu of Dockt itself"
+  Check (($ms -contains "visible 1") -and @($ms | Where-Object { $_ -match "Dock options" }).Count -eq 1) "a right press on the bin opens its own menu, with the way to the dock's: $($ms -join '; ')"
   Shot "own-menu"; Tap 0x1B; Start-Sleep 1
   [W]::PostMessageW($own, 0x8083, 0, 0) | Out-Null; Start-Sleep -Milliseconds 500
   Check ((Get-Content "$env:DOCKT_FOLDER\menu-state.txt") -contains "visible 0") "Esc closes it"
