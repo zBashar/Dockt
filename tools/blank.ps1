@@ -47,8 +47,10 @@ New-Item -ItemType Directory -Force "$PWD\Adobe Test" | Out-Null
 [IO.File]::WriteAllText("$PWD\made.cs", @'
 using System; using System.Drawing; using System.Windows.Forms;
 class Drawer : Form {
+  // Stripes stand for what it has drawn: an empty window has none. With a large file open it takes its time.
+  protected override void OnPaint(PaintEventArgs e) { if (blank) return; using (var a = new SolidBrush(Color.FromArgb(0, 192, 0))) using (var b = new SolidBrush(Color.FromArgb(0, 213, 0))) for (int y = 0; y < Height; y += 6) e.Graphics.FillRectangle(y % 12 == 0 ? a : b, 0, y, Width, 6); }
   int since = -10000; bool blank; Timer t = new Timer();
-  Drawer() { Text = "Drawer"; StartPosition = FormStartPosition.Manual; Bounds = new Rectangle(100, 100, 900, 700); BackColor = Color.FromArgb(0, 200, 0); t.Interval = 30; t.Tick += (s, e) => { if (blank && Control.MouseButtons == MouseButtons.None && Environment.TickCount - since > 250) { blank = false; BackColor = Color.FromArgb(0, 200, 0); } }; t.Start();
+  Drawer() { Text = "Drawer"; StartPosition = FormStartPosition.Manual; Bounds = new Rectangle(100, 100, 900, 700); BackColor = Color.FromArgb(0, 200, 0); t.Interval = 30; t.Tick += (s, e) => { if (blank && Control.MouseButtons == MouseButtons.None && Environment.TickCount - since > 1500) { blank = false; BackColor = Color.FromArgb(0, 200, 0); Invalidate(); } }; t.Start();
     Shown += (s, e) => { var p = new Form { Text = "Panel", FormBorderStyle = FormBorderStyle.FixedToolWindow, StartPosition = FormStartPosition.Manual, BackColor = Color.FromArgb(0, 0, 255), ShowInTaskbar = false, Size = new Size(200, 160), Location = new Point(Right - 260, Top + 120) }; p.Show(this); SizeChanged += (a, b) => { blank = true; since = Environment.TickCount; BackColor = Color.FromArgb(255, 0, 255); }; t.Tick += (a, b) => { var to = new Point(Right - 260, Top + 120); if (!blank && WindowState == FormWindowState.Normal && p.Location != to) p.Location = to; }; }; }
   [STAThread] static void Main(string[] a) { Application.EnableVisualStyles(); if (a.Length == 0) Application.Run(new Drawer()); else Application.Run(new Form { Text = a[0], StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(700, 200, 700, 500), BackColor = Color.FromArgb(230, 140, 20) }); }
 }
@@ -68,8 +70,11 @@ foreach ($name in $(if ($Old) { "before", "now" } else { "now" })) {
   Hand 960 900; Start-Process $(if ($name -eq "now") { $Exe } else { $Old }); Start-Sleep 6
   $own = @(Start-Process "$PWD\Adobe Test\Drawer.exe" -PassThru); Start-Sleep 3; $own += Start-Process "$PWD\Other.exe" "One" -PassThru; Start-Sleep 3; $own += Start-Process "$PWD\Other.exe" "Two" -PassThru; Start-Sleep 4
   $d = [L]::Where([L]::FindWindowW($nul, "Drawer")); $o = [L]::Where([L]::FindWindowW($nul, "Two")); "        $name Drawer $d, Two $o"
-  [L]::Begin(); Drag ($o[0] + 120) ($o[1] + 15) ([int](($d[0] + $d[2]) / 2)) ([int](($d[1] + $d[3]) / 2)); Start-Sleep 2; [L]::End(); Told $name "another window dragged over it"
+  [L]::Begin(); Drag ($o[0] + 120) ($o[1] + 15) ([int](($d[0] + $d[2]) / 2)) ([int](($d[1] + $d[3]) / 2)); Start-Sleep 4; [L]::End(); Told $name "another window dragged over it"
   $e = [L]::Where([L]::FindWindowW($nul, "Drawer")); Check $name (($e -join " ") -ne ($d -join " ")) "it made room: $d, then $e"
+  # Once more, right after the first time, while it has not drawn itself yet.
+  $o = [L]::Where([L]::FindWindowW($nul, "Two")); $d = [L]::Where([L]::FindWindowW($nul, "Drawer")); [L]::Begin(); Drag ($o[0] + 120) ($o[1] + 15) ([int](($d[0] + $d[2]) / 2)) ([int](($d[1] + $d[3]) / 2)); Start-Sleep -Milliseconds 300
+  $o = [L]::Where([L]::FindWindowW($nul, "Two")); $d = [L]::Where([L]::FindWindowW($nul, "Drawer")); Drag ($o[0] + 120) ($o[1] + 15) ([int](($d[0] + $d[2]) / 2)) ([int](($d[1] + $d[3]) / 2)); Start-Sleep 4; [L]::End(); Told $name "dragged over it twice, one right after the other"
   Hand 960 900; $e = [L]::Where([L]::FindWindowW($nul, "Drawer")); $p = [L]::Where([L]::FindWindowW($nul, "Panel")); Start-Sleep 1
   [L]::Begin(); WinD; Start-Sleep 2; [L]::End(); Told $name "Windows+D, away"
   $all = @([L]::Seen | ForEach-Object { , @($_ -split " " | ForEach-Object { [int]$_ }) }); $left = ($e[0] + $e[2]) / 2 -lt 960; $first = $all[0]

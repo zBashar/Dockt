@@ -129,6 +129,56 @@ struct Raw {
     wide: i32,
     tall: i32,
     edge: Four,
+    looks: Looks,
+}
+
+/// What a picture looks like, roughly: in each field of it the mean brightness, and how many of its points differ from
+/// the one beside them. So it can be told whether a program has drawn itself.
+#[derive(Clone, Default, Debug)]
+struct Looks(Vec<[u8; 2]>);
+
+/// So many fields, and so many points looked at in each, both ways.
+const FIELDS: [usize; 2] = [24, 16];
+const POINTS: usize = 10;
+
+impl Looks {
+    fn of(all: &[u32], wide: usize, tall: usize) -> Looks {
+        let light = |x: usize, y: usize| {
+            let p = all[y.min(tall - 1) * wide + x.min(wide - 1)];
+            ((p >> 16 & 255) * 3 + (p >> 8 & 255) * 6 + (p & 255)) / 10
+        };
+        let mut out = Vec::with_capacity(FIELDS[0] * FIELDS[1]);
+        for n in 0..FIELDS[0] * FIELDS[1] {
+            let (l, t) = (n % FIELDS[0] * wide / FIELDS[0], n / FIELDS[0] * tall / FIELDS[1]);
+            let (mut sum, mut busy) = (0, 0u8);
+            for i in 0..POINTS * POINTS {
+                let (x, y) = (l + i % POINTS * wide / (FIELDS[0] * POINTS), t + i / POINTS * tall / (FIELDS[1] * POINTS));
+                let v = light(x, y);
+                sum += v;
+                busy += (v.abs_diff(light(x + 2, y)).max(v.abs_diff(light(x, y + 2))) > 10) as u8;
+            }
+            out.push([(sum / (POINTS * POINTS) as u32) as u8, busy]);
+        }
+        Looks(out)
+    }
+
+    /// How much there is to see: in all of it, and in its middle, where the work itself lies.
+    fn much(&self) -> [u32; 2] {
+        let middle = |n: usize| (FIELDS[0] / 5..FIELDS[0] * 7 / 10).contains(&(n % FIELDS[0])) && (FIELDS[1] / 5..FIELDS[1] * 4 / 5).contains(&(n / FIELDS[0]));
+        let of = |all: bool| self.0.iter().enumerate().filter(|(n, _)| all || middle(*n)).map(|f| f.1[1] as u32).sum();
+        [of(true), of(false)]
+    }
+
+    /// It is the same picture, but for a cursor or a small thing that moves.
+    fn alike(&self, other: &Looks) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).filter(|(a, b)| a[0].abs_diff(b[0]) > 5 || a[1].abs_diff(b[1]) > 12).count() <= 8
+    }
+
+    /// Next to this earlier picture of the same window hardly anything is drawn.
+    fn bare(&self, before: &Looks) -> bool {
+        let (is, was) = (self.much(), before.much());
+        is[0] * 5 < was[0] * 2 || is[1] * 4 < was[1]
+    }
 }
 
 impl Drop for Raw {
@@ -154,7 +204,7 @@ fn photograph(window: isize) -> Option<Raw> {
         let map = CreateDIBSection(Some(ours), &about, DIB_RGB_COLORS, &mut bits, None, 0);
         let mut raw = None;
         if let Ok(map) = map && !bits.is_null() {
-            let made = Raw { map: map.0 as isize, wide, tall, edge: seen(window).1 };
+            let mut made = Raw { map: map.0 as isize, wide, tall, edge: seen(window).1, looks: Looks::default() };
             let was = SelectObject(ours, map.into());
             // 2: also what the graphics card drew.
             let taken = windows::Win32::Storage::Xps::PrintWindow(hwnd(window), ours, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2)).as_bool();
@@ -174,6 +224,7 @@ fn photograph(window: isize) -> Option<Raw> {
             for y in low + 1..h {
                 all.copy_within(low * w..(low + 1) * w, y * w);
             }
+            made.looks = Looks::of(all, w, h);
             raw = (taken && !IsIconic(hwnd(window)).as_bool() && all.iter().step_by(997).any(|p| p & 0x00F0_F0F0 != 0)).then_some(made);
         }
         _ = DeleteDC(ours);
@@ -256,8 +307,9 @@ pub struct Host {
     /// the corner of the whole picture.
     still: isize,
     into: [f32; 2],
-    /// A still picture of the whole window, shown in place of the live one.
+    /// A still picture of the whole window, shown in place of the live one, and what it was made of.
     print: Option<Print>,
+    raw: Option<Raw>,
 }
 
 impl Host {
@@ -266,10 +318,11 @@ impl Host {
     }
 
     /// From here on the still picture is shown. It lies there before the live one goes, so that nothing is seen of it.
-    fn take(&mut self, raw: &Raw) {
-        let Some(print) = Print::of(raw).filter(|_| self.print.is_none() && (self.dots - 1.).abs() < 0.01) else { return };
+    fn take(&mut self, raw: Raw) {
+        let Some(print) = Print::of(&raw).filter(|_| self.print.is_none() && (self.dots - 1.).abs() < 0.01) else { return };
         let was = std::mem::take(&mut self.thumbs);
         self.print = Some(print);
+        self.raw = Some(raw);
         self.drawn = None;
         self.show();
         for t in was.into_iter().filter(|t| *t != 0) {
@@ -433,6 +486,42 @@ pub struct Stage {
     /// Still pictures that were asked for: they are taken on a thread of their own, as a program can take long to give one.
     asked: Vec<(isize, u64)>,
     came: std::sync::Arc<std::sync::Mutex<Vec<(isize, Option<Raw>)>>>,
+    /// For which landing it is watched whether the programs behind still pictures have drawn themselves, and which have.
+    /// Who watches stops as soon as nobody asks any more.
+    watch: Option<(u64, std::sync::Arc<std::sync::Mutex<Vec<isize>>>)>,
+    /// Still pictures of programs that had not drawn themselves when the stage went, and until when they are good: a new
+    /// one would show an empty window.
+    kept: Vec<(isize, Raw, u64)>,
+    /// Only still pictures are left of it, each right over its own window: everything else can be used already.
+    pub narrow: bool,
+    /// The programs that draw late: only of them a picture is kept.
+    pub slow: Vec<isize>,
+}
+
+/// How long one is waited for at the most, and how long a picture of it is kept.
+const LONGEST: u64 = 3000;
+const KEPT: u64 = 6000;
+
+/// Waits until this window has drawn itself: it answers, shows about as much as it did in the picture before, and its
+/// picture stays the same for a while.
+fn watch(window: isize, before: Looks, done: std::sync::Weak<std::sync::Mutex<Vec<isize>>>) {
+    let (began, mut last, mut same) = (ticks(), None::<Looks>, 0);
+    while ticks() - began < LONGEST && done.strong_count() > 0 {
+        let answers = unsafe { SendMessageTimeoutW(hwnd(window), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 300, None) }.0 != 0;
+        let now = if answers { photograph(window).map(|r| r.looks.clone()) } else { None };
+        same = match (&now, &last) {
+            (Some(now), Some(last)) if now.alike(last) && !now.bare(&before) => same + 1,
+            _ => 0,
+        };
+        if same >= 2 {
+            break;
+        }
+        last = now;
+        std::thread::sleep(std::time::Duration::from_millis(110));
+    }
+    if let Some(all) = done.upgrade() && let Ok(mut all) = all.lock() {
+        all.push(window);
+    }
 }
 
 /// Every ordinary window that is seen on these screens, the front one first.
@@ -631,11 +720,42 @@ impl Stage {
             // One that was given up and comes after all shows the window as it was then.
             let wanted = self.asked.iter().any(|a| a.0 == window && ticks() - a.1 < WAITS);
             self.asked.retain(|a| a.0 != window);
+            // It had not drawn itself yet when this was taken: the picture from before goes on.
+            let kept = self.kept.iter().position(|k| k.0 == window).map(|n| self.kept.remove(n)).filter(|k| ticks() < k.2).map(|k| k.1);
+            let raw = match (raw, kept) {
+                (Some(raw), Some(kept)) if raw.looks.bare(&kept.looks) => Some(kept),
+                (raw, kept) => raw.or(kept),
+            };
             if let Some(raw) = raw.filter(|_| wanted) && let Some(h) = self.host(window) {
-                h.take(&raw);
+                h.take(raw);
             }
         }
         self.asked.iter().any(|a| ticks() - a.1 < WAITS)
+    }
+
+    /// Whether every program behind a still picture has drawn itself since this landing. Given up after a while.
+    pub fn drew(&mut self, landed: u64) -> bool {
+        if self.watch.as_ref().is_none_or(|w| w.0 != landed) {
+            let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            for h in &self.hosts {
+                if let Some(raw) = &h.raw {
+                    let (window, looks, done) = (h.window, raw.looks.clone(), std::sync::Arc::downgrade(&done));
+                    std::thread::spawn(move || watch(window, looks, done));
+                }
+            }
+            self.watch = Some((landed, done));
+        }
+        ticks() - landed >= LONGEST || self.hosts.iter().all(|h| h.raw.is_none() || self.done(h.window))
+    }
+
+    fn done(&self, window: isize) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.1.lock().is_ok_and(|all| all.contains(&window)))
+    }
+
+    /// Pictures that were kept for a next movement are let go once there was none.
+    pub fn forget(&mut self) {
+        self.kept.retain(|k| ticks() < k.2);
+        self.slow.retain(|w| unsafe { IsWindow(Some(hwnd(*w))) }.as_bool());
     }
 
     pub fn printed(&self, window: isize) -> bool {
@@ -684,13 +804,64 @@ impl Stage {
         let whole = outer > 200. && size.cx as f32 == outer && outer != eye;
         let dots = if size.cx > 0 && outer > 200. && eye > 100. { size.cx as f32 / if whole { outer } else { eye } } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
-        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, whole, drawn: None, still: 0, into: [0.; 2], print: None });
+        self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, whole, drawn: None, still: 0, into: [0.; 2], print: None, raw: None });
+        // It has not drawn itself since the last movement: its picture from before goes on at once.
+        if let Some(n) = self.kept.iter().position(|k| k.0 == window && ticks() < k.2) {
+            let raw = self.kept.remove(n).1;
+            if let Some(h) = self.hosts.last_mut() {
+                h.take(raw);
+            }
+        }
         self.hosts.last_mut()
+    }
+
+    /// All of it goes but the still pictures of these windows.
+    pub fn only(&mut self, windows: &[isize]) {
+        self.narrow = true;
+        self.over = false;
+        self.beside();
+        unsafe { _ = DwmFlush() };
+        let mut i = 0;
+        while i < self.hosts.len() {
+            if windows.contains(&self.hosts[i].window) {
+                i += 1;
+            } else {
+                unsafe { _ = ShowWindow(hwnd(self.hosts[i].own), SW_HIDE) };
+                self.remove(i);
+            }
+        }
+        self.uncover();
+        self.beside();
+    }
+
+    /// Each still picture lies right over its own window, wherever that is among the others. False: a window is gone or
+    /// was put away.
+    pub fn beside(&mut self) -> bool {
+        let mut well = true;
+        for h in self.hosts.iter_mut().filter(|h| h.print.is_some()) {
+            unsafe {
+                let (own, real) = (hwnd(h.own), hwnd(h.window));
+                if !IsWindow(Some(real)).as_bool() || IsIconic(real).as_bool() {
+                    well = false;
+                    continue;
+                }
+                h.at = seen(h.window).0;
+                h.show();
+                let top = |w: HWND| GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+                match GetWindow(real, GW_HWNDPREV) {
+                    Ok(before) if before == own && !top(own) => {}
+                    Ok(before) if !before.is_invalid() && before != own && !top(before) => _ = SetWindowPos(own, Some(before), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER),
+                    _ => _ = SetWindowPos(own, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER),
+                }
+            }
+        }
+        well
     }
 
     /// Covers these screens with the desktop and every window on them, just as they are. Called again it takes in what
     /// is new and puts all in the right order. False: a window has no picture, so nothing is covered.
     pub fn cover(&mut self, screens: &[isize]) -> bool {
+        self.narrow = false;
         let rects: Vec<Four> = screens.iter().map(|s| monitor(*s).0).collect();
         let order = ordinary(&rects);
         if order.iter().any(|w| shy(*w)) {
@@ -866,6 +1037,15 @@ impl Stage {
                 _ = EndDeferWindowPos(together);
             }
         }
+        for n in 0..self.hosts.len() {
+            let window = self.hosts[n].window;
+            if self.slow.contains(&window) && !self.done(window) && let Some(raw) = self.hosts[n].raw.take() {
+                self.kept.retain(|k| k.0 != window);
+                self.kept.push((window, raw, ticks() + KEPT));
+            }
+        }
+        self.watch = None;
+        self.narrow = false;
         while !self.hosts.is_empty() {
             self.remove(self.hosts.len() - 1);
         }
@@ -883,7 +1063,7 @@ pub fn plain(window: isize, on: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::{Looks, fit};
 
     #[test]
     fn a_picture_is_never_pulled_out_of_shape() {
@@ -893,5 +1073,24 @@ mod tests {
         // On its way to the dock it is smaller as a whole, and fills its frame.
         assert_eq!(fit([800., 600.], [80., 80.], true), (80. / 600., [80. / (80. / 600.); 2]));
         assert_eq!(fit([800., 600.], [800., 600.], true), (1., [800., 600.]));
+    }
+
+    /// A window with lines all over it, as a program draws itself, or only at its rim.
+    fn drawn(wide: usize, tall: usize, rim: bool, step: usize) -> Looks {
+        let all: Vec<u32> = (0..wide * tall).map(|n| {
+            let (x, y) = (n % wide, n / wide);
+            if (!rim || x > wide * 4 / 5) && (x / step + y / step) % 2 == 0 { 0xFFFFFF } else { 0x323232 }
+        }).collect();
+        Looks::of(&all, wide, tall)
+    }
+
+    #[test]
+    fn an_empty_window_is_told_from_one_that_is_drawn() {
+        let before = drawn(900, 700, false, 7);
+        assert!(drawn(900, 700, true, 7).bare(&before));
+        assert!(Looks::of(&vec![0x323232; 900 * 700], 900, 700).bare(&before));
+        // In another size there is as much to see.
+        assert!(!drawn(600, 700, false, 7).bare(&before));
+        assert!(before.alike(&drawn(900, 700, false, 7)) && !before.alike(&drawn(900, 700, true, 7)));
     }
 }
