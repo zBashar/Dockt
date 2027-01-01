@@ -411,7 +411,7 @@ fn radio_turn(kind: RadioKind, on: bool) {
     });
 }
 
-/// The Wi-Fi networks in reach, the one in use first, then the strongest. With `join`, asks Windows to go onto the
+/// The Wi-Fi networks in reach, the one in use first, then those Windows knows, then the strongest. With `join`, asks Windows to go onto the
 /// network it knows by that name instead.
 ///
 /// Windows 11 tells nobody about networks while location is off for programs: `UNSEEN` says so then.
@@ -460,8 +460,9 @@ fn networks(join: Option<&str>) -> Vec<Net> {
         }
         WlanCloseHandle(wlan, None);
     }
-    found.sort_by_key(|n| (!n.connected, std::cmp::Reverse(n.strength)));
-    found.truncate(5);
+    // Where many are in reach, one's own may be a weak one: those that are known come before all others.
+    found.sort_by_key(|n| (!n.connected, n.known.is_empty(), std::cmp::Reverse(n.strength)));
+    found.truncate(10);
     found
 }
 
@@ -495,7 +496,7 @@ fn wifi(what: Wifi) -> bool {
                     Wifi::Join(name, password, newest) => {
                         let safe = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;");
                         let guard = match &password {
-                            Some(p) => format!("<security><authEncryption><authentication>{}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security>", if newest { "WPA3SAE" } else { "WPA2PSK" }, safe(p)),
+                            Some(p) => format!("<security><authEncryption><authentication>{}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>{}</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security>", if newest { "WPA3SAE" } else { "WPA2PSK" }, if p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit()) { "networkKey" } else { "passPhrase" }, safe(p)),
                             None => "<security><authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption></security>".to_string(),
                         };
                         let entry = h(&format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{0}</name><SSIDConfig><SSID><name>{0}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM>{1}</MSM></WLANProfile>", safe(&name), guard));

@@ -3143,7 +3143,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::toast::show(*note);
                     return LRESULT(0);
                 }
-                if !note.from.is_empty() && crate::notes::undisturbed() {
+                if !note.from.is_empty() && (crate::notes::undisturbed() || crate::toast::is_quiet() && !note.calls) {
                     return LRESULT(0);
                 }
                 with(|b| {
