@@ -16,12 +16,14 @@ Start-Service TermService
 New-Item "HKCU:\Software\Microsoft\Terminal Server Client" -Force | Out-Null
 Set-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client" AuthenticationLevelOverride 0 -Type DWord
 cmdkey /generic:TERMSRV/127.0.0.2 /user:"$env:COMPUTERNAME\guest1" /pass:$word | Out-Null
-Set-Content "$at\first.ps1" @"
-`$p = Start-Process C:\shell\Dockt-Setup.exe "/quiet","/nostart","/default" -PassThru; `$p.WaitForExit(120000) | Out-Null; "setup `$(`$p.ExitCode)" | Add-Content C:\shell\first.log
-reg add "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /d "\`"C:\Program Files\Dockt\Dockt.exe\`" $With" /f | Add-Content C:\shell\first.log
-reg query "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" | Add-Content C:\shell\first.log
+Set-Content "$at\with.txt" $With
+Set-Content "$at\first.ps1" @'
+$p = Start-Process C:\shell\Dockt-Setup.exe "/quiet","/nostart","/default" -PassThru; $p.WaitForExit(120000) | Out-Null; "setup $($p.ExitCode)" | Add-Content C:\shell\first.log
+$key = "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon"
+Set-ItemProperty $key Shell ('"C:\Program Files\Dockt\Dockt.exe" ' + (Get-Content C:\shell\with.txt -Raw)).Trim()
+"shell value: $((Get-ItemProperty $key).Shell)" | Add-Content C:\shell\first.log
 "done" | Set-Content C:\shell\first.txt
-"@
+'@
 function Shot($name) {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, $s.Height

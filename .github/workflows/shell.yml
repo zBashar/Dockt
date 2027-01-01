@@ -21,7 +21,7 @@ jobs:
             target
           key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
           restore-keys: rust-
-      - run: sed -i '0,/^version/s/^version = .*/version = "0.1.0-test.99999"/' Cargo.toml
+      - run: sed -i '0,/^version/s/^version = .*/version = "9.0.0"/' Cargo.toml
       - run: ./build.sh && setup/build.sh
       - uses: actions/upload-artifact@v7
         with:

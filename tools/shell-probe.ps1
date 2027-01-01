@@ -20,6 +20,7 @@ public class W {
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string tip; public int state, mask; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string info; public int version;
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string title; public int infoFlags; public Guid guid; public IntPtr balloon; }
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(int what, ref NID n);
+  public static bool Is(string c) { return FindWindowW(c, null) != IntPtr.Zero; }
   public static string Cls(IntPtr h) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); return s.ToString(); }
   public static string All(bool hidden) {
     var o = new StringBuilder();
@@ -35,7 +36,7 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("C:\shell\$name.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
 }
 function Procs { $me = (Get-Process -Id $PID).SessionId; (Get-Process | Where-Object SessionId -eq $me | Sort-Object StartTime | ForEach-Object { $_.ProcessName }) -join " " }
-function Is($class) { [W]::FindWindowW($class, $null) -ne [IntPtr]::Zero }
+function Is($class) { [W]::Is($class) }
 Start-Sleep 12
 Say "shell value: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon').Shell)"
 Say "shell window: $([W]::GetShellWindow()) class '$([W]::Cls([W]::GetShellWindow()))'"
