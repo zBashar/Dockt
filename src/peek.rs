@@ -170,6 +170,8 @@ struct Peek {
     /// Each card, and the cross in it.
     zones: Vec<(Rect, Rect)>,
     hot: Option<(usize, bool)>,
+    /// The picture, or its cross, the mouse went down on: let go on something else, nothing was meant.
+    down: Option<(usize, bool)>,
     born: u64,
     /// Where the window comes to rest, in pixels.
     rest: (i32, i32),
@@ -411,9 +413,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_LBUTTONDOWN | WM_MBUTTONDOWN => _ = with(|p| p.down = p.at(l)),
             WM_LBUTTONUP | WM_MBUTTONUP => {
                 with(|p| {
-                    let Some((n, on_cross)) = p.at(l) else { return };
+                    let down = p.down.take();
+                    let Some((n, on_cross)) = p.at(l).filter(|on| down == Some(*on)) else { return };
                     let Some(&window) = p.about.windows.get(n) else {
                         // The card at the end: the windows that found no room come first now.
                         let shown = p.about.windows.len().min(p.all.len());
@@ -450,7 +454,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false, side: Side::Bottom }, titles: Vec::new(), all: Vec::new(), more: 0, closing: None, thumbs: Vec::new(), zones: Vec::new(), hot: None, born: 0, rest: (0, 0) };
+        let peek = Peek { hwnd, canvas, look: Look::read(&theme), square: false, about: About { windows: Vec::new(), slot: [0; 4], top: false, side: Side::Bottom }, titles: Vec::new(), all: Vec::new(), more: 0, closing: None, thumbs: Vec::new(), zones: Vec::new(), hot: None, down: None, born: 0, rest: (0, 0) };
         THE.with(|s| *s.borrow_mut() = Some(peek));
         Win::of(hwnd)
     }

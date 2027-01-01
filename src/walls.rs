@@ -36,6 +36,8 @@ const WM_PICK: u32 = WM_APP + 95;
 
 const WIDE: f32 = 980.;
 const HIGH: f32 = 660.;
+/// The kinds at the side need so much.
+const LEAST: f32 = 600.;
 const HEAD: f32 = 58.;
 const SIDE: f32 = 172.;
 const FOOT: f32 = 34.;
@@ -773,6 +775,8 @@ struct Walls {
     note: String,
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
+    /// What the mouse went down on: let go on something else, nothing was meant.
+    down: Option<Hit>,
     born: u64,
     gone: u64,
     /// For choosing pictures by eye in the tests: each shows its number.
@@ -832,9 +836,15 @@ impl Walls {
         self.tiny = false;
         unsafe {
             let area = come_here(self.hwnd).free;
+            self.canvas.fit(1.);
+            self.canvas.resize();
+            let whole = self.canvas.scale();
+            // On a small screen, or a large one that shows everything large, all of it is drawn smaller: nothing is cut off.
+            let room = ((area.right - area.left) as f32, (area.bottom - area.top) as f32 - 16. * whole);
+            self.canvas.fit((room.0 / (WIDE * whole)).min(room.1 / (LEAST * whole)).min(1.));
             self.canvas.resize();
             let scale = self.canvas.scale();
-            let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((HIGH * scale) as i32).min(area.bottom - area.top - (16. * scale) as i32));
+            let (w, h) = (((WIDE * scale) as i32).min(area.right - area.left), ((HIGH * scale) as i32).min(room.1 as i32));
             let (x, y) = (area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2);
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
             self.tall = h as f32 / scale;
@@ -1590,6 +1600,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         SetCapture(hwnd);
                         s.redraw();
                     }
+                    s.down = s.at(l);
                 });
             }
             WM_CAPTURECHANGED => _ = with(|s| s.line.held = false),
@@ -1615,7 +1626,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|s| {
-                    if let Some(hit) = s.at(l) {
+                    let down = s.down.take();
+                    if let Some(hit) = s.at(l).filter(|h| down == Some(*h)) {
                         s.press(hit);
                     }
                 });
@@ -1690,6 +1702,7 @@ pub fn start() {
             note: String::new(),
             zones: Vec::new(),
             hot: None,
+            down: None,
             born: 0,
             gone: 0,
             numbered: std::env::var("DOCKT_PICK").is_ok(),

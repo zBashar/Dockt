@@ -484,6 +484,8 @@ struct Switch {
     bright_at: u64,
     /// The card under the mouse.
     hot: Option<usize>,
+    /// The card, or its cross, the mouse went down on: let go on something else, nothing was meant.
+    down: Option<(usize, bool)>,
 }
 
 thread_local! {
@@ -993,11 +995,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     _ = InvalidateRect(Some(hwnd), None, false);
                 });
             }
-            WM_LBUTTONUP => {
+            WM_LBUTTONDOWN | WM_LBUTTONUP => {
                 with(|s| {
                     let scale = s.canvas.scale();
                     let p = dot(s.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / scale), (l.0 >> 16 & 0xFFFF) as i16 as f32 / scale);
-                    match s.at(p) {
+                    if message == WM_LBUTTONDOWN {
+                        return s.down = s.at(p);
+                    }
+                    let down = s.down.take();
+                    match s.at(p).filter(|on| down == Some(*on)) {
                         Some((n, true)) => s.shut(n),
                         Some((n, false)) if s.gone == 0 => {
                             s.chosen = n;
@@ -1025,7 +1031,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), latin: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None };
+        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), latin: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None, down: None };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);
