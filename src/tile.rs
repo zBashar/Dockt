@@ -176,6 +176,8 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static AWAY: AtomicBool = AtomicBool::new(false);
 /// The windows that Dockt has put aside, the hindmost first.
 static GONE: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+/// Dockt is ending: see `ends`.
+static ENDS: AtomicBool = AtomicBool::new(false);
 /// When the windows last set out to the edges or back, in `ticks`.
 static TURNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static QUIET: AtomicBool = AtomicBool::new(false);
@@ -340,6 +342,12 @@ pub fn down(window: isize, icon: Four) {
 /// A window comes up out of its icon.
 pub fn up(window: isize, icon: Four) {
     ask(Ask::Up(window, icon));
+}
+
+/// Dockt is about to end and gives its room at the edges back: from here on no window is laid anew and nothing is written
+/// down, or the next start would look for the windows at places that they never had.
+pub fn ends() {
+    ENDS.store(true, Ordering::Relaxed);
 }
 
 /// Dockt ends: Windows' own movements are on again for every window.
@@ -1014,7 +1022,7 @@ impl Tiles {
 
     /// Where every window stands, written down for the next start.
     fn keep_stands(&mut self) {
-        if self.held.is_some() || self.pulls || !self.settled || self.gone.is_some() {
+        if self.held.is_some() || self.pulls || !self.settled || self.gone.is_some() || ENDS.load(Ordering::Relaxed) {
             return;
         }
         let all: Vec<Stand> = self.all.iter().filter(|t| t.here && (t.tiled || t.large || t.float && !t.over)).map(|t| Stand { window: t.window, float: t.float, at: if t.float { [0.; 4] } else { t.aim.unwrap_or(t.at).map(f32::round) }, least: t.least.map(f32::round), program: t.program.clone() }).collect();
@@ -1169,6 +1177,9 @@ impl Tiles {
 
     /// Sends every window to its place. `live`: at once, without a way, as when a gap is pulled.
     fn lay(&mut self, live: bool) {
+        if ENDS.load(Ordering::Relaxed) {
+            return;
+        }
         let mut screens: Vec<isize> = self.all.iter().filter(|t| t.here).map(|t| t.screen).collect();
         screens.sort();
         screens.dedup();

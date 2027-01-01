@@ -1921,6 +1921,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
+                // The open notch would lie over it, and under a mouse that rests there it would stay.
+                crate::notch::done();
                 _ = with(|e| {
                     // Opened from a place: its own page comes first.
                     if w.0 > 0 && w.0 <= PAGES.len() {

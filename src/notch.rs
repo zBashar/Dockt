@@ -3504,7 +3504,7 @@ pub fn called(what: usize) -> bool {
             return true;
         }
         if n.wants && (what == 0 || n.paged > 0.) {
-            n.shut();
+            n.done();
             n.wake();
             return true;
         }
@@ -3527,7 +3527,7 @@ pub fn listen() -> bool {
 pub fn escape() {
     with(|n| {
         if n.wants {
-            if n.arranges { n.press(Hit::Done) } else { n.shut() }
+            if n.arranges { n.press(Hit::Done) } else { n.done() }
         }
     });
 }

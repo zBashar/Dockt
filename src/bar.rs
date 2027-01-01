@@ -3253,13 +3253,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_ENDSESSION => {
                 // Windows signs out or shuts down: its taskbar is set back first, so that it is right the next time.
                 if w.0 != 0 {
+                    crate::tile::ends();
                     crate::cursor::restore();
-            crate::walls::in_desktop_menu(false);
+                    crate::walls::in_desktop_menu(false);
                     taskbar::restore();
                 }
             }
             WM_CLOSE => _ = DestroyWindow(hwnd),
             WM_DESTROY => {
+                crate::tile::ends();
                 last_resort();
                 crate::dock::leave();
                 crate::live::leave();
