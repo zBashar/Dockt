@@ -504,6 +504,16 @@ impl Between for i32 {
     }
 }
 
+/// The mouse has left the window. Only told to one that asked for it with `leaves`, once for each time it was asked.
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Asks Windows to tell this window when the mouse leaves it, so that nothing on it stays lit then.
+pub fn leaves(window: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+    let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+    unsafe { _ = TrackMouseEvent(&mut track) };
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

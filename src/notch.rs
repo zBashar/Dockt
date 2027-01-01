@@ -24,7 +24,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 pub const CLASS: PCWSTR = w!("DocktNotch");
-const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Something the bar knows changed. With 1: the settings or the look did.
 const WM_CHANGED: u32 = WM_APP + 100;
 const WM_AIR: u32 = WM_APP + 101;

@@ -811,6 +811,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if hot != t.hot {
                         t.hot = hot;
+                        leaves(hwnd);
+                        redraw();
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|t| {
+                    if t.hot.take().is_some() {
                         redraw();
                     }
                 });

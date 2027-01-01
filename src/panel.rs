@@ -665,7 +665,7 @@ impl Panel {
     /// A card that opens when pressed: it lights up a little under the mouse, in its own shape.
     fn lit(&mut self, card: Rect, id: usize, look: &Look) {
         self.card(card, look);
-        if self.hot == Some(id) && !self.square {
+        if self.hot == Some(id) {
             self.canvas.fill(card, look.hover, if self.square { 0. } else { crate::rules::CARD });
         }
         self.zones.push((card, id));
@@ -818,7 +818,8 @@ impl Panel {
                     let (_, mm, dd) = day_of(n);
                     let c = rect(l + (cell % 7) as f32 * each, y + (cell / 7) as f32 * 30., l + (cell % 7 + 1) as f32 * each, y + (cell / 7 + 1) as f32 * 30.);
                     if n == today {
-                        self.canvas.circle(dot((c.l + c.r) / 2., (c.t + c.b) / 2.), 13., look.accent);
+                        let mid = dot((c.l + c.r) / 2., (c.t + c.b) / 2.);
+                        if self.square { self.canvas.fill(rect(mid.x - 13., mid.y - 13., mid.x + 13., mid.y + 13.), look.accent, 0.) } else { self.canvas.circle(mid, 13., look.accent) }
                     }
                     let ink = if n == today { look.on_accent } else if mm == month { look.text } else { look.faint };
                     self.canvas.text_in(&dd.to_string(), c, if n == today { Font::Strong } else { Font::Body }, ink, Align::Center, false);
@@ -1061,6 +1062,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let hot = p.at(l);
                     if hot != p.hot {
                         p.hot = hot;
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                        leaves(hwnd);
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|p| {
+                    if p.hot.take().is_some() {
                         _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 });

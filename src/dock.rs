@@ -48,7 +48,6 @@ const WM_MENU: u32 = WM_APP + 73;
 const WM_COMMANDED: u32 = WM_APP + 74;
 /// The further docks are other ones now.
 const WM_DOCKS: u32 = WM_APP + 75;
-const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Room around the shelf that belongs to it, in points.
 const SPARE: f32 = 8.;

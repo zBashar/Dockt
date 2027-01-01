@@ -3679,6 +3679,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             s.ending.clear();
                         }
                         s.hot = hit;
+                        leaves(hwnd);
+                        s.redraw();
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|s| {
+                    if s.hot.take().is_some() {
                         s.redraw();
                     }
                 });

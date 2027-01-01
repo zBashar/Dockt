@@ -18,7 +18,6 @@ pub const WM_STATE: u32 = WM_APP + 131;
 /// The timer that looks for a press beside the menu.
 const LOOKS: usize = 7;
 
-const WM_MOUSELEAVE: u32 = 0x02A3;
 const ROW: f32 = 34.;
 const PAD: f32 = 6.;
 

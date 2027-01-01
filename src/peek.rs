@@ -409,6 +409,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let hot = p.at(l);
                     if hot != p.hot {
                         p.hot = hot;
+                        leaves(hwnd);
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|p| {
+                    if p.hot.take().is_some() {
                         _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 });

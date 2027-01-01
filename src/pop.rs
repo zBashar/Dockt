@@ -814,6 +814,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_MOUSELEAVE => {
+                with(|p| {
+                    if p.hot.take().is_some() {
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
+            }
             WM_MOUSEMOVE => {
                 with(|p| {
                     let (x, hot) = p.at(l);
@@ -822,6 +829,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if hot != p.hot {
                         p.hot = hot;
+                        leaves(hwnd);
                         _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 });

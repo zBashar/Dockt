@@ -23,7 +23,6 @@ pub const WM_STATE: u32 = WM_APP + 110;
 const WM_CHOSEN: u32 = WM_APP + 111;
 /// The settings changed: the look is read again.
 pub const WM_READ: u32 = WM_APP + 112;
-const WM_MOUSELEAVE: u32 = 0x02A3;
 /// The keyboard came to a card that nobody pressed.
 const WM_UNASKED: u32 = WM_APP + 113;
 

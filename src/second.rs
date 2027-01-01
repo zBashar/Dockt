@@ -17,7 +17,6 @@ pub const CLASS: PCWSTR = w!("DocktSecond");
 /// Writes what each strip shows into `second.txt`, for the tests.
 pub const WM_STATE: u32 = WM_APP + 115;
 const WM_APPBAR: u32 = WM_APP + 117;
-const WM_MOUSELEAVE: u32 = 0x02A3;
 /// How tall a strip is, and the room around what stands on it.
 const SLIM: f32 = 32.;
 const EDGE: f32 = 8.;

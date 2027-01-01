@@ -66,7 +66,6 @@ const WM_NOTE: u32 = WM_APP + 14;
 pub const WM_TRAY: u32 = WM_APP + 15;
 const WM_DROPFILES: u32 = 0x0233;
 /// Marks the keys this program presses itself.
-const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// The height of the bar and of an island on it, in units that Windows scales with the screen.
 const BAR: f32 = 42.;

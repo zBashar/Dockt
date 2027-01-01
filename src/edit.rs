@@ -44,7 +44,6 @@ const WIDE: f32 = 940.;
 const TALL: f32 = 640.;
 /// The sections stand on the left, this wide; what a section holds is on the right of them.
 const SECTIONS: f32 = 200.;
-const WM_MOUSELEAVE: u32 = 0x02A3;
 const LEFT: f32 = SECTIONS + 24.;
 /// As much room as on the left; the scroll bar stands in it, clear of what it moves.
 const RIGHT: f32 = WIDE - 24.;

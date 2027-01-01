@@ -2798,6 +2798,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.redraw();
                 });
             }
+            WM_MOUSELEAVE => {
+                with(|s| {
+                    if !s.keyed && s.hot.take().is_some() {
+                        s.redraw();
+                    }
+                });
+            }
             WM_RBUTTONUP => {
                 // On a result it brings what can be done with it.
                 let lines = with(|s| {
@@ -2850,6 +2857,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                     } else if hit != s.hot {
                         (s.hot, s.rested) = (hit, ticks());
+                        leaves(hwnd);
                         if matches!(hit, Some(Hit::Grid(_))) {
                             SetTimer(Some(hwnd), HINT, HINT_AFTER as u32, None);
                         }
