@@ -11,6 +11,7 @@ public static class W {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
@@ -99,6 +100,12 @@ $many = @(Start-Process notepad "$env:TEMP\A long name that all of them share, n
 $p = State "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item .*otepad" } | Select-Object -First 1
 if ($p) { $p = $p -split " "; Mouse $p[1] $p[2]; Start-Sleep 3; $one = Rect "DocktPeek"; $many += Start-Process notepad "$env:TEMP\A long name that all of them share, number 3.txt" -PassThru; Start-Sleep 3; $two = Rect "DocktPeek"; Picture "third-second-window"
   Check ([W]::IsWindowVisible((Window "DocktPeek")) -and $two.r - $two.l -gt ($one.r - $one.l) + 100) "a window that opens joins the pictures: $($one.r - $one.l) wide, then $($two.r - $two.l)" } else { "FAILED  no Notepad on the dock"; $fails++ }
+# The number of a program goes through its windows, and with Shift one more of it opens.
+Mouse 60 700; Start-Sleep 2; $tasks = @(State "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item .* Task" }); $place = 0; for ($n = 0; $n -lt $tasks.Count; $n++) { if ($tasks[$n] -match "otepad") { $place = $n + 1 } }
+if ($place -ge 1 -and $place -le 9) {
+  $seen = @(foreach ($n in 1..3) { Keys 0x5B, (0x30 + $place); Start-Sleep 2; [W]::GetForegroundWindow() }); Check ($seen[0] -ne $seen[1] -and $seen[0] -eq $seen[2] -and $seen[0] -ne $none) "Win+$place goes through its two windows: $($seen -join ', ')"
+  $before = @(Get-Process notepad -ErrorAction SilentlyContinue).Count; Keys 0x5B, 0x10, (0x30 + $place); Start-Sleep 4; $now = @(Get-Process notepad -ErrorAction SilentlyContinue).Count; Check ($now -eq $before + 1) "Win+Shift+$place opens one more: $before, then $now"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+} else { "the place of Notepad: $place of $($tasks.Count)" }
 $many | Stop-Process -Force -ErrorAction SilentlyContinue; Mouse 60 700; Start-Sleep 3
 # The search in the settings: words as people type them.
 Start-Process $Exe "--settings"; Start-Sleep 5

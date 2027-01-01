@@ -1249,6 +1249,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.chose();
                     }
                     VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => s.arrow(key, shift),
+                    VK_C if ctrl && s.folder != BIN && !s.chosen.is_empty() => copy(&s.picked()),
                     VK_DELETE if !s.chosen.is_empty() => s.press(DELETE),
                     // Nothing in the bin opens, and a key never puts anything back.
                     VK_RETURN if s.folder != BIN && !s.chosen.is_empty() => {
@@ -1384,7 +1385,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         1 => return s.press(RESTORE),
                         5 | 7 => return s.press(DELETE),
                         2 => s.with_it(i).iter().for_each(|p| _ = open(p, "")),
-                        3 => _ = open(path.rsplit_once('\\').map_or(path.as_str(), |p| p.0), ""),
+                        3 => crate::find::show_in_folder(&path),
                         4 => return copy(&s.with_it(i)),
                         6 => properties(&path),
                         _ => return,
@@ -1413,9 +1414,12 @@ pub fn take_in(folder: &str, paths: &[String]) {
         if crate::kept::does("recycle", "", paths) {
             return;
         }
-        for path in paths {
-            recycle(path);
-        }
+        // Windows may ask something, and a large one takes its time: beside the drawing.
+        let paths = paths.to_vec();
+        std::thread::spawn(move || {
+            let _com = Com::start();
+            paths.iter().for_each(|p| _ = recycle(p));
+        });
         return;
     }
     let others: Vec<String> = paths.iter().filter(|p| std::path::Path::new(p).parent().is_none_or(|parent| !parent.to_string_lossy().eq_ignore_ascii_case(folder))).cloned().collect();
@@ -1434,11 +1438,15 @@ pub fn take_in(folder: &str, paths: &[String]) {
         return;
     }
     let to: Vec<u16> = folder.encode_utf16().chain([0, 0]).collect();
-    let mut how = SHFILEOPSTRUCTW { wFunc: FO_MOVE, pFrom: PCWSTR(from.as_ptr()), pTo: PCWSTR(to.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0) as u16, ..Default::default() };
-    unsafe { _ = SHFileOperationW(&mut how) };
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let mut how = SHFILEOPSTRUCTW { wFunc: FO_MOVE, pFrom: PCWSTR(from.as_ptr()), pTo: PCWSTR(to.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0) as u16, ..Default::default() };
+        unsafe { _ = SHFileOperationW(&mut how) };
+    });
 }
 
-/// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good.
+/// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good: where there is no bin (another PC's
+/// folder, a stick, a file too large for it) Windows asks first. It also says when a file is still in use.
 fn recycle(path: &str) -> bool {
     // What lies in the bin stays as it is there.
     if note_of(path).is_some() {
@@ -1446,7 +1454,7 @@ fn recycle(path: &str) -> bool {
     }
     use windows::Win32::UI::Shell::*;
     let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
-    let mut how = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16, ..Default::default() };
+    let mut how = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_WANTNUKEWARNING.0) as u16, ..Default::default() };
     unsafe { SHFileOperationW(&mut how) == 0 && !how.fAnyOperationsAborted.as_bool() }
 }
 

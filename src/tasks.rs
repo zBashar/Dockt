@@ -568,7 +568,7 @@ pub fn show(window: isize) {
 
 /// The window in use, as it counts for a press on the dock or the bar: a dialog or a panel of a program counts as its
 /// main window, and when one of our own windows (or nothing) has the front, the program that had it before counts.
-fn in_use() -> isize {
+pub fn in_use() -> isize {
     unsafe {
         let front = GetForegroundWindow();
         let class = class_of(front);
@@ -602,6 +602,14 @@ pub fn press(task: &Task, icon: Option<[f32; 4]>) -> bool {
 pub fn last_used(task: &Task) -> Option<isize> {
     let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
     task.windows.iter().min_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)).copied()
+}
+
+/// Goes through its windows, one with each press: the one that was not used for the longest time comes to the front.
+pub fn through(task: &Task) {
+    let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
+    if let Some(next) = task.windows.iter().max_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)) {
+        show(*next);
+    }
 }
 
 /// Brings that window to the front, out of its sign when it was put away.

@@ -350,9 +350,13 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // The apps of the dock by their number, and what Windows' own Start button has behind it.
                         n @ b'1'..=b'9' if crate::dock::answers() => Some(110 + (n - b'1') as usize),
                         b'X' if crate::dock::answers() => Some(120),
+                        // The icons by the clock: Windows' own taskbar comes for them.
+                        b'B' if crate::dock::answers() && crate::taskbar::away() => Some(121),
                         _ => None,
                     };
-                    if let Some(which) = ours.filter(|_| !more) {
+                    // With Shift a number asks for one more window of the app.
+                    let new = matches!(ours, Some(110..=118)) && GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 && GetAsyncKeyState(VK_CONTROL.0 as i32) >= 0 && GetAsyncKeyState(VK_MENU.0 as i32) >= 0;
+                    if let Some(which) = ours.filter(|_| !more || new) {
                         // A key held down says itself again and again: only its first time counts.
                         let again = LAST.swap(k.vkCode, Ordering::Relaxed) == k.vkCode && k.time.wrapping_sub(SINCE.load(Ordering::Relaxed)) < 600;
                         SINCE.store(k.time, Ordering::Relaxed);
@@ -363,7 +367,7 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // Windows key is let go.
                         let one = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: OURS, ..Default::default() } } };
                         SendInput(&[one(false), one(true)], size_of::<INPUT>() as i32);
-                        tell(WM_ALONE, 10 + which);
+                        _ = PostMessageW(Some(HWND(WINDOW.load(Ordering::Relaxed) as *mut _)), WM_ALONE, WPARAM(10 + which), LPARAM(new as isize));
                         return LRESULT(1);
                     }
                 }
@@ -886,8 +890,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_ALONE if w.0 == 41 => crate::tile::desktop(),
             WM_ALONE if (110..114).contains(&w.0) => crate::tile::onward(w.0 - 110),
-            WM_ALONE if (120..129).contains(&w.0) => crate::dock::nth(w.0 - 120),
+            WM_ALONE if (120..129).contains(&w.0) => crate::dock::nth(w.0 - 120, l.0 == 1),
             WM_ALONE if w.0 == 130 => crate::dock::start_menu(),
+            WM_ALONE if w.0 == 131 => crate::taskbar::glimpse(),
             WM_ALONE if w.0 >= 40 => crate::corners::act(w.0 - 40),
             WM_ALONE if w.0 == 19 => crate::find::toggle(),
             WM_ALONE if w.0 >= 10 => crate::sheet::ask(w.0 - 10),

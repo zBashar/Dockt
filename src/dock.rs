@@ -1796,11 +1796,21 @@ pub fn answers() -> bool {
     ANSWERS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The app with this number, counted from 0 as they stand there: started, brought to the front, or made small.
-pub fn nth(n: usize) {
+/// The app with this number, counted from 0 as they stand there: started, brought to the front, or made small. Of
+/// several windows the next one comes, as pictures could not be chosen with the keys. `new`: one more window of it.
+pub fn nth(n: usize, new: bool) {
     first(|d| {
-        if let Some(at) = d.items.iter().enumerate().filter(|(_, i)| matches!(i.what, What::Task(_))).nth(n).map(|i| i.0) {
-            d.act(at, crate::acts::Act::Switch);
+        let Some((at, what)) = d.items.iter().enumerate().filter(|(_, i)| matches!(i.what, What::Task(_))).nth(n).map(|i| (i.0, i.1.what)) else { return };
+        let several = match what {
+            What::Task(t) => d.tasks.get(t).filter(|t| t.windows.len() > 1 && crate::items::command(&t.path).is_none()).cloned(),
+            _ => None,
+        };
+        match several {
+            Some(task) if !new => {
+                let now = crate::tasks::in_use();
+                if task.windows.contains(&now) { crate::tasks::through(&task) } else { crate::tasks::forward(&task, d.icon_at(at)) }
+            }
+            _ => d.act(at, if new { crate::acts::Act::New } else { crate::acts::Act::Switch }),
         }
     });
 }

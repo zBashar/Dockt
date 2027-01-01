@@ -1480,11 +1480,7 @@ impl Find {
             (Way::Where, Do::Open(what)) if what.contains(":\\") || what.starts_with("\\\\") => {
                 self.hide();
                 let what = program_file(what).unwrap_or(what.as_str());
-                // Kept shows a file in its folder when it is given the file itself.
-                match kept_stands_in() {
-                    Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
-                    None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
-                }
+                show_in_folder(what);
             }
             (Way::Path, Do::Open(what)) => {
                 copy(what);
@@ -2877,5 +2873,13 @@ mod tests {
         assert!(near("watsapp", "whatsapp"));
         assert!(!near("notepad", "whatsapp"));
         assert_eq!(other_keys("صاشفسشحح"), "whatsapp");
+    }
+}
+
+/// Opens the folder a file lies in, with the file chosen in it. Kept does it when it stands in for File Explorer.
+pub fn show_in_folder(what: &str) {
+    match kept_stands_in() {
+        Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
+        None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
     }
 }
