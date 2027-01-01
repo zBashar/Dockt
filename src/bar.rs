@@ -3257,6 +3257,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_LEAVE => {
+                // The desktop, where it is ours, is free for the run that comes after this one.
+                crate::shell::leave();
                 with(|b| b.leaving = true);
                 last_resort();
                 _ = DestroyWindow(hwnd);
@@ -3321,7 +3323,7 @@ pub fn run() {
             // Dockt is being removed: Windows starts its own desktop again from the next sign-in, and right now where
             // none is left.
             crate::shell::set(false);
-            if arguments.get(1).is_none_or(|a| a != "--stay") {
+            if !taskbar::running() {
                 crate::shell::windows_desktop();
             }
             return;

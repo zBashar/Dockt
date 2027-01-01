@@ -21,6 +21,12 @@ default = Use Dockt in place of the Windows taskbar
 default ar = استخدام Dockt بدلًا من شريط مهام Windows
 default on = --default-on
 default off = --default-off
+# A third box, unticked: Dockt in place of all of Windows' desktop, from the next sign-in. The program writes that down
+# itself, and takes it back when it is removed.
+whole = Use Dockt in place of the Windows desktop
+whole ar = استخدام Dockt بدلًا من سطح مكتب Windows
+whole on = --shell-on
+whole off = --shell-off
 # The program is started once with this before it is removed.
 before removal = --restore
 removed = The taskbar of Windows is back.

@@ -153,11 +153,13 @@ pub fn stand() {
 /// set, `explorer.exe` opens folders and does not become the desktop itself.
 fn set_desktop(window: HWND) {
     unsafe {
-        if let Ok(user) = GetModuleHandleW(w!("user32.dll"))
-            && let Some(set) = GetProcAddress(user, s!("SetShellWindow"))
-        {
-            let set: unsafe extern "system" fn(HWND) -> i32 = std::mem::transmute(set);
-            set(window);
+        let Ok(user) = GetModuleHandleW(w!("user32.dll")) else { return };
+        // The second tells Windows that somebody looks after windows made small, which it then puts out of sight.
+        for name in [s!("SetShellWindow"), s!("SetTaskmanWindow")] {
+            if let Some(set) = GetProcAddress(user, name) {
+                let set: unsafe extern "system" fn(HWND) -> i32 = std::mem::transmute(set);
+                set(window);
+            }
         }
     }
 }
@@ -258,17 +260,23 @@ pub fn engine(then: Option<&str>) {
     if let (Some(then), Ok(mut all)) = (then, THEN.lock()) {
         all.push(then.into());
     }
-    unsafe { _ = PostMessageW(Some(HWND(DESK.load(Relaxed) as _)), WM_ENGINE, WPARAM(0), LPARAM(0)) };
+    let desk = DESK.load(Relaxed);
+    if desk != 0 {
+        unsafe { _ = PostMessageW(Some(HWND(desk as _)), WM_ENGINE, WPARAM(0), LPARAM(0)) };
+    }
 }
 
-/// From Dockt's menu: Windows' own desktop until the next sign-in, with Dockt beside it as it is without all this.
-pub fn step_aside() {
-    _ = std::fs::write(note("shell-off.txt"), sign_in());
-    unsafe { _ = PostMessageW(Some(HWND(DESK.load(Relaxed) as _)), WM_ENGINE, WPARAM(0), LPARAM(0)) };
+/// This run ends: its desktop goes first, so that the run after it, or Windows' own desktop, can take the place.
+pub fn leave() {
+    let desk = DESK.load(Relaxed);
+    if desk != 0 {
+        unsafe { _ = PostMessageW(Some(HWND(desk as _)), WM_ENGINE, WPARAM(1), LPARAM(0)) };
+    }
 }
 
-/// A window of an app from the Store that nothing frames: Windows' desktop is not there to do it. Its name for Windows.
-fn unframed() -> Option<String> {
+/// A window of an app from the Store that nothing frames: Windows' desktop is not there to do it. Its name for Windows
+/// and its process.
+fn unframed() -> Option<(String, u32)> {
     unsafe extern "system" fn each(window: HWND, found: LPARAM) -> windows::core::BOOL {
         unsafe {
             if IsWindowVisible(window).as_bool() && crate::tasks::class_of(window) == "Windows.UI.Core.CoreWindow" {
@@ -277,21 +285,22 @@ fn unframed() -> Option<String> {
                 if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) {
                     let (mut name, mut length) = ([0u16; 256], 256u32);
                     if windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId(process, &mut length, Some(PWSTR(name.as_mut_ptr()))) == ERROR_SUCCESS {
-                        *(found.0 as *mut Option<String>) = Some(text(&name));
+                        *(found.0 as *mut Option<(String, u32)>) = Some((text(&name), id));
                     }
                     _ = CloseHandle(process);
                 }
             }
-            (*(found.0 as *mut Option<String>)).is_none().into()
+            (*(found.0 as *mut Option<(String, u32)>)).is_none().into()
         }
     }
-    let mut found: Option<String> = None;
+    let mut found: Option<(String, u32)> = None;
     unsafe { _ = EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)) };
     found
 }
 
-/// On the desktop's thread: ours goes, Windows' own comes, and Dockt is beside it as it is on any other PC.
-fn engine_here(window: HWND) {
+/// On the desktop's thread: ours goes, Windows' own comes, and Dockt is beside it as it is on any other PC. `start`
+/// false: Windows' desktop is there already, or this run ends.
+fn engine_here(window: HWND, start: bool, stays: bool) {
     if !ALONE.swap(false, Relaxed) {
         return;
     }
@@ -305,7 +314,12 @@ fn engine_here(window: HWND) {
         started_for_windows();
         DESK.store(0, Relaxed);
         _ = DestroyWindow(window);
-        explorer();
+        if start {
+            explorer();
+        }
+    }
+    if !stays {
+        return;
     }
     std::thread::spawn(|| unsafe {
         // Its taskbar is put away the moment it is there, and the strips of the screens are asked of it anew.
@@ -376,12 +390,26 @@ unsafe extern "system" fn desk(window: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ => engine(Some("ms-settings:")),
             },
             WM_TIMER if w.0 == LOOK => {
-                // Somebody started Windows' desktop by other means, or an app from the Store has opened without it.
-                if let Some(app) = unframed() {
+                let desktop = GetShellWindow();
+                if desktop.is_invalid() {
+                    // The run before this one still held the place when this one asked for it.
+                    set_desktop(window);
+                } else if desktop != window {
+                    // Another desktop is there after all: ours makes way.
+                    return { engine_here(window, false, true); LRESULT(0) };
+                }
+                // An app from the Store has opened, and nothing frames it.
+                if let Some((app, id)) = unframed() {
+                    // Begun without a frame it stays empty even in one: it is ended, and opened anew once Windows'
+                    // desktop is there.
+                    if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, id) {
+                        _ = TerminateProcess(process, 0);
+                        _ = CloseHandle(process);
+                    }
                     engine(Some(&format!("shell:AppsFolder\\{app}")));
                 }
             }
-            WM_ENGINE => engine_here(window),
+            WM_ENGINE => engine_here(window, w.0 == 0, w.0 == 0),
             // Alt+F4 on the desktop: it stays.
             WM_CLOSE => return LRESULT(0),
             WM_DESTROY => PostQuitMessage(0),
@@ -412,7 +440,7 @@ fn desktop() {
         let mut small = MINIMIZEDMETRICS { cbSize: size_of::<MINIMIZEDMETRICS>() as u32, ..Default::default() };
         if SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, small.cbSize, Some(&mut small as *mut _ as *mut _), Default::default()).is_ok() {
             small.iArrange = MINIMIZEDMETRICS_ARRANGE(small.iArrange.0 | ARW_HIDE as i32);
-            _ = SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, small.cbSize, Some(&mut small as *mut _ as *mut _), Default::default());
+            _ = SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, small.cbSize, Some(&mut small as *mut _ as *mut _), SPIF_SENDCHANGE);
         }
         crate::tray::stand();
         rooms();
@@ -526,11 +554,13 @@ fn started_for_windows() {
     unsafe {
         let mut session = 0u32;
         _ = windows::Win32::System::RemoteDesktop::ProcessIdToSessionId(GetCurrentProcessId(), &mut session);
-        let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\{session}\\StartupHasBeenRun");
-        let mut made = HKEY::default();
-        // Gone by itself when the person signs out.
-        if RegCreateKeyExW(HKEY_CURRENT_USER, &h(&key), None, None, REG_OPTION_VOLATILE, KEY_WRITE, None, &mut made, None).is_ok() {
-            _ = RegCloseKey(made);
+        // One for the Startup folders, one for the lists in the registry. Gone by themselves when the person signs out.
+        for name in ["StartupHasBeenRun", "RunStuffHasBeenRun"] {
+            let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\{session}\\{name}");
+            let mut made = HKEY::default();
+            if RegCreateKeyExW(HKEY_CURRENT_USER, &h(&key), None, None, REG_OPTION_VOLATILE, KEY_WRITE, None, &mut made, None).is_ok() {
+                _ = RegCloseKey(made);
+            }
         }
     }
 }

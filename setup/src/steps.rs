@@ -284,7 +284,15 @@ pub fn open_program(again: bool) {
 /// yes ("default on") and for no ("default off"). The program does the switching itself, as the person, and is waited
 /// for, so that it is done before the program is opened.
 pub fn stand_in(yes: bool) {
-    let with = about(if yes { "default on" } else { "default off" });
+    tell(about(if yes { "default on" } else { "default off" }));
+}
+
+/// The same for the third box: the program in place of all of Windows' desktop ("whole on", "whole off").
+pub fn stand_whole(yes: bool) {
+    tell(about(if yes { "whole on" } else { "whole off" }));
+}
+
+fn tell(with: &str) {
     if with.is_empty() {
         return;
     }

@@ -18,9 +18,9 @@ Set-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client" Authenticatio
 cmdkey /generic:TERMSRV/127.0.0.2 /user:"$env:COMPUTERNAME\guest1" /pass:$word | Out-Null
 Set-Content "$at\with.txt" $With
 Set-Content "$at\first.ps1" @'
-$p = Start-Process C:\shell\Dockt-Setup.exe "/quiet","/nostart","/default" -PassThru; $p.WaitForExit(120000) | Out-Null; "setup $($p.ExitCode)" | Add-Content C:\shell\first.log
+$p = Start-Process C:\shell\Dockt-Setup.exe "/quiet","/nostart","/default","/whole" -PassThru; $p.WaitForExit(120000) | Out-Null; "setup $($p.ExitCode)" | Add-Content C:\shell\first.log
 $key = "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon"
-Set-ItemProperty $key Shell ('"C:\Program Files\Dockt\Dockt.exe" ' + (Get-Content C:\shell\with.txt -Raw)).Trim()
+# The installer's third box has written the value: Dockt in place of Windows' desktop.
 "shell value: $((Get-ItemProperty $key).Shell)" | Add-Content C:\shell\first.log
 # Two things that start with Windows: one by the list in the registry, one by the Startup folder.
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" probe 'cmd.exe /c echo list>>C:\shell\ran.txt'
@@ -52,10 +52,11 @@ SignOut
 Unregister-ScheduledTask first -Confirm:$false
 $low = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive
 Register-ScheduledTask probe -Principal $low -Trigger $when -Settings $how -Action (New-ScheduledTaskAction -Execute powershell -Argument "-ExecutionPolicy Bypass -WindowStyle Hidden -File C:\shell\shell-probe.ps1") | Out-Null
-foreach ($phase in 1..3) {
+foreach ($phase in 1..4) {
   Remove-Item "$at\probe.txt", "$at\ran.txt" -ErrorAction SilentlyContinue
   Set-Content "$at\phase.txt" $phase
   if ($phase -eq 3) { Set-Content "C:\Users\guest1\AppData\Local\Dockt\shell.txt" "9.0.0 2" }
+  if ($phase -eq 4) { Set-Content "C:\Users\guest1\AppData\Local\Dockt\shell.txt" "9.0.0 0" }
   SignIn
   foreach ($t in 1..300) { if (Test-Path "$at\probe.txt") { break }; if ($t -eq 10) { Shot "outside-$phase" }; Start-Sleep 1 }
   SignOut

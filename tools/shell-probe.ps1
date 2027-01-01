@@ -24,6 +24,7 @@ public class W {
   public static bool Seen(string c) { var h = FindWindowW(c, null); return h != IntPtr.Zero && IsWindowVisible(h); }
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
   public static void Show(string c, int how) { ShowWindow(FindWindowW(c, null), how); }
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
   public static int Pid(IntPtr h) { uint id; GetWindowThreadProcessId(h, out id); return (int)id; }
   public static int PidOf(string c) { return Pid(FindWindowW(c, null)); }
   public static string Owner(IntPtr h) { try { return Process.GetProcessById(Pid(h)).ProcessName; } catch { return "?"; } }
@@ -60,13 +61,16 @@ if ($phase -eq "1") {
   [W]::Show("Notepad", 3); Start-Sleep 2
   Say "notepad at its largest: $([W]::Place('Notepad'))"; Shot "1-2-notepad-large"
   [W]::Show("Notepad", 6); Start-Sleep 2
-  Say "notepad made small: $([W]::Place('Notepad'))"; Shot "1-3-notepad-small"
+  Say "notepad made small: $([W]::Place('Notepad')), arrangement $([W]::GetSystemMetrics(56))"; Shot "1-3-notepad-small"
   [W]::Show("Notepad", 9)
   Start-Process explorer.exe; Start-Sleep 8
   State "after explorer.exe (a folder is meant)"
   Say "a folder window: $([W]::Is('CabinetWClass'))"; Shot "1-4-folder"
-  Start-Process "ms-settings:display"; Start-Sleep 30
+  Start-Process "ms-settings:display"
+  foreach ($t in 1..60) { if ([W]::Is('ApplicationFrameWindow')) { Say "Settings has its frame after $($t / 2) s"; break }; Start-Sleep -Milliseconds 500 }
+  Start-Sleep 15
   State "after Settings"
+  Say "what started with Windows: $((Get-Content C:\shell\ran.txt) -join ', ')"
   Say "Settings in a frame: $([W]::Is('ApplicationFrameWindow'))"
   Say ([W]::All($false)); Shot "1-5-settings"
   Start-Sleep 20; State "a while later"; Shot "1-6-later"
@@ -85,6 +89,16 @@ if ($phase -eq "3") {
   # Dockt did not stay up twice before: Windows' own desktop is started in its place.
   Start-Sleep 30
   State "after two failed starts"; Shot "3-2-failed"
+  # For comparing: Settings beside Windows' own desktop.
+  Start-Process "ms-settings:display"; Start-Sleep 20; Shot "3-3-settings"
+  Say "processes: $(Procs)"
+}
+if ($phase -eq "4") {
+  # Dockt is removed while it is the desktop: Windows' own has to come, now and at the next sign-in.
+  Start-Process "$env:ProgramFiles\Dockt\Uninstall.exe" "/quiet"
+  Start-Sleep 40
+  State "after removing Dockt"; Shot "4-2-removed"
+  Say "shell value: '$((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon').Shell)', Dockt's files there: $(Test-Path "$env:ProgramFiles\Dockt\Dockt.exe")"
   Say "processes: $(Procs)"
 }
 "done" | Set-Content C:\shell\probe.txt
