@@ -36,6 +36,10 @@ struct Ear {
 thread_local!(static EAR: RefCell<Ear> = RefCell::default());
 /// What was found out before, for each program.
 static KNOWN: std::sync::Mutex<Vec<(String, Sign)>> = std::sync::Mutex::new(Vec::new());
+/// Where Dockt stands in for Windows' desktop, the window programs take for the taskbar is ours for good, and these are
+/// the signs they have put up with it.
+static STANDING: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static SIGNS: std::sync::Mutex<Vec<Sign>> = std::sync::Mutex::new(Vec::new());
 /// One press at a time.
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -91,6 +95,13 @@ unsafe extern "system" fn ear(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
                 && let Some((what, sign, flags)) = read(data)
             {
                 heard(what, sign, flags);
+                // No taskbar of Windows to hand it on to: here it is kept, and the program is told that all is well.
+                if STANDING.load(std::sync::atomic::Ordering::Relaxed) == window.0 as isize {
+                    if let Ok(mut signs) = SIGNS.lock() {
+                        *signs = EAR.with_borrow(|e| e.signs.clone());
+                    }
+                    return LRESULT(1);
+                }
                 let answer = on(message);
                 // The sign stands there already, and the taskbar takes it no second time: for the program that is well.
                 return if what == 0 { LRESULT(1) } else { answer };
@@ -191,6 +202,37 @@ fn press_on(sign: &Sign, right: bool, twice: bool, at: POINT) {
 }
 
 /// Does what a press on the program's own sign by the clock does. `ids`: its processes, `path`: its file.
+/// The window programs take for the taskbar, for as long as Dockt stands in for Windows' desktop. On the thread that
+/// calls, which has to let messages through. Every program is asked to put up its sign anew.
+pub fn stand() {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let class = WNDCLASSW { lpfnWndProc: Some(ear), hInstance: instance, lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
+        RegisterClassW(&class);
+        let Ok(own) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None) else { return };
+        // Seen, though there is nothing of it: programs wait for the taskbar to show before they begin.
+        _ = ShowWindow(own, SW_SHOWNA);
+        let middle = GetSystemMetrics(SM_CXSCREEN) / 2;
+        EAR.with_borrow_mut(|e| *e = Ear { main: 0, signs: Vec::new(), spot: RECT { left: middle - 16, top: 0, right: middle + 16, bottom: 32 } });
+        STANDING.store(own.0 as isize, std::sync::atomic::Ordering::Relaxed);
+        _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Windows' own taskbar comes: ours goes, on the thread that made it.
+pub fn sit() {
+    unsafe {
+        let own = STANDING.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if own != 0 {
+            _ = DestroyWindow(HWND(own as _));
+            _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(GetModuleHandleW(None).unwrap_or_default().into()));
+        }
+        if let Ok(mut signs) = SIGNS.lock() {
+            signs.clear();
+        }
+    }
+}
+
 pub fn press(ids: Vec<u32>, path: String, right: bool) {
     use std::sync::atomic::Ordering;
     if BUSY.swap(true, Ordering::Relaxed) {
@@ -215,9 +257,15 @@ fn go(ids: &[u32], path: &str, right: bool) {
         EAR.with_borrow_mut(|e| *e = Ear { main, signs: Vec::new(), spot: RECT { left: middle - 16, top: area.top, right: middle + 16, bottom: area.top + 32 } });
         // ---- the ear
         let instance: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let class = WNDCLASSW { lpfnWndProc: Some(ear), hInstance: instance, lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
-        RegisterClassW(&class);
-        let own = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None).ok();
+        // Where ours stands for good, the signs are known already.
+        let standing = STANDING.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        let own = if standing {
+            None
+        } else {
+            let class = WNDCLASSW { lpfnWndProc: Some(ear), hInstance: instance, lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
+            RegisterClassW(&class);
+            CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None).ok()
+        };
         if let Some(own) = own {
             _ = SetWindowPos(own, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -229,11 +277,14 @@ fn go(ids: &[u32], path: &str, right: bool) {
                 Some(sign)
             }
             None => {
-                let back = RegisterWindowMessageW(w!("TaskbarCreated"));
-                for window in windows_of(ids) {
-                    _ = SendNotifyMessageW(HWND(window as _), back, WPARAM(0), LPARAM(0));
+                let of = |signs: &[Sign]| signs.iter().filter(|s| ids.contains(&pid(HWND(s.window as _)))).min_by_key(|s| s.hidden).copied();
+                let find = || if standing { SIGNS.lock().ok().and_then(|s| of(&s)) } else { EAR.with_borrow(|e| of(&e.signs)) };
+                if find().is_none() {
+                    let back = RegisterWindowMessageW(w!("TaskbarCreated"));
+                    for window in windows_of(ids) {
+                        _ = SendNotifyMessageW(HWND(window as _), back, WPARAM(0), LPARAM(0));
+                    }
                 }
-                let find = || EAR.with_borrow(|e| e.signs.iter().filter(|s| ids.contains(&pid(HWND(s.window as _)))).min_by_key(|s| s.hidden).copied());
                 until(1000, || find().is_some());
                 // Its manner comes right after it.
                 until(150, || find().is_some_and(|s| s.manner > 0));
@@ -307,8 +358,8 @@ fn go(ids: &[u32], path: &str, right: bool) {
         }
         if let Some(own) = own {
             _ = DestroyWindow(own);
+            _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(instance));
         }
-        _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(instance));
     }
 }
 

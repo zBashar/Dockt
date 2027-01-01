@@ -84,7 +84,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 179] = [
+const FIND: [(&str, usize); 180] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -102,7 +102,7 @@ const FIND: [(&str, usize); 179] = [
     ("Show the dock", 2), ("Auto-hide", 2), ("Start button", 2), ("Icon size", 2), ("Magnify on hover", 2), ("Spacing", 2), ("Icon style", 2), ("Lock position", 2), ("Move to the left", 2), ("Move to the right", 2),
     ("Show music player", 3), ("Compact music player", 3), ("Match album colour", 3), ("Show player icon", 3), ("Lyrics (lrclib.net)", 3), ("Show timers and alerts", 3), ("Hide music player when paused", 3),
     ("Notch widgets", 4), ("Weather", 4), ("Currency", 4), ("Desktop widgets", 12), ("Widget spacing", 12), ("Widget size", 12), ("Timer", 12), ("Notes", 12),
-    ("Replace the Windows taskbar", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
+    ("Replace the Windows taskbar", 5), ("Replace the Windows desktop at sign-in", 5), ("Windows key opens Dockt", 5), ("Alt+Tab switcher", 5), ("Start with Windows", 5), ("Animations", 5), ("Test versions", 5), ("OLED protection", 5), ("Notifications and login codes", 5), ("Import pins from Windows", 5),
     ("Language", 6), ("Check for updates", 7), ("Copy motion report", 7), ("Restart Dockt", 7), ("Quit Dockt", 7),
     ("Left click", 13), ("Middle click", 13), ("Right click", 13), ("Double click", 13), ("Show", 13), ("One icon per window", 13), ("Lock icons", 13), ("Icon opacity", 13), ("Shadow", 13), ("Reflection", 13),
     ("Show names on hover", 13), ("Text size", 13), ("Show previews on hover", 13), ("Preview size", 13), ("Alignment", 13), ("Offset", 13), ("Layer", 13), ("Keep windows off the dock", 13), ("Show or hide shortcut", 13),
@@ -118,7 +118,7 @@ const FIND: [(&str, usize); 179] = [
     ("Add another dock", 17), ("Apps on this dock", 17), ("Show the background", 17),
 ];
 /// What else people call a setting.
-const ALSO: [(&str, &str); 44] = [
+const ALSO: [(&str, &str); 45] = [
     ("Colour", "color,accent,hue,لون"), ("Match album colour", "color"), ("Dark", "night,black,theme,mode,ليلي,اسود"), ("Light", "white,theme,mode,نهاري,ابيض"), ("Style", "theme,skin,appearance,look,ثيم,شكل,مظهر"),
     ("See-through", "transparent,transparency,opacity,glass,شفاف,شفافيه,زجاج"), ("Corner roundness", "radius,rounded corners,حواف,دائري"), ("Motion speed", "animation,duration,حركه,سرعه"), ("Animations", "motion,effects,حركه,تاثيرات"),
     ("Padding", "gap,margin,spacing,space,فراغ,هوامش,تباعد"), ("Space between icons", "gap,padding,spacing,فراغ"), ("Spacing", "gap,padding,فراغ"), ("Distance from the edge", "gap,margin,offset,هامش"), ("Distance from the top", "gap,margin,هامش"), ("Between windows", "gap,padding,فراغ"), ("Widget spacing", "gap,padding,فراغ"), ("Space between columns", "gap,padding,فراغ"),
@@ -126,11 +126,11 @@ const ALSO: [(&str, &str); 44] = [
     ("Start with Windows", "startup,boot,autostart,launch at login,sign in,اقلاع,بدء"), ("Check for updates", "update,upgrade,version,تحديث,نسخه"), ("Quit Dockt", "exit,close,uninstall,turn off,اغلاق,خروج"), ("Language", "arabic,english,عربي,انجليزي"), ("Restart Dockt", "relaunch,reload"),
     ("Window tiling", "snap,split,arrange,grid,تقسيم,ترتيب"), ("Tiling", "snap,split,arrange,grid,تقسيم"), ("Active window outline", "border,frame,focus,حدود"), ("Keyboard shortcuts", "hotkeys,keys,keybindings,مفاتيح"), ("Never tile", "exclude,ignore,float,استثناء"), ("Hot corners", "screen corners,edges,اركان"),
     ("Wallpapers", "background,picture,صور,خلفيه"), ("Live wallpapers", "moving,animated,video,متحركه"), ("Custom cursor", "mouse,pointer,ماوس,فاره,مؤشر"), ("Cursors", "mouse,pointer,ماوس,فاره,مؤشر"),
-    ("Dockt volume and notification popups", "sound,osd,brightness,صوت,سطوع,اشعارات"), ("Notifications and login codes", "alerts,otp,اشعارات,رمز"), ("Windows key opens Dockt", "start menu,win key,search,قائمه ابدا,بحث"), ("Alt+Tab switcher", "switch windows,task view,تبديل"),
+    ("Dockt volume and notification popups", "sound,osd,brightness,صوت,سطوع,اشعارات"), ("Notifications and login codes", "alerts,otp,اشعارات,رمز"), ("Windows key opens Dockt", "start menu,win key,search,قائمه ابدا,بحث"), ("Replace the Windows desktop at sign-in", "shell,explorer,native,take over,سطح المكتب"), ("Alt+Tab switcher", "switch windows,task view,تبديل"),
     ("Weather", "temperature,forecast,حراره"), ("Prayer times", "salah,salat,azan,adhan,namaz,اذان,صلوات,قبله"), ("Backup", "export,import,save settings,نسخه احتياطيه,تصدير"),
 ];
 /// The kinds of looks, and the first look of each.
-const SWITCHES: [&str; 32] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside", "Show handle between windows"];
+const SWITCHES: [&str; 33] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside", "Show handle between windows", "Replace the Windows desktop at sign-in"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -490,6 +490,7 @@ impl Edit {
             29 => s.tile_keys_on,
             30 => s.aside,
             31 => s.tile_handle,
+            32 => crate::shell::wanted(),
             _ => starts_with_windows(),
         }
     }
@@ -744,6 +745,8 @@ impl Edit {
                 29 => s.tile_keys_on = !s.tile_keys_on,
                 30 => s.aside = !s.aside,
                 31 => s.tile_handle = !s.tile_handle,
+                // Dockt in place of Windows' whole desktop, from the next sign-in on.
+                32 => crate::shell::set(!crate::shell::wanted()),
                 // The notch hangs from the top edge, so it brings the bar there.
                 26 => {
                     s.notch = !s.notched();
@@ -1065,7 +1068,7 @@ impl Edit {
             desk_page::PAGE => self.desk_page(),
             5 => {
                 self.label("Replace in Windows", HEAD);
-                let y = self.switches(&[(5, 0), (4, 0), (3, 0), (24, 0)], HEAD + 24.);
+                let y = self.switches(&[(5, 0), (32, 0), (4, 0), (3, 0), (24, 0)], HEAD + 24.);
                 self.label("General", y + 8.);
                 let y = self.switches(&[(13, 0), (7, 0), (21, 0), (19, 0)], y + 32.);
                 self.label("Display", y + 8.);

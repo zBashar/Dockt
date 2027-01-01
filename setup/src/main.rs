@@ -3,7 +3,8 @@
 //!   Name-Setup.exe             shows a window with one button and installs
 //!   Name-Setup.exe /quiet      installs without a window. /nostart: does not open the program afterwards
 //!                              /default or /nodefault: the program stands in for its part of Windows, or does
-//!                              not. Without either, that is left as it is
+//!                              not. Without either, that is left as it is. /whole or /nowhole: the same
+//!                              for a program that can stand in for all of Windows' desktop
 //!   Uninstall.exe              asks, then removes. /quiet: without asking. /all: the settings go too
 //!
 //!   Uninstall.exe /update     looks for a newer version and installs it. A task of Windows comes round for that every five minutes
@@ -58,6 +59,9 @@ fn main() {
             (false, false) => steps::install(&files, None).map(|_| {
                 if has("/default") || has("/nodefault") {
                     steps::stand_in(has("/default"));
+                }
+                if has("/whole") || has("/nowhole") {
+                    steps::stand_whole(has("/whole"));
                 }
                 if !has("/nostart") {
                     steps::open_program(false)

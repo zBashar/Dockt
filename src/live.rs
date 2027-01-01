@@ -222,6 +222,10 @@ fn places() -> Vec<RECT> {
 fn behind_the_icons() -> Option<HWND> {
     unsafe {
         let desktop = FindWindowW(w!("Progman"), None).ok()?;
+        // Dockt's own desktop, where it stands in for the one of Windows: the wallpaper lies right in it.
+        if crate::shell::alone() {
+            return Some(desktop);
+        }
         _ = SendMessageTimeoutW(desktop, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
         // Newer Windows 11: the picture of the desktop and the icons are both inside the desktop's own window. Ours
         // goes in there too, between the two.

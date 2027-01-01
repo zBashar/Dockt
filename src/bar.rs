@@ -56,6 +56,7 @@ const WM_RESTED: u32 = WM_APP + 97;
 const WM_REVIVE: u32 = WM_APP + 154;
 /// Something came to the front: look whether it fills the screen.
 const WM_FULL: u32 = WM_APP + 98;
+const WM_DESK: u32 = WM_APP + 96;
 /// The open programs are known anew. And whether they are being asked for: 0 no, 1 yes, 2 once more.
 const WM_TASKS: u32 = WM_APP + 151;
 static ASKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -311,6 +312,15 @@ fn shelve(paths: Vec<String>) {
         b.held = true;
         b.redraw();
     });
+}
+
+/// The menu of Dockt at the mouse, for a press on the desktop where it is Dockt's own. Asked from another thread.
+pub fn desk_menu() {
+    unsafe {
+        if let Ok(bar) = FindWindowW(CLASS, None) {
+            _ = PostMessageW(Some(bar), WM_DESK, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 
 /// The menu of Dockt, for the notch.
@@ -944,7 +954,7 @@ impl Bar {
                 // The notch hides: windows have all of the screen, and only its very edge hears the mouse.
                 if self.registered {
                     let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
-                    SHAppBarMessage(ABM_REMOVE, &mut data);
+                    crate::shell::appbar(ABM_REMOVE, &mut data);
                     self.registered = false;
                 }
                 _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, GetSystemMetrics(SM_CXSCREEN), (3. * scale).ceil() as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -956,18 +966,18 @@ impl Bar {
             let (wide, tall) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
             if !self.registered {
-                SHAppBarMessage(ABM_NEW, &mut data);
+                crate::shell::appbar(ABM_NEW, &mut data);
                 self.registered = true;
             }
             data.uEdge = if self.settings.top { ABE_TOP } else { ABE_BOTTOM };
             data.rc = if self.settings.top { RECT { left: 0, top: 0, right: wide, bottom: high } } else { RECT { left: 0, top: tall - high, right: wide, bottom: tall } };
-            SHAppBarMessage(ABM_QUERYPOS, &mut data);
+            crate::shell::appbar(ABM_QUERYPOS, &mut data);
             if self.settings.top {
                 data.rc.bottom = data.rc.top + high;
             } else {
                 data.rc.top = data.rc.bottom - high;
             }
-            SHAppBarMessage(ABM_SETPOS, &mut data);
+            crate::shell::appbar(ABM_SETPOS, &mut data);
             let r = data.rc;
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
@@ -979,7 +989,7 @@ impl Bar {
     fn unplace(&mut self) {
         if self.registered {
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+            unsafe { crate::shell::appbar(ABM_REMOVE, &mut data) };
             self.registered = false;
         }
     }
@@ -2571,8 +2581,9 @@ const DESKTOP_AGAIN: usize = 77;
 /// What Windows' desktop forgets when it ends and starts again: that its taskbar is away, which strips of the screen are
 /// ours, and the moving wallpaper that lay in it.
 fn desktop_again() {
-    taskbar::again();
     with(|b| {
+        // Also the first time it comes, where Dockt stood alone until now.
+        b.taskbar();
         b.unplace();
         b.place();
     });
@@ -2908,6 +2919,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     b.menu(act);
                 });
             }
+            WM_DESK => notch_menu(),
             WM_MENU => {
                 with(|b| {
                     let act = b.menu_for.take();
@@ -3245,6 +3257,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_LEAVE => {
+                // The desktop, where it is ours, is free for the run that comes after this one.
+                crate::shell::leave();
                 with(|b| b.leaving = true);
                 last_resort();
                 _ = DestroyWindow(hwnd);
@@ -3305,8 +3319,18 @@ pub fn run() {
         Some("--restore") => {
             crate::cursor::restore();
             crate::tile::sides(true);
-            return taskbar::restore();
+            taskbar::restore();
+            // Dockt is being removed: Windows starts its own desktop again from the next sign-in, and right now where
+            // none is left.
+            crate::shell::set(false);
+            if !taskbar::running() {
+                crate::shell::windows_desktop();
+            }
+            return;
         }
+        // The installer's box "Use Dockt in place of the Windows desktop", and the same switch in the settings: from
+        // the next sign-in.
+        Some(which @ ("--shell-on" | "--shell-off")) => return crate::shell::set(which == "--shell-on"),
         // The installer's box "Use Dockt in place of the Windows taskbar": saved for this person, and a running bar
         // follows at once. Nothing is shown.
         Some(which @ ("--default-on" | "--default-off")) => {
@@ -3345,11 +3369,21 @@ pub fn run() {
     // Windows itself starts the bar: at the sign-in by the task ("--signin"), and later once more by the value under
     // "Run" ("--run"). The second finds the first there and leaves.
     let early = arguments.first().is_some_and(|a| a == "--signin");
+    let by_windows = early || arguments.first().is_some_and(|a| a == "--run");
     crate::began::begin(arguments.first().map_or("", String::as_str));
+    // Started by Windows as its desktop. With Shift held, or after two starts that did not last, Windows' own comes.
+    if arguments.first().is_some_and(|a| a == "--shell") && !crate::shell::asked() {
+        return crate::began::done("left, Windows' own desktop was started");
+    }
     if early && !wanted_at_sign_in() {
         return crate::began::done("left, not wanted at the sign-in");
     }
-    if (early || arguments.first().is_some_and(|a| a == "--run")) && taskbar::running() {
+    // Where Dockt is the desktop, Windows starts it as that, and the task has nothing to do. After Windows' own desktop
+    // was asked for, Dockt comes again only when somebody starts it.
+    if early && crate::shell::wanted() || by_windows && crate::shell::off_today() {
+        return crate::began::done("left, Dockt is the desktop or Windows' own was asked for");
+    }
+    if by_windows && taskbar::running() {
         return crate::began::done("left, a bar is there");
     }
     crate::look::early();
@@ -3510,6 +3544,8 @@ pub fn run() {
         crate::cursor::tidy(bar.settings.cursors);
         // Always, since what it gives back can be switched on later.
         taskbar::guard();
+        // Where Dockt was started in place of Windows' desktop, it is the desktop from here on.
+        crate::shell::stand();
         bar.taskbar();
         crate::began::step("taskbar away");
         bar.place();

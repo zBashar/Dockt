@@ -32,13 +32,15 @@ struct State {
     ticked: bool,
     /// The second box, only when installing a program that can stand in for a part of Windows: whether it does.
     in_place: bool,
+    /// The third box, for a program that can stand in for all of Windows' desktop: whether it does.
+    whole: bool,
     /// The program was here already, so this is an update.
     again: bool,
     arabic: bool,
     dark: bool,
     accent: u32,
     error: String,
-    /// 1 the button, 2 the box, 3 the second box.
+    /// 1 the button, 2 the box, 3 the second box, 4 the third.
     under_mouse: u8,
     /// Everything that moves, each from 0 to 1: the window coming in, the words of a stage coming in, the mouse on the
     /// button and on the box, the tick. They glide to where they should be, a step every frame.
@@ -49,6 +51,8 @@ struct State {
     tick: f32,
     on_second: f32,
     second_tick: f32,
+    on_third: f32,
+    third_tick: f32,
     /// The button is held down, and how far it has gone in.
     held: bool,
     press: f32,
@@ -79,6 +83,8 @@ impl State {
         glide(&mut self.tick, self.ticked as u8 as f32, rule::ARRIVE);
         glide(&mut self.on_second, (self.under_mouse == 3) as u8 as f32, rule::HOVER);
         glide(&mut self.second_tick, self.in_place as u8 as f32, rule::ARRIVE);
+        glide(&mut self.on_third, (self.under_mouse == 4) as u8 as f32, rule::HOVER);
+        glide(&mut self.third_tick, self.whole as u8 as f32, rule::ARRIVE);
         glide(&mut self.press, self.held as u8 as f32, rule::PRESS);
         moving
     }
@@ -150,7 +156,7 @@ fn row_top(row: i32) -> i32 {
 }
 /// A program with a second box gets the room for it.
 fn high() -> i32 {
-    let rows = if about("default").is_empty() { 1 } else { 2 };
+    let rows = 1 + !about("default").is_empty() as i32 + !about("whole").is_empty() as i32;
     row_top(rows) - rule::BETWEEN_ROWS + rule::PART + rule::BUTTON.1 + rule::EDGE
 }
 
@@ -222,6 +228,21 @@ fn has_second(s: &State) -> bool {
 fn second_text(s: &State) -> String {
     let arabic = about("default ar");
     (if s.arabic && !arabic.is_empty() { arabic } else { about("default") }).to_string()
+}
+
+/// The third box sits under the second, or in its row where there is no second.
+fn third_place(hwnd: HWND, s: &State) -> RECT {
+    place(hwnd, s, rule::EDGE, row_top(1 + !about("default").is_empty() as i32), WIDE - 2 * rule::EDGE, rule::BOX_ROW)
+}
+
+/// As the second: only at a first installing.
+fn has_third(s: &State) -> bool {
+    s.stage == Stage::Asking && matches!(s.job, Job::Install(_)) && !s.again && !about("whole").is_empty()
+}
+
+fn third_text(s: &State) -> String {
+    let arabic = about("whole ar");
+    (if s.arabic && !arabic.is_empty() { arabic } else { about("whole") }).to_string()
 }
 
 fn has_box(s: &State) -> bool {
@@ -316,6 +337,9 @@ fn paint(hwnd: HWND, s: &State) {
         if has_second(s) {
             tick_box(second_place(hwnd, s), row_top(1), &second_text(s), s.on_second, s.second_tick);
         }
+        if has_third(s) {
+            tick_box(third_place(hwnd, s), row_top(1 + !about("default").is_empty() as i32), &third_text(s), s.on_third, s.third_tick);
+        }
         if s.stage != Stage::Working {
             // The button changes its shade under the mouse and goes in a little while it is held.
             let mut button = button_place(hwnd, s);
@@ -385,12 +409,12 @@ fn go(hwnd: HWND) {
         let s = state.as_mut()?;
         match s.stage {
             Stage::Asking => {
-                let has_second_now = has_second(s);
+                let (has_second_now, has_third_now) = (has_second(s), has_third(s));
                 s.stage = Stage::Working;
                 (s.arrived, s.began) = (0.0, std::time::Instant::now());
                 Some(match &s.job {
-                    Job::Install(files) => (Some(files.clone()), s.ticked, has_second_now.then_some(s.in_place)),
-                    Job::Remove => (None, s.ticked, None),
+                    Job::Install(files) => (Some(files.clone()), s.ticked, (has_second_now.then_some(s.in_place), has_third_now.then_some(s.whole))),
+                    Job::Remove => (None, s.ticked, (None, None)),
                 })
             }
             Stage::Working => None,
@@ -412,7 +436,14 @@ fn go(hwnd: HWND) {
     let window = hwnd.0 as isize;
     std::thread::spawn(move || {
         let done = match files {
-            Some(files) => steps::install(&files, Some(ticked)).map(|_| in_place.map_or((), steps::stand_in)),
+            Some(files) => steps::install(&files, Some(ticked)).map(|_| {
+                if let Some(yes) = in_place.0 {
+                    steps::stand_in(yes);
+                }
+                if let Some(yes) = in_place.1 {
+                    steps::stand_whole(yes);
+                }
+            }),
             None => steps::remove(ticked),
         };
         let error = Box::into_raw(Box::new(done.err().unwrap_or_default()));
@@ -441,7 +472,7 @@ extern "system" fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPAR
         WM_MOUSEMOVE => {
             let changed = STATE.with_borrow_mut(|s| {
                 let s = s.as_mut()?;
-                let now = if s.stage != Stage::Working && inside(&button_place(hwnd, s), x, y) { 1 } else if has_box(s) && inside(&box_place(hwnd, s), x, y) { 2 } else if has_second(s) && inside(&second_place(hwnd, s), x, y) { 3 } else { 0 };
+                let now = if s.stage != Stage::Working && inside(&button_place(hwnd, s), x, y) { 1 } else if has_box(s) && inside(&box_place(hwnd, s), x, y) { 2 } else if has_second(s) && inside(&second_place(hwnd, s), x, y) { 3 } else if has_third(s) && inside(&third_place(hwnd, s), x, y) { 4 } else { 0 };
                 (now != std::mem::replace(&mut s.under_mouse, now)).then_some(())
             });
             let mut leaving = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -472,6 +503,10 @@ extern "system" fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPAR
                 if has_second(s) && inside(&second_place(hwnd, s), x, y) {
                     s.in_place = !s.in_place;
                     return Some(3);
+                }
+                if has_third(s) && inside(&third_place(hwnd, s), x, y) {
+                    s.whole = !s.whole;
+                    return Some(4);
                 }
                 None
             });
@@ -545,10 +580,12 @@ pub fn run(job: Job) {
         };
         let arabic = crate::arabic();
         let in_place = about("default ticked") != "no";
+        // The other way round: all of Windows' desktop is given up only by somebody who ticks it.
+        let whole = about("whole ticked") == "yes";
         let mut moves = BOOL(1);
         _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut moves as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
         let moves = moves.as_bool();
-        STATE.set(Some(State { job, stage: Stage::Asking, ticked, in_place, on_second: 0.0, second_tick: in_place as u8 as f32, held: false, press: 0.0, moves, again, arabic, dark, accent, error: String::new(), under_mouse: 0, opened: 0.0, arrived: 0.0, on_button: 0.0, on_box: 0.0, tick: ticked as u8 as f32, began: std::time::Instant::now() }));
+        STATE.set(Some(State { job, stage: Stage::Asking, ticked, in_place, whole, on_second: 0.0, second_tick: in_place as u8 as f32, on_third: 0.0, third_tick: whole as u8 as f32, held: false, press: 0.0, moves, again, arabic, dark, accent, error: String::new(), under_mouse: 0, opened: 0.0, arrived: 0.0, on_button: 0.0, on_box: 0.0, tick: ticked as u8 as f32, began: std::time::Instant::now() }));
 
         let module = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW {

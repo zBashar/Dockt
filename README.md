@@ -6,7 +6,7 @@
 song, and opens into everything you reach for. The dock holds your programs and folders, the Windows key opens a search, and windows
 can arrange themselves. It comes in eight styles, light or dark, in any colour.
 
-[Get it](#get-it) · [What it does](#what-it-does) · [Your taskbar is safe](#your-taskbar-is-safe) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
+[Get it](#get-it) · [What it does](#what-it-does) · [Your taskbar is safe](#your-taskbar-is-safe) · [The whole desktop](#dockt-as-the-whole-desktop) · [Good to know](#good-to-know) · [Build it](#build-it) · [More tools](#more-tools)
 
 ## Get it
 
@@ -39,6 +39,20 @@ For Windows 11, 64-bit and ARM. Dockt updates itself and keeps your settings.
 Windows' own taskbar is only put away while Dockt runs. It comes back when Dockt quits, crashes, is killed or is removed, and
 `Dockt.exe --restore` brings it back by hand. Every change to Dockt is checked for exactly this on real Windows machines before it goes out.
 
+## Dockt as the whole desktop
+
+Dockt can stand in for all of Windows' desktop, not only its taskbar: tick "Use Dockt in place of the Windows desktop" in
+the setup, or switch on "Replace the Windows desktop at sign-in" in the settings. From the next sign-in Windows starts Dockt
+where it would start its own desktop, so Dockt is there in half a second and nothing of Windows' desktop runs behind it.
+Dockt then keeps the icons by the clock, starts the programs that start with Windows and leaves room for the bar and the dock.
+
+Settings and apps from the Store need Windows' own desktop to be shown. When you open one, Dockt starts it underneath, out
+of sight, and keeps it until you sign out. Icons on the desktop come with it.
+
+Windows' own desktop comes back by itself when Dockt quits, is ended, does not stay up twice in a row, or is removed. Holding
+Shift while signing in starts it for that one time. The sign-in screen, Ctrl+Alt+Del and the questions about administrator
+rights are Windows' own, always.
+
 ## Good to know
 
 - On more than one screen the notch and the dock are on the main one; the others show the clock. Tiling works on all of them.
@@ -57,6 +71,7 @@ and tried on real Windows by `.github/workflows/build.yml` and `tools/try.ps1`.
 - `src/dock.rs` the dock, `src/stack.rs` its folders and the Recycle Bin
 - `src/tile.rs` window tiling
 - `src/taskbar.rs` putting Windows' taskbar away and always bringing it back
+- `src/shell.rs` Dockt in place of Windows' whole desktop, and the ways back
 - `src/tasks.rs` pinned programs and open windows, and their icons
 - `src/switch.rs` Alt+Tab with live cards, and the watcher of the Alt and Windows keys
 - `src/find.rs` the search on the Windows key: programs, settings, files, sums, timers

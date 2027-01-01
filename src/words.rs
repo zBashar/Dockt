@@ -1130,6 +1130,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Alt+Tab switcher", "مبدّل Alt+Tab"),
     ("Windows key opens Dockt", "مفتاح Windows يفتح Dockt"),
     ("Replace the Windows taskbar", "استبدال شريط مهام Windows"),
+    ("Replace the Windows desktop at sign-in", "استبدال سطح مكتب Windows عند تسجيل الدخول"),
     ("Lyrics (lrclib.net)", "كلمات الأغنية (lrclib.net)"),
     ("Notifications and login codes", "الإشعارات ورموز الدخول"),
     ("Show the dock", "إظهار شريط الإرساء"),

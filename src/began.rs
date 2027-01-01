@@ -20,7 +20,7 @@ fn whole(t: FILETIME) -> u64 {
     (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
 
-fn signed_in() -> Option<u64> {
+pub fn signed_in() -> Option<u64> {
     unsafe {
         let (mut at, mut size) = (windows::core::PWSTR::null(), 0u32);
         WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfo, &mut at, &mut size).ok()?;
