@@ -23,7 +23,8 @@ pub const WM_STATE: u32 = WM_APP + 110;
 const WM_CHOSEN: u32 = WM_APP + 111;
 /// The settings changed: the look is read again.
 pub const WM_READ: u32 = WM_APP + 112;
-const WM_MOUSELEAVE: u32 = 0x02A3;
+/// The keyboard came to a card that nobody pressed.
+const WM_UNASKED: u32 = WM_APP + 113;
 
 /// The timers of a card: its movement, its own news, the look whether the desktop came over it, the screens.
 const MOVES: usize = 1;
@@ -75,7 +76,7 @@ impl Knob {
     fn step(self, value: f32) -> f32 {
         let (_, _, from, to) = self.about();
         let step = match self { Knob::Gap | Knob::Round => 1., Knob::Size => 0.02, _ => 0.05 };
-        ((value / step).round() * step).clamp(from, to)
+        ((value / step).round() * step).between(from, to)
     }
 }
 const KNOBS: [Knob; 4] = [Knob::Size, Knob::Round, Knob::Clear, Knob::Text];
@@ -153,7 +154,7 @@ impl Styles {
                     if what == "colour" {
                         own.colour = Some(u32::from_str_radix(v, 16).ok());
                     } else if let (Some(n), Ok(v)) = (KNOBS.iter().position(|k| k.about().0 == what), v.parse::<f32>()) {
-                        own.knobs[n] = Some(v.clamp(KNOBS[n].about().2, KNOBS[n].about().3));
+                        own.knobs[n] = Some(v.between(KNOBS[n].about().2, KNOBS[n].about().3));
                     }
                 }
                 _ => {}
@@ -204,12 +205,18 @@ struct Desk {
     gap: i32,
     widgets: Vec<Widget>,
     drag: Option<Drag>,
+    /// How the screens are now, and how all stood with every other way they have been: a game that turns the screen smaller or
+    /// a screen pulled out for a while must not cost anybody their order.
+    screens: String,
+    known: Vec<(String, Vec<(usize, i32, i32)>)>,
     /// The card that has grown to show more, and where all stood before: there they go back to.
     open: Option<(HWND, Vec<R>)>,
 }
 
 thread_local! {
     static THE: RefCell<Option<Desk>> = const { RefCell::new(None) };
+    /// The card that was pressed for the keyboard.
+    static ASKED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Desk) -> R) -> Option<R> {
@@ -248,16 +255,68 @@ fn size_of_card(kind: usize, size: f32, scale: f32, gap: i32, grown: bool) -> (i
     (w, if KINDS[kind].3 || grown { 2 * low + gap } else { low })
 }
 
+fn known_file() -> String {
+    join(&folder(), "desk-screens.txt")
+}
+
+/// The screens there are, each with its place, its size and its scale.
+fn screens() -> String {
+    unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, to: LPARAM) -> windows::core::BOOL {
+        let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut dpi, mut other) = (96, 96);
+        unsafe {
+            _ = GetMonitorInfoW(m, &mut about);
+            _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(m, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dpi, &mut other);
+            let r = about.rcMonitor;
+            (*(to.0 as *mut Vec<String>)).push(format!("{},{},{},{},{dpi}", r.left, r.top, r.right, r.bottom));
+        }
+        true.into()
+    }
+    let mut all: Vec<String> = Vec::new();
+    unsafe { _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize)) };
+    all.sort();
+    all.join(" ")
+}
+
 impl Desk {
-    fn save(&self) {
+    /// The screens are others now: all goes to where it stood when they were like this before.
+    fn moved_in(&mut self) {
+        let now = screens();
+        if now.is_empty() || now == self.screens {
+            return;
+        }
+        self.shut();
+        self.screens = now;
+        let Some(stood) = self.known.iter().find(|k| k.0 == self.screens).map(|k| k.1.clone()) else { return };
+        self.gap = self.gap_of(self.styles.gap);
+        for w in &mut self.widgets {
+            if let Some(&(_, x, y)) = stood.iter().find(|s| s.0 == w.card.kind) {
+                let scale = area_of(&place::at(x, y, 100, 100)).1;
+                let (wide, tall) = size_of_card(w.card.kind, self.styles.of(Some(w.card.kind)).size, scale, self.gap, false);
+                w.home = place::at(x, y, wide, tall);
+            }
+        }
+    }
+
+    fn save(&mut self) {
         let mut out = String::new();
+        let stand: Vec<(usize, i32, i32)> = self.widgets.iter().enumerate().map(|(n, w)| {
+            let home = self.open.as_ref().and_then(|o| o.1.get(n)).unwrap_or(&w.home);
+            (w.card.kind, home.l, home.t)
+        }).collect();
+        self.known.retain(|k| k.0 != self.screens);
+        self.known.insert(0, (self.screens.clone(), stand));
+        self.known.truncate(8);
+        let lines: String = self.known.iter().flat_map(|(on, all)| all.iter().map(move |(kind, x, y)| format!("{on}\t{}\t{x}\t{y}\r\n", KINDS[*kind].0))).collect();
+        _ = crate::base::keep(known_file(), lines);
+        out += &format!("screens\t{}\r\n", self.screens);
         for (n, w) in self.widgets.iter().enumerate() {
             // One that has grown does so for a moment only: what is kept is how all stood before.
             let home = self.open.as_ref().and_then(|o| o.1.get(n)).unwrap_or(&w.home);
             let near = (0..SIZES.len()).min_by_key(|n| ((SIZES[*n].1 - w.style.size).abs() * 1000.) as i32).unwrap_or(1);
             out += &format!("{}\t{}\t{}\t{near}\r\n", w.card.name(), home.l, home.t);
         }
-        _ = std::fs::write(file(), out);
+        _ = crate::base::keep(file(), out);
         PRAYS.store(self.widgets.iter().any(|w| w.card.name() == "prayer"), Ordering::Relaxed);
     }
 
@@ -390,7 +449,7 @@ impl Desk {
                     if let Some(r) = self.free(w, h, &icons) {
                         if size.is_some() {
                             self.styles.one[kind].knobs[0] = size;
-                            _ = std::fs::write(look_file(), self.styles.written());
+                            _ = crate::base::keep(look_file(), self.styles.written());
                         }
                         found = Some(r);
                         break;
@@ -819,7 +878,7 @@ fn change(f: impl FnOnce(&mut Styles)) {
             return;
         }
         d.wear();
-        _ = std::fs::write(look_file(), d.styles.written());
+        _ = crate::base::keep(look_file(), d.styles.written());
         if sized {
             d.save();
         }
@@ -849,6 +908,7 @@ fn grant(hwnd: HWND, wish: Wish) {
         Wish::Nothing => {}
         Wish::Grow => _ = with(|d| d.grow(hwnd)),
         Wish::Keys => unsafe {
+            ASKED.set(hwnd.0 as isize);
             _ = SetForegroundWindow(hwnd);
             _ = SetFocus(Some(hwnd));
             with(|d| d.at(hwnd).map(|w| w.keys = true));
@@ -945,7 +1005,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TIMER if w.0 == SCREENS => {
                 _ = KillTimer(Some(hwnd), SCREENS);
                 with(|d| {
+                    d.moved_in();
                     d.lay(true);
+                    // High contrast, dark and light, Windows' colour.
+                    d.wear();
                     d.widgets.iter().for_each(|x| x.fit());
                     d.save();
                 });
@@ -1062,29 +1125,45 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|d| {
                     let Some(x) = d.at(hwnd) else { return };
-                    if x.card.wheel((w.0 >> 16) as i16 as f32 / 120.) {
+                    if x.card.wheel(rolled(w), clicks(w)) {
                         crate::beat::on(hwnd, MOVES);
                         x.redraw();
                     }
                 });
             }
-            WM_SETFOCUS => _ = with(|d| d.at(hwnd).map(|x| x.keys = true)),
+            WM_SETFOCUS if ASKED.get() == hwnd.0 as isize => _ = with(|d| d.at(hwnd).map(|x| x.keys = true)),
+            // Windows gives the keyboard to some window when a program goes. What is typed then must not land in a note.
+            WM_SETFOCUS => _ = PostMessageW(Some(hwnd), WM_UNASKED, WPARAM(0), LPARAM(0)),
+            WM_UNASKED => {
+                if ASKED.get() != hwnd.0 as isize && GetForegroundWindow() == hwnd {
+                    _ = SetForegroundWindow(GetShellWindow());
+                }
+            }
             WM_KILLFOCUS => {
+                // A menu of ours gives it back afterwards, another program doesn't.
+                if w.0 == 0 {
+                    ASKED.set(0);
+                }
                 with(|d| d.at(hwnd).map(|x| {
                     x.keys = false;
                     x.card.leave();
                     x.redraw();
                 }));
             }
-            WM_CHAR => {
+            WM_CHAR if ASKED.get() == hwnd.0 as isize => {
                 with(|d| d.at(hwnd).map(|x| if x.card.letter(w.0 as u32) {
                     x.redraw();
                 }));
             }
-            WM_KEYDOWN => {
+            WM_KEYDOWN if ASKED.get() == hwnd.0 as isize => {
                 let changed = with(|d| d.at(hwnd).is_some_and(|x| x.card.key(&x.canvas, VIRTUAL_KEY(w.0 as u16)))).unwrap_or(false);
                 if changed {
                     grant(hwnd, Wish::Nothing);
+                }
+                // Escape ends the writing, in a note too: the desktop has the keyboard again.
+                if w.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0 {
+                    ASKED.set(0);
+                    _ = SetForegroundWindow(GetShellWindow());
                 }
             }
             WM_RBUTTONUP => {
@@ -1127,7 +1206,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_READ => read(),
-            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
                 // Windows says it several times while it changes the screens.
                 SetTimer(Some(hwnd), SCREENS, 400, None);
             }
@@ -1163,10 +1242,24 @@ pub fn start() {
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&class);
     }
-    let kept = std::fs::read_to_string(file()).unwrap_or_default();
-    let chosen = std::fs::read_to_string(look_file()).ok();
+    let kept = crate::base::words_in(file()).unwrap_or_default();
+    let chosen = crate::base::words_in(look_file()).ok();
     let mut styles = chosen.as_deref().map(Styles::from).unwrap_or_default();
     let mut all = Vec::new();
+    // What stands in the file was laid for these screens; with others, all stands as it did there the last time.
+    let mut known: Vec<(String, Vec<(usize, i32, i32)>)> = Vec::new();
+    for line in crate::base::words_in(known_file()).unwrap_or_default().lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        let [on, kind, x, y] = parts[..] else { continue };
+        let (Some(kind), Ok(x), Ok(y)) = (KINDS.iter().position(|k| k.0 == kind), x.parse::<i32>(), y.parse::<i32>()) else { continue };
+        match known.iter_mut().find(|k| k.0 == on) {
+            Some(k) => k.1.push((kind, x, y)),
+            None => known.push((on.into(), vec![(kind, x, y)])),
+        }
+    }
+    let now = screens();
+    let laid_for = kept.lines().find_map(|l| l.strip_prefix("screens\t")).unwrap_or(&now).to_string();
+    let stood = known.iter().find(|k| laid_for != now && k.0 == now).map(|k| k.1.clone()).unwrap_or_default();
     for line in kept.lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         let [kind, x, y, size] = parts[..] else { continue };
@@ -1177,21 +1270,26 @@ pub fn start() {
         {
             styles.one[kind].knobs[0] = Some(size.1);
         }
-        all.push((kind, x, y));
+        all.push(stood.iter().find(|s| s.0 == kind).copied().unwrap_or((kind, x, y)));
     }
-    let desk = Desk { styles, gap: 0, widgets: Vec::new(), drag: None, open: None };
+    let desk = Desk { styles, gap: 0, widgets: Vec::new(), drag: None, screens: now, known, open: None };
     THE.with(|s| *s.borrow_mut() = Some(desk));
     with(|d| {
         d.gap = d.gap_of(d.styles.gap);
         for (kind, x, y) in all {
             d.add(kind, Some((x, y)));
         }
+        // The weather was asked for before anybody knew of this widget: the bar asks once more, with the times.
+        PRAYS.store(d.widgets.iter().any(|w| w.card.name() == "prayer"), Ordering::Relaxed);
+        if PRAYS.load(Ordering::Relaxed) {
+            reread();
+        }
         if d.widgets.is_empty() {
             return;
         }
         // Everything in line and at one distance, none on the icons, none on another, none on a screen that is gone.
         d.lay(true);
-        _ = std::fs::write(look_file(), d.styles.written());
+        _ = crate::base::keep(look_file(), d.styles.written());
         d.save();
         for w in &mut d.widgets {
             w.now = [w.home.l, w.home.t, w.home.w(), w.home.h()].map(|v| (v as f32, 0.));

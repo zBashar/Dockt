@@ -96,11 +96,11 @@ impl Kept {
 
 fn with<R>(f: impl FnOnce(&mut Kept) -> R) -> R {
     let mut the = THE.lock().unwrap_or_else(|e| e.into_inner());
-    let kept = the.get_or_insert_with(|| Kept::from(&std::fs::read_to_string(file()).unwrap_or_default(), now(), crate::settings::Settings::load().minutes as u64 * 60_000));
+    let kept = the.get_or_insert_with(|| Kept::from(&crate::base::words_in(file()).unwrap_or_default(), now(), crate::settings::Settings::load().minutes as u64 * 60_000));
     let before = kept.clone();
     let out = f(kept);
     if *kept != before {
-        _ = std::fs::write(file(), kept.written());
+        _ = crate::base::keep(file(), kept.written());
     }
     out
 }
@@ -232,7 +232,7 @@ pub fn spoken(length: u64) -> String {
 
 /// What was typed as a length: "12" minutes, "1:30", "1:00:00", "90s", "2h". None: it is no length.
 pub fn read(typed: &str) -> Option<u64> {
-    let typed = typed.trim().to_lowercase();
+    let typed = crate::words::figures(typed).trim().to_lowercase();
     let seconds = if typed.contains(':') {
         let parts: Vec<u64> = typed.split(':').map(|p| p.trim().parse().ok()).collect::<Option<_>>()?;
         if parts.len() > 3 { return None }
@@ -240,7 +240,7 @@ pub fn read(typed: &str) -> Option<u64> {
     } else {
         let end = typed.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(typed.len());
         let number: f64 = typed[..end].parse().ok()?;
-        (number * match typed[end..].trim() { "" | "m" | "min" | "mins" | "minutes" | "د" | "دقيقة" | "دقائق" => 60., "s" | "sec" | "seconds" | "ث" | "ثانية" => 1., "h" | "hour" | "hours" | "س" | "ساعة" => 3600., _ => return None }) as u64
+        (number * match typed[end..].trim() { "" | "m" | "min" | "mins" | "minutes" | "د" | "دقيقة" | "دقائق" | "دقيقه" | "دقايق" => 60., "s" | "sec" | "seconds" | "ث" | "ثانية" | "ثانيه" | "ثواني" | "ثوان" => 1., "h" | "hour" | "hours" | "س" | "ساعة" | "ساعه" | "ساعات" => 3600., _ => return None }) as u64
     };
     (1..=LONGEST / 1000).contains(&seconds).then_some(seconds * 1000)
 }

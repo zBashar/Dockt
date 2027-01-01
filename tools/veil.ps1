@@ -1,5 +1,5 @@
 # An empty window of another program lies over both screens, as overlays do: nobody sees it, but its live picture is black.
-# Windows are carried about and put aside over it on two screens of 1920x1080, as Bashar has them: nothing may turn black,
+# Windows are carried about and put aside over it on two screens of 1920x1080: nothing may turn black,
 # and the windows come back in the order they had.
 param([string]$Exe = ".\Dockt.exe", [string]$Old = "", [string[]]$Kinds = @("clear", "none", "drawn"))
 $ErrorActionPreference = "Continue"

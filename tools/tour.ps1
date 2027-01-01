@@ -66,6 +66,10 @@ foreach ($language in "en", "ar") {
   while ($steps -lt 20 -and (Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -eq $before) { Keys "{TAB}"; Start-Sleep -Milliseconds 200; Keys $(if ($language -eq "ar") { "{LEFT}" } else { "{RIGHT}" }); Start-Sleep -Milliseconds 700; $steps++; "$language ring: $(Ring)" }
   Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -ne $before) "${language}: Tab and an arrow move a knob, after $steps"; Picture "tour-$language-ring-knob" "DocktEdit"
   [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]2, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; Keys "{TAB}"; Keys "{DOWN}"; Keys " "; Start-Sleep 1; Picture "tour-$language-ring-pressed" "DocktEdit"
+  # The list of a hot corner, with the keys alone.
+  [L]::PostMessageW((Window "DocktEdit"), 0x803C, [IntPtr]11, [IntPtr]::Zero) | Out-Null; Start-Sleep 2; foreach ($n in 1..30) { Keys "{TAB}"; Start-Sleep -Milliseconds 150; if ((Ring) -match "Corner\(") { break } }
+  $was = (Get-Content "$env:DOCKT_FOLDER\settings.txt" | Where-Object { $_ -like "corner*" }) -join " "; Keys "{ENTER}"; Start-Sleep -Milliseconds 600; Keys "{DOWN}{DOWN}{DOWN}"; Start-Sleep -Milliseconds 600; "corner list: $(Ring)"; Picture "tour-$language-corner-list" "DocktEdit"
+  Keys "{ENTER}"; Start-Sleep 1; $now = (Get-Content "$env:DOCKT_FOLDER\settings.txt" | Where-Object { $_ -like "corner*" }) -join " "; Check ($now -ne $was -and (Ring) -match "Corner\(") "${language}: the list of a corner is used with the keys alone: $(Ring)"
   Mouse 200 500; Keys "{ESC}"; Start-Sleep 1
   # The menu of an app, and the dock's own one step further.
   [L]::PostMessageW((Window "DocktDock"), 0x8047, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 1

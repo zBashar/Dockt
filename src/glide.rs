@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(fit([800., 600.], [500., 400.], false), (1., [500., 400.]));
         assert_eq!(fit([800., 600.], [1000., 400.], false), (1., [800., 400.]));
         // On its way to the dock it is smaller as a whole, and fills its frame.
-        assert_eq!(fit([800., 600.], [80., 80.], true), (80. / 600., [600., 600.]));
+        assert_eq!(fit([800., 600.], [80., 80.], true), (80. / 600., [80. / (80. / 600.); 2]));
         assert_eq!(fit([800., 600.], [800., 600.], true), (1., [800., 600.]));
     }
 }

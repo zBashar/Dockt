@@ -44,7 +44,6 @@ const WIDE: f32 = 940.;
 const TALL: f32 = 640.;
 /// The sections stand on the left, this wide; what a section holds is on the right of them.
 const SECTIONS: f32 = 200.;
-const WM_MOUSELEAVE: u32 = 0x02A3;
 const LEFT: f32 = SECTIONS + 24.;
 /// As much room as on the left; the scroll bar stands in it, clear of what it moves.
 const RIGHT: f32 = WIDE - 24.;
@@ -85,7 +84,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 145] = [
+const FIND: [(&str, usize); 179] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -110,7 +109,25 @@ const FIND: [(&str, usize); 145] = [
     ("Delay before hiding", 13), ("Delay before showing", 13), ("Effect", 13), ("Only for maximized windows", 13), ("Hide after opening an app", 13), ("Show when an app needs attention", 13), ("When an app starts", 13), ("When an app needs attention", 13), ("Menu size", 13),
     ("Choose an icon", 14), ("Launch options", 14), ("Always run as administrator", 14), ("Hide from the dock", 14), ("Commands on the dock", 14),
     ("Alarms", 15), ("Repeat", 15), ("Backup", 16), ("Restore from a backup", 16), ("Reset", 16), ("Reset everything", 16), ("Battery saver", 5),
+    ("Notch", 1), ("Dock", 2), ("Music player", 3), ("Windows", 5), ("About", 7),
+    ("Match cursors to style", 8), ("Restore Windows cursor", 8),
+    ("Tile new windows", 9), ("Centre a single window on wide screens", 9), ("Use keyboard shortcuts", 9), ("Show handle between windows", 9), ("Active window outline", 9), ("Between windows", 9), ("Screen edges", 9), ("Reset tiling", 9), ("Reset proportions", 9), ("Reset shortcuts", 9),
+    ("Reset appearance", 2), ("Copy diagnostics", 7), ("Buy me a cup of tea", 7),
+    ("Blur", 0), ("Grain", 0), ("Shine", 0), ("Line width", 0), ("Bold text", 0), ("Titles in capitals", 0), ("Keep text readable", 0),
+    ("Reset the dock", 13), ("Hide window previews", 14), ("Hidden apps", 14), ("Automatic backups", 16), ("Save a backup", 16), ("Position on screen", 17), ("Match all widgets", 12),
     ("Add another dock", 17), ("Apps on this dock", 17), ("Show the background", 17),
+];
+/// What else people call a setting.
+const ALSO: [(&str, &str); 44] = [
+    ("Colour", "color,accent,hue,لون"), ("Match album colour", "color"), ("Dark", "night,black,theme,mode,ليلي,اسود"), ("Light", "white,theme,mode,نهاري,ابيض"), ("Style", "theme,skin,appearance,look,ثيم,شكل,مظهر"),
+    ("See-through", "transparent,transparency,opacity,glass,شفاف,شفافيه,زجاج"), ("Corner roundness", "radius,rounded corners,حواف,دائري"), ("Motion speed", "animation,duration,حركه,سرعه"), ("Animations", "motion,effects,حركه,تاثيرات"),
+    ("Padding", "gap,margin,spacing,space,فراغ,هوامش,تباعد"), ("Space between icons", "gap,padding,spacing,فراغ"), ("Spacing", "gap,padding,فراغ"), ("Distance from the edge", "gap,margin,offset,هامش"), ("Distance from the top", "gap,margin,هامش"), ("Between windows", "gap,padding,فراغ"), ("Widget spacing", "gap,padding,فراغ"), ("Space between columns", "gap,padding,فراغ"),
+    ("Auto-hide", "hide the dock,hide automatically,اخفاء الشريط,اختفاء"), ("Magnify on hover", "zoom,enlarge,bigger,تكبير,زوم"), ("Icon size", "bigger icons,larger,scale,تكبير الايقونات"), ("Position", "place,edge,side,مكان"), ("Lock position", "pin,fix,تثبيت"),
+    ("Start with Windows", "startup,boot,autostart,launch at login,sign in,اقلاع,بدء"), ("Check for updates", "update,upgrade,version,تحديث,نسخه"), ("Quit Dockt", "exit,close,uninstall,turn off,اغلاق,خروج"), ("Language", "arabic,english,عربي,انجليزي"), ("Restart Dockt", "relaunch,reload"),
+    ("Window tiling", "snap,split,arrange,grid,تقسيم,ترتيب"), ("Tiling", "snap,split,arrange,grid,تقسيم"), ("Active window outline", "border,frame,focus,حدود"), ("Keyboard shortcuts", "hotkeys,keys,keybindings,مفاتيح"), ("Never tile", "exclude,ignore,float,استثناء"), ("Hot corners", "screen corners,edges,اركان"),
+    ("Wallpapers", "background,picture,صور,خلفيه"), ("Live wallpapers", "moving,animated,video,متحركه"), ("Custom cursor", "mouse,pointer,ماوس,فاره,مؤشر"), ("Cursors", "mouse,pointer,ماوس,فاره,مؤشر"),
+    ("Dockt volume and notification popups", "sound,osd,brightness,صوت,سطوع,اشعارات"), ("Notifications and login codes", "alerts,otp,اشعارات,رمز"), ("Windows key opens Dockt", "start menu,win key,search,قائمه ابدا,بحث"), ("Alt+Tab switcher", "switch windows,task view,تبديل"),
+    ("Weather", "temperature,forecast,حراره"), ("Prayer times", "salah,salat,azan,adhan,namaz,اذان,صلوات,قبله"), ("Backup", "export,import,save settings,نسخه احتياطيه,تصدير"),
 ];
 /// The kinds of looks, and the first look of each.
 const SWITCHES: [&str; 32] = ["Bar at the top", "Show seconds", "CPU and RAM", "Alt+Tab switcher", "Windows key opens Dockt", "Replace the Windows taskbar", "Lyrics (lrclib.net)", "Notifications and login codes", "Show the dock", "Magnify on hover", "Auto-hide", "OLED protection", "Show timers and alerts", "Start with Windows", "Match album colour", "Window title", "Swap left and right", "Clock on the left", "Status on the left", "Test versions", "Show player icon", "Animations", "Clock on other screens", "Window tiling", "Dockt volume and notification popups", "Match cursors to style", "Show the notch", "Tile new windows", "Centre a single window on wide screens", "Use keyboard shortcuts", "Win+D moves windows aside", "Show handle between windows"];
@@ -232,6 +249,8 @@ struct Edit {
     /// The colours of every look, for the tiles.
     looks: Vec<style_page::Little>,
     zones: Vec<(Rect, Hit)>,
+    /// The mouse went down in the line that is typed in, and pulls a selection there.
+    line_held: bool,
     hot: Option<Hit>,
     /// The row that is being pulled.
     pulled: Option<usize>,
@@ -248,6 +267,8 @@ struct Edit {
     /// The colour wheel as it is drawn: for how light, how large, and the picture. And what of it is being pulled.
     wheel: Option<(u32, u32, windows::Win32::Graphics::Direct2D::ID2D1Bitmap)>,
     turning: Option<Hit>,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<Hit>,
     wheel_at: Rect,
     light_at: Rect,
     /// How light the wheel stands, also while the colour in the middle of it is plain grey.
@@ -281,6 +302,8 @@ struct Edit {
     /// When the style was made universal here.
     shared: u64,
     shared_all: bool,
+    /// When a style was last saved: its button says so for a moment.
+    stored: u64,
     /// The page of the styles: the part that is dressed, what it wears, which of its colours the wheel turns, the
     /// styles made here, and when the dock and the notch last followed a knob.
     part: Option<usize>,
@@ -418,10 +441,19 @@ impl Edit {
     fn leave(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             self.gone = ticks();
+            self.waits_no_more();
             crate::pace::begin("settings close", 400);
             crate::beat::on(self.hwnd, 5);
             self.redraw();
         }
+    }
+
+    /// A key that was waited for, and a first press that asks for a second one, are over: something else was done.
+    fn waits_no_more(&mut self) {
+        if self.tiles.waits.take().is_some() {
+            crate::tile::hush(false);
+        }
+        self.ways.sure = None;
     }
 
     fn switched(&self, i: usize) -> bool {
@@ -503,6 +535,9 @@ impl Edit {
     }
 
     fn press(&mut self, hit: Hit) {
+        if !matches!(hit, Hit::Way(_)) {
+            self.waits_no_more();
+        }
         if hit == Hit::Undo {
             return self.undo();
         }
@@ -759,7 +794,7 @@ impl Edit {
         self.canvas.text_in(words, r, Font::Small, if asleep { look.faint } else if on { look.on_accent } else { look.text }, Align::Center, false);
         if !asleep {
             self.zones.push((r, hit));
-            self.walk.about.push((hit, Kind::Button, words.into(), String::new(), on));
+            self.walk.about.push((hit, if on { Kind::Choice } else { Kind::Button }, words.into(), String::new(), on));
         }
         r.r + 8.
     }
@@ -776,13 +811,32 @@ impl Edit {
 
     /// The settings whose words hold what is typed, in English or in the language shown: at most nine.
     fn found(&self) -> Vec<(&'static str, usize)> {
-        let want = self.typed.trim().to_lowercase();
+        let want = crate::words::bare(&self.typed);
         if want.is_empty() {
             return Vec::new();
         }
         // What only the bar has is not found by somebody who has the notch.
         let bar = ["Bar at the top", "Swap left and right", "Clock on the left", "Status on the left", "Show on the bar", "CPU and RAM", "Window title", "Compact music player", "Match album colour", "Show player icon", "Lyrics (lrclib.net)", "Show timers and alerts"];
-        FIND.iter().filter(|(words, _)| !self.settings.notched() || !bar.contains(words)).filter(|(words, _)| words.to_lowercase().contains(&want) || crate::words::said(words).to_lowercase().contains(&want)).take(9).copied().collect()
+        let all = FIND.iter().copied().filter(|(words, _)| !self.settings.notched() || !bar.contains(words)).chain(crate::board::PARTS.iter().map(|p| (p.words, 4))).chain(crate::cards::KINDS.iter().map(|k| (k.1, 12)));
+        let mut found: Vec<(u8, (&'static str, usize))> = Vec::new();
+        for one in all {
+            let names = [crate::words::bare(one.0), crate::words::bare(&crate::words::said(one.0))];
+            // What begins with it comes first, then what holds it, then what other people call it.
+            let rank = if names.iter().any(|n| n.starts_with(&want)) {
+                0
+            } else if names.iter().any(|n| n.contains(&want)) {
+                1
+            } else if want.chars().count() > 1 && ALSO.iter().any(|(words, others)| *words == one.0 && others.split(',').any(|o| crate::words::bare(o).starts_with(&want))) {
+                2
+            } else {
+                continue;
+            };
+            if !found.iter().any(|f| f.1 == one) {
+                found.push((rank, one));
+            }
+        }
+        found.sort_by_key(|f| f.0);
+        found.into_iter().take(9).map(|f| f.1).collect()
     }
 
     /// Goes to a setting the search found.
@@ -824,7 +878,8 @@ impl Edit {
         self.canvas.text(words, room, font, if on { look.text } else { look.dim });
         self.canvas.fill(end, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
         let knob = if on { end.r - 10. } else { end.l + 10. };
-        self.canvas.circle(dot(knob, (end.t + end.b) / 2.), 7., if on { look.on_accent } else if look.dark { rgb(0xFFFFFF, 0.85) } else { alpha(look.text, 0.65) });
+        let (at, ink) = (dot(knob, (end.t + end.b) / 2.), if on { look.on_accent } else if look.dark { rgb(0xFFFFFF, 0.85) } else { alpha(look.text, 0.65) });
+        if self.square { self.canvas.fill(rect(at.x - 6., at.y - 6., at.x + 6., at.y + 6.), ink, 0.) } else { self.canvas.circle(at, 7., ink) }
         self.zones.push((r, hit));
     }
 
@@ -839,6 +894,7 @@ impl Edit {
         }
         self.canvas.text_in(words, rect(r.l + 4., r.b - 26., r.r - 4., r.b - 6.), Font::Small, if on { look.text } else { look.dim }, Align::Center, false);
         self.zones.push((r, hit));
+        self.walk.about.push((hit, Kind::Choice, words.into(), String::new(), on));
         rect(r.l, r.t + 6., r.r, r.b - 28.)
     }
 
@@ -1097,12 +1153,12 @@ impl Edit {
             }
             self.zones.extend(kept);
             let most = (self.deep - view.b).max(0.);
-            self.slide_to = self.slide_to.clamp(0., most);
+            self.slide_to = self.slide_to.between(0., most);
             if std::mem::take(&mut self.led_fresh)
                 && let Some(y) = self.led_at.get()
             {
                 // The setting the search led to comes into sight.
-                self.slide_to = (y - 220.).clamp(0., most);
+                self.slide_to = (y - 220.).between(0., most);
                 crate::beat::on(self.hwnd, 5);
             }
             if most > 0. {
@@ -1429,10 +1485,11 @@ impl Edit {
         self.canvas.backdrop(card, round);
         self.canvas.fill(card, alpha(look.base, 0.25), round);
         if s.dock {
-            let size = s.dock_size as f32;
-            let gap = s.dock_gap as f32;
             let count = if s.dock_sign == "none" { 5. } else { 6. };
             // As it is set, a little smaller where it would not fit into the picture.
+            let (size, gap) = (s.dock_size as f32, s.dock_gap as f32);
+            let fits = ((card.w() - 54.) / (count * (size + gap))).min(68. / size).min(1.);
+            let (size, gap) = (size * fits, gap * fits);
             let w = count * (size + gap) + 14.;
             let shelf = rect((card.l + card.r - w) / 2., card.b - 14. - size - 12., (card.l + card.r + w) / 2., card.b - 14.);
             self.canvas.surface(shelf, if look.radius == 0. { 0. } else { (size + 12.) * 0.3 }, &look);
@@ -1639,6 +1696,7 @@ impl Edit {
                 self.canvas.fill(side, if on { look.accent } else if self.hot == Some(Hit::Side(n)) { look.selected } else { look.hover }, if self.square { 0. } else { 10. });
                 self.canvas.text_in("By the clock", side, Font::Small, if on { look.on_accent } else { look.dim }, Align::Center, false);
                 self.zones.push((side, Hit::Side(n)));
+                self.walk.about.push((Hit::Side(n), Kind::Choice, format!("{}{}{}", crate::words::said(part.words), crate::words::comma(), crate::words::said("By the clock")), String::new(), on));
                 end = side.l - 6.;
             }
             let room = rect(row.l + 34., row.t, end, row.b);
@@ -1863,6 +1921,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 _ = ValidateRect(Some(hwnd), None);
             }
             WM_OPEN => {
+                // The open notch would lie over it, and under a mouse that rests there it would stay.
+                crate::notch::done();
                 _ = with(|e| {
                     // Opened from a place: its own page comes first.
                     if w.0 > 0 && w.0 <= PAGES.len() {
@@ -1915,6 +1975,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE => {
                 with(|e| {
+                    if e.line_held {
+                        let x = e.spot(l).x;
+                        match e.focus {
+                            0 => e.line.pull(&e.canvas, &e.typed, x),
+                            n => e.other_line[n - 1].pull(&e.canvas, &e.other[n - 1], x),
+                        }
+                        return e.redraw();
+                    }
                     if e.turning.is_some() {
                         return e.turn_wheel(l);
                     }
@@ -2015,6 +2083,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         e.redraw();
                     }
                     VK_ESCAPE if e.tiles.corner.is_some() || e.tiles.drawing.is_some() => {
+                        if let Some(c) = e.tiles.corner {
+                            e.walk.on = Some((Hit::Tile(tiles_page::Tap::Corner(c)), 0));
+                        }
                         (e.tiles.corner, e.tiles.picks, e.tiles.drawing, e.focus) = (None, false, None, 0);
                         e.redraw();
                     }
@@ -2063,10 +2134,26 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|e| {
                     e.walk.on = None;
+                    e.down = e.at(l);
                     if e.at(l) == Some(Hit::Find) {
                         let x = e.spot(l).x;
                         let typed = e.typed.clone();
+                        (e.focus, e.line_held) = (0, true);
                         e.line.press(&e.canvas, &typed, x);
+                        SetCapture(hwnd);
+                        return e.redraw();
+                    }
+                    if let Some(hit @ Hit::Other(n)) = e.at(l) {
+                        let x = e.spot(l).x;
+                        if e.focus != n + 1 {
+                            // Drawn once as a line that is typed in: then it knows where its letters stand.
+                            e.press(hit);
+                            e.paint();
+                        }
+                        let typed = e.other[n].clone();
+                        e.other_line[n].press(&e.canvas, &typed, x);
+                        e.line_held = true;
+                        SetCapture(hwnd);
                         return e.redraw();
                     }
                     if e.at(l) == Some(Hit::Point) {
@@ -2118,6 +2205,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_LBUTTONUP => {
                 with(|e| {
+                    let down = e.down.take();
+                    if std::mem::take(&mut e.line_held) {
+                        _ = ReleaseCapture();
+                        e.line.held = false;
+                        e.other_line.iter_mut().for_each(|l| l.held = false);
+                        if let Some(Hit::Other(_)) = down {
+                            return;
+                        }
+                    }
                     if e.turning.take().is_some() {
                         _ = ReleaseCapture();
                         return if e.page == 0 { e.put_on() } else { e.apply() };
@@ -2142,10 +2238,27 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = ReleaseCapture();
                         return e.redraw();
                     }
-                    e.line.held = false;
-                    if let Some(hit) = e.at(l) {
+                    if let Some(hit) = e.at(l).filter(|h| down == Some(*h)) {
                         e.press(hit);
                     }
+                });
+            }
+            // Something else took the mouse away while a knob was in the hand: it is let go where it is.
+            WM_CAPTURECHANGED => {
+                with(|e| {
+                    (e.line.held, e.line_held) = (false, false);
+                    e.other_line.iter_mut().for_each(|l| l.held = false);
+                    if e.turning.take().is_some() {
+                        return if e.page == 0 { e.put_on() } else { e.apply() };
+                    }
+                    if e.tiles.pad.take().is_some() {
+                        return e.apply();
+                    }
+                    if let Some(hit) = e.slide.take() {
+                        return e.slid_out(hit);
+                    }
+                    (e.cards.knob, e.tiles.line, e.pulled) = (None, None, None);
+                    e.redraw();
                 });
             }
             WM_ACTIVATE if w.0 & 0xFFFF == 0 => {
@@ -2159,7 +2272,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_PAPERED => {
                 with(|e| {
-                    e.paper = w.0;
+                    e.papers.gone = w.0 == papers_page::GONE;
+                    e.paper = if e.papers.gone { 0 } else { w.0 };
                     e.papered();
                     e.redraw();
                 });
@@ -2176,18 +2290,18 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEWHEEL => {
                 with(|e| {
-                    let up = (w.0 >> 16) as i16 > 0;
-                    if e.corner_wheel(up) {
+                    let (by, turned) = (rolled(w), clicks(w));
+                    if e.corner_wheel(turned) {
                         return;
                     }
                     if scrolls(e.page) {
-                        e.slide_to = (e.slide_to + if up { -88. } else { 88. }).max(0.);
+                        e.slide_to = (e.slide_to - 88. * by).max(0.);
                         e.slid_at = ticks();
                         // The beat carries the scrolling until it has arrived.
                         crate::beat::on(e.hwnd, 5);
                     }
                     let most = e.rows().saturating_sub(ROWS);
-                    e.first = if up { e.first.saturating_sub(1) } else { (e.first + 1).min(most) };
+                    e.first = e.first.saturating_add_signed(-turned as isize).min(most);
                     e.redraw();
                 });
             }
@@ -2209,9 +2323,20 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, down: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, stored: 0, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false, line_held: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
+}
+
+/// The settings were changed, perhaps from the notch or by a key while this window is open: it shows them as they are.
+pub fn again() {
+    with(|e| {
+        let used = e.focus > 0 || e.tries.is_some() || e.turning.is_some() || e.slide.is_some() || e.pulled.is_some() || e.tiles.pad.is_some() || e.tiles.line.is_some() || e.cards.knob.is_some();
+        if !used && e.gone == 0 && unsafe { IsWindowVisible(e.hwnd) }.as_bool() {
+            e.read();
+            e.redraw();
+        }
+    });
 }
 
 /// Something it shows has come from elsewhere.

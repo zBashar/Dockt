@@ -69,4 +69,7 @@ $env:DOCKT_FOLDER = "$PWD\board-offline"; New-Item -ItemType Directory -Force $e
 Begin "offline" "look=Windows`r`ntown=Qqxzzvw`r`n"; Look | Out-Null; Say "board-offline"; $p = Point "Sky"; if ($p) { [L]::SetCursorPos($p[0], $p[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Click; Start-Sleep 2; Look | Out-Null; Say "page-offline" }
 Check ((State) -match "^weather .*offline: true") "offline it keeps what it had and says so"; End
 Begin "nocity" "look=Windows`r`n"; $p = Point "Sky"; if ($p) { [L]::SetCursorPos($p[0], $p[1]) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Click; Start-Sleep 2; Look | Out-Null; Say "page-nocity" }; End
+# Escape closes the board under a mouse that goes on resting there, and it opens again once the mouse has been away.
+Begin "rests" "look=Windows`r`n"; $was = (State) -match "^wants "; Escape; Start-Sleep 3; $rests = (State) -match "^wants "; [L]::SetCursorPos(300, 700) | Out-Null; [L]::mouse_event(1, 1, 0, 0, $none); Start-Sleep 1; Over; $again = (State) -match "^wants "
+Check ("$was" -eq "wants 1" -and "$rests" -eq "wants 0" -and "$again" -eq "wants 1") "Escape closes the notch under a resting mouse: $was, then $rests, and after the mouse was away $again"; End
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

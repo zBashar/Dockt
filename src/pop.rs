@@ -108,6 +108,10 @@ pub fn heard() -> bool {
         _ => false,
     }
 }
+/// The brightness was set by our own hand: it is no news.
+pub fn lit(part: u32) {
+    LIGHT.store(part as i32, Ordering::Relaxed);
+}
 /// The sound and the brightness as they were last seen, to tell which of the two changed.
 static SOUND: AtomicI32 = AtomicI32::new(-1);
 static LIGHT: AtomicI32 = AtomicI32::new(-1);
@@ -178,7 +182,7 @@ struct Pop {
     light: f32,
     /// Only the screens Windows can really use are offered.
     second: bool,
-    cover: Option<(usize, Option<ID2D1Bitmap>)>,
+    cover: Option<(u64, Option<ID2D1Bitmap>)>,
     size: (f32, f32),
     to: (f32, f32),
     born: u64,
@@ -194,6 +198,8 @@ struct Pop {
     hot: Option<Hit>,
     over: bool,
     held: bool,
+    /// What the mouse went down on: let go on something else, nothing was meant.
+    down: Option<Hit>,
     track: (f32, f32),
 }
 
@@ -282,7 +288,7 @@ impl Pop {
     /// Says which language is written now: the notch does it beside its clock, and without the notch all of them show here.
     fn writes(&mut self, all: Vec<(isize, String, String)>, from: usize) {
         follow(STAYS);
-        let new = &all[self.chosen];
+        let Some(new) = all.get(self.chosen) else { return };
         if crate::notch::writes(&new.1, &new.2, 1800) {
             if self.there() && self.kind == Kind::Language {
                 self.leave();
@@ -455,6 +461,7 @@ impl Pop {
             let screen = if front.is_invalid() { MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(front, MONITOR_DEFAULTTOPRIMARY) };
             let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             _ = GetMonitorInfoW(screen, &mut about);
+            self.canvas.settle(about.rcWork.left + 8, about.rcWork.top + 8);
             let scale = self.canvas.scale();
             let (w, h) = ((self.size.0.max(self.to.0) * scale).ceil() as i32, (self.size.1.max(self.to.1) * scale).ceil() as i32);
             if self.spout.is_some()
@@ -618,10 +625,9 @@ impl Pop {
         self.part(1);
         let card = rect(whole.l + 8., whole.t + 8., whole.r - 8., whole.t + 8. + SONG);
         let round = if self.square { 0. } else { crate::rules::inner(crate::rules::PANEL, 8.) };
-        let cover = crate::bar::cover();
-        let size = cover.as_ref().map_or(0, |c| c.pixels.len() + c.width as usize);
-        if self.cover.as_ref().map(|c| c.0) != Some(size) {
-            self.cover = Some((size, cover.as_ref().and_then(|c| self.canvas.bitmap(c))));
+        let turn = crate::bar::cover_now();
+        if self.cover.as_ref().map(|c| c.0) != Some(turn) {
+            self.cover = Some((turn, crate::bar::cover().and_then(|c| self.canvas.bitmap(&c))));
         }
         let art = rect(card.l + 8., card.t + 8., card.l + 52., card.b - 8.);
         match self.cover.as_ref().and_then(|c| c.1.as_ref()) {
@@ -715,7 +721,17 @@ impl Pop {
         } else {
             let part = (part * 100.) as u32;
             LIGHT.store(part as i32, Ordering::Relaxed);
-            std::thread::spawn(move || crate::system::own_brightness(Some(part)));
+            // One after the other, and only the newest: else an older one could be the last to arrive.
+            static WISH: AtomicI32 = AtomicI32::new(-1);
+            if WISH.swap(part as i32, Ordering::Relaxed) < 0 {
+                std::thread::spawn(|| loop {
+                    let to = WISH.load(Ordering::Relaxed);
+                    crate::system::own_brightness(Some(to as u32));
+                    if WISH.compare_exchange(to, -1, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                        break;
+                    }
+                });
+            }
         }
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) };
     }
@@ -798,6 +814,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_MOUSELEAVE => {
+                with(|p| {
+                    if p.hot.take().is_some() {
+                        _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                });
+            }
             WM_MOUSEMOVE => {
                 with(|p| {
                     let (x, hot) = p.at(l);
@@ -806,6 +829,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if hot != p.hot {
                         p.hot = hot;
+                        leaves(hwnd);
                         _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 });
@@ -813,6 +837,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|p| {
                     let (x, hit) = p.at(l);
+                    p.down = hit;
                     let on = p.zones.iter().find(|z| Some(z.1) == hit && z.1 != Hit::Track).map(|z| z.0);
                     p.canvas.touch(l, on, crate::rules::ROW);
                     if hit == Some(Hit::Track) {
@@ -822,17 +847,22 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => _ = with(|p| p.held = false),
             WM_LBUTTONUP => {
                 with(|p| {
                     p.canvas.let_go();
+                    let down = p.down.take();
                     if std::mem::take(&mut p.held) {
                         _ = ReleaseCapture();
-                    } else if let (_, Some(hit)) = p.at(l) {
+                    } else if let Some(hit) = p.at(l).1.filter(|h| down == Some(*h)) {
                         p.click(hit);
                     }
                 });
             }
-            WM_MOUSEWHEEL => _ = with(|p| if p.kind == Kind::Sound { p.press(if (w.0 >> 16) as i16 > 0 { LOUDER } else { QUIETER }) }),
+            WM_MOUSEWHEEL => _ = with(|p| if p.kind == Kind::Sound { {
+                let turned = clicks(w);
+                (0..turned.abs()).for_each(|_| p.press(if turned > 0 { LOUDER } else { QUIETER }));
+            } }),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             _ => return DefWindowProcW(hwnd, message, w, l),
         }
@@ -851,7 +881,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 320, 60, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, asked: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), spout: None, way: Way::default(), zones: Vec::new(), hot: None, over: false, held: false, track: (0., 1.) };
+        let pop = Pop { hwnd, canvas, look: Look::read(&theme), square: false, kind: Kind::Sound, level: 0., aim: 0., off: false, languages: Vec::new(), chosen: 0, asked: 0, light: 0., second: false, cover: None, size: (320., 56.), to: (320., 56.), born: 0, gone: 0, until: 0, stepped: 0, fresh: 0, place: RECT::default(), spout: None, way: Way::default(), zones: Vec::new(), hot: None, over: false, held: false, down: None, track: (0., 1.) };
         THE.with(|s| *s.borrow_mut() = Some(pop));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         std::thread::spawn(|| {

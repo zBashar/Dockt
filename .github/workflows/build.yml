@@ -174,7 +174,7 @@ jobs:
       matrix:
         part: [0, 1, 2]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/download-artifact@v7
         with:

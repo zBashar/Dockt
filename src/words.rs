@@ -21,6 +21,11 @@ pub fn choose(language: &str) {
     ARABIC_ON.store(arabic, Ordering::Relaxed);
 }
 
+/// The comma between two parts of a line, with the space after it.
+pub fn comma() -> &'static str {
+    if arabic() { "، " } else { ", " }
+}
+
 /// Arabic is on: the words are Arabic and everything is laid out from right to left.
 pub fn arabic() -> bool {
     ARABIC_ON.load(Ordering::Relaxed)
@@ -57,6 +62,7 @@ pub fn measured(figure: impl std::fmt::Display, unit: &str) -> String {
 const COUNTS: &[(&str, &str, [&str; 4])] = &[
     ("{} files", "1 file", ["ملف واحد", "ملفان", "{} ملفات", "{} ملفًا"]),
     ("{} minutes", "1 minute", ["دقيقة واحدة", "دقيقتان", "{} دقائق", "{} دقيقة"]),
+    ("{} entries", "1 entry", ["بند واحد", "بندان", "{} بنود", "{} بندًا"]),
     ("{} hours", "1 hour", ["ساعة واحدة", "ساعتان", "{} ساعات", "{} ساعة"]),
     ("Timer for {} minutes", "Timer for 1 minute", ["مؤقّت لمدة دقيقة واحدة", "مؤقّت لمدة دقيقتين", "مؤقّت لمدة {} دقائق", "مؤقّت لمدة {} دقيقة"]),
     ("Full moon in {} days", "Full moon tomorrow", ["البدر غدًا", "البدر بعد يومين", "البدر بعد {} أيام", "البدر بعد {} يومًا"]),
@@ -311,6 +317,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("May sleep", "السكون مسموح"),
     ("Tiling on", "الترتيب مُفعّل"),
     ("Tiling off", "الترتيب متوقف"),
+    ("8 folders at most", "8 مجلدات كحد أقصى"),
     ("Open an app…", "فتح تطبيق…"),
     ("Play or pause", "تشغيل أو إيقاف مؤقت"),
     ("Hot corners on screen {}", "زوايا الشاشة {}"),
@@ -365,6 +372,17 @@ const ARABIC: &[(&str, &str)] = &[
     ("A new version is ready", "إصدار جديد جاهز"),
     ("Task Manager", "مدير المهام"),
     ("Open", "فتح"),
+    ("Top left", "أعلى اليسار"),
+    ("Top right", "أعلى اليمين"),
+    ("Bottom left", "أسفل اليسار"),
+    ("Bottom right", "أسفل اليمين"),
+    ("Device Manager", "إدارة الأجهزة"),
+    ("Disk Management", "إدارة الأقراص"),
+    ("Terminal", "الطرفية"),
+    ("Terminal (administrator)", "الطرفية (مسؤول)"),
+    ("Sign out", "تسجيل الخروج"),
+    ("Sign out of this PC?", "تسجيل الخروج من هذا الحاسوب؟"),
+    ("Nothing new", "لا جديد"),
     ("New window", "نافذة جديدة"),
     ("Close window", "إغلاق النافذة"),
     ("Close all windows", "إغلاق كل النوافذ"),
@@ -435,7 +453,6 @@ const ARABIC: &[(&str, &str)] = &[
     ("Restart this PC?", "إعادة تشغيل هذا الحاسوب؟"),
     ("All apps will close. Save your work first.", "ستُغلق كل التطبيقات. احفظ عملك أولًا."),
     ("Shut down this PC?", "إيقاف تشغيل هذا الحاسوب؟"),
-    ("Good night", "طاب مساؤك"),
     ("{} waiting", "{} بالانتظار"),
     ("Pinned", "المثبّتة"),
     ("Recent", "الأخيرة"),
@@ -644,11 +661,15 @@ const ARABIC: &[(&str, &str)] = &[
     ("Password", "كلمة المرور"),
     ("Join", "اتصال"),
     ("Connecting...", "جارٍ الاتصال..."),
-    ("Still connecting...", "ما زال الاتصال جاريًا..."),
+    ("Couldn't connect", "تعذّر الاتصال"),
     ("Searching for devices...", "جارٍ البحث عن أجهزة..."),
     ("No paired devices", "لا أجهزة مقترنة"),
     ("Remove", "إزالة"),
     ("Remove {}", "إزالة {}"),
+    ("Previous day", "اليوم السابق"),
+    ("Next day", "اليوم التالي"),
+    ("Microphone volume", "مستوى الميكروفون"),
+    ("Mute microphone", "كتم الميكروفون"),
     ("Previous month", "الشهر السابق"),
     ("Next month", "الشهر التالي"),
     ("Add", "إضافة"),
@@ -682,6 +703,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Best performance", "أفضل أداء"),
     ("Battery {}%, charging", "البطارية {}%، قيد الشحن"),
     ("Battery {}%", "البطارية {}%"),
+    ("Turn on location to see networks", "شغّل الموقع لرؤية الشبكات"),
     ("No networks found", "لم يُعثر على شبكات"),
     ("Power", "الطاقة"),
     ("Output", "الإخراج"),
@@ -717,6 +739,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Copy {}", "نسخ {}"),
     ("PC screen only", "شاشة الحاسوب فقط"),
     ("Duplicate", "تكرار"),
+    ("Replace", "استبدال"),
     ("Extend", "توسيع"),
     ("Second screen only", "الشاشة الثانية فقط"),
     ("Tiling", "ترتيب النوافذ"),
@@ -742,6 +765,10 @@ const ARABIC: &[(&str, &str)] = &[
     ("IP address", "عنوان IP"),
     ("Ping", "زمن الاستجابة"),
     ("Recycle Bin", "سلة المحذوفات"),
+    ("Open in the browser", "فتح في المتصفح"),
+    ("Turn on or off", "تشغيل أو إيقاف"),
+    ("Action", "إجراء"),
+    ("File", "ملف"),
     ("Sun", "الشمس"),
     ("Prayer times", "مواقيت الصلاة"),
     ("Moon", "القمر"),
@@ -770,6 +797,9 @@ const ARABIC: &[(&str, &str)] = &[
     ("Space images: NASA Earth Observatory, NASA, ESA, CSA, STScI", "صور الفضاء: NASA Earth Observatory وNASA وESA وCSA وSTScI"),
     ("Free images from Wikimedia Commons", "صور مجانية من Wikimedia Commons"),
     ("Open folder", "فتح المجلد"),
+    ("Open with {}", "فتح باستخدام {}"),
+    ("Put on the shelf", "ضع على الرف"),
+    ("The shelf is empty", "الرف فارغ"),
     ("Saved", "تم الحفظ"),
     ("Searching…", "جارٍ البحث…"),
     ("No results. Try another search.", "لا نتائج. جرّب بحثًا آخر."),
@@ -1154,6 +1184,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Windows", "Windows"),
     ("Dockt", "Dockt"),
     ("Today", "اليوم"),
+    ("today", "اليوم"),
     ("{} more than yesterday", "أكثر من أمس بـ {}"),
     ("{} less than yesterday", "أقل من أمس بـ {}"),
     ("{}% lit  ·  day {} of 29", "مضاء {}%  ·  اليوم {} من 29"),
@@ -1179,6 +1210,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("copied", "تم النسخ"),
     ("Search apps, files and settings", "البحث في التطبيقات والملفات والإعدادات"),
     ("App", "تطبيق"),
+    ("Windows command", "أمر من Windows"),
     ("Settings", "الإعدادات"),
     ("Copied", "تم النسخ"),
     ("From Open-Meteo", "من Open-Meteo"),
@@ -1221,7 +1253,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Quick timers", "مؤقّتات سريعة"),
     ("Set time", "ضبط الوقت"),
     ("Until turned off", "حتى إيقافه"),
-    ("{} Call the studio", "{} الاتصال بالاستوديو"),
+    ("For example: {} Call the studio", "مثلًا: {} الاتصال بالاستوديو"),
     ("Notification settings", "إعدادات الإشعارات"),
     ("Date and time settings", "إعدادات التاريخ والوقت"),
     ("{} GB", "{} GB"),
@@ -1235,6 +1267,8 @@ const ARABIC: &[(&str, &str)] = &[
     ("Reset", "إعادة الضبط"),
     ("Drag to rearrange, click to add", "اسحب لإعادة الترتيب، وانقر للإضافة"),
     ("On", "مفعّل"),
+    ("On in Windows", "مفعّل في Windows"),
+    ("Do Not Disturb is on in Windows", "«عدم الإزعاج» مفعّل في Windows"),
     ("Focus", "التركيز"),
     ("No new notifications", "لا توجد إشعارات جديدة"),
     ("Full moon today", "البدر اليوم"),
@@ -1358,6 +1392,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("Use wallpaper", "استخدام الخلفية"),
     ("Applying...", "جارٍ التطبيق..."),
     ("By Dockt, drawn for your screen", "من Dockt، مرسومة لشاشتك"),
+    ("Couldn't restore your wallpaper, its file is gone", "تعذّرت استعادة خلفيتك، فملفها لم يعد موجودًا"),
     ("Restore my wallpaper", "استعادة خلفيتي"),
     ("More wallpapers", "المزيد من الخلفيات"),
     ("Live wallpapers", "خلفيات متحركة"),
@@ -1368,6 +1403,48 @@ const ARABIC: &[(&str, &str)] = &[
     ("Use cursors", "استخدام المؤشرات"),
     ("Cursors in use", "المؤشرات مستخدمة"),
 ];
+
+/// Arabic letters that people type for one another are one: the kinds of alef, ta marbuta and ha, alef maqsura and ya.
+/// Marks above and below the letters and the drawn-out line go.
+pub fn letters(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().filter(|c| !matches!(c, '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}')).map(|c| match c {
+        'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+        'ة' => 'ه',
+        'ى' => 'ي',
+        'ؤ' => 'و',
+        'ئ' => 'ي',
+        c => c,
+    }).collect())
+}
+
+/// Figures as an Arabic or a Persian keyboard writes them, as everybody's: "٧:١٥" is "7:15".
+pub fn figures(text: &str) -> String {
+    text.chars().map(|c| match c {
+        '٠'..='٩' => (b'0' + (c as u32 - '٠' as u32) as u8) as char,
+        '۰'..='۹' => (b'0' + (c as u32 - '۰' as u32) as u8) as char,
+        '٫' => '.',
+        '٬' => ',',
+        '٪' => '%',
+        c => c,
+    }).collect()
+}
+
+/// What is left of words when only their letters and figures count: "Auto-hide" and "autohide" are the same.
+pub fn bare(text: &str) -> String {
+    letters(text).to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+#[test]
+fn words_typed_in_a_hurry_are_the_same_words() {
+    assert_eq!(bare("Alt+Tab switcher"), "alttabswitcher");
+    assert_eq!(bare("إعادة الضبط"), bare("اعاده الضبط"));
+    assert_eq!(bare("مُصَلّى"), bare("مصلي"));
+    assert!(bare("مواقيت الصلاة").contains(&bare("صلاه")));
+    assert_eq!(letters("a.txt"), "a.txt");
+}
 
 /// The name of a file as it is shown: cut in the middle when too long, so that its ending (the kind of file) stays,
 /// and kept in its own reading order, so that a name in Arabic has its ending after it, at the left, whatever

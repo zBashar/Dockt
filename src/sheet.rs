@@ -65,8 +65,6 @@ fn rest_words(seconds: u32) -> String {
 const PAD: f32 = 16.;
 /// The cards of the day: today, the month with its six weeks, and what waits.
 const TODAY: f32 = 2. * crate::rules::CARD_PAD + 78.;
-/// The line with the other calendar, which stands in its place within the notch.
-const OTHER: f32 = 26.;
 const WEEK: f32 = 32.;
 const MONTH: f32 = 2. * crate::rules::CARD_PAD + 34. + 24. + 6. * WEEK;
 
@@ -81,6 +79,8 @@ struct Net {
     connected: bool,
     /// It is guarded the newest way (WPA3), which wants its own kind of saved entry.
     newest: bool,
+    /// It asks for more than a password (a name, a certificate), as companies and schools do: Windows' own page does that.
+    company: bool,
 }
 
 /// What takes a moment to find out, read away from the window.
@@ -163,6 +163,10 @@ enum Hit {
     Write,
     Put,
     Off(usize),
+    /// On the page of what there is to do: this line of it is done, or not after all.
+    Task(usize),
+    /// Windows' switch for the location, without which it lists no networks.
+    Place,
     Media(usize),
     Month(i32),
     Clear,
@@ -191,6 +195,13 @@ struct Host {
     from: Rect,
     at: RECT,
     push: f32,
+}
+
+impl Host {
+    /// How tall the page is that lies in the notch, in units.
+    fn tall(&self, scale: f32) -> f32 {
+        (self.at.bottom - self.at.top) as f32 / scale
+    }
 }
 
 /// The lengths offered for quiet and for staying awake, in minutes; 0 is until somebody ends it.
@@ -236,6 +247,8 @@ struct Sheet {
     power: Option<usize>,
     /// The slider of the brightness is held, and where its track is.
     bright_held: bool,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<Hit>,
     bright_track: (f32, f32),
     mic: Option<(u32, bool)>,
     /// The devices paired over Bluetooth (None: still asked for), and the one whose removal waits for a second press.
@@ -398,8 +411,10 @@ fn radio_turn(kind: RadioKind, on: bool) {
     });
 }
 
-/// The Wi-Fi networks in reach, the one in use first, then the strongest. With `join`, asks Windows to go onto the
+/// The Wi-Fi networks in reach, the one in use first, then those Windows knows, then the strongest. With `join`, asks Windows to go onto the
 /// network it knows by that name instead.
+///
+/// Windows 11 tells nobody about networks while location is off for programs: `UNSEEN` says so then.
 fn networks(join: Option<&str>) -> Vec<Net> {
     let mut found: Vec<Net> = Vec::new();
     unsafe {
@@ -417,13 +432,15 @@ fn networks(join: Option<&str>) -> Vec<Net> {
                     WlanConnect(wlan, &card, &how, None);
                 } else {
                     let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
-                    if WlanGetAvailableNetworkList(wlan, &card, 0, None, &mut list) == 0 && !list.is_null() {
+                    let answer = WlanGetAvailableNetworkList(wlan, &card, 0, None, &mut list);
+                    UNSEEN.store(answer == ERROR_ACCESS_DENIED.0, std::sync::atomic::Ordering::Relaxed);
+                    if answer == 0 && !list.is_null() {
                         for n in std::slice::from_raw_parts((*list).Network.as_ptr(), (*list).dwNumberOfItems as usize) {
                             let name = String::from_utf8_lossy(&n.dot11Ssid.ucSSID[..(n.dot11Ssid.uSSIDLength as usize).min(32)]).into_owned();
                             if name.is_empty() {
                                 continue;
                             }
-                            let net = Net { name, strength: n.wlanSignalQuality, locked: n.bSecurityEnabled.as_bool(), known: text(&n.strProfileName), connected: n.dwFlags & 1 != 0, newest: n.dot11DefaultAuthAlgorithm.0 == 9 };
+                            let net = Net { name, strength: n.wlanSignalQuality, locked: n.bSecurityEnabled.as_bool(), known: text(&n.strProfileName), connected: n.dwFlags & 1 != 0, newest: n.dot11DefaultAuthAlgorithm.0 == 9, company: matches!(n.dot11DefaultAuthAlgorithm.0, 3 | 6 | 8 | 10 | 11) };
                             // Windows lists a network once with its saved name and once without.
                             match found.iter_mut().find(|f| f.name == net.name) {
                                 Some(old) => {
@@ -443,10 +460,13 @@ fn networks(join: Option<&str>) -> Vec<Net> {
         }
         WlanCloseHandle(wlan, None);
     }
-    found.sort_by_key(|n| (!n.connected, std::cmp::Reverse(n.strength)));
-    found.truncate(5);
+    // Where many are in reach, one's own may be a weak one: those that are known come before all others.
+    found.sort_by_key(|n| (!n.connected, n.known.is_empty(), std::cmp::Reverse(n.strength)));
+    found.truncate(10);
     found
 }
+
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What can be done with the Wi-Fi from the page of the network.
 enum Wifi {
@@ -476,7 +496,7 @@ fn wifi(what: Wifi) -> bool {
                     Wifi::Join(name, password, newest) => {
                         let safe = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;");
                         let guard = match &password {
-                            Some(p) => format!("<security><authEncryption><authentication>{}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security>", if newest { "WPA3SAE" } else { "WPA2PSK" }, safe(p)),
+                            Some(p) => format!("<security><authEncryption><authentication>{}</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>{}</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey></security>", if newest { "WPA3SAE" } else { "WPA2PSK" }, if p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit()) { "networkKey" } else { "passPhrase" }, safe(p)),
                             None => "<security><authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption></security>".to_string(),
                         };
                         let entry = h(&format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{0}</name><SSIDConfig><SSID><name>{0}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM>{1}</MSM></WLANProfile>", safe(&name), guard));
@@ -517,22 +537,47 @@ pub fn air_turn(wifi: bool, on: bool) {
 
 fn wifi_then(window: Win, what: Wifi) {
     std::thread::spawn(move || {
-        let joining = matches!(what, Wifi::Join(..));
-        let done = wifi(what);
-        for wait in if joining && done { [3000u64, 5000] } else { [600, 2500] } {
+        if let Wifi::Join(name, ..) = &what {
+            let name = name.clone();
+            let took = wifi(what);
+            return comes(window, name.clone(), took, Some(name));
+        }
+        wifi(what);
+        for wait in [600, 2500] {
             std::thread::sleep(std::time::Duration::from_millis(wait));
             let _com = Com::start();
             let (wifi, bluetooth) = radios();
-            window.send(WM_FACTS, if joining { 1 + done as usize } else { 0 }, Facts { wifi, bluetooth, nets: networks(None), read: true });
+            window.send(WM_FACTS, 0, Facts { wifi, bluetooth, nets: networks(None), read: true });
         }
     });
+}
+
+/// Waits until this network is there, and says when it did not come (1). An entry that was made for it just now and does
+/// not work goes again: Windows would try the wrong password for ever.
+fn comes(window: Win, name: String, took: bool, made: Option<String>) {
+    let _com = Com::start();
+    for n in 0..if took { 6 } else { 0 } {
+        std::thread::sleep(std::time::Duration::from_millis(if n == 0 { 2000 } else { 2500 }));
+        let (radio, bluetooth) = radios();
+        let nets = networks(None);
+        let there = nets.iter().any(|n| n.connected && n.name == name);
+        window.send(WM_FACTS, 0, Facts { wifi: radio, bluetooth, nets, read: true });
+        if there {
+            return;
+        }
+    }
+    if let Some(entry) = made {
+        wifi(Wifi::Forget(entry));
+    }
+    let (radio, bluetooth) = radios();
+    window.send(WM_FACTS, 1, Facts { wifi: radio, bluetooth, nets: networks(None), read: true });
 }
 
 fn gather(window: Win) {
     std::thread::spawn(move || {
         let _com = Com::start();
         if crate::base::demo() {
-            let net = |name: &str, strength: u32, connected: bool, locked: bool| Net { name: name.into(), strength, locked, known: if connected { name.into() } else { String::new() }, connected, newest: false };
+            let net = |name: &str, strength: u32, connected: bool, locked: bool| Net { name: name.into(), strength, locked, known: if connected { name.into() } else { String::new() }, connected, newest: false, company: false };
             let nets = vec![net("Home 5G", 92, true, true), net("Home", 80, false, true), net("Studio", 61, false, true), net("Cafe guest", 38, false, false)];
             return window.send(WM_FACTS, 0, Facts { wifi: Some(true), bluetooth: Some(true), nets, read: true });
         }
@@ -660,6 +705,11 @@ impl Sheet {
         moving || self.gone > 0 || risen < 1. || self.sliding || self.old.is_some() || self.tall != self.aim || (ticks().saturating_sub(self.fresh) as f32) < crate::rules::GROW / 2. + 7. * crate::rules::AFTER + crate::rules::CONTENT
     }
 
+    /// The password of the network that was pressed is asked for now, also anew after a wrong one.
+    fn asks(&self) -> bool {
+        self.asking.as_ref().is_some_and(|a| self.facts.nets.iter().any(|n| n.name == *a && n.locked && !n.company)) && self.joining != Some("Connecting...")
+    }
+
     /// How tall the notifications are under their heading, and how many of them are shown.
     fn waiting(&self) -> (f32, usize) {
         let count = crate::notes::recent().len().min(4);
@@ -692,17 +742,23 @@ impl Sheet {
         if self.kind == 0 && self.sub > 0 {
             let body = match self.sub {
                 1 => 44. + if self.mixes.is_empty() { 0. } else { 26. + self.mixes.len() as f32 * 36. } + self.sounds.as_ref().map_or(40., |s| 2. * 22. + (s.0.len().max(1) + s.1.len().max(1)) as f32 * 32.) + if self.mic.is_some() { 40. } else { 0. },
-                2 => 76. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + if crate::system::warm_known() == Some(true) { 78. } else { 40. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
+                2 => 76. + 40. + if crate::system::hdr(None).is_some() { 40. } else { 0. } + if crate::system::warm_known() == Some(true) { 78. } else { 40. } + if self.mode.is_some() { 76. } else { 0. } + if self.trial.is_some() { 40. } else { 0. },
                 3 => 40. + if self.facts.bluetooth == Some(true) { self.blues.as_ref().map_or(1, |b| b.len().max(1)) as f32 * 36. + 40. } else { 0. },
-                4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asking.is_some() && self.joining != Some("Connecting...") { 38. } else { 0. },
+                4 => (if self.facts.nets.is_empty() { 38. } else { self.facts.nets.len() as f32 * 34. }) + if self.asks() { 38. } else { 0. },
                 6 => (crate::layout::LAYOUTS.len() + crate::tile::own_layouts().len()).div_ceil(4) as f32 * (76. + gap) + if crate::tile::screens().len() > 1 { 84. } else { 0. },
                 7 | 8 => (LENGTHS.len() + 1) as f32 * 40. - 4.,
                 10 => 30. + crate::lists::on_day(&day_name(self.date)).len() as f32 * 38. + 46.,
                 11 => crate::notes::grouped().len().max(1) as f32 * 50.,
+                // Nothing at its foot leads on to Windows.
+                12 => {
+                    let all = crate::lists::things();
+                    42. + all.len().max(1) as f32 * 38. + if all.iter().any(|t| t.done) { 38. } else { 0. } - 36.
+                }
                 9 => 54. + 48. + 22. + (crate::timer::quick().len() + 1).min(crate::timer::QUICKS).div_ceil(4) as f32 * 42. + 26. + 38.,
                 _ => 3. * 36. + self.idle.iter().flatten().count() as f32 * 38. + 6. + if crate::bar::glance().is_some_and(|g| g.now.battery.is_some()) { 30. } else { 0. },
             };
-            return 2. * PAD + 40. + body + 10. + 36.;
+            let calm = if matches!(self.sub, 7 | 11) && crate::notes::calmed() { 42. } else { 0. };
+            return 2. * PAD + 40. + calm + body + 10. + 36.;
         }
         if self.kind == 0 && self.mac && self.sub == 0 {
             return self.mac_tall();
@@ -712,8 +768,19 @@ impl Sheet {
             let rows = self.tiles().len().div_ceil(2) as f32;
             2. * PAD + rows * 64. + (rows - 1.) * gap + 14. + 36. + if self.bright.is_some() { 36. + 22. } else { 0. } + if song { 22. + 58. } else { 0. }
         } else {
-            2. * PAD + if self.host.is_some() { OTHER } else { TODAY + gap } + MONTH + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
+            2. * PAD + if self.host.is_some() { 0. } else { TODAY + gap } + self.month_tall() + gap + 2. * crate::rules::CARD_PAD + 30. + self.waiting().0
         }
+    }
+
+    /// How tall a week of the calendar is. Within the notch six of them fit into what is seen of the page at once: the whole
+    /// month is there without scrolling, today above all.
+    fn week_tall(&self) -> f32 {
+        // 44: the way back over it. 6: a little of what follows shows that there is more.
+        self.host.map_or(WEEK, |h| ((h.tall(self.canvas.scale()) - 44. - PAD - (MONTH - 6. * WEEK) - 6.) / 6.).clamp(22., WEEK))
+    }
+
+    fn month_tall(&self) -> f32 {
+        MONTH - 6. * (WEEK - self.week_tall())
     }
 
     /// After something on the panel changed: the surface goes to its new height, the edge at the bar stays.
@@ -750,6 +817,7 @@ impl Sheet {
         (self.kind, self.month, self.hot, self.held) = (kind, 0, None, false);
         self.sounds = None;
         self.sub = 0;
+        (self.asking, self.joining) = (None, None);
         if kind == 0 {
             // What the tiles and the sliders show: the power mode at once, the brightness when the screen answers.
             // The tile shows the mode it last knew until Windows has answered.
@@ -835,6 +903,7 @@ impl Sheet {
         _ = self.canvas.set_fonts(&theme);
         self.icons.clear();
         self.canvas.unsnap();
+        (self.asking, self.joining) = (None, None);
         (self.kind, self.month, self.hot, self.held, self.sounds, self.old, self.ghost, self.sliding, self.gone) = (0, 0, None, false, None, None, 0, false, 0);
         self.from_notch(page, from, at);
         if page >= LARGE {
@@ -928,6 +997,7 @@ impl Sheet {
         if self.host.is_some() {
             return;
         }
+        self.canvas.settle(8, 8);
         unsafe {
             let scale = self.canvas.scale();
             let mut area = RECT::default();
@@ -955,6 +1025,9 @@ impl Sheet {
         if self.visible() {
             self.gone = ticks();
             self.held = false;
+            // A password that was not used does not wait here for the next time.
+            self.secret.clear();
+            self.field.end();
             unsafe {
                 _ = ReleaseCapture();
                 _ = KillTimer(Some(self.hwnd), 2);
@@ -1088,6 +1161,19 @@ impl Sheet {
                     Hit::Mute => ("Mute", crate::speak::Kind::Button),
                     Hit::Slider => ("Volume", crate::speak::Kind::Slider),
                     Hit::Glow => ("Brightness", crate::speak::Kind::Slider),
+                    Hit::Mic => ("Microphone volume", crate::speak::Kind::Slider),
+                    Hit::MicOff => ("Mute microphone", crate::speak::Kind::Button),
+                    Hit::Month(by) => (match (self.kind == 0 && self.sub == 10, by < 0) { (true, true) => "Previous day", (true, false) => "Next day", (false, true) => "Previous month", _ => "Next month" }, crate::speak::Kind::Button),
+                    Hit::Put | Hit::Newquick => ("Add", crate::speak::Kind::Button),
+                    Hit::Off(_) | Hit::Unquick(_) | Hit::Drop(_) => ("Remove", crate::speak::Kind::Button),
+                    Hit::NoteGone(_) => ("Dismiss", crate::speak::Kind::Button),
+                    Hit::Write => return p.kind = crate::speak::Kind::Line,
+                    Hit::Task(line) => {
+                        (p.kind, p.on) = (crate::speak::Kind::Switch, crate::lists::things().iter().any(|t| t.line == line && t.done));
+                        return;
+                    }
+                    // What is typed there is said to nobody.
+                    Hit::Secret => ("Password", crate::speak::Kind::Line),
                     _ => return,
                 };
                 (p.name, p.kind) = (name.into(), kind);
@@ -1125,7 +1211,7 @@ impl Sheet {
         // A panel gets the way back over it; the small pages bring their own.
         let head = if self.kind == 0 { 0. } else { 44. };
         let need = (self.needed() + head).max(tall);
-        let push = h.push.clamp(0., need - tall);
+        let push = h.push.between(0., need - tall);
         // What goes on beyond the edge fades out there instead of being cut.
         let fades = need > tall + 1. && self.canvas.fading(shape, push > 1., push < need - tall - 1.);
         self.canvas.nudge(0., -push);
@@ -1317,7 +1403,7 @@ impl Sheet {
         let x = card.l + 132.;
         self.canvas.text("Moon tonight", rect(x, card.t + 14., card.r - 8., card.t + 32.), Font::Small, label);
         self.canvas.text(name, rect(x, card.t + 32., card.r - 8., card.t + 62.), Font::Title, look.text);
-        self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
+        self.canvas.text(&crate::words::with("{}% lit  ·  day {} of 29", &[&lit.to_string(), &((turn * 29.530588) as u32 + 1).min(29).to_string()]), rect(x, card.t + 64., card.r - 8., card.t + 84.), Font::Small, second);
         let to = crate::bar::moon_in;
         self.canvas.text(&crate::words::with("Full moon  {}", &[&on(to(0.5), w!("ddd d MMM"))]), rect(x, card.t + 86., card.r - 8., card.t + 104.), Font::Small, look.text);
         self.canvas.text(&crate::words::with("New moon  {}", &[&on(to(0.), w!("ddd d MMM"))]), rect(x, card.t + 104., card.r - 8., card.t + 122.), Font::Small, look.text);
@@ -1400,9 +1486,6 @@ impl Sheet {
             return;
         }
         let now = unsafe { GetLocalTime() };
-        // It may have been read yesterday: the days and the hours are counted from then.
-        let (age, passed) = (crate::weather::unix().saturating_sub(w.at) as i64, now.wHour as i64 * 3600 + now.wMinute as i64 * 60);
-        let days_ago = if age <= passed { 0 } else { 1 + (age - passed) / 86400 };
         let clock = |at: &str| at.split_once(':').and_then(|(h, m)| Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?));
         let (rise, set) = (clock(&w.sunrise).unwrap_or(360), clock(&w.sunset).unwrap_or(1080));
         let dark = |minutes: u32| minutes < rise || minutes >= set;
@@ -1421,7 +1504,7 @@ impl Sheet {
         let x = card.l + 192.;
         self.canvas.text(crate::weather::sky(w.code).0, rect(x, card.t + 14., card.r - 8., card.t + 34.), Font::Strong, look.text);
         self.canvas.text(&crate::words::said(&w.town), rect(x, card.t + 34., card.r - 8., card.t + 52.), Font::Small, second);
-        if let Some(d) = w.days.first() {
+        if let Some((d, _)) = w.coming().next() {
             self.canvas.text(&format!("{:.0}° / {:.0}°", d.0, d.1), rect(x, card.t + 52., card.r - 8., card.t + 70.), Font::Small, second);
         }
         let read = crate::words::with(if w.offline { "Offline, last updated {}" } else { "Updated {}" }, &[&crate::bar::weather_read(&w)]);
@@ -1433,7 +1516,10 @@ impl Sheet {
         let card = rect(l, y, r, y + 92.);
         self.canvas.fill(card, look.plate(), corner);
         let each = (card.w() - 16.) / 7.;
-        for (n, h) in w.hours.iter().skip((age / 3600) as usize).take(7).enumerate() {
+        let over = w.gone();
+        for (n, h) in w.hours.iter().skip(over).take(7).enumerate() {
+            // "Now" is what stands above it, not what was expected for this hour.
+            let h = &if n == 0 && over == 0 { (h.0, w.degrees, w.code, h.3) } else { *h };
             let x = card.l + 8. + n as f32 * each;
             let when = if n == 0 && !w.offline { crate::words::said("Now").to_string() } else { crate::bar::time_said(h.0 * 60).replace(":00", "") };
             self.canvas.text_in(&when, rect(x, card.t + 8., x + each, card.t + 26.), Font::Small, if n == 0 { look.text } else { label }, Align::Center, false);
@@ -1450,7 +1536,7 @@ impl Sheet {
         let card = rect(l, y, r, y + 96.);
         self.canvas.fill(card, look.plate(), corner);
         let each = (card.w() - 24.) / 3.;
-        let rain = w.hours.first().map(|h| h.3).unwrap_or(0.).max(w.rains.first().copied().unwrap_or(0.));
+        let rain = w.hours.get(over).map_or(0., |h| h.3).max(w.coming().next().map_or(0., |d| d.1));
         let facts = [
             ("Feels like", format!("{:.0}°", w.feels)),
             ("Wind", crate::words::with("{} km/h", &[&format!("{:.0}", w.wind)])),
@@ -1473,7 +1559,7 @@ impl Sheet {
         let names = if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() };
         let today = crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
         // Every day's line goes from its coldest to its warmest, all on one scale.
-        let coming: Vec<(i64, (f32, f32, u32), f32)> = w.days.iter().enumerate().map(|(n, d)| (n as i64 - days_ago, *d, w.rains.get(n).copied().unwrap_or(0.))).filter(|d| d.0 >= 0).take(WEATHER_DAYS).collect();
+        let coming: Vec<(i64, (f32, f32, u32), f32)> = w.coming().take(WEATHER_DAYS).enumerate().map(|(n, (d, rain))| (n as i64, d, rain)).collect();
         let (low, high) = coming.iter().fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1.1), m.1.max(d.1.0)));
         for (n, (day, (most, least, code), rain)) in coming.iter().enumerate() {
             let row = rect(card.l + 12., card.t + 6. + n as f32 * 28., card.r - 12., card.t + 34. + n as f32 * 28.);
@@ -1630,7 +1716,7 @@ impl Sheet {
             // The arrow: its own place to press, lit by itself under the mouse.
             let arrow = rect(tile.r - 38., tile.t + 6., tile.r - 6., tile.b - 6.);
             if self.hot == Some(Hit::Page(page)) {
-                self.canvas.fill(arrow, alpha(ink, 0.14), crate::rules::ROW);
+                self.canvas.fill(arrow, alpha(ink, 0.14), self.curve());
             }
             self.canvas.icon(0xE76C, arrow, 11., quiet);
             self.zones.push((arrow, Hit::Page(page)));
@@ -1997,7 +2083,7 @@ impl Sheet {
         let second = alpha(look.text, look.text.a * crate::rules::SECOND);
         let spot = rect(l, y, l + 36., y + 36.);
         if self.hot == Some(mute) {
-            self.canvas.fill(spot, look.hover, crate::rules::ROW);
+            self.canvas.fill(spot, look.hover, self.curve());
         }
         self.canvas.icon(sign, spot, 16., if now.is_some() { look.text } else { second });
         self.zones.push((spot, mute));
@@ -2062,6 +2148,23 @@ impl Sheet {
         self.redraw();
     }
 
+    /// How round a row is: not at all in the styles with corners.
+    fn curve(&self) -> f32 {
+        if self.square { 0. } else { crate::rules::ROW }
+    }
+
+    /// A switch, on or off, in the shape of the style.
+    fn lever(&self, r: Rect, on: bool) {
+        let look = self.look;
+        let (at, ink) = (dot(if on { r.r - 10. } else { r.l + 10. }, (r.t + r.b) / 2.), if on { look.on_accent } else { look.text });
+        self.canvas.fill(r, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
+        if self.square {
+            self.canvas.fill(rect(at.x - 6., at.y - 6., at.x + 6., at.y + 6.), ink, 0.);
+        } else {
+            self.canvas.circle(at, 7., ink);
+        }
+    }
+
     /// A small page inside the quick panel: a back arrow and its name, what it sets, and a quiet line that leads on to
     /// the page of Windows for the rest.
     fn small_page(&mut self, whole: Rect) {
@@ -2089,11 +2192,21 @@ impl Sheet {
             9 => ("Timer", "Clock"),
             10 => ("", "Date and time settings"),
             11 => ("Notifications", "Notification settings"),
+            12 => ("To do", ""),
             _ => ("Power", "Power settings"),
         };
         self.canvas.text(name, rect(back.r + 10., y, r, y + 32.), Font::Strong, look.text);
         y += 40.;
         self.group(1);
+        if matches!(self.sub, 7 | 11) && crate::notes::calmed() {
+            // Windows' own holds the cards back too, and only Windows ends it: a press opens its page.
+            let row = rect(l, y, r, y + 36.);
+            self.plate(row, Some(Hit::Go), crate::rules::ROW, false);
+            self.canvas.icon(0xE7ED, rect(row.l + 6., row.t, row.l + 34., row.b), 13., look.accent_text);
+            self.canvas.text("Do Not Disturb is on in Windows", rect(row.l + 40., row.t, row.r - 8., row.b), Font::Small, look.text);
+            self.zones.push((row, Hit::Go));
+            y += 42.;
+        }
         match self.sub {
             6 => {
                 let settings = crate::settings::Settings::load();
@@ -2166,7 +2279,7 @@ impl Sheet {
                     for (i, (_, name, now, off)) in self.mixes.clone().into_iter().enumerate() {
                         let spot = rect(l, y, l + 36., y + 36.);
                         if self.hot == Some(Hit::MixOff(i)) {
-                            self.canvas.fill(spot, look.hover, crate::rules::ROW);
+                            self.canvas.fill(spot, look.hover, self.curve());
                         }
                         self.canvas.icon(if off || now == 0 { 0xE74F } else { 0xE767 }, spot, 14., if off { second } else { look.text });
                         self.zones.push((spot, Hit::MixOff(i)));
@@ -2220,8 +2333,7 @@ impl Sheet {
                     self.plate(row.inset(0., 1.), Some(Hit::Hdr), crate::rules::ROW, false);
                     self.canvas.text("HDR", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
                     let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.lever(switch, on);
                     self.zones.push((row, Hit::Hdr));
                     y += 40.;
                 }
@@ -2236,8 +2348,7 @@ impl Sheet {
                         self.canvas.text_in("This screen doesn't allow it", rect(row.l + 100., row.t, row.r - 12., row.b), Font::Small, second, Align::Right, false);
                     } else {
                         let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                        self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                        self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                        self.lever(switch, on);
                     }
                     self.zones.push((row, Hit::Warm));
                     y += 40.;
@@ -2262,8 +2373,7 @@ impl Sheet {
                     self.plate(row.inset(0., 1.), Some(Hit::Darken), crate::rules::ROW, false);
                     self.canvas.text("Dark mode", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
                     let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                    self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, if self.square { 0. } else { 10. });
-                    self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                    self.lever(switch, on);
                     self.zones.push((row, Hit::Darken));
                     y += 40.;
                 }
@@ -2277,7 +2387,7 @@ impl Sheet {
                     if self.trial.is_some() {
                         self.canvas.text("Keep these settings? Reverting in 12 seconds.", rect(l + 12., y, r - 150., y + 36.), Font::Small, second);
                         let keep = rect(r - 142., y + 4., r - 74., y + 32.);
-                        self.canvas.fill(keep, look.accent, crate::rules::ROW);
+                        self.canvas.fill(keep, look.accent, self.curve());
                         self.canvas.text_in("Keep", keep, Font::Strong, look.on_accent, Align::Center, false);
                         self.zones.push((keep, Hit::Keep));
                         let undo = rect(r - 68., y + 4., r, y + 32.);
@@ -2298,8 +2408,7 @@ impl Sheet {
                 self.plate(row.inset(0., 1.), Some(Hit::Bluetooth), crate::rules::ROW, false);
                 self.canvas.text("Bluetooth", rect(row.l + 12., row.t, row.r - 70., row.b), Font::Body, look.text);
                 let switch = rect(row.r - 50., row.t + 8., row.r - 10., row.b - 8.);
-                self.canvas.fill(switch, if on { look.accent } else { alpha(look.text, 0.18) }, 10.);
-                self.canvas.circle(dot(if on { switch.r - 10. } else { switch.l + 10. }, (switch.t + switch.b) / 2.), 7., if on { look.on_accent } else { look.text });
+                self.lever(switch, on);
                 self.zones.push((row, Hit::Bluetooth));
                 y += 40.;
                 match (&self.blues.clone(), on) {
@@ -2378,10 +2487,21 @@ impl Sheet {
                 let when = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: day as u16, ..Default::default() };
                 self.canvas.text(&crate::bar::hijri_of(Some(&when)), rect(l + 2., y - 6., r, y + 16.), Font::Small, second);
                 y += 24.;
+                // The line to write in stays at the top, however many there are.
+                let field = rect(l, y, r - 44., y + 36.);
+                self.canvas.fill(field, look.plate(), self.curve());
+                let entry = self.entry.clone();
+                self.field.draw(&self.canvas, &entry, &crate::words::with("For example: {} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
+                self.zones.push((field, Hit::Write));
+                let put = rect(r - 36., y, r, y + 36.);
+                self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
+                self.canvas.icon(0xE710, put, 13., if entry.trim().is_empty() { second } else { look.on_accent });
+                self.zones.push((put, Hit::Put));
+                y += 42.;
                 for (line, words) in crate::lists::on_day(&day_name(self.date)) {
                     let row = rect(l, y, r, y + 36.);
                     let hot = matches!(self.hot, Some(Hit::Off(n)) if n == line);
-                    self.canvas.fill(row, look.plate(), crate::rules::ROW);
+                    self.canvas.fill(row, look.plate(), self.curve());
                     let mut from = l + 12.;
                     let mut says = words.as_str();
                     if let Some((at, rest)) = crate::lists::time_of(&words) {
@@ -2396,16 +2516,42 @@ impl Sheet {
                     self.zones.push((off, Hit::Off(line)));
                     y += 38.;
                 }
-                y += 4.;
+            }
+            12 => {
+                // What there is to do: a line to write one more, and each with its box.
                 let field = rect(l, y, r - 44., y + 36.);
-                self.canvas.fill(field, look.plate(), crate::rules::ROW);
+                self.canvas.fill(field, look.plate(), if self.square { 0. } else { crate::rules::ROW });
                 let entry = self.entry.clone();
-                self.field.draw(&self.canvas, &entry, &crate::words::with("{} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
+                self.field.draw(&self.canvas, &entry, "Add a task", field.inset(12., 0.), Font::Body, &look);
                 self.zones.push((field, Hit::Write));
                 let put = rect(r - 36., y, r, y + 36.);
                 self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());
                 self.canvas.icon(0xE710, put, 13., if entry.trim().is_empty() { second } else { look.on_accent });
                 self.zones.push((put, Hit::Put));
+                y += 42.;
+                let all = crate::lists::things();
+                if all.is_empty() {
+                    self.canvas.text("No tasks", rect(l + 12., y, r, y + 36.), Font::Body, second);
+                }
+                for thing in &all {
+                    let row = rect(l, y, r, y + 36.);
+                    self.plate(row, Some(Hit::Task(thing.line)), crate::rules::ROW, false);
+                    self.canvas.icon(if thing.done { 0xE73A } else { 0xE739 }, rect(l + 6., y, l + 34., y + 36.), 15., look.accent_text);
+                    let since = crate::lists::crossed(&thing.words);
+                    self.canvas.crossed(&thing.words, rect(l + 40., y, r - 10., y + 36.), Font::Body, &look, thing.done, since);
+                    if thing.done && since < 400 {
+                        self.canvas.moving.set(true);
+                    }
+                    self.zones.push((row, Hit::Task(thing.line)));
+                    y += 38.;
+                }
+                if all.iter().any(|t| t.done) {
+                    let wide = self.canvas.measure(&crate::words::said("Clear completed"), Font::Small) + 24.;
+                    let clear = rect(r - wide, y + 4., r, y + 34.);
+                    self.plate(clear, Some(Hit::Clear), 15., false);
+                    self.canvas.text_in("Clear completed", clear, Font::Small, look.text, Align::Center, false);
+                    self.zones.push((clear, Hit::Clear));
+                }
             }
             11 => {
                 let notes = crate::notes::grouped();
@@ -2436,14 +2582,15 @@ impl Sheet {
                     let head = if note.title.is_empty() { &note.app } else { &note.title };
                     self.canvas.text(head, rect(l + 44., y + 4., r - 50., y + 25.), Font::Strong, look.text);
                     self.canvas.text(note.body.lines().next().unwrap_or_default(), rect(l + 44., y + 24., r - 8., y + 44.), Font::Small, second);
-                    self.zones.push((row, Hit::Note(i)));
                     if hot {
                         let end = rect(r - 28., y + 2., r, y + 28.);
                         self.canvas.icon(0xE711, end, 9., look.text);
+                        // Before its row: what comes first counts.
                         self.zones.push((end, Hit::NoteGone(i)));
                     } else {
                         self.canvas.text_in(&crate::notes::ago(note.when), rect(r - 60., y + 4., r - 6., y + 25.), Font::Small, look.dim, Align::Right, false);
                     }
+                    self.zones.push((row, Hit::Note(i)));
                     y += 50.;
                 }
             }
@@ -2534,7 +2681,14 @@ impl Sheet {
                 }
             }
             4 => {
-                if self.facts.nets.is_empty() {
+                if self.facts.nets.is_empty() && self.facts.wifi == Some(true) && UNSEEN.load(std::sync::atomic::Ordering::Relaxed) {
+                    let row = rect(l, y, r, y + 34.);
+                    self.plate(row.inset(0., 1.), Some(Hit::Place), crate::rules::ROW, false);
+                    self.canvas.icon(0xE707, rect(l, y, l + 32., y + 34.), 15., second);
+                    self.canvas.text("Turn on location to see networks", rect(l + 38., y, r - 8., y + 34.), Font::Body, look.text);
+                    self.zones.push((row, Hit::Place));
+                    y += 38.;
+                } else if self.facts.nets.is_empty() {
                     let says = if self.facts.wifi.is_none() && glance.now.online { "Connected via Ethernet" } else if glance.now.online { "Connected" } else if self.facts.wifi == Some(false) { "Wi-Fi is off" } else { "No networks found" };
                     self.canvas.icon(if glance.now.online { 0xE839 } else { 0xF384 }, rect(l, y, l + 32., y + 34.), 15., second);
                     self.canvas.text(says, rect(l + 38., y, r, y + 34.), Font::Body, look.text);
@@ -2559,17 +2713,17 @@ impl Sheet {
                     }
                     self.zones.push((row, Hit::Net(n)));
                     y += 34.;
-                    if asked && self.joining != Some("Connecting...") {
+                    if asked && self.asks() {
                         // The password is typed right under the network: no other window.
                         let field = rect(l + 36., y + 2., r - 76., y + 32.);
-                        self.canvas.fill(field, look.card, crate::rules::ROW);
-                        self.canvas.stroke(field, look.accent_edge, 1., crate::rules::ROW);
+                        self.canvas.fill(field, look.card, self.curve());
+                        self.canvas.stroke(field.inset(0.5, 0.5), look.accent_edge, self.curve(), 1.);
                         let dots: String = "\u{2022}".repeat(self.secret.chars().count());
                         self.field.draw(&self.canvas, &dots, "Password", field.inset(10., 0.), Font::Body, &look);
                         self.zones.push((field, Hit::Secret));
                         let join = rect(r - 68., y + 2., r, y + 32.);
                         let ready = self.secret.chars().count() >= 8;
-                        self.canvas.fill(join, if ready { look.accent } else { look.line }, crate::rules::ROW);
+                        self.canvas.fill(join, if ready { look.accent } else { look.line }, self.curve());
                         self.canvas.text_in("Join", join, Font::Strong, if ready { look.on_accent } else { look.dim }, Align::Center, false);
                         self.zones.push((join, Hit::Join));
                         y += 38.;
@@ -2602,6 +2756,9 @@ impl Sheet {
             }
         }
         self.inside.set(false);
+        if link.is_empty() {
+            return;
+        }
         // The quiet way on, at the foot.
         self.group(2);
         let go = rect(l, whole.b - PAD - 30., r, whole.b - PAD + 2.);
@@ -2630,9 +2787,9 @@ impl Sheet {
         // together on one side of the month's name, whichever way the line is read.
         let hijri = crate::bar::hijri_of(Some(&SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: today as u16, ..Default::default() }));
         if self.host.is_some() {
-            // Within the notch the time and the day stand large right above: only the other calendar is new here.
-            self.canvas.text(&hijri, rect(l + 2., y - 4., r, y + OTHER - 4.), Font::Small, second);
-            y += OTHER;
+            // Within the notch the time and the day stand large right above: only the other calendar is new here. It stands
+            // beside the way back.
+            self.canvas.text_in(&hijri, rect(l + 90., whole.t + PAD - 44., r - 4., whole.t + PAD - 12.), Font::Small, second, Align::Right, false);
         } else {
             let card = rect(l, y, r, y + TODAY);
             self.plate(card, None, crate::rules::CARD, false);
@@ -2655,7 +2812,7 @@ impl Sheet {
 
         // ---- the month
         self.group(1);
-        let card = rect(l, y, r, y + MONTH);
+        let (card, week) = (rect(l, y, r, y + self.month_tall()), self.week_tall());
         self.plate(card, None, crate::rules::CARD, false);
         let (cl, cr) = (card.l + p, card.r - p);
         let mut cy = card.t + p;
@@ -2673,19 +2830,21 @@ impl Sheet {
         cy += 34.;
         let cell = (cr - cl) / 7.;
         let days = if arabic { ["ح", "ن", "ث", "ر", "خ", "ج", "س"] } else { ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] };
-        for (n, name) in days.iter().enumerate() {
-            self.canvas.text_in(name, rect(cl + n as f32 * cell, cy, cl + (n + 1) as f32 * cell, cy + 22.), Font::Small, label, Align::Center, false);
+        let begins = crate::system::week_begins() as i32;
+        for n in 0..7 {
+            self.canvas.text_in(days[(n + begins as usize) % 7], rect(cl + n as f32 * cell, cy, cl + (n + 1) as f32 * cell, cy + 22.), Font::Small, label, Align::Center, false);
         }
         cy += 24.;
         self.group(2);
         let (first, length) = month_of(shown_year, shown_month);
+        let first = (first - begins).rem_euclid(7);
         let before = (count - 1).div_euclid(12);
         let (_, length_before) = month_of(before, (count - 1).rem_euclid(12) + 1);
         // As many weeks as the month has: a last row of nothing but the next month says nothing. The room below
         // stays, so that nothing jumps from month to month.
         for place in 0..((first + length + 6) / 7) * 7 {
             let day = place - first + 1;
-            let c = rect(cl + (place % 7) as f32 * cell, cy + (place / 7) as f32 * WEEK, cl + (place % 7 + 1) as f32 * cell, cy + (place / 7 + 1) as f32 * WEEK);
+            let c = rect(cl + (place % 7) as f32 * cell, cy + (place / 7) as f32 * week, cl + (place % 7 + 1) as f32 * cell, cy + (place / 7 + 1) as f32 * week);
             if day < 1 || day > length {
                 let other = if day < 1 { length_before + day } else { day - length };
                 self.canvas.text_in(&other.to_string(), c, Font::Body, alpha(look.text, look.text.a * 0.22), Align::Center, false);
@@ -2694,15 +2853,16 @@ impl Sheet {
             let is_today = self.month == 0 && day == today;
             if is_today {
                 let (cx, cy) = ((c.l + c.r) / 2., (c.t + c.b) / 2.);
+                let half = (week / 2. - 1.).min(14.);
                 if self.square {
-                    self.canvas.fill(rect(cx - 14., cy - 14., cx + 14., cy + 14.), look.accent, 0.);
+                    self.canvas.fill(rect(cx - half, cy - half, cx + half, cy + half), look.accent, 0.);
                 } else {
-                    self.canvas.circle(dot(cx, cy), 14., look.accent);
+                    self.canvas.circle(dot(cx, cy), half, look.accent);
                 }
             }
             self.canvas.text_in(&day.to_string(), c, if is_today { Font::Strong } else { Font::Body }, if is_today { look.on_accent } else { look.text }, Align::Center, false);
         }
-        y += MONTH + gap;
+        y += self.month_tall() + gap;
 
         // ---- the notifications that wait
         self.group(4);
@@ -2746,7 +2906,7 @@ impl Sheet {
             let row = rect(cl - 6., cy, cr + 6., cy + 44.);
             let hot = self.hot == Some(Hit::Note(i)) || self.hot == Some(Hit::NoteGone(i));
             if hot {
-                self.canvas.fill(row, look.hover, crate::rules::ROW);
+                self.canvas.fill(row, look.hover, self.curve());
             }
             let first = i == 0 || notes[i - 1].from != note.from || notes[i - 1].app != note.app;
             if first {
@@ -2872,18 +3032,26 @@ impl Sheet {
                     return;
                 }
                 let window = Win::of(self.hwnd);
+                // A field with the password in it is typed on in, not begun anew.
+                if self.asking.as_deref() == Some(net.name.as_str()) && self.asks() {
+                    return;
+                }
+                self.secret.clear();
+                self.field.end();
                 if !net.known.is_empty() {
                     (self.asking, self.joining) = (Some(net.name.clone()), Some("Connecting..."));
+                    self.fit();
                     std::thread::spawn(move || {
                         networks(Some(&net.known));
-                        std::thread::sleep(std::time::Duration::from_secs(4));
-                        gather(window);
+                        comes(window, net.name, true, None);
                     });
+                } else if net.company {
+                    self.hide();
+                    crate::notch::done();
+                    open("ms-settings:network-wifi", "");
                 } else if net.locked {
                     // Its password is asked for right under it.
                     (self.asking, self.joining) = (Some(net.name.clone()), None);
-                    self.secret.clear();
-                    self.field.end();
                     self.fit();
                 } else {
                     (self.asking, self.joining) = (Some(net.name.clone()), Some("Connecting..."));
@@ -2905,7 +3073,11 @@ impl Sheet {
             }
             Hit::Page(n) => {
                 // The page opens here, in the panel: what is done every day needs no trip to the settings of Windows.
-                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=11 => n, _ => 5 };
+                self.sub = match n { 0 => 1, 1 | 2 => 2, 3 => 3, 4 => 4, 6..=12 => n, _ => 5 };
+                if n == 12 {
+                    self.entry.clear();
+                    self.field.end();
+                }
                 match self.sub {
                     1 => {
                         self.sounds = Some((crate::system::sound_devices(false), crate::system::sound_devices(true)));
@@ -3069,6 +3241,31 @@ impl Sheet {
             }
             Hit::Month(by) => self.month += by,
             Hit::Write => {}
+            Hit::Place => {
+                self.hide();
+                crate::notch::done();
+                open("ms-settings:privacy-location", "");
+            }
+            Hit::Put if self.sub == 12 => {
+                let words = std::mem::take(&mut self.entry);
+                if !words.trim().is_empty() {
+                    crate::lists::add(crate::lists::TODO, &words);
+                }
+                self.field.end();
+                self.fit();
+                crate::notch::changed(false);
+            }
+            Hit::Task(line) => {
+                crate::lists::cross(line);
+                self.fit();
+                crate::beat::on(self.hwnd, 1);
+                crate::notch::changed(false);
+            }
+            Hit::Clear if self.sub == 12 => {
+                crate::lists::clear_done();
+                self.fit();
+                crate::notch::changed(false);
+            }
             Hit::Put => {
                 crate::lists::for_day(&day_name(self.date), &std::mem::take(&mut self.entry));
                 self.field.end();
@@ -3320,11 +3517,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         let on = s.facts.nets.iter().any(|n| n.connected && n.name == asked);
                         if on {
                             (s.asking, s.joining) = (None, None);
-                        } else if w.0 == 1 {
-                            // Windows did not take the password at all.
-                            s.joining = None;
-                        } else if w.0 == 2 && s.joining == Some("Connecting...") && s.facts.nets.iter().any(|n| n.name == asked && !n.connected) {
-                            s.joining = Some("Still connecting...");
+                            s.secret.clear();
+                        } else if w.0 == 1 && s.joining == Some("Connecting...") {
+                            // It did not come. The password is asked for once more.
+                            s.joining = Some("Couldn't connect");
                         }
                         if s.visible() && s.sub == 4 {
                             s.fit();
@@ -3338,7 +3534,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_CHAR => {
                 with(|s| {
-                    if s.kind == 0 && s.sub == 10 && w.0 >= 32 {
+                    if s.kind == 0 && matches!(s.sub, 10 | 12) && w.0 >= 32 {
                         let mut entry = std::mem::take(&mut s.entry);
                         s.field.letter(&mut entry, w.0 as u32);
                         s.entry = entry;
@@ -3356,20 +3552,26 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         }
                         return s.redraw();
                     }
-                    if s.sub == 4 && s.asking.is_some() && s.joining.is_none() && w.0 >= 32 {
+                    if s.sub == 4 && s.asks() && w.0 >= 32 {
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.letter(&mut secret, w.0 as u32);
+                        s.field.forget();
                         s.secret = secret;
                         s.redraw();
                     }
                 });
             }
+            WM_KEYDOWN if w.0 as u16 == VK_RETURN.0 && crate::base::repeats() => {}
             WM_KEYDOWN => {
                 let key = VIRTUAL_KEY(w.0 as u16);
                 with(|s| {
-                    let typing = s.sub == 4 && s.asking.is_some() && s.joining.is_none();
-                    if s.kind == 0 && s.sub == 10 && key != VK_ESCAPE {
+                    let typing = s.sub == 4 && s.asks();
+                    if s.kind == 0 && matches!(s.sub, 10 | 12) && key != VK_ESCAPE {
                         if key == VK_RETURN {
+                            return s.press(Hit::Put);
+                        }
+                        // Several lines are several tasks.
+                        if s.sub == 12 && key == VK_V && GetKeyState(VK_CONTROL.0 as i32) < 0 && s.entry.is_empty() && crate::lists::add_pasted() {
                             return s.press(Hit::Put);
                         }
                         let mut entry = std::mem::take(&mut s.entry);
@@ -3417,6 +3619,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         // Everything but copying: a password does not leave its field.
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.key(&mut secret, key);
+                        s.field.forget();
                         s.secret = secret;
                         s.redraw();
                     } else if s.kind == 0 && matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
@@ -3435,6 +3638,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let (x, hit) = s.at(l);
+                    s.down = hit;
                     let on = s.zones.iter().find(|z| Some(z.1) == hit && !matches!(z.1, Hit::Slider | Hit::Glow | Hit::Mic | Hit::Mix(_))).map(|z| z.0);
                     s.canvas.touch(l, on, crate::rules::CARD);
                     if hit == Some(Hit::Slider) {
@@ -3472,6 +3676,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                             s.ending.clear();
                         }
                         s.hot = hit;
+                        leaves(hwnd);
+                        s.redraw();
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|s| {
+                    if s.hot.take().is_some() {
                         s.redraw();
                     }
                 });
@@ -3517,38 +3729,40 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 open(page, "");
                 with(|s| s.hide());
             }
+            WM_CAPTURECHANGED => _ = with(|s| (s.held, s.bright_held, s.mic_held, s.mix_held) = (false, false, false, None)),
             WM_LBUTTONUP => {
                 with(|s| {
                     s.canvas.let_go();
+                    let down = s.down.take();
                     if s.held || s.bright_held || s.mic_held || s.mix_held.is_some() {
                         (s.held, s.bright_held, s.mic_held, s.mix_held) = (false, false, false, None);
                         _ = ReleaseCapture();
                         s.redraw();
-                    } else if let (_, Some(hit)) = s.at(l) {
+                    } else if let Some(hit) = s.at(l).1.filter(|h| down == Some(*h)) {
                         s.press(hit);
                     }
                 });
             }
             WM_MOUSEWHEEL => {
                 with(|s| {
-                    let up = (w.0 >> 16) as i16 > 0;
+                    let (by, turned) = (rolled(w), clicks(w));
                     let need = s.needed();
                     let scale = s.canvas.scale();
                     // Over the time of the timer the wheel turns that part of it.
                     if let Some(Hit::Time(unit)) = s.hot.filter(|_| s.sub == 9 && s.timing == 0) {
-                        crate::timer::step(unit, up);
+                        (0..turned.abs()).for_each(|_| crate::timer::step(unit, turned > 0));
                         crate::notch::changed(false);
                         return s.redraw();
                     }
                     if let Some(h) = s.host.as_mut().filter(|h| need > (h.at.bottom - h.at.top) as f32 / scale + 1.) {
-                        h.push = (h.push + if up { -48. } else { 48. }).clamp(0., need - (h.at.bottom - h.at.top) as f32 / scale);
+                        h.push = (h.push - 48. * by).between(0., need - (h.at.bottom - h.at.top) as f32 / scale);
                     } else if s.kind == 1 {
-                        s.month += if up { -1 } else { 1 };
-                    } else if s.kind >= 2 {
+                        s.month -= turned;
+                    } else if s.kind >= 2 || turned == 0 {
                     } else if let Some(now) = s.bright.filter(|_| s.sub == 2 || s.hot == Some(Hit::Glow)) {
-                        s.dim_to((now as i32 + if up { 5 } else { -5 }).clamp(0, 100) as u32);
+                        s.dim_to((now as i32 + 5 * turned).clamp(0, 100) as u32);
                     } else if let Some(v) = crate::bar::glance().and_then(|g| g.now.volume) {
-                        crate::system::set_volume((v as f32 + if up { 2. } else { -2. }) / 100.);
+                        crate::system::set_volume((v as f32 + 2. * turned as f32) / 100.);
                         crate::bar::look_again();
                     }
                     s.redraw();
@@ -3573,7 +3787,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), timing: 0, field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
+        let sheet = Sheet { screen: None, host: None, took: 0, steps: [0; 8], hwnd, canvas, look: Look::read(&theme), square: false, mac: false, cover: None, kind: 0, apps: Vec::new(), apps_at: 0, pictures: Default::default(), icons: Default::default(), ending: String::new(), facts: Facts::default(), zones: Vec::new(), hot: None, held: false, inside: std::cell::Cell::new(false), sub: 0, bright: None, power: None, bright_held: false, down: None, bright_track: (0., 1.), mic: None, blues: None, sure: None, mode: None, modes: Vec::new(), trial: None, idle: [None; 2], asking: None, secret: String::new(), date: 0, entry: String::new(), timing: 0, field: Default::default(), joining: None, mic_held: false, mixes: Vec::new(), mix_held: None, mix_tracks: Vec::new(), mic_track: (0., 1.), sounds: None, track: (0., 1.), month: 0, born: 0, gone: 0, rest: (0, 0), top: true, tall: 330., aim: 330., stepped: 0, sliding: false, at_x: 0., speed: (0., 0.), fresh: 0, old: None, off: 0., ghost: 0 };
         THE.with(|s| *s.borrow_mut() = Some(sheet));
         // Known before the first opening, so that the panel has its full shape at once.
         let window = hwnd.0 as isize;

@@ -206,6 +206,26 @@ if ($Part -eq 0) {
     if ($shows) { Check ($most -lt 20) "Windows' banner is not seen beside the card, round ${round}: $($f.Count) stills, most changed $most, at $(@(0..($f.Count - 1) | Where-Object { $each[$_] -ge 20 } | ForEach-Object { $f[$_].at }) -join ' ')" } else { "this machine shows no banner of its own: nothing proven" }
     Check ((Cards) -match "^cards [123]") "and ours is there"; Film "banner-ours-$round" $f; Start-Sleep 6
   }
+  # Several at once: Windows shows its own one after the other, long after ours were seen. None of them is to be seen.
+  function Watch-Foot($time) {
+    $w = [Diagnostics.Stopwatch]::StartNew(); $first = $null; $script:late = @()
+    while ($w.ElapsedMilliseconds -lt $time) {
+      $b = New-Object Drawing.Bitmap 460, $screen.Height; $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($screen.Width - 460, 0, 0, 0, $b.Size); $g.Dispose()
+      if (-not $first) { $first = $b; continue }
+      if ((Changed $first $b) -ge 60) { if (-not $script:late.Count) { Say "banner-late" $b }; $script:late += [int]($w.ElapsedMilliseconds / 100) / 10 }
+      $b.Dispose(); Start-Sleep -Milliseconds 150
+    }
+  }
+  foreach ($n in 1..6) { Send ($plain -replace "Backup finished", "Message $n") }
+  Watch-Foot 50000
+  if ($shows) { Check (-not $script:late.Count) "six at once: none of Windows' own comes late, seen at seconds $($script:late -join ' ')" }
+  Stop-Dockt
+  # Dockt's own Focus: nothing shows, not from Windows either.
+  $env:DOCKT_FOCUS = "1"; Start-Dockt; $env:DOCKT_FOCUS = $null; [L]::SetCursorPos(300, 500) | Out-Null; Start-Sleep 1
+  foreach ($n in 1..2) { Send ($plain -replace "Backup finished", "Quiet $n") }
+  Watch-Foot 20000
+  Check ((Cards) -match "^cards 0") "Focus keeps our cards away"
+  if ($shows) { Check (-not $script:late.Count) "and Windows' own, seen at seconds $($script:late -join ' ')" }
   Stop-Dockt
 }
 foreach ($look in $looks) {

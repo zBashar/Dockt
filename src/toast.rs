@@ -73,6 +73,8 @@ struct Toast {
     avoid: Option<RECT>,
     zones: Vec<(Rect, u32, Hit)>,
     hot: Option<(u32, Hit)>,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<(u32, Hit)>,
     over: bool,
     /// The card whose line is written in, and that line.
     writes: Option<u32>,
@@ -137,7 +139,10 @@ pub fn made(note: Note) {
 
 /// A notification came. False: this program does not show it, Windows does.
 pub fn show(note: Note) -> bool {
-    if is_quiet() {
+    // What rings, a call or an alarm, comes through.
+    if is_quiet() && !note.calls {
+        // Windows' own card for it stays away too.
+        crate::away::shown(note.long);
         return true;
     }
     if crate::notes::undisturbed() {
@@ -147,7 +152,7 @@ pub fn show(note: Note) -> bool {
         crate::away::leave();
         return false;
     }
-    crate::away::shown();
+    crate::away::shown(note.long);
     with(|t| t.come(note));
     true
 }
@@ -197,6 +202,8 @@ impl Toast {
             _ = self.canvas.set_fonts(&theme);
             self.signs.clear();
             self.stepped = now;
+            // The faces of earlier ones are not kept: in a month there would be thousands.
+            self.pictures.retain(|name, _| name.contains("AppsFolder") || name.to_lowercase().ends_with(".exe"));
         }
         // The same one again, or a newer word of it: it takes the place of the old one.
         let was = self.cards.iter().position(|c| c.note.id == note.id || (!note.tag.is_empty() && c.note.tag == note.tag && c.note.from == note.from && c.note.group == note.group));
@@ -288,6 +295,7 @@ impl Toast {
             let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let screen = FindWindowW(crate::bar::CLASS, None).map_or_else(|_| MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), |b| MonitorFromWindow(b, MONITOR_DEFAULTTOPRIMARY));
             _ = GetMonitorInfoW(screen, &mut about);
+            self.canvas.settle(about.rcWork.left + 8, about.rcWork.top + 8);
             let scale = self.canvas.scale();
             let (w, h, gap) = ((WIDE * scale).ceil() as i32, (tall * scale).ceil() as i32, (GAP * scale) as i32);
             let area = about.rcWork;
@@ -302,23 +310,37 @@ impl Toast {
                 self.canvas.own_rows.set(lead as usize);
                 self.spout = Some(rect((WIDE - nw) / 2., edge - nh, (WIDE + nw) / 2., edge));
             }
-            let at = |x: i32| RECT { left: x, top: area.top + gap, right: x + w, bottom: area.top + gap + h };
+            let on = |x: i32, y: i32| RECT { left: x, top: y, right: x + w, bottom: y + h };
+            let at = |x: i32| on(x, area.top + gap);
             let r = if let Some(n) = under {
                 let x = (n.left + n.right - w) / 2;
                 let y = n.bottom - (crate::pop::LEAD * scale) as i32;
                 RECT { left: x, top: y, right: x + w, bottom: y + h }
             } else if there && self.place.right - self.place.left == w {
                 // Where they came they stay, also when the panel beside them has closed.
-                at(self.place.left)
+                on(self.place.left, self.place.top)
             } else {
                 let arabic = crate::words::arabic();
                 let usual = at(if arabic { area.left + gap } else { area.right - gap - w });
                 let open = self.avoid.take().or_else(|| {
                     let mut own = RECT::default();
-                    crate::sheet::shown().or_else(crate::panel::shown).filter(|p| GetWindowRect(*p, &mut own).is_ok()).map(|_| own)
+                    crate::sheet::shown().or_else(crate::panel::shown).filter(|p| GetWindowRect(*p, &mut own).is_ok()).map(|_| own).or_else(crate::notch::open_on)
                 });
                 match open.filter(|o| meet(o, &usual)) {
-                    Some(o) => at(if arabic { (o.right + gap).min(area.right - gap - w) } else { (o.left - gap - w).max(area.left + gap) }),
+                    Some(o) => {
+                        // Beside it, on whichever side there is room, else below it.
+                        let (before, after) = (o.left - gap - w, o.right + gap);
+                        let (fits, also) = (before >= area.left + gap, after + w <= area.right - gap);
+                        if arabic && also || also && !fits {
+                            at(after)
+                        } else if fits {
+                            at(before)
+                        } else if o.bottom + 2 * gap + h <= area.bottom {
+                            on(usual.left, o.bottom + gap)
+                        } else {
+                            at(if arabic { area.right - gap - w } else { area.left + gap })
+                        }
+                    }
                     None => usual,
                 }
             };
@@ -789,12 +811,21 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     if hot != t.hot {
                         t.hot = hot;
+                        leaves(hwnd);
+                        redraw();
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|t| {
+                    if t.hot.take().is_some() {
                         redraw();
                     }
                 });
             }
             WM_LBUTTONDOWN => {
                 with(|t| {
+                    t.down = t.at(l).1;
                     if let (_, Some((id, hit))) = t.at(l) {
                         let on = t.zones.iter().rev().find(|z| z.1 == id && z.2 == hit).map(|z| z.0);
                         t.canvas.touch(l, on.filter(|_| hit != Hit::Field), if hit == Hit::Card { rules::PANEL } else { rules::ROW });
@@ -808,7 +839,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|t| {
                     t.field.held = false;
                     t.canvas.let_go();
-                    if let (_, Some((id, hit))) = t.at(l) {
+                    let down = t.down.take();
+                    if let Some((id, hit)) = t.at(l).1.filter(|h| down == Some(*h)) {
                         t.click(id, hit);
                     }
                 });
@@ -822,6 +854,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 
 /// Makes the hidden window. On the thread that handles the messages.
 pub fn start() {
+    // For the tests: as if Focus had been pressed.
+    if std::env::var("DOCKT_FOCUS").is_ok() {
+        quiet(true);
+    }
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
@@ -830,7 +866,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, WIDE as i32, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), spout: None, avoid: None, zones: Vec::new(), hot: None, over: false, writes: None, field: Default::default(), stepped: 0 };
+        let toast = Toast { hwnd, canvas, look: Look::read(&theme), square: false, cards: Vec::new(), signs: HashMap::new(), pictures: HashMap::new(), place: RECT::default(), spout: None, avoid: None, zones: Vec::new(), hot: None, down: None, over: false, writes: None, field: Default::default(), stepped: 0 };
         THE.with(|s| *s.borrow_mut() = Some(toast));
     }
 }

@@ -113,8 +113,12 @@ struct Stack {
     name: String,
     /// Name, path and picture of each thing, newest first.
     things: Vec<Thing>,
+    /// The folder has been read since it was opened.
+    known: bool,
     /// The file the mouse went down on, and where: pulled a little from there, it is carried away.
     down: Option<(usize, i32, i32)>,
+    /// The button it went down on. Let go on another one, nothing was meant.
+    button: Option<usize>,
     bitmaps: Vec<Option<ID2D1Bitmap>>,
     /// Raised with each opening, so that the things of an older one are dropped.
     turn: usize,
@@ -181,6 +185,10 @@ pub const BIN: &str = "shell:RecycleBinFolder";
 fn thrown() -> Vec<(u64, String, String)> {
     let mut all = Vec::new();
     for drive in b'A'..=b'Z' {
+        // Only drives of this PC have one; asking a network drive that is away would take long.
+        if !matches!(unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&h(&format!("{}:\\", drive as char))) }, 2 | 3) {
+            continue;
+        }
         let bin = format!("{}:\\$Recycle.Bin", drive as char);
         // Only this person's own folder in it can be read; the others answer with nothing.
         for folder in std::fs::read_dir(&bin).into_iter().flatten().flatten() {
@@ -264,7 +272,7 @@ fn order_file() -> String {
 
 /// The order the person gave this folder: when, and the names. One line for each folder, parts parted by tabs.
 fn order_of(folder: &str) -> Option<(u64, Vec<String>)> {
-    std::fs::read_to_string(order_file()).ok()?.lines().find_map(|l| {
+    crate::base::words_in(order_file()).ok()?.lines().find_map(|l| {
         let mut parts = l.split('\t');
         (parts.next()?.eq_ignore_ascii_case(folder)).then_some(())?;
         Some((parts.next()?.parse().ok()?, parts.map(String::from).collect()))
@@ -273,12 +281,12 @@ fn order_of(folder: &str) -> Option<(u64, Vec<String>)> {
 
 /// Keeps the order of this folder, or forgets it: then the newest come first again.
 fn keep_order(folder: &str, names: Option<&[String]>) {
-    let mut lines: Vec<String> = std::fs::read_to_string(order_file()).unwrap_or_default().lines().filter(|l| !l.split('\t').next().unwrap_or_default().eq_ignore_ascii_case(folder)).map(String::from).collect();
+    let mut lines: Vec<String> = crate::base::words_in(order_file()).unwrap_or_default().lines().filter(|l| !l.split('\t').next().unwrap_or_default().eq_ignore_ascii_case(folder)).map(String::from).collect();
     if let Some(names) = names {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         lines.push(format!("{folder}\t{now}\t{}", names.join("\t")));
     }
-    _ = std::fs::write(order_file(), lines.join("\r\n"));
+    _ = crate::base::keep(order_file(), lines.join("\r\n"));
 }
 
 /// Newest first; in a folder with an order of its own what is newer than that order, then the order, then the rest.
@@ -310,6 +318,10 @@ fn newest(folder: &str, tell: impl Fn(Ready)) {
             .flatten()
             .filter_map(|f| {
                 let about = f.metadata().ok()?;
+                // What Windows hides stays hidden here.
+                if std::os::windows::fs::MetadataExt::file_attributes(&about) & 2 != 0 {
+                    return None;
+                }
                 Some((secs(about.modified()), f.file_name().to_string_lossy().to_string(), f.path().to_string_lossy().to_string(), about.is_dir()))
             })
             .filter(|f| !f.1.starts_with('.') && f.1.to_lowercase() != "desktop.ini")
@@ -597,6 +609,9 @@ impl Stack {
     }
 
     fn place(&mut self, from: Option<(i32, i32)>) {
+        if let Some(from) = from {
+            self.canvas.settle(from.0, from.1);
+        }
         unsafe {
             let scale = self.canvas.scale();
             let (w, h) = self.size();
@@ -635,6 +650,7 @@ impl Stack {
         self.side = about.side;
         (self.folder, self.name, self.hot) = (about.folder.clone(), about.name, None);
         self.things.clear();
+        self.known = false;
         self.bitmaps.clear();
         self.spots.clear();
         self.chosen.clear();
@@ -825,6 +841,7 @@ impl Stack {
 
     /// A reading of the folder has come in.
     fn ready(&mut self, found: Ready) {
+        self.known = true;
         if !found.all.is_empty() {
             if let Some(landing) = &mut self.landing {
                 let new: Vec<String> = found.all.iter().filter(|n| !landing.before.contains(*n)).cloned().collect();
@@ -845,6 +862,10 @@ impl Stack {
             self.all = found.all;
         }
         let (first, before) = (self.things.is_empty() && self.kept == 0, self.size());
+        // What the hand or a menu is on stays the same thing, also when something new has come before it.
+        let path = |i: usize| self.things.get(i).map(|t| t.1.clone());
+        let (pressed, asked) = (self.down.and_then(|d| Some((path(d.0)?, d.1, d.2))), self.menu_for.and_then(path));
+        let (last, anchor) = (path(self.last), path(self.anchor));
         let mut old: HashMap<String, Picture> = std::mem::take(&mut self.things).into_iter().map(|t| (t.1, t.2)).collect();
         self.things = found.things;
         if self.folder == BIN {
@@ -864,6 +885,10 @@ impl Stack {
         self.bitmaps = self.things.iter().map(|t| if t.2.pixels.is_empty() { None } else { self.canvas.bitmap(&t.2) }).collect();
         self.into = None;
         self.chosen.retain(|p| self.things.iter().any(|t| t.1 == *p));
+        let now = |path: Option<String>| path.and_then(|p| self.things.iter().position(|t| t.1 == p));
+        let down = pressed.and_then(|(path, x, y)| Some((now(Some(path))?, x, y)));
+        (self.menu_for, self.last, self.anchor) = (now(asked), now(last).unwrap_or(0), now(anchor).unwrap_or(0));
+        self.down = down;
         if first && !self.things.is_empty() {
             self.born = ticks();
             self.spots.clear();
@@ -962,7 +987,7 @@ impl Stack {
                 _ => plate(n, r, "Undo", quiet(n), look.text),
             }
         }
-        if self.things.is_empty() {
+        if self.things.is_empty() && self.known {
             self.canvas.text_in(if bin { "The Recycle Bin is empty" } else { "This folder is empty" }, rect(0., HEAD, w, h - PAD - if self.footed() { FOOT } else { 0. }), Font::Small, look.dim, Align::Center, false);
         }
         if self.footed() {
@@ -1041,7 +1066,11 @@ impl Stack {
                 self.hide();
             }
             EMPTY if now < self.sure => {
-                unsafe { _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7) };
+                // A full bin takes a while: beside the drawing, or all of Dockt would stand still until it is empty.
+                std::thread::spawn(|| {
+                    let _com = Com::start();
+                    unsafe { _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, PCWSTR::null(), 7) };
+                });
                 self.hide();
             }
             EMPTY => {
@@ -1228,9 +1257,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.chose();
                     }
                     VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => s.arrow(key, shift),
+                    VK_C if ctrl && s.folder != BIN && !s.chosen.is_empty() => copy(&s.picked()),
                     VK_DELETE if !s.chosen.is_empty() => s.press(DELETE),
                     // Nothing in the bin opens, and a key never puts anything back.
-                    VK_RETURN if s.folder != BIN && !s.chosen.is_empty() => {
+                    VK_RETURN if !crate::base::repeats() && s.folder != BIN && !s.chosen.is_empty() => {
                         for path in s.picked() {
                             _ = open(&path, "");
                         }
@@ -1242,6 +1272,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let at = s.at(l);
+                    s.button = at.filter(|i| *i >= s.things.len());
                     s.down = at.filter(|i| *i < s.things.len()).map(|i| (i, (l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32));
                     let bare = w.0 & 12 == 0;
                     if let Some((i, ..)) = s.down {
@@ -1300,6 +1331,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let hot = s.at(l);
                     if hot != s.hot {
                         s.hot = hot;
+                        leaves(hwnd);
+                        s.redraw();
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|s| {
+                    if s.hot.take().is_some() {
                         s.redraw();
                     }
                 });
@@ -1313,7 +1352,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 });
             }
             WM_LBUTTONUP => {
-                let (down, drew) = with(|s| (s.down.take().map(|d| d.0), s.band.take().is_some())).unwrap_or_default();
+                let (down, drew, button) = with(|s| (s.down.take().map(|d| d.0), s.band.take().is_some(), s.button.take())).unwrap_or_default();
                 _ = ReleaseCapture();
                 with(|s| {
                     if drew {
@@ -1321,7 +1360,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     let Some(i) = s.at(l) else { return };
                     if i >= s.things.len() {
-                        return if down.is_none() { s.press(i) };
+                        return if button == Some(i) { s.press(i) };
                     }
                     // Let go on another thing than the one pressed: nothing was meant.
                     if down != Some(i) {
@@ -1362,7 +1401,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         1 => return s.press(RESTORE),
                         5 | 7 => return s.press(DELETE),
                         2 => s.with_it(i).iter().for_each(|p| _ = open(p, "")),
-                        3 => _ = open(path.rsplit_once('\\').map_or(path.as_str(), |p| p.0), ""),
+                        3 => crate::find::show_in_folder(&path),
                         4 => return copy(&s.with_it(i)),
                         6 => properties(&path),
                         _ => return,
@@ -1391,9 +1430,12 @@ pub fn take_in(folder: &str, paths: &[String]) {
         if crate::kept::does("recycle", "", paths) {
             return;
         }
-        for path in paths {
-            recycle(path);
-        }
+        // Windows may ask something, and a large one takes its time: beside the drawing.
+        let paths = paths.to_vec();
+        std::thread::spawn(move || {
+            let _com = Com::start();
+            paths.iter().for_each(|p| _ = recycle(p));
+        });
         return;
     }
     let others: Vec<String> = paths.iter().filter(|p| std::path::Path::new(p).parent().is_none_or(|parent| !parent.to_string_lossy().eq_ignore_ascii_case(folder))).cloned().collect();
@@ -1412,11 +1454,15 @@ pub fn take_in(folder: &str, paths: &[String]) {
         return;
     }
     let to: Vec<u16> = folder.encode_utf16().chain([0, 0]).collect();
-    let mut how = SHFILEOPSTRUCTW { wFunc: FO_MOVE, pFrom: PCWSTR(from.as_ptr()), pTo: PCWSTR(to.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0) as u16, ..Default::default() };
-    unsafe { _ = SHFileOperationW(&mut how) };
+    std::thread::spawn(move || {
+        let _com = Com::start();
+        let mut how = SHFILEOPSTRUCTW { wFunc: FO_MOVE, pFrom: PCWSTR(from.as_ptr()), pTo: PCWSTR(to.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0) as u16, ..Default::default() };
+        unsafe { _ = SHFileOperationW(&mut how) };
+    });
 }
 
-/// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good.
+/// Moves a file or folder to the Recycle Bin of Windows, never deletes it for good: where there is no bin (another PC's
+/// folder, a stick, a file too large for it) Windows asks first. It also says when a file is still in use.
 fn recycle(path: &str) -> bool {
     // What lies in the bin stays as it is there.
     if note_of(path).is_some() {
@@ -1424,7 +1470,7 @@ fn recycle(path: &str) -> bool {
     }
     use windows::Win32::UI::Shell::*;
     let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
-    let mut how = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16, ..Default::default() };
+    let mut how = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_WANTNUKEWARNING.0) as u16, ..Default::default() };
     unsafe { SHFileOperationW(&mut how) == 0 && !how.fAnyOperationsAborted.as_bool() }
 }
 
@@ -1471,7 +1517,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), down: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
+        let stack = Stack { hwnd, canvas, look: Look::read(&theme), square: false, side: Side::Bottom, folder: String::new(), name: String::new(), things: Vec::new(), known: false, down: None, button: None, bitmaps: Vec::new(), turn: 0, hot: None, menu_for: None, born: 0, gone: 0, rest: (0, 0), sure: 0, sure_gone: 0, anchor: 0, tapped: None, band: None, done: None, said: 0, busy: false, leaving: Vec::new(), kept: 0, lines: HashMap::new(), carried: Vec::new(), source: String::new(), gap: None, into: None, want: None, spots: HashMap::new(), chosen: HashSet::new(), last: 0, all: Vec::new(), landing: None, ordered: false, lent: false, beside: 0, landed: false };
         THE.with(|s| *s.borrow_mut() = Some(stack));
         crate::drops::listen(
             hwnd,

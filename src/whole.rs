@@ -28,7 +28,7 @@ const ROOT: u32 = 1 << 31;
 /// Whether `name` holds `word`, which is in small letters already. Almost every name is plain, so nothing is copied.
 fn holds(name: &str, word: &str) -> bool {
     if !word.is_ascii() && !name.is_ascii() {
-        return name.to_lowercase().contains(word);
+        return crate::words::letters(&name.to_lowercase()).contains(word);
     }
     let (n, w) = (name.as_bytes(), word.as_bytes());
     let Some(&first) = w.first() else { return true };
@@ -60,7 +60,7 @@ impl Names {
 
     /// The name in small letters and the whole path of up to `most` that hold all these words.
     pub fn find(&self, words: &[&str], most: usize) -> Vec<(String, String)> {
-        (0..self.items.len()).filter(|&i| words.iter().all(|w| holds(self.name(i), w))).take(most).map(|i| (self.name(i).to_lowercase(), self.path(i))).collect()
+        (0..self.items.len()).filter(|&i| words.iter().all(|w| holds(self.name(i), w))).take(most).map(|i| (crate::words::letters(&self.name(i).to_lowercase()).into_owned(), self.path(i))).collect()
     }
 }
 
@@ -158,7 +158,7 @@ mod tests {
         n.add("قائمة DUNE.txt", ROOT | 1);
         assert_eq!(n.find(&["logo", "png"], 9), vec![("logo final.png".to_string(), "C:\\Users\\me\\Projects\\DUNE\\Logo Final.png".to_string())]);
         assert_eq!(n.find(&["dune"], 9).len(), 2);
-        assert_eq!(n.find(&["قائمة"], 9)[0].1, "D:\\قائمة DUNE.txt");
+        assert_eq!(n.find(&[&crate::words::letters("قائمة")], 9)[0].1, "D:\\قائمة DUNE.txt");
         assert_eq!(n.find(&["dune"], 1).len(), 1);
         assert!(n.find(&["finals"], 9).is_empty());
     }

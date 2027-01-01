@@ -1,7 +1,7 @@
 //! Between two windows that lie side by side: with the mouse in the gap a small handle grows out of it. Its bar moves
 //! both edges, its button lets the two windows change places, and both light up before it is pressed, so that it is
 //! clear which two. It works on every gap, upright or lying. The window in use has a line in the accent colour.
-use crate::base::ticks;
+use crate::base::{Between, ticks};
 use crate::glide::hwnd;
 use crate::layout::Four;
 use crate::look::*;
@@ -190,7 +190,7 @@ impl Handle {
         if gap.at[j + 2] - gap.at[j] < long {
             return;
         }
-        let first = (along - (LONG - BUTTON) / 2. * scale).clamp(gap.at[j], gap.at[j + 2] - long).round() as i32;
+        let first = (along - (LONG - BUTTON) / 2. * scale).between(gap.at[j], gap.at[j + 2] - long).round() as i32;
         let side = (across - thick / 2.).round() as i32;
         let (thick, long) = (thick as i32, long as i32);
         self.at = if gap.upright { RECT { left: side, top: first, right: side + thick, bottom: first + long } } else { RECT { left: first, top: side, right: first + long, bottom: side + thick } };

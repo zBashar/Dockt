@@ -50,6 +50,37 @@ jobs:
         env:
           SAID: ${{ github.event.head_commit.message }}
         run: ./tools/notch.ps1 build\Dockt.exe -Said "$env:SAID"
+  # The small tests that stand beside the code, all of them, on Windows itself, when a commit asks for it.
+  own-made:
+    if: contains(github.event.head_commit.message, 'own tests')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - run: cargo test --no-run --release --target x86_64-pc-windows-gnu
+        env:
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc-posix
+          RUSTFLAGS: -C target-feature=+crt-static
+      - run: mkdir own && find target/x86_64-pc-windows-gnu/release -iname 'dockt-*.exe' -exec cp {} own/ \; && ls -la own && test -n "$(ls own)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: own
+          path: own
+  own:
+    needs: own-made
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: own
+      - shell: pwsh
+        run: |
+          $env:DOCKT_FOLDER = "$PWD\own-folder"; $env:KASHKOOL_STYLE = "$PWD\own-style"; New-Item -ItemType Directory -Force $env:DOCKT_FOLDER, $env:KASHKOOL_STYLE | Out-Null; $bad = 0
+          Get-ChildItem *.exe | ForEach-Object { "== $($_.Name)"; & $_.FullName --test-threads 1 2>&1 | ForEach-Object { "$_" }; if ($LASTEXITCODE) { "FAILED  $($_.Name): $LASTEXITCODE"; $bad++ } }
+          exit $bad
   # Window tiling, Windows+D and the corners, when a commit asks for it.
   tiles:
     needs: build
@@ -591,6 +622,46 @@ jobs:
         run: |
           gh release download test --repo "$env:GITHUB_REPOSITORY" --pattern Dockt.exe --dir old
           ./tools/size.ps1 build\Dockt.exe old\Dockt.exe
+  # Other sizes and scales of the screen, another theme, the desktop restarting, when a commit asks for it.
+  rough:
+    needs: build
+    if: contains(github.event.head_commit.message, 'a rough week')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/rough.ps1 build\Dockt.exe
+  # What the reviewer found in 1.0.1 is tried again, when a commit asks for it.
+  third:
+    needs: build
+    if: contains(github.event.head_commit.message, 'the third look')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/third.ps1 build\Dockt.exe
+  # A hand that knows nothing presses everything for a long time, and every kept file is spoiled, when a commit asks for it.
+  monkey:
+    needs: build
+    if: contains(github.event.head_commit.message, 'a hand that knows nothing')
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: notch
+      - shell: pwsh
+        run: ./tools/monkey.ps1 build\Dockt.exe -Seed ${{ matrix.seed }}
   # The shadow somebody asks for lies where it should, when a commit asks for it.
   shade:
     needs: build

@@ -62,4 +62,5 @@ function With($file, $what, $check) {
 }
 if ($Old -and (Test-Path $Old)) { With $Old "before" $false }
 With $Exe "now" $true
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$fails failed"; exit $fails

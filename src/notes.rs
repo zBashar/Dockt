@@ -26,7 +26,24 @@ pub fn recent() -> Vec<Note> {
             one("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Build finished", "No errors, 2 warnings", 5400, 4),
         ];
     }
-    RECENT.lock().map(|r| r.clone()).unwrap_or_default()
+    let mut all = OURS.lock().map(|r| r.clone()).unwrap_or_default();
+    all.extend(RECENT.lock().map(|r| r.clone()).unwrap_or_default());
+    all.sort_by_key(|n| std::cmp::Reverse(n.when));
+    all
+}
+
+/// What this program itself has to say: an alarm, a day's reminder, a timer that is over. Windows knows nothing of these, so
+/// they are kept here until they are taken away or this run ends.
+static OURS: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
+pub fn ours(title: String, body: String) -> Note {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0xF000_0000);
+    let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let note = Note { app: crate::NAME.into(), title, body, id: NEXT.fetch_add(1, Ordering::Relaxed), when, long: true, ..Default::default() };
+    if let Ok(mut all) = OURS.lock() {
+        all.insert(0, note.clone());
+        all.truncate(12);
+    }
+    note
 }
 
 /// Whether what arrives can be read and shown here right now. If not, Windows shows it as ever.
@@ -44,6 +61,7 @@ pub fn allowed() -> bool {
 
 /// Takes every notification out of the list of Windows.
 pub fn clear() {
+    OURS.lock().map(|mut r| r.clear()).unwrap_or_default();
     let gone = RECENT.lock().map(|mut r| std::mem::take(&mut *r)).unwrap_or_default();
     hide(gone.iter().map(|n| n.id).collect());
     std::thread::spawn(move || {
@@ -60,6 +78,13 @@ pub fn clear() {
 
 /// Takes one notification out of the list of Windows.
 pub fn remove(id: u32) {
+    if id >= 0xF000_0000
+        && let Ok(mut r) = OURS.lock()
+        && let Some(i) = r.iter().position(|n| n.id == id)
+    {
+        r.remove(i);
+        return;
+    }
     let mut gone = None;
     if let Ok(mut r) = RECENT.lock()
         && let Some(i) = r.iter().position(|n| n.id == id)
@@ -84,7 +109,7 @@ fn gone_file() -> String {
 }
 fn with_gone<R>(f: impl FnOnce(&mut Vec<u32>) -> R) -> R {
     let mut gone = GONE.lock().unwrap_or_else(|e| e.into_inner());
-    f(gone.get_or_insert_with(|| std::fs::read_to_string(gone_file()).unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect()))
+    f(gone.get_or_insert_with(|| crate::base::words_in(gone_file()).unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect()))
 }
 fn hide(ids: Vec<u32>) {
     with_gone(|gone| {
@@ -147,6 +172,8 @@ pub struct Note {
     pub long: bool,
     /// An alarm, a call or a reminder: these stay with Windows, which alone can ring and remind again.
     pub rings: bool,
+    /// It is one of those itself, not only something else that Windows has to show.
+    pub calls: bool,
     /// Its program asked for no show, only for a place in the list.
     pub quiet: bool,
 }
@@ -175,11 +202,20 @@ pub struct Reply {
     pub hint: String,
 }
 
-/// A number of four to eight figures in a text that speaks of a code.
+/// A number of four to eight figures in a text that speaks of a code; also one written in two halves ("482 913").
 pub fn code(text: &str) -> String {
     let lower = text.to_lowercase();
-    if !["code", "otp", "verification", "passcode", "pin", "رمز", "كود", "التحقق"].iter().any(|w| lower.contains(w)) {
+    // Whole words: "shopping" speaks of no PIN, and a barcode is none to sign in with.
+    let speaks = lower.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "code" | "codes" | "otp" | "verification" | "passcode" | "pin")) || ["رمز", "كود", "التحقق"].iter().any(|w| lower.contains(w));
+    if !speaks {
         return String::new();
+    }
+    let text = crate::words::figures(text);
+    let all: Vec<char> = text.chars().collect();
+    let figures = |at: usize| all.get(at..at + 3).is_some_and(|p| p.iter().all(char::is_ascii_digit));
+    let ends = |at: Option<usize>| at.and_then(|at| all.get(at)).is_none_or(|c| !c.is_ascii_digit() && !matches!(c, '-' | '+'));
+    if let Some(at) = (0..all.len().saturating_sub(6)).find(|&at| figures(at) && matches!(all[at + 3], ' ' | '-') && figures(at + 4) && ends(at.checked_sub(1)) && ends(Some(at + 7)) && !(at > 1 && all[at - 1] == ' ' && all[at - 2].is_ascii_digit()) && !(all.get(at + 7) == Some(&' ') && all.get(at + 8).is_some_and(char::is_ascii_digit))) {
+        return all[at..at + 7].iter().filter(|c| c.is_ascii_digit()).collect();
     }
     let mut run = String::new();
     for c in text.chars().chain([' ']) {
@@ -193,6 +229,18 @@ pub fn code(text: &str) -> String {
         }
     }
     String::new()
+}
+
+/// An address with its letters as they are: in one, a name in Arabic or with a space is written in signs like %D8.
+fn plain(address: &str) -> String {
+    let (bytes, mut out, mut i) = (address.as_bytes(), Vec::new(), 0);
+    while i < bytes.len() {
+        match (bytes[i] == b'%').then(|| address.get(i + 1..i + 3)).flatten().filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(b) => (out.push(b), i += 3).1,
+            None => (out.push(bytes[i]), i += 1).1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| address.into())
 }
 
 /// What a notification says, from the words its program wrote it in. None: nothing to show.
@@ -215,7 +263,8 @@ fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
         _ => By::Program,
     };
     let scenario = toast.attribute("scenario").unwrap_or_default().to_lowercase();
-    let mut rings = matches!(scenario.as_str(), "alarm" | "reminder" | "incomingcall");
+    let calls = matches!(scenario.as_str(), "alarm" | "reminder" | "incomingcall");
+    let mut rings = calls;
     let binding = toast.descendants().find(|n| n.has_tag_name("binding"))?;
     let lines: Vec<String> = binding.descendants().filter(|n| n.has_tag_name("text") && n.attribute("placement") != Some("attribution")).map(|n| filled(n.text().unwrap_or_default())).filter(|t| !t.is_empty()).collect();
     let picture = binding.descendants().find(|n| n.has_tag_name("image") && n.attribute("placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")));
@@ -227,7 +276,7 @@ fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
     if let Some(p) = picture {
         note.round = p.attribute("hint-crop") == Some("circle");
         let from = p.attribute("src").unwrap_or_default();
-        note.picture = from.strip_prefix("file:///").unwrap_or(from).replace('/', "\\").replace("%20", " ");
+        note.picture = plain(from.strip_prefix("file:///").unwrap_or(from)).replace('/', "\\");
         if !note.picture.get(1..3).is_some_and(|d| d == ":\\") {
             note.picture.clear();
         }
@@ -255,7 +304,7 @@ fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
             }
         }
     }
-    note.rings = rings;
+    (note.rings, note.calls) = (rings, calls);
     Some(note)
 }
 
@@ -462,6 +511,19 @@ pub fn undisturbed() -> bool {
     matches!(now, Some(1 | 2)) || matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
 }
 
+/// Windows' own Do Not Disturb is on, by a person's hand or by a rule of Windows. Asked at most once a second.
+pub fn calmed() -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let (last, now) = (LAST.load(Relaxed), ticks().max(1));
+    if last > 0 && now.saturating_sub(last >> 1) < 1000 {
+        return last & 1 == 1;
+    }
+    let is = matches!(calm().0, Some(1 | 2));
+    LAST.store(now << 1 | is as u64, Relaxed);
+    is
+}
+
 /// Windows' own word for Do Not Disturb (0 off, 1 only what matters, 2 only alarms), and what it says fills the screen.
 fn calm() -> (Option<u32>, windows::Win32::UI::Shell::QUERY_USER_NOTIFICATION_STATE) {
     use windows::Win32::System::LibraryLoader::*;
@@ -568,6 +630,14 @@ pub fn try_out() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_code_is_one() {
+        assert_eq!((plain("C:/a%20b/%D8%B3/100%.png"), plain("C:/%zz")), ("C:/a b/س/100%.png".into(), "C:/%zz".to_string()));
+        for (text, is) in [("Your code is 482913", "482913"), ("G-482913 is your verification code.", "482913"), ("Your code: 482 913.", "482913"), ("Use 482-913 as your PIN", "482913"), ("رمز التحقق ٤٨٢٩", "4829"), ("Shopping: order 48291 is on its way", ""), ("Call 555 123 4567 for a code", "4567"), ("Barcode 48291", "")] {
+            assert_eq!(code(text), is, "{text}");
+        }
+    }
 
     #[test]
     fn a_notification_is_read_whole() {

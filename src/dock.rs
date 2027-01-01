@@ -48,7 +48,6 @@ const WM_MENU: u32 = WM_APP + 73;
 const WM_COMMANDED: u32 = WM_APP + 74;
 /// The further docks are other ones now.
 const WM_DOCKS: u32 = WM_APP + 75;
-const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Room around the shelf that belongs to it, in points.
 const SPARE: f32 = 8.;
@@ -213,6 +212,10 @@ fn order_file() -> String {
     join(&crate::settings::folder(), "order.txt")
 }
 
+/// How long one hop of a sign takes, and after how many it stops by itself.
+const HOP: u64 = 620;
+const HOPS: u64 = 8;
+
 struct Dock {
     /// Which dock it is: the first one is 0, the others have their things in `docks`.
     n: usize,
@@ -268,8 +271,9 @@ struct Dock {
     shift: HashMap<String, f32>,
     /// Files hang over this sign since then, and whether resting there has already done its work.
     over: Option<(usize, u64, bool)>,
-    /// The sign the menu was opened on.
+    /// The sign the menu was opened on, and what it is: signs may come and go while the menu is open.
     menu_for: Option<usize>,
+    menu_token: String,
     /// Where the mouse is over the dock, along it.
     mouse: Option<f32>,
     hot: Option<usize>,
@@ -310,19 +314,24 @@ fn folders(n: usize) -> Vec<String> {
     if n > 0 {
         return docks::of(n).folders;
     }
-    std::fs::read_to_string(folders_file()).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
+    crate::base::words_in(folders_file()).map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
 }
 
 fn keep_folders(n: usize, all: &[String]) {
     if n > 0 {
         return docks::change(n, |o| o.folders = all.to_vec());
     }
-    _ = std::fs::write(folders_file(), all.iter().map(|f| format!("{f}\r\n")).collect::<String>());
+    _ = crate::base::keep(folders_file(), all.iter().map(|f| format!("{f}\r\n")).collect::<String>());
 }
 
 fn add_folder(n: usize, folder: &str) {
     let mut all = folders(n);
-    if !all.iter().any(|f| f.eq_ignore_ascii_case(folder)) && all.len() < 8 {
+    if all.iter().any(|f| f.eq_ignore_ascii_case(folder)) {
+        return;
+    }
+    if all.len() >= 8 {
+        crate::notch::says(0xE8B7, "8 folders at most");
+    } else {
         all.push(folder.to_string());
         keep_folders(n, &all);
     }
@@ -560,6 +569,9 @@ impl Dock {
         }
         let (pack, dark, grown) = (self.settings.pack.clone(), self.look.dark, self.base() * self.grows());
         self.take_settings();
+        if self.n == 0 {
+            ANSWERS.store(self.settings.dock && self.settings.replace, std::sync::atomic::Ordering::Relaxed);
+        }
         // The person's own picture for the first sign is read anew: it may be another one now.
         self.pictures.remove(&sign_file());
         self.icons.remove(&sign_file());
@@ -659,10 +671,14 @@ impl Dock {
                 && i.hop > 0
                 && !self.tasks[n].windows.is_empty()
             {
-                i.hop = 0;
+                // The last of its hops, at the same height as it is now.
+                i.hop = ticks().saturating_sub((HOPS - 1) * HOP + (ticks() - i.hop) % HOP).max(1);
             }
         }
         self.items = items;
+        // A press can come before the next drawing: what is gone cannot be pressed any more.
+        let there = self.items.len();
+        self.zones.retain(|z| z.1 < there);
         // As big as a sign gets under the mouse, so that it is never stretched.
         let size = (self.base() * self.grows() * self.canvas.scale()).ceil() as i32;
         let wanted: Vec<String> = self.items.iter().map(|i| i.icon.clone()).filter(|p| !p.is_empty() && !self.pictures.contains_key(p)).collect();
@@ -764,7 +780,7 @@ impl Dock {
             }
             moving |= i.hop > 0;
             // A program that never opened a window stops hopping after a while.
-            if i.hop > 0 && ticks() - i.hop > 5_000 {
+            if i.hop > 0 && ticks() - i.hop >= HOPS * HOP {
                 i.hop = 0;
             }
         }
@@ -923,7 +939,7 @@ impl Dock {
         }
 
         // ---- the name of what is under the mouse, above it
-        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty() && crate::ways::on(crate::ways::NAMES) && !crate::menu::up()) {
+        if let Some((name, spot)) = name.filter(|n| !n.0.is_empty() && !(self.peeked.is_some() && crate::bar::peek_window().is_some_and(|p| unsafe { IsWindowVisible(p.hwnd()).as_bool() })) && crate::ways::on(crate::ways::NAMES) && !crate::menu::up()) {
             self.name_plate(&name, spot);
         }
         self.zones = zones;
@@ -1009,7 +1025,13 @@ impl Dock {
                         let dip = if pressed < 260 { size * 0.06 * (pressed as f32 / 260. * std::f32::consts::PI).sin() } else { 0. };
                         self.show_sign(&icon, &bitmap, spot.inset(dip, dip), bright);
                     }
-                    None => self.canvas.fill(spot.inset(size * 0.12, size * 0.12), look.line, size * 0.2),
+                    None => {
+                        self.canvas.fill(spot.inset(size * 0.12, size * 0.12), look.line, size * 0.2);
+                        // Windows has no picture for it (the program is gone): never an empty tile.
+                        if self.pictures.get(&icon).is_some_and(|p| !p.key.is_empty()) {
+                            self.canvas.icon(0xECAA, spot, size * 0.42, look.text);
+                        }
+                    }
                 },
             }
     }
@@ -1119,6 +1141,7 @@ impl Dock {
                     let slot = self.on_screen(rect(zone.l, self.deep() - under() - self.shelf() - 8., zone.r, self.deep())).map(|v| v as i32);
                     crate::peek::show(peek, crate::peek::About { windows: self.tasks[t].windows.clone(), slot, top: false, side: self.side() });
                     self.peeked = Some(t);
+                    self.redraw();
                 }
                 return true;
             }
@@ -1136,6 +1159,7 @@ impl Dock {
                 }
                 crate::peek::hide(peek);
                 self.peeked = None;
+                self.redraw();
             }
             self.hot.is_some()
         }
@@ -1163,6 +1187,7 @@ impl Dock {
             Side::Left => Clear::RightOf(shelf[2]),
             Side::Right => Clear::LeftOf(shelf[0]),
         };
+        self.menu_token = self.menu_for.and_then(|n| self.items.get(n)).map_or(String::new(), |i| self.token(i));
         crate::menu::show_clear(self.hwnd, WM_MENU, lines, clear);
         // The name over the sign would lie on the menu: it goes.
         self.redraw();
@@ -1207,15 +1232,26 @@ impl Dock {
             lines.push(line(13, 0xE74D, "Remove separator"));
             lines.push(rule());
         }
+        let what = n.and_then(|n| self.items.get(n)).map(|i| i.what);
+        if what == Some(What::Sign) {
+            lines = start_lines();
+        }
+        if matches!(what, Some(What::Folder(_) | What::Downloads | What::Bin)) {
+            lines.push(line(19, 0xE8DA, "Open"));
+            if what == Some(What::Bin) && crate::system::bin() > 0 {
+                lines.push(line(24, 0xE74D, "Empty Recycle Bin"));
+            }
+            lines.push(rule());
+        }
         if folder {
             lines.push(line(7, 0xE74D, "Remove from the dock"));
             lines.push(rule());
         }
-        if n.is_some() {
+        if n.is_some() && what != Some(What::Sign) {
             lines.push(line(12, 0xE76F, "Add a separator"));
         }
         // On an app, a folder or a separator the menu is about that alone. What is about the dock is one step further.
-        if matches!(n.and_then(|n| self.items.get(n)).map(|i| i.what), Some(What::Task(_) | What::Folder(_) | What::Rule(_))) {
+        if matches!(n.and_then(|n| self.items.get(n)).map(|i| i.what), Some(What::Task(_) | What::Folder(_) | What::Rule(_) | What::Sign | What::Downloads | What::Bin)) {
             lines.push(rule());
             lines.push(line(35, 0xE90E, "Dock options"));
             self.menu_for = n;
@@ -1267,7 +1303,8 @@ impl Dock {
 
     /// What was chosen in the menu, for the sign it was opened on.
     fn chosen(&mut self, chosen: i32) {
-        let n = self.menu_for.take();
+        let token = std::mem::take(&mut self.menu_token);
+        let n = self.menu_for.take().and_then(|_| self.items.iter().position(|i| self.token(i) == token));
         let task = n.and_then(|n| match self.items.get(n).map(|i| i.what) {
             Some(What::Task(t)) => self.tasks.get(t).cloned(),
             _ => None,
@@ -1279,6 +1316,9 @@ impl Dock {
         unsafe {
             match chosen {
                 35 => self.menu(None),
+                19 => n.and_then(|n| self.items.get(n)).map(|i| i.icon.clone()).into_iter().for_each(|f| _ = open(&f, "")),
+                24 => _ = std::thread::spawn(|| _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), windows::Win32::UI::Shell::SHERB_NOSOUND)),
+                60..=71 => start_does(chosen as usize - 60),
                 1 => {
                     if let (Some(n), Some(task)) = (n, &task) {
                         self.starts(n);
@@ -1336,12 +1376,6 @@ impl Dock {
                         let mut all = folders(self.n);
                         all.retain(|f| f != folder);
                         keep_folders(self.n, &all);
-                        self.fill();
-                    }
-                }
-                8 => {
-                    if let Some(folder) = pick_folder(self.hwnd) {
-                        add_folder(self.n, &folder);
                         self.fill();
                     }
                 }
@@ -1555,6 +1589,8 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         _ = ReleaseCapture();
                     }
                     let pulled = d.pulled;
+                    // What was pressed is meant, also when the signs have moved under the mouse meanwhile.
+                    let pressed = d.held.as_ref().filter(|_| message == WM_LBUTTONUP).map(|h| h.0.clone());
                     // Let go, the sign settles softly into its place from where the mouse left it.
                     if pulled && let (Some((held, _)), Some(m)) = (d.held.clone(), d.mouse) {
                         let places = d.places();
@@ -1573,7 +1609,11 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if pulled {
                         return;
                     }
-                    if let (_, Some(n)) = d.at(l) {
+                    let meant = match pressed {
+                        Some(token) => d.at(l).1.and_then(|_| d.items.iter().position(|i| d.token(i) == token)),
+                        None => d.at(l).1,
+                    };
+                    if let Some(n) = meant {
                         match message {
                             WM_LBUTTONUP => d.clicked(n),
                             _ if matches!(d.items[n].what, What::Task(_)) => d.act(n, crate::ways::click(1)),
@@ -1586,6 +1626,12 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 with(|d| {
                     if d.haul.as_ref().is_some_and(|h| h.held) && !d.let_go() {
                         d.haul = None;
+                    }
+                    // Taken out of the hand, by the lock screen or another window: the sign stays where it is by now.
+                    if d.held.is_some() {
+                        d.settle();
+                        (d.held, d.pulled) = (None, false);
+                        d.animate();
                     }
                 });
             }
@@ -1609,6 +1655,16 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         n => d.menu(n),
                     }
                 });
+            }
+            // Asked for with the dock free: it goes on living while the window for choosing is open.
+            WM_MENU if w.0 == 8 => {
+                with(|d| d.menu_for = None);
+                if let Some(folder) = pick_folder(hwnd) {
+                    with(|d| {
+                        add_folder(d.n, &folder);
+                        d.fill();
+                    });
+                }
             }
             WM_MENU => {
                 with(|d| d.chosen(w.0 as i32));
@@ -1691,7 +1747,7 @@ fn make(n: usize) {
         let settings = Settings::load();
         let theme = settings.theme_of(crate::settings::DOCK);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let dock = Dock { n, own: docks::of(n), opened: None, over: None, shift: HashMap::new(), menu_for: None, hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), known: Vec::new(), hand: None, key: 0, big: false, shy: false, waits: None, called: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: if n > 0 { docks::of(n).order } else { std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(String::from).collect() }, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
+        let dock = Dock { n, own: docks::of(n), opened: None, over: None, shift: HashMap::new(), menu_for: None, menu_token: String::new(), hwnd, peeked: None, rested: 0, stepped: 0, care: ((0., 0.), 1.), canvas, look: Look::read(&theme), theme, settings, tasks: Vec::new(), known: Vec::new(), hand: None, key: 0, big: false, shy: false, waits: None, called: Vec::new(), front: 0, items: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), held: None, pulled: false, moved: false, order: if n > 0 { docks::of(n).order } else { crate::base::words_in(order_file()).unwrap_or_default().lines().map(String::from).collect() }, mouse: None, hot: None, shown: 0., out: true, left: 0, registered: false, room: RECT::default(), off: 0, told: false, haul: None, grip: haul::Grip::None, landed: 0, snap: false, kept_turn: 0., shelf_at: rect(0., 0., 0., 0.), lens: None, open: (false, 0, false, 0), below: false, aside: false, at: RECT::default() };
         THE.with(|s| *s[n].borrow_mut() = Some(dock));
         DragAcceptFiles(hwnd, true);
         crate::drops::listen(hwnd, [drops_of::<0>, drops_of::<1>, drops_of::<2>, drops_of::<3>][n]());
@@ -1729,7 +1785,10 @@ pub fn set(tasks: &[Task], front: isize) {
         if !d.settings.dock {
             return;
         }
+        // Pictures that are up belong to a program, not to its number in the row.
+        let shown = d.peeked.and_then(|t| d.tasks.get(t)).map(|t| t.key.clone());
         if d.sort_out() {
+            d.peeked = shown.and_then(|key| d.tasks.iter().position(|t| t.key == key)).or(d.peeked.map(|_| usize::MAX));
             d.called.retain(|c| tasks.iter().any(|t| t.windows.contains(&c.0)));
             d.fill();
         }
@@ -1745,6 +1804,89 @@ pub fn set(tasks: &[Task], front: isize) {
 /// The settings have changed.
 pub fn read() {
     each(|d| d.read());
+}
+
+/// Whether the first dock stands for Windows' taskbar, with its keys: the settings say so. Asked for by the thread of the keys.
+static ANSWERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn answers() -> bool {
+    ANSWERS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The app with this number, counted from 0 as they stand there: started, brought to the front, or made small. Of
+/// several windows the next one comes, as pictures could not be chosen with the keys. `new`: one more window of it.
+pub fn nth(n: usize, new: bool) {
+    first(|d| {
+        let Some((at, what)) = d.items.iter().enumerate().filter(|(_, i)| matches!(i.what, What::Task(_))).nth(n).map(|i| (i.0, i.1.what)) else { return };
+        let several = match what {
+            What::Task(t) => d.tasks.get(t).filter(|t| t.windows.len() > 1 && crate::items::command(&t.path).is_none()).cloned(),
+            _ => None,
+        };
+        match several {
+            Some(task) if !new => {
+                let now = crate::tasks::in_use();
+                if task.windows.contains(&now) { crate::tasks::through(&task) } else { crate::tasks::forward(&task, d.icon_at(at)) }
+            }
+            _ => d.act(at, if new { crate::acts::Act::New } else { crate::acts::Act::Switch }),
+        }
+    });
+}
+
+/// The menu of the Start button, over the dock.
+pub fn start_menu() {
+    first(|d| {
+        let sign = d.items.iter().position(|i| i.what == What::Sign);
+        let zone = d.zones.iter().find(|z| Some(z.1) == sign).or(d.zones.first()).map(|z| z.0);
+        if let Some(zone) = zone {
+            let r = d.on_screen(rect(zone.l, d.deep() - under() - d.shelf(), zone.r, d.deep())).map(|v| v as i32);
+            crate::menu::at((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
+        }
+        d.menu_for = sign;
+        d.show_menu(start_lines());
+    });
+}
+
+/// What Windows has behind its own Start button.
+const START: [(&str, u16, &str, &str); 12] = [
+    ("Installed apps", 0xE71D, "ms-settings:appsfeatures", ""),
+    ("Device Manager", 0xE772, "devmgmt.msc", ""),
+    ("Disk Management", 0xEDA2, "diskmgmt.msc", ""),
+    ("Terminal", 0xE756, "wt.exe", ""),
+    ("Terminal (administrator)", 0xE7EF, "wt.exe", "admin"),
+    ("Task Manager", 0xE9D9, "taskmgr.exe", ""),
+    ("Windows settings", 0xE713, "ms-settings:", ""),
+    ("Run", 0xE756, "explorer.exe", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"),
+    ("Sleep", 0xE708, "", "1"),
+    ("Sign out", 0xF3B1, "", "4"),
+    ("Restart", 0xE777, "", "2"),
+    ("Shut down", 0xE7E8, "", "3"),
+];
+fn start_lines() -> Vec<crate::menu::Line> {
+    use crate::menu::{line, rule};
+    let mut lines: Vec<_> = START.iter().enumerate().map(|(n, s)| line(60 + n, s.1, s.0)).collect();
+    lines.insert(8, rule());
+    lines.insert(6, rule());
+    lines.insert(3, rule());
+    lines
+}
+fn start_does(n: usize) {
+    match START[n] {
+        // Each asks first.
+        (_, _, "", which) => crate::find::ask(which.parse().unwrap_or(3)),
+        (_, _, "wt.exe", with) => {
+            // Without Windows' terminal its older one.
+            let there = exists(&format!("{}\\Microsoft\\WindowsApps\\wt.exe", std::env::var("LOCALAPPDATA").unwrap_or_default()));
+            _ = crate::items::launch(if there { "wt.exe" } else { "powershell.exe" }, "", with == "admin");
+        }
+        (_, _, file, with) => _ = open(file, with),
+    }
+}
+
+/// Windows' desktop began anew and knows nothing of the strips it gave the docks.
+pub fn again() {
+    each(|d| {
+        d.give_room();
+        d.read();
+    });
 }
 
 /// A style is being made in the settings: the dock wears it while the knob is still in the hand.
@@ -1788,36 +1930,50 @@ pub fn give_way(below: bool, aside: bool) {
     });
 }
 
+/// Where files over the dock would go.
+enum Falls {
+    /// Into a folder, or the bin.
+    Into(String),
+    /// They are opened with this program.
+    With(Task),
+    /// Onto the dock, as signs of their own.
+    Beside,
+    Nowhere,
+}
+
+impl Dock {
+    /// On a sign they are for what it stands for; between two, and on a separator, they are pinned. The signs touch
+    /// each other for the mouse, so the outer parts of an app's place count as what lies between two.
+    fn falls(&self, at: POINT) -> Falls {
+        let (x, n) = self.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
+        let Some(item) = n.and_then(|n| self.items.get(n)) else { return Falls::Beside };
+        match item.what {
+            What::Folder(_) | What::Downloads => Falls::Into(item.icon.clone()),
+            What::Bin => Falls::Into(crate::stack::BIN.into()),
+            What::Task(t) => {
+                let edge = self.zones.iter().find(|z| Some(z.1) == n).is_some_and(|z| (x - z.0.l).min(z.0.r - x) < (self.gap() / 2.).max(4.));
+                match self.tasks.get(t) {
+                    _ if edge => Falls::Beside,
+                    Some(task) if tasks::opens_files(task) => Falls::With(task.clone()),
+                    // A file pinned here opens nothing: another one goes beside it.
+                    Some(task) if task.windows.is_empty() && std::path::Path::new(&task.path).is_file() && !task.path.to_lowercase().ends_with(".exe") => Falls::Beside,
+                    _ => Falls::Nowhere,
+                }
+            }
+            _ => Falls::Beside,
+        }
+    }
+}
+
 /// Something bigger opens over the screen (switching windows, the menu): the small pictures above the dock go.
 /// What is let go on the dock stays on it: a folder as a stack, anything else as a sign to open it. On a folder of
 /// the dock or on the bin, it goes in there.
 fn dropped(paths: Vec<String>, at: POINT) {
-    let onto = with(|d| {
-        let (_, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
-        match n.and_then(|n| d.items.get(n)) {
-            Some(Item { what: What::Folder(_) | What::Downloads, icon, .. }) => Some(icon.clone()),
-            Some(Item { what: What::Bin, .. }) => Some(crate::stack::BIN.to_string()),
-            _ => None,
-        }
-    })
-    .flatten();
-    if let Some(folder) = onto {
-        crate::stack::take_in(&folder, &paths);
-        return;
-    }
-    // A picture let go on an app becomes the icon of that app.
-    if let [picture] = &paths[..]
-        && crate::items::is_picture(picture)
-        && let Some(app) = with(|d| {
-            let n = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16)).1?;
-            matches!(d.items[n].what, What::Task(_)).then(|| d.items[n].icon.clone())
-        })
-        .flatten()
-        && crate::items::wear(&app, picture)
-    {
-        anew(&app);
-        crate::bar::apps_anew();
-        return;
+    match with(|d| d.falls(at)) {
+        Some(Falls::Into(folder)) => return crate::stack::take_in(&folder, &paths),
+        Some(Falls::With(task)) => return tasks::open_with(&task, paths),
+        Some(Falls::Nowhere) | None => return,
+        Some(Falls::Beside) => {}
     }
     with(|d| {
         for path in paths {
@@ -1863,9 +2019,11 @@ fn hung(at: POINT, _: bool) -> crate::drops::Onto {
             d.redraw();
         }
         (d.mouse, d.lens) = (Some(x), Some(x));
-        let Some(item) = n.and_then(|n| d.items.get(n)) else { return Onto::Own(4) };
+        let pinned = || Onto::Said(crate::words::said("Pin to the dock").into(), String::new());
+        let falls = d.falls(at);
+        let Some(item) = n.and_then(|n| d.items.get(n)) else { return pinned() };
         let rested = d.over.is_some_and(|o| !o.2 && ticks() - o.1 > 450);
-        let folder = item.icon.clone();
+        let (folder, name) = (item.icon.clone(), item.name.clone());
         match item.what {
             What::Folder(_) | What::Downloads | What::Bin => {
                 if rested && let Some(n) = n {
@@ -1884,9 +2042,13 @@ fn hung(at: POINT, _: bool) -> crate::drops::Onto {
                         tasks::show(*window);
                     }
                 }
-                Onto::Nothing
+                match falls {
+                    Falls::With(_) => Onto::Said(crate::words::said("Open with {}").replace("{}", "%1"), name),
+                    Falls::Beside => pinned(),
+                    _ => Onto::Nothing,
+                }
             }
-            _ => Onto::Own(4),
+            _ => pinned(),
         }
     })
     .unwrap_or(Onto::Nothing)

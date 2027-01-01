@@ -74,9 +74,18 @@ pub fn hide() {
         if std::fs::write(note(), state().to_string()).is_err() {
             return;
         }
-        set_state(ABS_AUTOHIDE);
     }
+    // Also when it is put away already: Windows' desktop may have begun anew since, with the taskbar as it was before.
+    set_state(ABS_AUTOHIDE);
     keep_hidden();
+}
+
+/// Windows' desktop began anew and its taskbar with it, as it was set before: it would keep its strip of the screen.
+pub fn again() {
+    if away() && !bars().is_empty() {
+        set_state(ABS_AUTOHIDE);
+        keep_hidden();
+    }
 }
 
 /// Windows shows its taskbar again by itself now and then, for instance when its Start menu opens.
@@ -184,17 +193,35 @@ pub fn guard() {
     open(own_path(), &format!("--guard {id}"));
 }
 
+/// Whether a program that ended with this number stopped on a fault of its own. Ended from outside, closed or signed out it
+/// did not.
+fn fault(code: u32) -> bool {
+    code >> 28 == 0xC && !matches!(code, 0xC000_013A | 0xC000_0142)
+}
+
 /// The second run: waits until the program with this number has ended, however it ended, then brings the taskbar back.
 pub fn wait_for(id: u32) {
+    let (began, mut code) = (ticks(), 0u32);
     unsafe {
-        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, id) {
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, id) {
             WaitForSingleObject(process, INFINITE);
+            _ = GetExitCodeProcess(process, &mut code);
             _ = CloseHandle(process);
         }
     }
     // A new run may have started in the meantime (an update restarts the program). Then the taskbar stays away.
     std::thread::sleep(std::time::Duration::from_millis(1500));
     if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() && !running() {
+        // It stopped on a fault of its own after it had run for a while: nobody should have to start it again by hand.
+        if fault(code) && ticks() - began > 60_000 {
+            open(own_path(), "--run");
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if running() {
+                    return;
+                }
+            }
+        }
         crate::cursor::restore();
         restore();
     }

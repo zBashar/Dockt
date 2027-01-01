@@ -201,6 +201,76 @@ pub fn arrange(layout: usize, n: usize, own: &[Own], area: Four, half: f32, leas
     }
 }
 
+/// The layout with places that can be worked in: none is smaller than `least`. When the next window would only get a
+/// stamp, the largest of the later places is halved for it instead, then the big one too; and when that is not enough,
+/// all lie in columns or rows. None: there are too many windows for places of that size.
+pub fn roomy(layout: usize, n: usize, own: &[Own], area: Four, half: f32, least: &[[f32; 2]], wish: [f32; 2]) -> Option<Node> {
+    let size = [area[2] - area[0], area[3] - area[1]];
+    let whole = [0., 0., size[0], size[1]];
+    let begin = |k: usize| if layout == GOLDEN && k > 1 { golden(&(0..k).collect::<Vec<_>>(), 0, size) } else { build(layout, k, own) };
+    let good = |tree: &Node| {
+        let mut out = Vec::new();
+        lay(tree, whole, half, &|_, at| at, least, &mut out);
+        goes(tree, least, half, size) && out.iter().all(|(_, r)| (0..2).all(|i| r[i + 2] - r[i] >= wish[i] - 1.))
+    };
+    'fewer: for k in (1..=n).rev() {
+        let mut tree = begin(k);
+        if !good(&tree) {
+            continue;
+        }
+        for next in k..n {
+            let mut all = Vec::new();
+            places(&tree, whole, 0., &|_, at, _| at, &mut all);
+            let room = |r: &Four| (r[2] - r[0]) * (r[3] - r[1]);
+            all.sort_by(|a, b| (a.0 == 0).cmp(&(b.0 == 0)).then(room(&b.1).total_cmp(&room(&a.1))));
+            let more = all.iter().find_map(|(leaf, r)| {
+                let (w, h) = (r[2] - r[0], r[3] - r[1]);
+                [w <= h, w > h].into_iter().find_map(|down| {
+                    let mut more = tree.clone();
+                    cut(&mut more, *leaf, down, next);
+                    good(&more).then_some(more)
+                })
+            });
+            let Some(more) = more else { continue 'fewer };
+            tree = more;
+        }
+        return Some(tree);
+    }
+    let all: Vec<[f32; 2]> = (0..n).map(|i| [0, 1].map(|s| least.get(i).map_or(0., |l| l[s]).max(wish[s]))).collect();
+    other(None, &all, half, size).filter(good)
+}
+
+/// Which window stands in which place: for each place of the plan the number of the window that lies mostly in it. None:
+/// they do not lie in this layout.
+pub fn stands(plan: &[(usize, Four)], is: &[Four]) -> Option<Vec<usize>> {
+    let room = |r: &Four| (r[2] - r[0]).max(0.) * (r[3] - r[1]).max(0.);
+    let both = |a: &Four, b: &Four| {
+        let own = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+        let own = if own[2] > own[0] && own[3] > own[1] { room(&own) } else { 0. };
+        own / (room(a) + room(b) - own).max(1.)
+    };
+    if plan.len() != is.len() {
+        return None;
+    }
+    let mut pairs: Vec<(f32, usize, usize)> = plan.iter().flat_map(|(n, r)| is.iter().enumerate().map(move |(w, i)| (both(r, i), *n, w))).collect();
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut out = vec![usize::MAX; is.len()];
+    let mut had = vec![false; is.len()];
+    for (much, n, w) in pairs {
+        if much > 0.4 && out[n] == usize::MAX && !had[w] {
+            (out[n], had[w]) = (w, true);
+        }
+    }
+    // One that was opened or changed meanwhile takes what is left; with more of them it is another picture altogether.
+    let left: Vec<usize> = (0..is.len()).filter(|w| !had[*w]).collect();
+    if left.len() * 3 > is.len() {
+        return None;
+    }
+    let mut left = left.into_iter();
+    out.iter_mut().filter(|o| **o == usize::MAX).for_each(|o| *o = left.next().unwrap_or(0));
+    Some(out)
+}
+
 /// Whether there is room for all as small as they can be.
 fn goes(node: &Node, least: &[[f32; 2]], half: f32, size: [f32; 2]) -> bool {
     let n = needs(node, least, half);
@@ -522,7 +592,7 @@ pub fn lay(node: &Node, r: Four, half: f32, moved: &dyn Fn(u32, f32) -> f32, lea
                 let size = (r[i + 2] - r[i]).max(1.);
                 let (a, b) = (needs(&kids.0, least, half)[i] / size, needs(&kids.1, least, half)[i] / size);
                 let at = moved(id, at);
-                if a + b >= 1. { a / (a + b).max(0.001) } else { at.clamp(a, 1. - b) }
+                if a + b >= 1. { a / (a + b).max(0.001) } else { at.max(a).min(1. - b) }
             };
             _ = at;
             if let Some((a, b)) = parts(node, r, &|n, at, k| line(if n == *id { *id } else { n }, at, k)) {
@@ -563,7 +633,7 @@ pub fn beside(all: &[(usize, Four)], from: Four, way: usize) -> Option<usize> {
         .map(|b| b.0)
 }
 
-/// How far a window has come on its way, both from 0 to 1. Taken from the video Bashar chose, picture by picture:
+/// How far a window has come on its way, both from 0 to 1. Measured from a film of it, picture by picture:
 /// it gets going softly, is fastest before the middle and has a long soft end, without going too far.
 pub fn way(part: f32) -> f32 {
     let part = part.clamp(0., 1.);
@@ -691,6 +761,48 @@ mod tests {
             assert!((by - 1.618 * 1.618).abs() < 1.1 && by > 1.5, "{by}");
         }
         assert!((out[0].1[2] - 1582.).abs() < 1.);
+    }
+
+    #[test]
+    fn no_place_is_as_small_as_a_stamp() {
+        for (size, most) in [([1920., 1032.], 9), ([2560., 1392.], 16), ([1080., 1872.], 8), ([1366., 720.], 4)] {
+            let mut before: Vec<(usize, Four)> = Vec::new();
+            for n in 1..=most {
+                let least = vec![[480., 320.]; n];
+                let tree = roomy(GOLDEN, n, &[], [0., 0., size[0], size[1]], 4., &[], least[0]).unwrap_or_else(|| panic!("{size:?} {n}"));
+                let mut out = Vec::new();
+                lay(&tree, [0., 0., size[0], size[1]], 4., &|_, at| at, &[], &mut out);
+                out.sort_by_key(|o| o.0);
+                assert_eq!(out.len(), n);
+                for (i, r) in &out {
+                    assert!(r[2] - r[0] >= 479. && r[3] - r[1] >= 319., "{size:?} {n}: {i} {r:?}");
+                }
+                // One more window moves only one of the others, as long as the spiral goes on.
+                if n > 1 && n <= 5 && size[0] == 1920. {
+                    let moved = before.iter().zip(&out).filter(|(a, b)| a.1 != b.1).count();
+                    assert!(moved <= 1, "{n}: {before:?} {out:?}");
+                }
+                before = out;
+            }
+        }
+        // As it always was where there is room enough.
+        assert_eq!(roomy(GOLDEN, 3, &[], [0., 0., 2560., 1392.], 4., &[], [480., 320.]), Some(arrange(GOLDEN, 3, &[], [0., 0., 2560., 1392.], 4., &[]).0));
+        assert!(roomy(GOLDEN, 30, &[], [0., 0., 1920., 1032.], 4., &[], [480., 320.]).is_none());
+    }
+
+    #[test]
+    fn windows_are_found_where_they_stand() {
+        let mut plan = Vec::new();
+        lay(&build(GOLDEN, 5, &[]), [0., 0., 1920., 1080.], 4., &|_, at| at, &[], &mut plan);
+        plan.sort_by_key(|p| p.0);
+        let order = [3, 0, 4, 1, 2];
+        let mut is = vec![[0.; 4]; 5];
+        order.iter().enumerate().for_each(|(n, w)| is[*w] = plan[n].1.map(|v| v + 3.));
+        assert_eq!(stands(&plan, &is), Some(order.to_vec()));
+        // One of them was moved away meanwhile; and all of them lie anywhere.
+        is[3] = [100., 700., 500., 1000.];
+        assert_eq!(stands(&plan, &is), Some(order.to_vec()));
+        assert_eq!(stands(&plan, &[[600., 300., 1300., 800.]; 5]), None);
     }
 
     #[test]

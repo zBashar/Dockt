@@ -58,7 +58,7 @@ pub fn program_of(window: HWND) -> String {
 /// ("Kept.exe.old..."). It is the program at its proper place all the same: so its sign and its pin are found.
 pub fn proper(path: String) -> String {
     // The old file may be gone already, and the new one not yet there: the name it has when all is done counts.
-    let path = match path.to_lowercase().find(".exe.") {
+    let path = match path.to_ascii_lowercase().find(".exe.") {
         Some(at) => path[..at + 4].to_string(),
         None => path,
     };
@@ -132,6 +132,81 @@ pub fn start(path: &str) -> bool {
     }
     let found = proper(path.to_string());
     std::path::Path::new(&found).exists() && open(&found, "")
+}
+
+/// Whether files let go on its sign are opened with it: a program is, a document or a command on the dock is not, nor
+/// what shows folders.
+pub fn opens_files(task: &Task) -> bool {
+    let (path, key) = (task.path.to_lowercase(), task.key.to_lowercase());
+    let file = leaf(if path.ends_with(".lnk") { &key } else { &path });
+    !matches!(file, "explorer.exe" | "kept.exe" | "dockt.exe") && !path.starts_with("cmd:") && (file.ends_with(".exe") || path.starts_with("shell:appsfolder\\"))
+}
+
+/// The file a shortcut leads to. Empty: it leads to no file, or cannot be read.
+pub fn leads(link: &str) -> String {
+    unsafe {
+        if let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            && let Ok(file) = shell.cast::<IPersistFile>()
+            && file.Load(&h(link), STGM_READ).is_ok()
+        {
+            let mut out = [0u16; 1024];
+            if shell.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
+                return text(&out);
+            }
+        }
+    }
+    String::new()
+}
+
+/// A path between quotes, as programs read their words: a backslash right before the last quote counts only when it
+/// stands there twice ("D:\").
+fn quoted(path: &str) -> String {
+    let ends = path.len() - path.trim_end_matches('\\').len();
+    format!("\"{path}{}\"", "\\".repeat(ends))
+}
+
+#[test]
+fn a_drive_stays_whole_between_quotes() {
+    assert_eq!(quoted("D:\\"), "\"D:\\\\\"");
+    assert_eq!(quoted("D:\\a b"), "\"D:\\a b\"");
+}
+
+/// Opens these files with the program, as letting them go on its sign means.
+pub fn open_with(task: &Task, files: Vec<String>) {
+    let path = task.path.clone();
+    std::thread::spawn(move || {
+        unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        // A shortcut means the file it leads to, as on Windows' own taskbar.
+        let files: Vec<String> = files.into_iter().map(|f| Some(leads(&f)).filter(|t| f.to_lowercase().ends_with(".lnk") && !t.is_empty()).unwrap_or(f)).collect();
+        let own = crate::items::of(&path);
+        let now = if std::path::Path::new(&path).exists() { path.clone() } else { proper(path.clone()) };
+        // One from the Store is handed the files by the name Windows knows it by: its file alone would start without
+        // the rights that belong to it.
+        let store = if path.to_lowercase().starts_with("shell:") { Some(path.clone()) } else if package_of(&now).is_some() { store_name(&now) } else { None };
+        if let Some(id) = store.as_deref().and_then(|s| s.split_once('\\')).map(|s| s.1.to_string()) {
+            let given = unsafe {
+                files.iter().map(|f| SHCreateItemFromParsingName::<_, _, IShellItem>(&h(f), None)).collect::<Result<Vec<_>>>().and_then(|items| {
+                    let ids = items.iter().map(|i| SHGetIDListFromObject(i)).collect::<Result<Vec<_>>>()?;
+                    let all = SHCreateShellItemArrayFromIDLists(&ids.iter().map(|i| *i as *const _).collect::<Vec<_>>());
+                    ids.iter().for_each(|i| CoTaskMemFree(Some(*i as *const _)));
+                    let by: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+                    by.ActivateForFile(&h(&id), &all?, w!("open")).map(|_| ())
+                })
+            };
+            if given.is_ok() {
+                return;
+            }
+            // Not one of the Store after all, or it takes no files: the way of the taskbar is tried, and last it just opens.
+            if path.to_lowercase().starts_with("shell:") || package_of(&now).is_some() {
+                _ = start(&path);
+                return;
+            }
+        }
+        let (words, admin) = own.map_or((String::new(), false), |o| (o.words, o.admin));
+        let files: Vec<String> = files.iter().map(|f| quoted(f)).collect();
+        let words = format!("{words} {}", files.join(" "));
+        _ = crate::items::launch(&now, words.trim(), admin);
+    });
 }
 
 /// Starts a program from its sign. One that runs already, but without a window, does not always open one when it is
@@ -244,7 +319,7 @@ fn is_explorer(path: &str) -> bool {
 }
 
 fn pins_written() -> Vec<Task> {
-    match std::fs::read_to_string(pins_file()) {
+    match crate::base::words_in(pins_file()) {
         Ok(text) => {
             let mut found: Vec<Task> = text
             .lines()
@@ -277,10 +352,12 @@ fn pins_written() -> Vec<Task> {
             // What was set right stays right: the list is written anew, once.
             let now: String = found.iter().map(|t| format!("{}\t{}\t{}\r\n", t.key, t.name, t.path)).collect();
             if now != text && !found.is_empty() {
-                _ = std::fs::write(pins_file(), now);
+                _ = crate::base::keep(pins_file(), now);
             }
             found
         }
+        // It is there and cannot be read: nothing is written over it.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => pins_of_windows(),
         Err(_) => {
             let first = pins_of_windows();
             keep(&first);
@@ -314,7 +391,7 @@ fn keep(pins: &[Task]) {
             text += &format!("{}\t{}\t{}\r\n", t.key, t.name, t.path);
         }
     }
-    _ = std::fs::write(pins_file(), text);
+    _ = crate::base::keep(pins_file(), text);
 }
 
 pub fn kept(key: &str) -> bool {
@@ -366,18 +443,7 @@ fn pins_of_windows() -> Vec<Task> {
             found.push(Task { key: files.to_lowercase(), name, pin: files.clone(), path: files, windows: Vec::new() });
             continue;
         }
-        let mut target = String::new();
-        unsafe {
-            if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
-                && let Ok(file) = link.cast::<IPersistFile>()
-                && file.Load(&h(&pin), STGM_READ).is_ok()
-            {
-                let mut out = [0u16; 1024];
-                if link.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
-                    target = text(&out);
-                }
-            }
-        }
+        let target = leads(&pin);
         let key = if target.is_empty() { pin.to_lowercase() } else { target.to_lowercase() };
         found.push(Task { key, name, path: pin.clone(), pin, windows: Vec::new() });
     }
@@ -420,7 +486,8 @@ pub fn list(before: &[Task]) -> Vec<Task> {
             }
             None => {
                 let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
-                let name = if frame { title_of(window) } else { known_as(&program) };
+                // The title of such a window is often that of what is open in it, never the program's name for good.
+                let name = if id.is_empty() { known_as(&program) } else { Some(known_as(&path)).filter(|n| !n.contains('!') && !n.is_empty()).unwrap_or_else(|| title_of(window)) };
                 tasks.push(Task { key, name, path, pin: String::new(), windows: vec![raw] });
             }
         }
@@ -443,7 +510,7 @@ pub fn told() -> Vec<String> {
         let signs = if path.to_lowercase().ends_with(".exe") { unsafe { ExtractIconExW(&h(path), -1, None, None, 0) } } else { 0 };
         format!("{path} (file {}, icons in it {signs})", if there { "found" } else { "missing" })
     };
-    let mut out: Vec<String> = std::fs::read_to_string(pins_file()).unwrap_or_default().lines().filter(|l| ours(l)).map(|l| format!("pin: {}", about(l.split('\t').nth(2).unwrap_or_default()))).collect();
+    let mut out: Vec<String> = crate::base::words_in(pins_file()).unwrap_or_default().lines().filter(|l| ours(l)).map(|l| format!("pin: {}", about(l.split('\t').nth(2).unwrap_or_default()))).collect();
     for w in open_windows().into_iter().filter(|w| ours(&w.2)) {
         out.push(format!("runs: {}", about(&w.3)));
     }
@@ -566,7 +633,7 @@ pub fn show(window: isize) {
 
 /// The window in use, as it counts for a press on the dock or the bar: a dialog or a panel of a program counts as its
 /// main window, and when one of our own windows (or nothing) has the front, the program that had it before counts.
-fn in_use() -> isize {
+pub fn in_use() -> isize {
     unsafe {
         let front = GetForegroundWindow();
         let class = class_of(front);
@@ -600,6 +667,14 @@ pub fn press(task: &Task, icon: Option<[f32; 4]>) -> bool {
 pub fn last_used(task: &Task) -> Option<isize> {
     let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
     task.windows.iter().min_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)).copied()
+}
+
+/// Goes through its windows, one with each press: the one that was not used for the longest time comes to the front.
+pub fn through(task: &Task) {
+    let order = USED.lock().map(|u| u.clone()).unwrap_or_default();
+    if let Some(next) = task.windows.iter().max_by_key(|w| order.iter().position(|o| o == *w).unwrap_or(usize::MAX)) {
+        show(*next);
+    }
 }
 
 /// Brings that window to the front, out of its sign when it was put away.
@@ -648,7 +723,6 @@ pub static ASTRAY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 /// use. After a good half second the program that was used last gets it back, or the desktop when none is open.
 /// `lost`: since when it is so.
 pub fn find_front(lost: &mut u64) {
-    use windows::Win32::System::StationsAndDesktops::*;
     unsafe {
         let front = GetForegroundWindow();
         let mut cloaked = 0u32;
@@ -671,8 +745,13 @@ pub fn find_front(lost: &mut u64) {
         if GetGUIThreadInfo(0, &mut about).is_ok() && about.flags.0 & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE).0 != 0 {
             return;
         }
-        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) else { return };
-        _ = CloseDesktop(desktop);
+        if locked() {
+            return;
+        }
+        // Many programs draw the menu of their sign by the clock themselves: it closes as soon as another window is used.
+        if now - *lost < 30_000 && !front.is_invalid() && crate::tray::hangs(front) {
+            return;
+        }
         *lost = now;
         let there = |w: &isize| {
             let w = HWND(*w as _);
@@ -683,6 +762,12 @@ pub fn find_front(lost: &mut u64) {
         ASTRAY.fetch_add(1, Ordering::Relaxed);
         show(to);
     }
+}
+
+/// The lock screen is up, or Windows asks for a yes with everything else dark: nobody sees the desktop.
+pub fn locked() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP).map(|d| _ = CloseDesktop(d)).is_err() }
 }
 
 /// The window in front, when it is one of the bar's.
@@ -754,7 +839,7 @@ fn icon_of_window(path: &str) -> Option<Picture> {
 /// The name Windows knows a program from the Store by, read from the list that lies in its folder: with it the
 /// shell hands out the big picture of the program instead of the small one inside its file.
 fn store_name(path: &str) -> Option<String> {
-    let low = path.to_lowercase();
+    let low = path.to_ascii_lowercase();
     let at = low.find("\\windowsapps\\")? + 13;
     let end = at + low[at..].find('\\')?;
     let package = &path[at..end];
@@ -951,7 +1036,7 @@ fn plain(path: &str) -> bool {
 
 fn listed(file: &str, path: &str) -> bool {
     let low = path.to_lowercase();
-    std::fs::read_to_string(join(&crate::settings::folder(), file)).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
+    crate::base::words_in(join(&crate::settings::folder(), file)).is_ok_and(|all| all.lines().any(|l| l.trim().to_lowercase() == low))
 }
 
 /// Sets whether something wears Dockt's drawing or its own icon.
@@ -959,7 +1044,7 @@ pub fn set_draws(path: &str, on: bool) {
     let low = path.to_lowercase();
     for (file, there) in [("plain.txt", !on), ("drawn.txt", on)] {
         let file = join(&crate::settings::folder(), file);
-        let was = std::fs::read_to_string(&file).unwrap_or_default();
+        let was = crate::base::words_in(&file).unwrap_or_default();
         let mut all: Vec<String> = was.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty() && *l != low).collect();
         if there {
             all.push(low.clone());

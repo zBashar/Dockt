@@ -52,6 +52,8 @@ pub const WM_PANEL: u32 = WM_APP + 10;
 pub const WM_READ: u32 = WM_APP + 11;
 /// The time a paused song keeps its pill may be over: look again.
 const WM_RESTED: u32 = WM_APP + 97;
+/// For a test: as if the graphics card had been taken away.
+const WM_REVIVE: u32 = WM_APP + 154;
 /// Something came to the front: look whether it fills the screen.
 const WM_FULL: u32 = WM_APP + 98;
 /// The open programs are known anew. And whether they are being asked for: 0 no, 1 yes, 2 once more.
@@ -64,7 +66,6 @@ const WM_NOTE: u32 = WM_APP + 14;
 pub const WM_TRAY: u32 = WM_APP + 15;
 const WM_DROPFILES: u32 = 0x0233;
 /// Marks the keys this program presses itself.
-const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// The height of the bar and of an island on it, in units that Windows scales with the screen.
 const BAR: f32 = 42.;
@@ -290,6 +291,28 @@ pub fn look_full() {
     }
 }
 
+/// Files hang over the bar, or over the strip with the notch on it: only the notch itself takes them there.
+fn over_shelf(at: POINT) -> crate::drops::Onto {
+    let on = with(|b| !b.settings.notched() || {
+        let mut p = at;
+        unsafe { _ = ClientToScreen(b.hwnd, &mut p) };
+        crate::notch::home().is_some_and(|r| p.x >= r.left - 40 && p.x < r.right + 40)
+    });
+    if on == Some(true) { crate::drops::Onto::Said(crate::words::said("Put on the shelf").into(), String::new()) } else { crate::drops::Onto::Nothing }
+}
+
+/// Files let go there are put on the shelf, and it opens: only where they are is noted, nothing is moved.
+fn shelve(paths: Vec<String>) {
+    paths.iter().for_each(|p| lists::add(lists::SHELF, p));
+    crate::notch::close();
+    with(|b| {
+        b.wants();
+        b.panel_show();
+        b.held = true;
+        b.redraw();
+    });
+}
+
 /// The menu of Dockt, for the notch.
 pub fn notch_menu() {
     // Never both: the board closes for the menu.
@@ -441,11 +464,16 @@ fn told_now() {
     static LAST: std::sync::Mutex<Option<(String, u32)>> = std::sync::Mutex::new(None);
     let before = LAST.lock().unwrap().replace((day.clone(), minute));
     // The first look only notes the time; after that every minute gone by is looked at once, also after a sleep.
-    let Some((_, from)) = before.filter(|b| b.0 == day && b.1 < minute) else { return };
+    // Another day than at the last look: its first minute counts too.
+    let from = match before {
+        Some((d, m)) if d == day && m < minute => m as i64,
+        Some((d, _)) if d < day => -1,
+        _ => return,
+    };
     for (_, line) in crate::lists::on_day(&day) {
-        if let Some((at, words)) = crate::lists::time_of(&line).filter(|t| t.0 > from && t.0 <= minute) {
+        if let Some((at, words)) = crate::lists::time_of(&line).filter(|t| t.0 as i64 > from && t.0 <= minute) {
             let title = if words.is_empty() { crate::words::said("Calendar").into_owned() } else { words.to_string() };
-            crate::toast::show(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(at), long: true, ..Default::default() });
+            crate::toast::show(crate::notes::ours(title, time_said(at)));
             crate::system::ring(Settings::load().ring);
         }
     }
@@ -456,7 +484,7 @@ fn alarms() {
     for alarm in crate::alarms::due() {
         let title = if alarm.words.is_empty() { crate::words::said("Alarm").into_owned() } else { alarm.words.clone() };
         // Do Not Disturb does not hold it back: Windows lets alarms through too.
-        crate::toast::made(crate::notes::Note { app: crate::NAME.into(), title, body: time_said(alarm.at), long: true, ..Default::default() });
+        crate::toast::made(crate::notes::ours(title, time_said(alarm.at)));
         // An alarm is there to be heard, also when timers are silent.
         crate::system::ring(Settings::load().ring.min(2));
         if !alarm.opens.is_empty() {
@@ -480,6 +508,11 @@ pub fn ahead() -> (String, String) {
 
 pub fn long_date() -> String {
     date_in(crate::words::locale(), w!("dddd d MMMM"))
+}
+
+/// Another number with every cover that comes; 0: the song has none.
+pub fn cover_now() -> u64 {
+    with(|b| if b.cover.pixels.is_empty() { 0 } else { b.cover_turn }).unwrap_or(0)
 }
 
 /// The cover of the song that plays, when there is one.
@@ -869,8 +902,17 @@ pub fn ramadan() -> bool {
 }
 
 fn date_in(locale: PCWSTR, shape: PCWSTR) -> String {
+    date_of(None, locale, shape)
+}
+
+/// A day with its name and its month: "Thursday 31 December".
+pub fn day_long(when: &windows::Win32::Foundation::SYSTEMTIME) -> String {
+    date_of(Some(when), crate::words::locale(), w!("dddd d MMMM"))
+}
+
+fn date_of(when: Option<&windows::Win32::Foundation::SYSTEMTIME>, locale: PCWSTR, shape: PCWSTR) -> String {
     let mut date = [0u16; 96];
-    unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), None, shape, Some(&mut date), None) };
+    unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), when.map(|w| w as *const _), shape, Some(&mut date), None) };
     crate::words::dated(text(&date))
 }
 
@@ -1016,6 +1058,7 @@ impl Bar {
         }
         tasks::want_icons(Win::of(self.hwnd), WM_ICON, wanted, size);
         crate::dock::set(&self.tasks, self.front);
+        crate::peek::follow(self.peek, self.tasks.iter().map(|t| t.windows.clone()).filter(|w| !w.is_empty()).collect());
         self.redraw();
     }
 
@@ -1092,7 +1135,8 @@ impl Bar {
                 "network" => all.push((0, "Net".into(), format!("↓ {}  ↑ {}", speed(now.down), speed(now.up)), "network")),
                 "disk" => all.push((0, "Disk".into(), crate::words::with("{} GB free", &[&format!("{:.0}", now.disk_free as f64 / (1u64 << 30) as f64)]), "disk")),
                 "uptime" => {
-                    let minutes = ticks() / 60_000;
+                    // Since the PC was started, not since Dockt was.
+                    let minutes = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 60_000;
                     all.push((0, "Uptime".into(), if minutes >= 1440 { crate::words::with("{}d {}h", &[&(minutes / 1440).to_string(), &(minutes % 1440 / 60).to_string()]) } else { crate::usage::spoken(minutes as u32) }, "uptime"));
                 }
                 "date" => all.push((0xE787, String::new(), format!("{}  ·  {}", date_in(crate::words::locale(), w!("dddd d MMMM")), crate::words::with("week {}", &[&week.to_string()])), "date")),
@@ -1294,7 +1338,7 @@ impl Bar {
         self.island(r);
         for n in 0..self.desktops.1 {
             let cell = rect(r.l + 4. + n as f32 * CELL, r.t + 4., r.l + 4. + (n + 1) as f32 * CELL, r.b - 4.).inset(1., 0.);
-            let round = (self.round_of(r) - 4.).clamp(0., cell.h() / 2.);
+            let round = (self.round_of(r) - 4.).between(0., cell.h() / 2.);
             let now = n == self.desktops.0;
             if now {
                 self.canvas.fill(cell, self.look.accent, round);
@@ -1400,7 +1444,7 @@ impl Bar {
                     self.peek_rested = ticks();
                 }
                 // Once pictures are up, the next program's come at once.
-                if self.peeked.is_some() || ticks() - self.peek_rested >= 400 {
+                if self.peeked.is_some() || ticks().saturating_sub(self.peek_rested) >= 400 {
                     let Some(zone) = self.zones.iter().find(|z| z.1 == Act::Task(i)).map(|z| z.0) else { return };
                     let s = self.canvas.scale();
                     let zone = self.canvas.flip(zone);
@@ -1437,7 +1481,7 @@ impl Bar {
             return;
         }
         self.full_screen = full;
-        crate::live::rest(full);
+        crate::live::rest(full || crate::system::saves());
         crate::dock::give_way(full, self.aside);
         crate::notch::give_way(full);
         if full {
@@ -1505,7 +1549,7 @@ impl Bar {
             parts.push((if now.muted || v == 0 { 0xE74F } else { 0xE767 }, v.to_string()));
         }
         if let Some(b) = now.battery.filter(|_| !self.settings.hides("battery")) {
-            parts.push((if now.charging { 0xE85A } else { 0xE850 } + (b / 10).min(9) as u16, format!("{b}%")));
+            parts.push((cell(b as u32, now.charging), format!("{b}%")));
         }
         parts
     }
@@ -1910,7 +1954,7 @@ impl Bar {
         if let Some((which, _, into)) = self.grab.filter(|_| self.carrying)
             && let Some((r, ..)) = spots.iter().find(|s| s.1 == which)
         {
-            let l = (self.carry_at - into).clamp(EDGE, (wide - EDGE - r.w()).max(EDGE));
+            let l = (self.carry_at - into).between(EDGE, (wide - EDGE - r.w()).max(EDGE));
             let r = rect(l, r.t, l + r.w(), r.b);
             self.piece_draw(which, &widgets, r);
             self.light(r, self.round_of(r), 1.);
@@ -2168,6 +2212,9 @@ impl Bar {
         let mut awake = line(218, 0xE708, "Keep awake");
         awake.on = self.awake;
         lines.push(awake);
+        if notch && !lists::read(lists::SHELF).is_empty() {
+            lines.push(line(296, 0xE8B7, "Shelf"));
+        }
         lines.push(line(217, 0xE9D9, "Task Manager"));
         lines.push(crate::menu::stay(216, 0xE895, "Check for updates"));
         lines.push(rule());
@@ -2262,6 +2309,11 @@ impl Bar {
                 let name = MORE[id - 260].0;
                 let on = !self.settings.has(name);
                 self.settings.turn(name, on);
+            }
+            296 => {
+                self.wants();
+                self.panel_show();
+                self.held = true;
             }
             297 => crate::notch::arrange(),
             RESTART => _ = open(own_path(), ""),
@@ -2371,11 +2423,14 @@ impl Bar {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
         let s = self.canvas.scale();
-        let pill = [r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32];
+        // The notch has pages for everything else: under it only the shelf opens.
+        let shelf = self.settings.notched();
+        let notch = crate::notch::home().filter(|_| shelf).map(|r| [r.left, r.top, r.right, r.bottom]);
+        let pill = notch.unwrap_or([r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32]);
         let cover = (!self.panel_cover).then(|| self.cover.clone());
         self.panel_cover = true;
         let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty() && self.shows_player()).cloned();
-        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: crate::timer::end(), pill, top: self.settings.top, source, site: self.site.clone() });
+        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: crate::timer::end(), pill, top: self.settings.top || shelf, source, site: self.site.clone(), shelf });
         if !self.panel_open {
             // The press that opens it never counts as a press elsewhere.
             self.rested = ticks();
@@ -2510,6 +2565,22 @@ fn told_of_window(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
     LRESULT(answer)
 }
 
+static BORN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+const DESKTOP_AGAIN: usize = 77;
+
+/// What Windows' desktop forgets when it ends and starts again: that its taskbar is away, which strips of the screen are
+/// ours, and the moving wallpaper that lay in it.
+fn desktop_again() {
+    taskbar::again();
+    with(|b| {
+        b.unplace();
+        b.place();
+    });
+    crate::dock::again();
+    crate::second::again();
+    crate::live::read();
+}
+
 unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
@@ -2526,6 +2597,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TASKS => {
                 let tasks = take::<Vec<tasks::Task>>(l);
                 with(|b| b.refreshed(*tasks));
+            }
+            WM_TIMER if w.0 == DESKTOP_AGAIN => {
+                _ = KillTimer(Some(hwnd), DESKTOP_AGAIN);
+                desktop_again();
             }
             WM_TIMER if w.0 == LOOK_AGAIN => {
                 _ = KillTimer(Some(hwnd), LOOK_AGAIN);
@@ -2586,6 +2661,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 16 == 0 {
                         crate::look::rest();
                     }
+                    if b.beat % 4 == 0 {
+                        crate::look::revive(false);
+                    }
                     b.full();
                     // Windows can forget the strip the bar keeps (its shell started anew, the PC slept, the bar was there
                     // first): then windows would lie under the bar, so the strip is asked for again.
@@ -2636,8 +2714,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if b.beat % 4 == 0 {
                         told_now();
                         alarms();
-                        // On a battery that is to be spared nothing moves on the desktop.
-                        crate::live::rest(b.full_screen || crate::system::saves());
+                        // On a battery that is to be spared nothing moves on the desktop, and none is seen while the PC is locked.
+                        crate::live::rest(b.full_screen || crate::system::saves() || tasks::locked());
                     }
                     // Another program made its style universal, or its language was chosen: Dockt takes it too.
                     if b.beat % 4 == 0 {
@@ -2663,6 +2741,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                                 b.panel_show();
                             }
                             crate::system::ring(b.settings.ring);
+                            // The small notch says it itself. Open, it shows other things, and so does the bar's place on a page.
+                            let note = crate::notes::ours(crate::words::said("Time is up").into_owned(), crate::timer::said(crate::timer::whole() / 1000));
+                            if crate::notch::opened() {
+                                crate::toast::made(note);
+                            }
                         }
                         if b.awake_until > 0 && ticks() >= b.awake_until {
                             b.keep_awake(false);
@@ -2733,6 +2816,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => {
+                with(|b| {
+                    if b.grab.take().is_some() {
+                        b.carrying = false;
+                        b.canvas.let_go();
+                        b.redraw();
+                    }
+                });
+            }
             WM_MOUSEMOVE if with(|b| b.grab.is_some()) == Some(true) => {
                 let moved = with(|b| {
                     let x = b.canvas.flip_x((l.0 & 0xFFFF) as i16 as f32 / b.canvas.scale());
@@ -2753,8 +2845,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 }
             }
             WM_LBUTTONUP if with(|b| b.grab.is_some()) == Some(true) => {
-                _ = ReleaseCapture();
                 with(|b| {
+                    // In here, so that losing the mouse by our own doing is not taken for losing it.
+                    _ = ReleaseCapture();
                     b.canvas.let_go();
                     let Some((which, _, into)) = b.grab.take() else { return };
                     if !b.carrying {
@@ -2825,9 +2918,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 with(|b| {
                     let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: (l.0 >> 16 & 0xFFFF) as i16 as i32 };
                     _ = ScreenToClient(hwnd, &mut p);
-                    let turned = (w.0 >> 16) as i16;
+                    let turned = clicks(w);
+                    if turned == 0 {
+                        return;
+                    }
                     match b.at(LPARAM((p.y as isize) << 16 | (p.x as isize & 0xFFFF))) {
-                        Some(Act::Status) => _ = b.sound.send(Sound::Turn(if turned > 0 { 2 } else { -2 })),
+                        Some(Act::Status) => _ = b.sound.send(Sound::Turn(2 * turned)),
                         Some(Act::Pill) if b.song.is_some() => _ = b.keys.send(if turned > 0 { Key::Previous } else { Key::Next }),
                         _ => {}
                     }
@@ -2954,7 +3050,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_UPDATE => {
                 let answer = take::<update::Answer>(l);
                 // What nobody asked for is told only when there is something new.
-                if answer.asked || answer.what == update::What::Ready {
+                // Asked for while one was under way already, that one answers.
+                if answer.asked || answer.what == update::What::Ready || update::stand() == update::Stand::Looking {
                     update::stands(update::Stand::Found(answer.what, answer.version.clone()));
                 }
                 let ready = with(|b| {
@@ -3025,6 +3122,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::dock::read();
                     return LRESULT(0);
                 }
+                crate::edit::again();
                 with(|b| {
                     let town = std::mem::replace(&mut b.settings, Settings::load()).town;
                     crate::fit::set(b.settings.fits());
@@ -3033,7 +3131,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                     b.wants();
                     // The times of prayer are only asked for where somebody wants them: from now on they may be.
-                    let prays = crate::desk::PRAYS.load(Ordering::Relaxed) && b.weather.prayers.is_empty() && !b.settings.town.is_empty();
+                    let prays = weather::PRAYERS.load(Ordering::Relaxed) && b.weather.prayers.is_empty() && !b.settings.town.is_empty();
                     if b.weather.town.is_empty() || prays {
                         _ = b.towns.send(b.settings.town.clone());
                     }
@@ -3078,7 +3176,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::toast::show(*note);
                     return LRESULT(0);
                 }
-                if !note.from.is_empty() && crate::notes::undisturbed() {
+                if !note.from.is_empty() && (crate::notes::undisturbed() || crate::toast::is_quiet() && !note.calls) {
                     return LRESULT(0);
                 }
                 with(|b| {
@@ -3097,19 +3195,16 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_DROPFILES => {
                 // Files let go on the bar are put on the shelf: only where they are is noted, nothing is moved.
                 let drop = HDROP(w.0 as *mut _);
+                let mut paths = Vec::new();
                 for i in 0..DragQueryFileW(drop, u32::MAX, None) {
                     let mut path = [0u16; 1024];
                     DragQueryFileW(drop, i, Some(&mut path));
-                    lists::add(lists::SHELF, &text(&path));
+                    paths.push(text(&path));
                 }
                 DragFinish(drop);
-                with(|b| {
-                    b.wants();
-                    b.panel_show();
-                    b.held = true;
-                    b.redraw();
-                });
+                shelve(paths);
             }
+            WM_REVIVE => crate::look::revive(true),
             WM_SET_TIMER => {
                 with(|b| {
                     crate::timer::start(w.0 as u64 * 1000);
@@ -3127,6 +3222,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     _ => {}
                 });
             }
+            // Windows' desktop has started again. Once more after a while: at first not all of it is there.
+            _ if message == *BORN.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated"))) => {
+                desktop_again();
+                _ = SetTimer(Some(hwnd), DESKTOP_AGAIN, 4000, None);
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 with(|b| b.place());
                 crate::cursor::again();
@@ -3137,6 +3237,9 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // The person chose other cursors or another size for them, or high contrast came or went.
                 if message == WM_SETTINGCHANGE && matches!(SYSTEM_PARAMETERS_INFO_ACTION(w.0 as u32), SPI_SETCURSORS | SPI_SETHIGHCONTRAST | SPI_SETCLIENTAREAANIMATION) || message == WM_THEMECHANGED {
                     crate::cursor::again();
+                }
+                if message == WM_SETTINGCHANGE && l.0 != 0 && w.0 == 0 && PCWSTR(l.0 as *const u16).to_string().is_ok_and(|s| s == "Environment") {
+                    crate::base::variables_anew();
                 }
                 with(|b| b.read_look());
             }
@@ -3150,13 +3253,15 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_ENDSESSION => {
                 // Windows signs out or shuts down: its taskbar is set back first, so that it is right the next time.
                 if w.0 != 0 {
+                    crate::tile::ends();
                     crate::cursor::restore();
-            crate::walls::in_desktop_menu(false);
+                    crate::walls::in_desktop_menu(false);
                     taskbar::restore();
                 }
             }
             WM_CLOSE => _ = DestroyWindow(hwnd),
             WM_DESTROY => {
+                crate::tile::ends();
                 last_resort();
                 crate::dock::leave();
                 crate::live::leave();
@@ -3189,7 +3294,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 fn open_part(what: &str) {
     match what {
         "--settings" => crate::edit::open(),
-        "--search" if !crate::find::shown() => crate::find::toggle(),
+        "--search" if !crate::find::stays() => crate::find::toggle(),
         _ => {}
     }
 }
@@ -3219,6 +3324,7 @@ pub fn run() {
         Some("--lyrics") => return crate::lyrics::try_out(arguments.get(1).map_or("", String::as_str), arguments.get(2).map_or("", String::as_str)),
         Some("--eye") => return crate::eye::watch(arguments.get(1).map_or("eye.txt", String::as_str), arguments.get(2).and_then(|a| a.parse().ok()).unwrap_or(5.)),
         Some("--notes") => return crate::notes::try_out(),
+        Some("--paper") if std::env::var("DOCKT_FOLDER").is_ok() => return crate::walls::try_out(arguments.get(1).map_or("", String::as_str)),
         Some("--contrast") => {
             _ = std::fs::write(join(&folder(), "contrast.txt"), crate::look::contrast_report());
             return;
@@ -3279,6 +3385,7 @@ pub fn run() {
         let _com = Com::start();
         update::sweep_old_versions();
         crate::backup::begin();
+        crate::settings::note_sound();
         crate::began::step("tidy");
         let mut settings = Settings::load();
         settings.take_language();
@@ -3388,6 +3495,7 @@ pub fn run() {
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);
+        crate::drops::listen(hwnd, crate::drops::Ways { over: |at, _| over_shelf(at), leave: || {}, drop: |paths, _| shelve(paths), into: |_| {} });
         _ = bar.pairs.send(bar.settings.rate.clone());
         // The glass is made ready before anything shows, so that the first picture does not wait for it.
         _ = crate::glass::wall();
@@ -3496,9 +3604,12 @@ pub fn run() {
         }
         crate::began::done("all");
         SetTimer(Some(hwnd), 1, 250, None);
+        crate::stuck::watch(hwnd);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             heard(&message);
+            crate::stuck::heard(&message);
+            crate::base::hear_key(&message);
             _ = TranslateMessage(&message);
             let began = std::time::Instant::now();
             DispatchMessageW(&message);
@@ -3507,5 +3618,15 @@ pub fn run() {
         // Everything was given back as the window went. Now the run ends at once: something of Windows that is still
         // being waited for on another thread could hold it, and while it lasts the taskbar would not be brought back.
         _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+}
+
+/// The sign of a battery that is this full. The full ones stand apart from the others in Windows' typeface.
+pub fn cell(part: u32, charging: bool) -> u16 {
+    match (part, charging) {
+        (95.., true) => 0xEA93,
+        (95.., false) => 0xE83F,
+        (_, true) => 0xE85A + (part / 10) as u16,
+        (_, false) => 0xE850 + (part / 10) as u16,
     }
 }

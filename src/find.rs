@@ -18,8 +18,6 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::*;
-use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
-use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -40,6 +38,14 @@ pub const WM_STATE: u32 = WM_APP + 34;
 
 const WM_LATELY: u32 = WM_APP + 35;
 pub const WM_FILM: u32 = WM_APP + 36;
+/// The menu of a result answers, and one of Dockt's own actions is done once the search is on its way out.
+const WM_MENU: u32 = WM_APP + 37;
+const WM_RUN: u32 = WM_APP + 38;
+/// While that menu is up: is the search still wanted?
+const MENU_UP: usize = 13;
+/// The pinned programs by the keys, and the timer that waits until they are drawn.
+const APPS: usize = 100;
+const FIRST: usize = 62;
 const WIDTH: f32 = 700.;
 /// As one piece with the notch: the row at its top with the clock, and how tall its window is, all in all.
 const HEAD: f32 = 46.;
@@ -91,6 +97,108 @@ enum Do {
     Forget,
     /// The window with the wallpapers.
     Walls,
+    /// One of `items::COMMANDS`, or beyond them a switch of Windows (`DARK`).
+    Run(usize),
+}
+
+/// The dark mode of Windows, among the actions.
+const DARK: usize = 1000;
+
+/// The actions of the dock that the search offers too; the others are there as programs, pages or by themselves.
+const ACTIONS: [&str; 11] = ["desktop", "windows", "tiling", "shot", "play", "next", "back", "mute", "off", "awake", "run"];
+
+/// Other names of Windows' own programs: what people call them in Arabic while Windows speaks English, and the other way
+/// round. All names on a line mean the same program.
+const NAMES: [&[&str]; 30] = [
+    &["notepad", "المفكرة"],
+    &["calculator", "calc", "الحاسبة", "آلة حاسبة", "الآلة الحاسبة"],
+    &["settings", "الإعدادات", "الضبط"],
+    &["paint", "mspaint", "الرسام"],
+    &["photos", "الصور", "صور microsoft", "microsoft photos"],
+    &["camera", "الكاميرا"],
+    &["clock", "الساعة", "المنبه", "المنبهات", "alarms & clock"],
+    &["calendar", "التقويم"],
+    &["mail", "البريد"],
+    &["weather", "الطقس"],
+    &["maps", "الخرائط"],
+    &["snipping tool", "snippingtool", "أداة القص", "أداة القطع", "لقطة الشاشة"],
+    &["task manager", "taskmgr", "إدارة المهام", "مدير المهام"],
+    &["control panel", "لوحة التحكم"],
+    &["file explorer", "مستكشف الملفات"],
+    &["command prompt", "موجه الأوامر", "cmd"],
+    &["terminal", "المحطة الطرفية", "windows terminal", "wt"],
+    &["microsoft store", "المتجر", "متجر microsoft"],
+    &["sound recorder", "مسجل الصوت", "voice recorder"],
+    &["media player", "مشغل الوسائط"],
+    &["remote desktop connection", "اتصال سطح المكتب البعيد"],
+    &["disk cleanup", "تنظيف القرص"],
+    &["registry editor", "محرر السجل", "regedit"],
+    &["character map", "خريطة الأحرف", "مخطط توزيع الأحرف"],
+    &["magnifier", "المكبر", "العدسة المكبرة"],
+    &["narrator", "الراوي"],
+    &["on-screen keyboard", "لوحة المفاتيح على الشاشة"],
+    &["sticky notes", "الملاحظات الملصقة"],
+    &["windows security", "أمن windows", "أمان windows", "windows defender"],
+    &["microsoft edge", "المتصفح"],
+];
+
+/// The other names of the program with this one, in small letters.
+fn also(lower: &str) -> &'static [&'static str] {
+    let own = crate::words::letters(lower);
+    NAMES.iter().find(|n| n.iter().any(|n| crate::words::letters(n) == own)).map_or(&[], |n| *n)
+}
+
+/// How well one of the other names fits; in Arabic also without the article.
+fn fits_also(names: &[&str], typed: &str) -> Option<i32> {
+    names.iter().flat_map(|n| [Some(*n), n.strip_prefix("ال")]).flatten().filter_map(|n| fits(n, typed).filter(|f| *f > SOUNDS).map(|f| f + if same(n, typed) { WHOLE } else { 0 })).max()
+}
+
+/// What a name gets on top when it was typed in full: that is what was meant.
+const WHOLE: i32 = 200;
+
+fn same(name: &str, typed: &str) -> bool {
+    crate::words::letters(name) == crate::words::letters(typed)
+}
+
+/// An address of the web typed or pasted: with its beginning, or as people write one.
+fn address(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let low = typed.to_lowercase();
+    if typed.contains(char::is_whitespace) || typed.contains('"') {
+        return None;
+    }
+    for begin in ["https://", "http://"] {
+        if let Some(rest) = low.strip_prefix(begin) {
+            return rest.starts_with(|c: char| c.is_alphanumeric()).then(|| typed.to_string());
+        }
+    }
+    let host = low.split(['/', '?', '#', ':']).next().unwrap_or("");
+    let (name, end) = host.rsplit_once('.')?;
+    const ENDS: [&str; 34] = ["com", "org", "net", "io", "ai", "app", "dev", "gov", "edu", "co", "me", "info", "tv", "sa", "ae", "eg", "kw", "qa", "bh", "om", "jo", "uk", "de", "fr", "es", "it", "nl", "ca", "au", "in", "us", "eu", "tools", "design"];
+    let good = |p: &str| !p.is_empty() && !p.starts_with('-') && p.chars().all(|c| c.is_alphanumeric() || c == '-');
+    (name.split('.').all(good) && (ENDS.contains(&end) || low.starts_with("www.") && good(end))).then(|| format!("https://{typed}"))
+}
+
+/// A place on this PC typed or pasted as its path, "%appdata%" and the like included: where it is, and whether it is a
+/// folder. A place in the network is not asked for: that could take long.
+fn place(typed: &str) -> Option<(String, bool)> {
+    let mut path = typed.trim().trim_matches('"').replace('/', "\\");
+    if let Some((name, rest)) = path.strip_prefix('%').and_then(|p| p.split_once('%')) {
+        path = std::env::var(name).ok()? + rest;
+    }
+    if path.starts_with("\\\\") {
+        return (path.trim_matches('\\').len() > 1).then(|| (path, true));
+    }
+    let mut begin = path.chars();
+    if !begin.next()?.is_ascii_alphabetic() || begin.next() != Some(':') {
+        return None;
+    }
+    if path.len() == 2 {
+        path.push('\\');
+    }
+    let about = std::fs::metadata(&path).ok()?;
+    let path = if path.len() > 3 { path.trim_end_matches('\\').to_string() } else { path };
+    Some((path, about.is_dir()))
 }
 
 /// What a press does on the menu before anything is typed.
@@ -127,18 +235,7 @@ fn lately() -> Vec<(String, String)> {
     let mut links: Vec<_> = list.flatten().filter(|f| f.file_name().to_string_lossy().to_lowercase().ends_with(".lnk")).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path().to_string_lossy().into_owned()))).collect();
     links.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, link) in links.into_iter().take(40) {
-        let mut target = String::new();
-        unsafe {
-            if let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
-                && let Ok(file) = shell.cast::<IPersistFile>()
-                && file.Load(&h(&link), STGM_READ).is_ok()
-            {
-                let mut out = [0u16; 1024];
-                if shell.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
-                    target = text(&out);
-                }
-            }
-        }
+        let target = crate::tasks::leads(&link);
         if !target.is_empty() && std::fs::metadata(&target).is_ok_and(|m| m.is_file()) && !found.iter().any(|f: &(String, String)| f.1 == target) {
             found.push((leaf(&target).to_string(), target));
             if found.len() == 6 {
@@ -220,6 +317,65 @@ pub struct Program {
     pub name: String,
     pub id: String,
     pub lower: String,
+    /// What else it is called.
+    also: &'static [&'static str],
+    /// The name of its file, as many know it by heart: "charmap", "msconfig".
+    file: String,
+}
+
+/// The name of a program's file without its ending, when this is one.
+fn stem(path: &str) -> Option<String> {
+    let low = leaf(path).to_lowercase();
+    low.strip_suffix(".exe").filter(|n| n.len() > 1).map(String::from)
+}
+
+/// How well the name of a program's file fits: typed in full, or its beginning.
+fn fits_file(file: &str, typed: &str) -> Option<i32> {
+    if file.is_empty() || typed.chars().count() < 3 { None } else if file == typed { Some(500 + WHOLE - 10) } else { file.starts_with(typed).then_some(330) }
+}
+
+/// What Windows+R would start by this name: a program, a console or a page of the control panel. And whether it opens a
+/// window of its own, not one of text that is gone at once.
+fn command(typed: &str) -> Option<(String, bool)> {
+    if typed.len() < 3 || !typed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) || typed.starts_with('.') || typed.contains("..") {
+        return None;
+    }
+    let windows = std::env::var("SystemRoot").ok()?;
+    let ends: &[&str] = if [".exe", ".msc", ".cpl"].iter().any(|e| typed.ends_with(e)) { &[""] } else { &[".exe", ".msc", ".cpl"] };
+    for end in ends {
+        for folder in [format!("{windows}\\System32"), windows.clone()] {
+            let path = format!("{folder}\\{typed}{end}");
+            if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+                let shows = !path.ends_with(".exe") || has_window(&path);
+                return Some((path, shows));
+            }
+        }
+    }
+    let name = format!("{}.exe", typed.strip_suffix(".exe").unwrap_or(typed));
+    let path = program_path(&name)?;
+    let shows = has_window(&path);
+    Some((path, shows))
+}
+
+/// Where a program that told Windows its short name lies.
+fn program_path(name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::*;
+    let key = h(&format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{name}"));
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+        let (mut out, mut size) = ([0u16; 1024], 2048u32);
+        let got = unsafe { RegGetValueW(root, &key, None, RRF_RT_REG_SZ, None, Some(out.as_mut_ptr() as *mut _), Some(&mut size)) };
+        let path = text(&out).trim_matches('"').to_string();
+        (got == ERROR_SUCCESS && std::path::Path::new(&path).is_file()).then_some(path)
+    })
+}
+
+/// Read from the head of its file: a program with windows, not one of the command line.
+fn has_window(path: &str) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 1024];
+    let Ok(got) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else { return false };
+    let at = u32::from_le_bytes([head[60], head[61], head[62], head[63]]) as usize;
+    got > at + 93 && head[at + 92] == 2
 }
 
 /// Kept stands in the place of File Explorer and is in the list, so it is what a search for the file explorer finds.
@@ -253,7 +409,16 @@ pub fn programs() -> Vec<Program> {
             if name.is_empty() || id.is_empty() || lower.contains("uninstall") || id.starts_with("http") {
                 continue;
             }
-            found.push(Program { name, id, lower });
+            let also = also(&lower);
+            // Windows tells where a shortcut leads, and often names the program by its file.
+            const LEADS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
+            let leads = item.cast::<IShellItem2>().and_then(|i| i.GetString(&LEADS)).map_or(String::new(), owned);
+            // A shortcut that starts something with words of its own (a folder in the file explorer, a prompt with its
+            // settings) is not the program of that name.
+            const WORDS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x436F2667_14E2_4FEB_B30A_146C53B5B674), pid: 100 };
+            let with_words = item.cast::<IShellItem2>().and_then(|i| i.GetString(&WORDS)).map_or(String::new(), owned);
+            let file = if id.eq_ignore_ascii_case(EXPLORER_ID) { "explorer".into() } else if !with_words.trim().is_empty() { String::new() } else { stem(&leads).or_else(|| stem(&id)).unwrap_or_default() };
+            found.push(Program { name, id, lower, also, file });
         }
     }
     found.sort_by(|a, b| a.lower.cmp(&b.lower));
@@ -298,13 +463,14 @@ const PAGES: [(&str, &str, &str); 22] = [
 ];
 
 /// What the card says before each of them: the sign, the question, what will happen, the word on the button.
-const ASKS: [(u16, &str, &str, &str); 4] = [
+const ASKS: [(u16, &str, &str, &str); 5] = [
     (0xE72E, "Lock this PC?", "Your apps stay open. Sign in to continue.", "Lock"),
     (0xE708, "Put this PC to sleep?", "Your apps stay open and the PC uses very little power.", "Sleep"),
     (0xE777, "Restart this PC?", "All apps will close. Save your work first.", "Restart"),
     (0xE7E8, "Shut down this PC?", "All apps will close. Save your work first.", "Shut down"),
+    (0xF3B1, "Sign out of this PC?", "All apps will close. Save your work first.", "Sign out"),
 ];
-const POWER: [(&str, u16, &str); 4] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off")];
+const POWER: [(&str, u16, &str); 5] = [("Lock", 0xE72E, "lock"), ("Sleep", 0xE708, "sleep"), ("Restart", 0xE777, "restart reboot"), ("Shut down", 0xE7E8, "shut down shutdown power off"), ("Sign out", 0xF3B1, "sign out signout log out logout log off logoff")];
 
 // ---------------------------------------------------------------- sums
 
@@ -360,13 +526,29 @@ impl Sum<'_> {
             }
         }
     }
+    /// "200 + 15%" means 15 percent of the 200, as on every calculator: so much of what stands before, if that is all.
+    fn share(&mut self) -> Option<f64> {
+        let before = self.rest;
+        self.space();
+        let end = self.rest.iter().position(|c| !c.is_ascii_digit() && *c != b'.').unwrap_or(self.rest.len());
+        let part: Option<f64> = std::str::from_utf8(&self.rest[..end]).ok().and_then(|n| n.parse().ok());
+        self.rest = &self.rest[end..];
+        if self.eat("%") {
+            self.space();
+            if matches!(self.rest.first(), None | Some(b'+' | b'-' | b')')) {
+                return part.map(|p| p / 100.);
+            }
+        }
+        self.rest = before;
+        None
+    }
     fn sum(&mut self) -> Option<f64> {
         let mut v = self.product()?;
         loop {
             if self.eat("+") {
-                v += self.product()?;
+                v += match self.share() { Some(part) => v * part, None => self.product()? };
             } else if self.eat("-") {
-                v -= self.product()?;
+                v -= match self.share() { Some(part) => v * part, None => self.product()? };
             } else {
                 return Some(v);
             }
@@ -376,7 +558,13 @@ impl Sum<'_> {
 
 /// What a sum comes to, written the short way. None: this is not a sum.
 pub fn sum(typed: &str) -> Option<String> {
-    let plain = typed.to_lowercase().replace('×', "*").replace('÷', "/").replace(',', "");
+    // Nobody writes a sum this long; a pasted text full of brackets would be looked into without end.
+    if typed.len() > 300 {
+        return None;
+    }
+    let plain = crate::words::figures(typed).to_lowercase().replace('×', "*").replace('÷', "/").replace(',', "");
+    // "= 2 + 3" and "2 + 3 =", as on a calculator.
+    let plain = plain.trim().trim_start_matches('=').trim_end_matches('=');
     let has_sign = plain.contains(['+', '*', '/', '^', '%']) || plain.contains(" x ") || plain.trim_start_matches('-').contains('-');
     if !has_sign || !plain.contains(|c: char| c.is_ascii_digit()) {
         return None;
@@ -393,14 +581,18 @@ pub fn sum(typed: &str) -> Option<String> {
 
 /// "timer 10 min", "timer 90s", "focus 25": how many seconds. Minutes when no unit is given.
 pub fn timer(typed: &str) -> Option<u64> {
-    let lower = typed.trim().to_lowercase();
-    let rest = ["timer", "focus", "مؤقت"].iter().find_map(|w| lower.strip_prefix(w))?.trim();
+    let lower = crate::words::figures(typed).trim().to_lowercase();
+    let rest = ["timer", "focus", "مؤقت", "موقت"].iter().find_map(|w| lower.strip_prefix(w))?.trim();
+    // "timer 1:30", as on the timer itself.
+    if rest.contains(':') {
+        return crate::timer::read(rest).map(|long| long / 1000).filter(|s| (1..=86400).contains(s));
+    }
     let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
     let amount: f64 = rest[..end].parse().ok()?;
     let each = match rest[end..].trim() {
-        "" | "m" | "min" | "mins" | "minute" | "minutes" | "دقيقة" | "دقائق" => 60.,
-        "s" | "sec" | "secs" | "second" | "seconds" | "ثانية" => 1.,
-        "h" | "hr" | "hour" | "hours" | "ساعة" => 3600.,
+        "" | "m" | "min" | "mins" | "minute" | "minutes" | "دقيقة" | "دقائق" | "دقيقه" | "دقايق" => 60.,
+        "s" | "sec" | "secs" | "second" | "seconds" | "ثانية" | "ثانيه" | "ثواني" | "ثوان" => 1.,
+        "h" | "hr" | "hour" | "hours" | "ساعة" | "ساعه" | "ساعات" => 3600.,
         _ => return None,
     };
     let seconds = (amount * each) as u64;
@@ -410,8 +602,9 @@ pub fn timer(typed: &str) -> Option<u64> {
 fn length(seconds: u64) -> String {
     if crate::words::arabic() {
         return match seconds {
-            s if s % 3600 == 0 => format!("{} ساعة", s / 3600),
-            s if s % 60 == 0 => format!("{} دقيقة", s / 60),
+            3600 => crate::words::said("1 hour").into_owned(),
+            s if s % 3600 == 0 => crate::words::count("{} hours", s / 3600),
+            s if s % 60 == 0 => crate::words::count("{} minutes", s / 60),
             s => format!("{s} ثانية"),
         };
     }
@@ -523,12 +716,16 @@ const SOUNDS: i32 = 200;
 
 /// How well a name fits what was typed. None: not at all.
 fn fits(name: &str, typed: &str) -> Option<i32> {
+    let (name, typed) = (&*crate::words::letters(name), &*crate::words::letters(typed));
     if name.starts_with(typed) {
         Some(500)
     } else if name.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(typed)) {
         Some(420)
     } else if name.contains(typed) {
         Some(320)
+    } else if typed.contains(' ') && typed.split_whitespace().all(|t| name.split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with(t))) {
+        // "visual code" for "Visual Studio Code": each word begins one of the name.
+        Some(310)
     } else if near(typed, name) {
         Some(220)
     } else {
@@ -556,7 +753,7 @@ fn files() -> Vec<(String, String)> {
             if depth < 3 && f.file_type().is_ok_and(|t| t.is_dir()) {
                 walk.push((path.clone(), depth + 1));
             }
-            found.push((name.to_lowercase(), path));
+            found.push((crate::words::letters(&name.to_lowercase()).into_owned(), path));
             if found.len() >= 60_000 {
                 return found;
             }
@@ -649,6 +846,9 @@ struct Find {
     /// Where a press does what, before anything is typed.
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
+    /// The arrows or Tab went there, not the mouse, which stands at the point beside it since then.
+    keyed: bool,
+    over: Dot,
     /// Since when the mouse rests on it: a moment later a hint says what the other button does.
     rested: u64,
     /// All programs are shown, from this row on.
@@ -687,6 +887,10 @@ struct Find {
     menu: Vec<String>,
     /// What the grid shows right now: what a press opens.
     shown: Vec<String>,
+    /// The result whose menu is up.
+    /// Where the mouse went down. Let go on something else, nothing was meant.
+    went: Option<Dot>,
+    menu_on: Option<Do>,
 }
 
 thread_local! {
@@ -858,7 +1062,7 @@ impl Find {
 
     /// Over the app the mouse rests on: what the other mouse button does with it.
     fn hint(&self, zones: &[(Rect, Hit)], whole: Rect) {
-        let Some(Hit::Grid(n)) = self.hot else { return };
+        let Some(Hit::Grid(n)) = self.hot.filter(|_| !self.keyed) else { return };
         let come = ticks().saturating_sub(self.rested).saturating_sub(HINT_AFTER) as f32 / HINT_COMES as f32;
         let (Some(what), Some(cell)) = (self.shown.get(n), zones.iter().find(|z| z.1 == Hit::Grid(n)).map(|z| z.0)) else { return };
         if come <= 0. || self.gone > 0 {
@@ -867,7 +1071,7 @@ impl Find {
         let words = if self.menu.iter().any(|p| p.eq_ignore_ascii_case(what)) { "Right-click to unpin" } else { "Right-click to pin" };
         let (look, high) = (self.look, 26.);
         let half = self.canvas.measure(&crate::words::said(words), Font::Small) / 2. + 12.;
-        let middle = ((cell.l + cell.r) / 2.).clamp(whole.l + PAD + half, whole.r - PAD - half);
+        let middle = ((cell.l + cell.r) / 2.).between(whole.l + PAD + half, whole.r - PAD - half);
         let plate = rect(middle - half, cell.t - high + 2., middle + half, cell.t + 2.);
         let round = if self.square { 0. } else { high / 2. };
         self.canvas.part(crate::peek::ease(come.min(1.)), 0.);
@@ -883,7 +1087,7 @@ impl Find {
             Some(at) => _ = self.menu.remove(at),
             None => self.menu.push(what.to_string()),
         }
-        _ = std::fs::write(join(&folder(), "menu.txt"), self.menu.join("\r\n"));
+        _ = crate::base::keep(join(&folder(), "menu.txt"), self.menu.join("\r\n"));
     }
 
     fn want(&mut self, wanted: Vec<String>) {
@@ -909,7 +1113,7 @@ impl Find {
             *self.uses.entry(id.to_string()).or_insert(0) += 1;
             let mut lines: Vec<String> = self.uses.iter().map(|(id, n)| format!("{n}\t{id}")).collect();
             lines.sort();
-            _ = std::fs::write(uses_file(), lines.join("\r\n"));
+            _ = crate::base::keep(uses_file(), lines.join("\r\n"));
         }
         self.hide();
         open(what, "");
@@ -917,12 +1121,73 @@ impl Find {
 
     fn power_off(&mut self, i: usize) {
         self.hide();
+        if harmless() {
+            return;
+        }
         match i {
             0 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },
-            1 => _ = open("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
+            1 => crate::system::sleep(),
             2 => _ = open("shutdown.exe", "/r /t 0"),
+            4 => _ = open("shutdown.exe", "/l"),
             _ => _ = open("shutdown.exe", "/s /t 0"),
         }
+    }
+
+    /// The arrows and Tab go through what is there before anything is typed: from the line into the pinned programs, and
+    /// on from there to the nearest thing that way.
+    fn go(&mut self, key: VIRTUAL_KEY, back: bool) {
+        let all: Vec<(Rect, Hit)> = self.zones.iter().copied().filter(|z| !matches!(z.1, Hit::Turn(..))).collect();
+        let now = self.hot.filter(|_| self.keyed).and_then(|h| all.iter().position(|z| z.1 == h));
+        let grid = all.iter().position(|z| matches!(z.1, Hit::Grid(_)));
+        let key = match key {
+            VK_LEFT if crate::words::arabic() => VK_RIGHT,
+            VK_RIGHT if crate::words::arabic() => VK_LEFT,
+            key => key,
+        };
+        let to = match (key, now) {
+            _ if all.is_empty() => return,
+            (VK_TAB, Some(n)) => Some((n + if back { all.len() - 1 } else { 1 }) % all.len()),
+            (VK_TAB, None) if back => Some(all.len() - 1),
+            (VK_TAB, None) => Some(0),
+            (VK_DOWN, None) => grid.or(Some(0)),
+            (_, None) => return,
+            (_, Some(n)) => {
+                // All programs: the list goes along where there is more of it.
+                if let (true, Hit::Grid(g), VK_UP | VK_DOWN) = (self.every, all[n].1, key) {
+                    let next = if key == VK_DOWN { (g + COLUMNS).min(self.shown.len().saturating_sub(1)) } else { g.saturating_sub(COLUMNS) };
+                    let (row, rows) = (next / COLUMNS, all.iter().filter(|z| matches!(z.1, Hit::Grid(_))).count().div_ceil(COLUMNS).max(1));
+                    if next / COLUMNS != g / COLUMNS {
+                        self.first = self.first.min(row).max((row + 1).saturating_sub(rows));
+                        self.hot = Some(Hit::Grid(next));
+                        return self.redraw();
+                    }
+                }
+                let from = all[n].0;
+                let gap = |a0: f32, a1: f32, b0: f32, b1: f32| (b0 - a1).max(a0 - b1).max(0.);
+                let near = all.iter().enumerate().filter(|(m, _)| *m != n).filter_map(|(m, (r, _))| {
+                    let (along, aside) = match key {
+                        VK_LEFT => (from.l - r.r, gap(from.t, from.b, r.t, r.b)),
+                        VK_RIGHT => (r.l - from.r, gap(from.t, from.b, r.t, r.b)),
+                        VK_UP => (from.t - r.b, gap(from.l, from.r, r.l, r.r)),
+                        _ => (r.t - from.b, gap(from.l, from.r, r.l, r.r)),
+                    };
+                    // Straight on comes before aslant, and of several the one whose middle is nearest.
+                    let middle = match key {
+                        VK_LEFT | VK_RIGHT => (r.t + r.b - from.t - from.b).abs(),
+                        _ => (r.l + r.r - from.l - from.r).abs(),
+                    };
+                    (along > -4.).then_some((m, along.max(0.) + aside * 3. + middle * 0.05))
+                });
+                near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|n| n.0)
+            }
+        };
+        match to {
+            Some(n) => (self.hot, self.keyed) = (Some(all[n].1), true),
+            // Above the first of them the line has the keys again.
+            None if key == VK_UP => (self.hot, self.keyed) = (None, false),
+            None => {}
+        }
+        self.redraw();
     }
 
     /// A press on the menu before anything is typed.
@@ -1015,6 +1280,9 @@ impl Find {
     }
 
     fn search(&mut self) {
+        if !self.typed.is_empty() && std::mem::take(&mut self.keyed) {
+            self.hot = None;
+        }
         let typed = self.typed.trim().to_lowercase();
         let mut found = Vec::new();
         (self.armed, self.copied) = (false, false);
@@ -1040,6 +1308,12 @@ impl Find {
                 found.push(Found { name: crate::words::with("To do: {}", &[&thing]), kind: "Shown until completed".into(), icon: String::new(), sign: 0xE73A, act: Do::Todo(thing) });
             }
         }
+        if let Some(address) = address(&self.typed) {
+            found.push(Found { name: address.clone(), kind: "Open in the browser".into(), icon: String::new(), sign: 0xE774, act: Do::Open(address) });
+        }
+        if let Some((path, folder)) = place(&self.typed) {
+            found.push(Found { name: path.clone(), kind: if folder { "Folder" } else { "File" }.into(), icon: if path.starts_with("\\\\") { String::new() } else { path.clone() }, sign: 0xE8B7, act: Do::Open(path) });
+        }
         // ---- everything else gets points: how well the name fits, how often it was opened, and above all what was
         // opened after these very letters before. A program whose name fits comes before settings and files.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -1047,20 +1321,27 @@ impl Find {
             self.habits.iter().filter(|(k, _)| k.1 == key && !typed.is_empty() && k.0.starts_with(&typed)).map(|(k, v)| (if k.0 == typed { 600 } else { 250 }) + v.0.min(10) as i32 * 20 + if now.saturating_sub(v.1) < 86_400 { 30 } else { 0 }).max().unwrap_or(0)
         };
         let other = other_keys(&typed);
-        let fit = |name: &str| -> Option<i32> { fits(name, &typed).or_else(|| if other != typed { fits(name, &other).map(|f| f - 20) } else { None }) };
+        // The key of the letter b writes two letters in Arabic, the same ones as g and h.
+        let another = if other != typed && other.contains("gh") { other.replace("gh", "b") } else { String::new() };
+        let others = |f: &dyn Fn(&str) -> Option<i32>| [&other, &another].into_iter().filter(|o| !o.is_empty() && **o != typed).filter_map(|o| f(o).map(|f| f - 20)).max();
+        let fit = |name: &str| -> Option<i32> { fits(name, &typed).or_else(|| others(&|o| fits(name, o))) };
         let mut scored: Vec<(i32, Found)> = Vec::new();
         if !typed.is_empty() {
             let mut programs: Vec<(i32, usize)> = Vec::new();
             // What only sounds like it is for when nothing is written like it.
             let place = typed.chars().count() >= 2 && PLACES.iter().any(|(name, ..)| [&*name.to_lowercase(), crate::words::in_arabic(name), crate::words::in_arabic(name).trim_start_matches("ال")].into_iter().any(|n| n.starts_with(&typed) || n.starts_with(&other)));
-            let written = place || self.all.iter().any(|p| fit(&p.lower).is_some_and(|f| f > SOUNDS));
+            let named = |p: &Program| {
+                let also = fits_also(p.also, &typed).or_else(|| others(&|o| fits_also(p.also, o)));
+                fit(&p.lower).map(|f| f + if same(&p.lower, &typed) { WHOLE } else { 0 }).max(also).max(fits_file(&p.file, &typed))
+            };
+            let written = place || self.all.iter().any(|p| named(p).is_some_and(|f| f > SOUNDS));
             let kept = kept_there(&self.all);
             for (i, p) in self.all.iter().enumerate() {
                 let path = format!("shell:AppsFolder\\{}", p.id);
                 let own = self.shortcuts.get(&typed).is_some_and(|id| *id == p.id);
                 let learnt = habit(&path);
-                let explorer = if kept && p.lower == "kept" { FILE_EXPLORER.iter().filter_map(|w| fit(w)).filter(|f| *f >= 400).max() } else { None };
-                let Some(fit) = fit(&p.lower).filter(|f| !written || *f > SOUNDS).max(explorer).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
+                let explorer = if kept && p.lower == "kept" { FILE_EXPLORER.iter().filter_map(|w| fit(w)).filter(|f| *f >= 400).max().max(fits_file("explorer", &typed)) } else { None };
+                let Some(fit) = named(p).filter(|f| !written || *f > SOUNDS).max(explorer).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
                 programs.push((fit + self.uses.get(&p.id).copied().unwrap_or(0).min(40) as i32 * 3 + learnt + if own { 5000 } else { 0 }, i));
             }
             programs.sort_by(|a, b| b.0.cmp(&a.0));
@@ -1075,29 +1356,65 @@ impl Find {
             // The folders everybody has, by their English and their Arabic name in either language.
             for (name, sign, id) in PLACES {
                 let arabic = crate::words::in_arabic(name);
-                let begins = |n: &str| n.starts_with(&typed) || n.starts_with(&other);
+                let begins = |n: &str| crate::words::letters(n).starts_with(&*crate::words::letters(&typed)) || n.starts_with(&other);
                 if [&*name.to_lowercase(), arabic, arabic.trim_start_matches("ال")].into_iter().any(begins) {
-                    let score = fit(name).unwrap_or(0);
+                    let named = [name.to_lowercase(), arabic.to_string(), arabic.trim_start_matches("ال").to_string()];
+                    // Its very name typed in full: that is what was meant.
+                    let whole = named.iter().any(|n| same(n, &typed));
+                    let score = named.iter().filter_map(|n| fit(n)).max().unwrap_or(0) + if whole { WHOLE } else { 0 };
                     let path = known_folder(id);
                     if !path.is_empty() {
                         scored.push((score.max(270) + habit(&path), Found { name: name.into(), kind: "Folder".into(), icon: String::new(), sign, act: Do::Open(path) }));
                     }
                 }
             }
-            for (name, page, words) in PAGES {
-                if name.to_lowercase().contains(&typed) || crate::words::said(name).contains(&typed) || words.split(' ').any(|w| w.starts_with(&typed)) {
-                    scored.push((260 + habit(page), Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) }));
+            // What Windows+R starts by this name, unless an app has it. One of the command line is gone again at once, so
+            // it comes after everything else.
+            if let Some((path, shows)) = command(&typed).filter(|c| !self.all.iter().any(|p| stem(&c.0).is_some_and(|s| s == p.file))) {
+                let score = if typed.contains('.') { 700 } else if shows { 300 } else { 120 };
+                scored.push((score + habit(&path), Found { name: leaf(&path).into(), kind: "Windows command".into(), icon: path.clone(), sign: 0xE756, act: Do::Open(path) }));
+            }
+            // The bin, Dockt's own actions and the dark mode.
+            if let Some(score) = fits_also(&["recycle bin", "trash", "سلة المحذوفات", "سلة المهملات"], &typed) {
+                scored.push((score, Found { name: "Recycle Bin".into(), kind: "Folder".into(), icon: String::new(), sign: 0xE74D, act: Do::Open("shell:RecycleBinFolder".into()) }));
+            }
+            let actions = ACTIONS.iter().filter_map(|id| crate::items::COMMANDS.iter().position(|c| c.id == *id)).map(|n| (n, crate::items::COMMANDS[n].name, crate::items::COMMANDS[n].sign));
+            for (n, name, sign) in actions.chain([(DARK, "Dark mode", 0xE708)]) {
+                // Some of them Windows lists as programs too.
+                if scored.iter().any(|s| s.1.name.eq_ignore_ascii_case(name)) {
+                    continue;
+                }
+                if let Some(score) = fits_also(&[&name.to_lowercase(), crate::words::in_arabic(name)], &typed) {
+                    scored.push((score - 60, Found { name: name.into(), kind: if n == DARK { "Turn on or off" } else { "Action" }.into(), icon: String::new(), sign, act: Do::Run(n) }));
+                }
+            }
+            let bare = crate::words::bare(&typed);
+            for (name, page, words) in PAGES.into_iter().filter(|_| !bare.is_empty()) {
+                if crate::words::bare(name).contains(&bare) || crate::words::bare(crate::words::in_arabic(name)).contains(&bare) || words.split(' ').any(|w| w.starts_with(&typed)) {
+                    // Its very name comes before what only begins like it.
+                    let whole = [name.to_lowercase().as_str(), crate::words::in_arabic(name)].iter().any(|n| same(n, &typed));
+                    scored.push((if whole { 640 } else { 260 } + habit(page), Found { name: name.into(), kind: "Settings".into(), icon: String::new(), sign: 0xE713, act: Do::Open(page.into()) }));
                 }
             }
             for (i, (name, sign, words)) in POWER.iter().enumerate() {
-                if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::said(name).starts_with(&typed) {
-                    scored.push((250, Found { name: (*name).into(), kind: if i >= 2 { "Press Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) }));
+                if words.split(' ').any(|w| w.starts_with(&typed)) || words.starts_with(&typed) || crate::words::letters(crate::words::in_arabic(name)).starts_with(&*crate::words::letters(&typed)) {
+                    let whole = [name.to_lowercase().as_str(), crate::words::in_arabic(name)].iter().any(|n| same(n, &typed));
+                    scored.push((if whole { 660 } else { 250 }, Found { name: (*name).into(), kind: if i >= 2 { "Press Enter twice".into() } else { "This PC".into() }, icon: String::new(), sign: *sign, act: Do::Power(i) }));
                 }
             }
+            let typed = crate::words::letters(&typed).into_owned();
             let words: Vec<&str> = typed.split_whitespace().collect();
-            let mut files: Vec<&(String, String)> = self.files.iter().filter(|f| words.iter().all(|w| f.0.contains(w))).take(400).collect();
-            files.sort_by_key(|f| (std::cmp::Reverse(habit(&f.1)), !f.0.starts_with(&typed), f.0.len()));
-            for (name, path) in files.into_iter().take(6) {
+            let raw = self.typed.trim().to_lowercase();
+            // Of very many the best six, not the best of the first ones.
+            let usual: std::collections::HashMap<&str, i32> = self.habits.keys().filter(|k| k.0.starts_with(&raw)).map(|k| (k.1.as_str(), habit(&k.1))).collect();
+            let rank = |f: &&(String, String)| (std::cmp::Reverse(usual.get(f.1.as_str()).copied().unwrap_or(0)), !f.0.starts_with(&typed), f.0.len());
+            let mut files: Vec<&(String, String)> = self.files.iter().filter(|f| words.iter().all(|w| f.0.contains(w))).collect();
+            if files.len() > 6 {
+                files.select_nth_unstable_by_key(5, rank);
+                files.truncate(6);
+            }
+            files.sort_by_key(rank);
+            for (name, path) in files {
                 scored.push((if name.starts_with(&typed) { 230 } else { 180 } + habit(path), Found { name: leaf(path).into(), kind: parent(path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
             }
             // ---- the whole PC: what the near folders did not hold. Fewer points, so that near things come first.
@@ -1118,8 +1435,10 @@ impl Find {
                     scored.push((9000, Found { name: crate::words::with("{} now opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
                 }
             }
-            if typed.chars().count() >= 3 && ["wallpapers", "backgrounds", "خلفيات", "خلفية"].iter().any(|w| w.starts_with(typed.as_str())) {
-                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Wallpapers by category".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
+            let walls = ["wallpapers", "backgrounds", "wallpaper", "background", "خلفيات", "خلفية"];
+            if typed.chars().count() >= 3 && walls.iter().any(|w| w.starts_with(typed.as_str())) {
+                // The word in full is meant; its beginning is also that of other programs, which come first.
+                scored.push((if walls.contains(&typed.as_str()) { 8000 } else { 410 }, Found { name: "Wallpapers".into(), kind: "Wallpapers by category".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
             }
             if ["forget habits", "forget my habits", "انس عاداتي"].contains(&typed.as_str()) {
                 scored.push((9000, Found { name: "Clear search history".into(), kind: "Stored on this PC only".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
@@ -1127,8 +1446,8 @@ impl Find {
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0));
         found.extend(scored.into_iter().map(|f| f.1));
-        // One of the usual folders is there once, not a second time as a file that was found.
-        let own: Vec<String> = PLACES.iter().map(|p| known_folder(p.2).to_lowercase()).collect();
+        // One of the usual folders is there once, not a second time as a file that was found; so is a path that was typed.
+        let own: Vec<String> = PLACES.iter().map(|p| known_folder(p.2).to_lowercase()).chain(place(&self.typed).map(|p| p.0.to_lowercase())).collect();
         let mut had = Vec::new();
         found.retain(|f| match &f.act {
             Do::Open(path) if own.contains(&path.to_lowercase()) => {
@@ -1210,18 +1529,19 @@ impl Find {
         self.square = theme.square();
         self.tiles = settings.tiles.clone();
         _ = self.canvas.set_fonts(&theme);
-        self.uses = std::fs::read_to_string(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
-        self.habits = std::fs::read_to_string(join(&folder(), "habits.txt")).unwrap_or_default().lines().filter_map(|l| {
+        self.uses = crate::base::words_in(uses_file()).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, id)| Some((id.to_string(), n.parse().ok()?))).collect();
+        self.habits = crate::base::words_in(join(&folder(), "habits.txt")).unwrap_or_default().lines().filter_map(|l| {
             let mut parts = l.splitn(4, '\t');
             let (count, last, typed, key) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
             Some(((typed.to_string(), key.to_string()), (count, last)))
         }).collect();
-        self.shortcuts = std::fs::read_to_string(join(&folder(), "shortcuts.txt")).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(w, id)| (w.to_string(), id.to_string())).collect();
+        self.shortcuts = crate::base::words_in(join(&folder(), "shortcuts.txt")).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')).map(|(w, id)| (w.to_string(), id.to_string())).collect();
         self.typed.clear();
         self.field = Default::default();
-        self.menu = std::fs::read_to_string(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-        (self.every, self.first, self.power, self.hot) = (false, 0, None, None);
+        self.menu = crate::base::words_in(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+        (self.every, self.first, self.power, self.hot, self.keyed) = (false, 0, None, None, false);
         (self.born, self.gone) = (ticks(), 0);
+        LEAVES.store(false, std::sync::atomic::Ordering::SeqCst);
         (self.tall, self.aim) = (0., 0.);
         self.pinned = tasks::pinned();
         let still_here = self.notch.filter(|_| unsafe { IsWindowVisible(self.hwnd).as_bool() });
@@ -1297,6 +1617,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            LEAVES.store(true, std::sync::atomic::Ordering::SeqCst);
             crate::desk::under(1, None);
             crate::notch::returns();
             crate::pace::begin("Start closes", 500);
@@ -1323,11 +1644,7 @@ impl Find {
             (Way::Where, Do::Open(what)) if what.contains(":\\") || what.starts_with("\\\\") => {
                 self.hide();
                 let what = program_file(what).unwrap_or(what.as_str());
-                // Kept shows a file in its folder when it is given the file itself.
-                match kept_stands_in() {
-                    Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
-                    None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
-                }
+                show_in_folder(what);
             }
             (Way::Path, Do::Open(what)) => {
                 copy(what);
@@ -1353,9 +1670,16 @@ impl Find {
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let habit = self.habits.entry((typed, what.clone())).or_insert((0, 0));
                     *habit = (habit.0 + 1, now);
+                    // The oldest go once there are very many.
+                    if self.habits.len() > 1500 {
+                        let mut when: Vec<u64> = self.habits.values().map(|v| v.1).collect();
+                        when.sort_unstable();
+                        let from = when[when.len() - 1200];
+                        self.habits.retain(|_, v| v.1 >= from);
+                    }
                     let mut lines: Vec<String> = self.habits.iter().map(|(k, v)| format!("{}\t{}\t{}\t{}", v.0, v.1, k.0, k.1)).collect();
                     lines.sort();
-                    _ = std::fs::write(join(&folder(), "habits.txt"), lines.join("\r\n"));
+                    _ = crate::base::keep(join(&folder(), "habits.txt"), lines.join("\r\n"));
                 }
                 self.launch(&what);
             }
@@ -1363,9 +1687,14 @@ impl Find {
                 if id.is_empty() { self.shortcuts.remove(&word) } else { self.shortcuts.insert(word, id) };
                 let mut lines: Vec<String> = self.shortcuts.iter().map(|(w, id)| format!("{w}\t{id}")).collect();
                 lines.sort();
-                _ = std::fs::write(join(&folder(), "shortcuts.txt"), lines.join("\r\n"));
+                _ = crate::base::keep(join(&folder(), "shortcuts.txt"), lines.join("\r\n"));
                 self.typed.clear();
                 self.search();
+            }
+            Do::Run(what) => {
+                self.hide();
+                // Once this is through: what is done may look at the search.
+                unsafe { _ = PostMessageW(Some(self.hwnd), WM_RUN, WPARAM(what), LPARAM(0)) };
             }
             Do::Walls => {
                 self.hide();
@@ -1768,7 +2097,7 @@ impl Find {
         let round = |r: f32| if self.square { 0. } else { r };
         self.canvas.part(1., 0.);
         self.canvas.fill(whole, rgb(0, 0.5), round(rules::PANEL));
-        let (sign, title, says, does) = ASKS[i.min(3)];
+        let (sign, title, says, does) = ASKS[i.min(ASKS.len() - 1)];
         let (w, h) = (380f32.min(whole.w() - 40.), 196.);
         let card = rect((whole.l + whole.r - w) / 2., (whole.t + whole.b - h) / 2., (whole.l + whole.r + w) / 2., (whole.t + whole.b + h) / 2.);
         self.canvas.surface(card, round(rules::PANEL - 4.), &look);
@@ -1785,6 +2114,19 @@ impl Find {
         self.canvas.fill(go, if i >= 2 { crate::look::on_white(look.danger) } else { look.accent }, round(rules::ROW + 2.));
         self.canvas.text_in(does, go, Font::Strong, if i >= 2 { rgb(0xFFFFFF, 1.) } else { look.on_accent }, Align::Center, false);
         self.ask = [cancel, go];
+    }
+
+    /// Whether the press that ends here began on something else.
+    fn slid_off(&mut self, l: LPARAM) -> bool {
+        let to = self.mouse(l);
+        let Some(from) = self.went.take() else { return true };
+        let on = |p: Dot| {
+            if self.esc.has(p) || !self.panel.has(p) {
+                return (true, None, None, None);
+            }
+            if self.typed.is_empty() { (false, self.zones.iter().find(|z| z.0.has(p)).map(|z| z.1), None, None) } else { (false, None, self.acts.iter().position(|a| a.0.has(p)), self.lines.iter().position(|r| r.has(p))) }
+        };
+        on(from) != on(to)
     }
 
     /// A small chip for a key, its right edge at `right`. Gives back where it begins.
@@ -1924,6 +2266,9 @@ impl Find {
         }
         if self.square && rest > 0. {
             self.canvas.stroke(r, look.line, 0., 1.);
+        }
+        if hot && self.keyed {
+            self.canvas.stroke(r.inset(1., 1.), look.text, if self.square { 0. } else { round - 1. }.max(0.), 2.);
         }
     }
 
@@ -2169,6 +2514,7 @@ impl Find {
         };
         // The name and the picture open the settings of Windows; the gear opens Dockt's own.
         let who = rect(PAD, strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
+        self.plate(who, Hit::Settings, round, 0.);
         zones.push((who, Hit::Settings));
         self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);
@@ -2181,17 +2527,17 @@ impl Find {
         use crate::speak::{Kind, Part, parts, pixels};
         let from = self.notch.map_or(dot(0., 0.), |g| g.origin);
         let moved = |r: Rect| rect(r.l + from.x, r.t + from.y, r.r + from.x, r.b + from.y);
-        let mut all = vec![Part { kind: Kind::Line, name: crate::words::said("Search").into_owned(), says: self.typed.clone(), focus: self.typed.is_empty() || self.found.is_empty(), place: pixels(&self.canvas, moved(self.line)), ..Default::default() }];
+        let mut all = vec![Part { kind: Kind::Line, name: crate::words::said("Search").into_owned(), says: self.typed.clone(), focus: !self.keyed && (self.typed.is_empty() || self.found.is_empty()), place: pixels(&self.canvas, moved(self.line)), ..Default::default() }];
         if self.typed.is_empty() {
             all.extend(parts(&self.canvas, self.zones.iter().map(|z| (z.0, z.1)), |hit, p| {
                 match hit {
-                    Hit::Power(n) => p.name = ["Lock", "Sleep", "Restart", "Shut down"][n.min(3)].into(),
+                    Hit::Power(n) => p.name = ["Lock", "Sleep", "Restart", "Shut down", "Sign out"][n.min(4)].into(),
                     Hit::Yours => p.name = "Dockt settings".into(),
                     Hit::Walls => p.name = "Wallpapers".into(),
                     Hit::Turn(_, on) => p.name = if on { "Next" } else { "Previous" }.into(),
                     _ => {}
                 }
-                p.focus = false;
+                p.focus = self.keyed && self.hot == Some(hit);
             }));
         } else {
             for (n, (r, f)) in self.lines.iter().zip(&self.found).enumerate() {
@@ -2211,7 +2557,7 @@ impl Find {
         let mut out = format!("typed {}\r\nvisible {}\r\nprograms {}\r\nfiles {}\r\n", self.typed, self.visible() as u8, self.all.len(), self.files.len());
         out += &format!("home {} zones {} lately {} every {}\r\n", self.typed.is_empty() as u8, self.zones.len(), self.lately.len(), self.every as u8);
         let from = self.notch.map_or(dot(0., 0.), |g| g.origin);
-        out += &format!("origin {:.0} {:.0}\r\n", from.x, from.y);
+        out += &format!("origin {:.0} {:.0}\r\nkeyed {} {:?}\r\n", from.x, from.y, self.keyed as u8, self.hot);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, (r.l + r.r) / 2., (r.t + r.b) / 2.);
         }
@@ -2258,21 +2604,60 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_TOGGLE => {
                 let done = with(|s| {
                     let was = s.visible();
-                    if was { s.hide() } else { s.show() }
+                    match w.0 {
+                        0 if was => s.hide(),
+                        0 => s.show(),
+                        // The pinned programs by the keys: the first of them, and each time the next.
+                        APPS => {
+                            if !was {
+                                s.show();
+                            }
+                            SetTimer(Some(hwnd), FIRST, if was { 10 } else { 120 }, None);
+                        }
+                        // Asked for from outside: only the card that asks first.
+                        n => {
+                            if !was {
+                                s.show();
+                            }
+                            s.power = Some((n - 1).min(ASKS.len() - 1));
+                            s.redraw();
+                        }
+                    }
                     was
                 });
                 crate::switch::note(format!("search asked for: {}, shown now {}", done.map_or("busy", |was| if was { "was open" } else { "was closed" }), IsWindowVisible(hwnd).as_bool()));
                 // In the middle of something: the press is not lost, it counts a moment later.
                 if done.is_none() {
+                    LATER.store(w.0, std::sync::atomic::Ordering::Relaxed);
                     SetTimer(Some(hwnd), 61, 30, None);
+                }
+            }
+            WM_TIMER if w.0 == FIRST => {
+                // Once they are drawn there is a place to go to.
+                let waits = with(|s| {
+                    if s.visible() && s.typed.is_empty() && s.zones.is_empty() {
+                        return true;
+                    }
+                    if s.visible() && s.typed.is_empty() {
+                        s.go(if s.keyed && s.hot.is_some() { VK_TAB } else { VK_DOWN }, false);
+                    }
+                    false
+                });
+                if waits == Some(false) {
+                    _ = KillTimer(Some(hwnd), FIRST);
                 }
             }
             WM_TIMER if w.0 == 61 => {
                 _ = KillTimer(Some(hwnd), 61);
-                _ = PostMessageW(Some(hwnd), WM_TOGGLE, WPARAM(0), LPARAM(0));
+                _ = PostMessageW(Some(hwnd), WM_TOGGLE, WPARAM(LATER.load(std::sync::atomic::Ordering::Relaxed)), LPARAM(0));
             }
             WM_ACTIVATE => {
                 if w.0 & 0xFFFF == 0 {
+                    // It stays while the menu of one of its results is up.
+                    if tasks::class_of(HWND(l.0 as *mut _)) == "DocktMenu" {
+                        SetTimer(Some(hwnd), MENU_UP, 100, None);
+                        return LRESULT(0);
+                    }
                     with(|s| s.hide());
                 } else {
                     // Coming to the front can arrive after it was asked for: without this the keys, Escape among them,
@@ -2290,7 +2675,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             // The card that asks takes the keys while it is there: Enter does it, Escape leaves it.
             WM_KEYDOWN if with(|s| s.power.is_some()) == Some(true) => {
                 with(|s| match VIRTUAL_KEY(w.0 as u16) {
-                    VK_RETURN => {
+                    // Held a little long, the key that asked must not be the one that says yes.
+                    VK_RETURN if !crate::base::repeats() => {
                         if let Some(i) = s.power.take() {
                             s.power_off(i);
                         }
@@ -2305,6 +2691,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_KEYDOWN => {
                 with(|s| match VIRTUAL_KEY(w.0 as u16) {
                     VK_ESCAPE => s.hide(),
+                    VK_RETURN if crate::base::repeats() => {}
+                    VK_RETURN if s.typed.is_empty() && s.keyed => {
+                        if let Some(hit) = s.hot {
+                            s.press(hit);
+                        }
+                    }
+                    VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_TAB if s.typed.is_empty() => s.go(VIRTUAL_KEY(w.0 as u16), GetKeyState(VK_SHIFT.0 as i32) < 0),
                     VK_P if GetKeyState(VK_CONTROL.0 as i32) < 0 => {
                         if s.found.get(s.chosen).is_some_and(|f| ways(f, &s.menu).iter().any(|w| w.3 == Way::Pin)) {
                             s.way(s.chosen, Way::Pin);
@@ -2320,6 +2713,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         } else {
                             s.act(s.chosen);
                         }
+                    }
+                    VK_TAB if !s.found.is_empty() && GetKeyState(VK_SHIFT.0 as i32) < 0 => {
+                        s.chosen = (s.chosen + s.found.len() - 1) % s.found.len();
+                        (s.armed, s.copied) = (false, false);
+                        s.redraw();
                     }
                     VK_DOWN | VK_TAB if !s.found.is_empty() => {
                         s.chosen = (s.chosen + 1) % s.found.len();
@@ -2337,6 +2735,43 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         crate::field::Did::Nothing => {}
                     },
                 });
+            }
+            WM_TIMER if w.0 == MENU_UP => {
+                if !crate::menu::up() {
+                    _ = KillTimer(Some(hwnd), MENU_UP);
+                    let front = GetForegroundWindow();
+                    // Gone by a press on another program, the search goes too; else the keys are its own again.
+                    if front != hwnd && !front.is_invalid() && !tasks::class_of(front).starts_with("Dockt") {
+                        with(|s| s.hide());
+                    } else if with(|s| s.gone == 0) == Some(true) && IsWindowVisible(hwnd).as_bool() {
+                        _ = SetForegroundWindow(hwnd);
+                        _ = SetFocus(Some(hwnd));
+                    }
+                }
+            }
+            WM_MENU => {
+                with(|s| {
+                    let Some((found, way)) = s.menu_on.take().zip([Way::Enter, Way::Admin, Way::Where, Way::Path, Way::Pin].get(w.0.wrapping_sub(1)).copied()) else { return };
+                    if let Some(index) = s.found.iter().position(|f| f.act == found) {
+                        s.chosen = index;
+                        s.way(index, way);
+                    }
+                });
+            }
+            WM_RUN => {
+                if w.0 == DARK {
+                    let dark = !crate::system::is_dark();
+                    crate::system::darken(dark);
+                    // Dockt goes along where it was told to be dark or light itself.
+                    let mut settings = Settings::load();
+                    if settings.dark.is_some() {
+                        settings.dark = Some(dark);
+                        settings.save();
+                        crate::bar::reread();
+                    }
+                } else if let Some(command) = crate::items::COMMANDS.get(w.0) {
+                    crate::items::run(command);
+                }
             }
             WM_TIMER if w.0 == 6 => {
                 _ = KillTimer(Some(hwnd), 6);
@@ -2376,8 +2811,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_MOUSEWHEEL => {
                 with(|s| {
                     if s.every && s.typed.is_empty() {
-                        let up = (w.0 >> 16) as i16 > 0;
-                        s.first = if up { s.first.saturating_sub(1) } else { s.first + 1 };
+                        s.first = s.first.saturating_add_signed(-clicks(w) as isize);
                         s.redraw();
                     }
                 });
@@ -2397,6 +2831,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONDOWN => {
                 with(|s| {
                     let p = s.mouse(l);
+                    s.went = Some(p);
                     if s.line.has(p) {
                         s.field.press(&s.canvas, &s.typed, p.x);
                         SetCapture(hwnd);
@@ -2404,6 +2839,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_CAPTURECHANGED => _ = with(|s| s.field.held = false),
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.field.held) == Some(true) => {
                 with(|s| {
                     s.field.pull(&s.canvas, &s.typed, s.mouse(l).x);
@@ -2414,7 +2850,27 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     s.redraw();
                 });
             }
+            WM_MOUSELEAVE => {
+                with(|s| {
+                    if !s.keyed && s.hot.take().is_some() {
+                        s.redraw();
+                    }
+                });
+            }
             WM_RBUTTONUP => {
+                // On a result it brings what can be done with it.
+                let lines = with(|s| {
+                    let p = s.mouse(l);
+                    let row = s.lines.iter().position(|r| r.has(p)).filter(|n| !s.typed.is_empty() && *n < s.found.len())?;
+                    s.chosen = row;
+                    s.menu_on = Some(s.found[row].act.clone());
+                    s.redraw();
+                    Some(ways(&s.found[row], &s.menu).into_iter().map(|w| crate::menu::line(1 + [Way::Enter, Way::Admin, Way::Where, Way::Path, Way::Pin].iter().position(|o| *o == w.3).unwrap_or(0), w.0, w.1)).collect::<Vec<_>>())
+                }).flatten();
+                if let Some(lines) = lines {
+                    crate::menu::show(hwnd, WM_MENU, lines, false);
+                    return LRESULT(0);
+                }
                 // The other mouse button on one of the grid pins it to the menu, or takes it from there.
                 with(|s| {
                     let p = s.mouse(l);
@@ -2431,6 +2887,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            // Went down on one thing and was let go on another.
+            WM_LBUTTONUP if with(|s| s.slid_off(l)) == Some(true) => {}
             WM_MOUSEMOVE | WM_LBUTTONUP if with(|s| s.typed.is_empty()) == Some(true) => {
                 with(|s| {
                     let p = s.mouse(l);
@@ -2439,12 +2897,19 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         return s.hide();
                     }
                     let hit = s.zones.iter().find(|z| z.0.has(p)).map(|z| z.1);
+                    // The mouse that only stands there takes nothing from the keys.
+                    let still = (p.x - s.over.x).abs() + (p.y - s.over.y).abs() < 2.;
+                    if message == WM_MOUSEMOVE && s.keyed && still {
+                        return;
+                    }
+                    (s.over, s.keyed) = (p, false);
                     if message == WM_LBUTTONUP {
                         if let Some(hit) = hit {
                             s.press(hit);
                         }
                     } else if hit != s.hot {
                         (s.hot, s.rested) = (hit, ticks());
+                        leaves(hwnd);
                         if matches!(hit, Some(Hit::Grid(_))) {
                             SetTimer(Some(hwnd), HINT, HINT_AFTER as u32, None);
                         }
@@ -2511,7 +2976,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_FILES => {
                 let files = take::<Vec<(String, String)>>(l);
-                with(|s| s.files = *files);
+                with(|s| {
+                    // Typed faster than they were read: the first time they come late.
+                    let late = s.files.is_empty() && !s.typed.is_empty() && s.chosen == 0;
+                    s.files = *files;
+                    if late {
+                        s.search();
+                    }
+                });
             }
             WM_STATE => {
                 with(|s| s.state());
@@ -2532,7 +3004,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new() };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, keyed: false, over: Dot::default(), rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new(), menu_on: None, went: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);
@@ -2559,11 +3031,35 @@ pub fn shown() -> bool {
     unsafe { FindWindowW(CLASS, None).is_ok_and(|w| IsWindowVisible(w).as_bool()) }
 }
 
+/// It is on its way out: still seen, but what is typed is no longer for it.
+static LEAVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether it stands there and stays. Asked from any thread.
+pub fn stays() -> bool {
+    !LEAVES.load(std::sync::atomic::Ordering::SeqCst) && shown()
+}
+
 pub fn toggle() {
+    called(0);
+}
+
+/// The pinned programs by the keys: opens with the first of them chosen, and goes to the next when asked again.
+pub fn apps() {
+    called(APPS);
+}
+
+/// Lock, sleep, restart, shut down or sign out (0 to 4) was asked for elsewhere: the card asks first, as ever.
+pub fn ask(which: usize) {
+    called(which + 1);
+}
+
+static LATER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn called(what: usize) {
     crate::panel::fold();
     unsafe {
         if let Ok(window) = FindWindowW(CLASS, None) {
-            _ = PostMessageW(Some(window), WM_TOGGLE, WPARAM(0), LPARAM(0));
+            _ = PostMessageW(Some(window), WM_TOGGLE, WPARAM(what), LPARAM(0));
         }
     }
 }
@@ -2573,6 +3069,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_things_have_an_answer() {
+        for (name, typed) in [("notepad", "المفكرة"), ("calculator", "الحاسبه"), ("settings", "اعدادات"), ("settings", "الإعدادات"), ("المفكرة", "notepad"), ("الإعدادات", "settings"), ("task manager", "ادارة المهام")] {
+            assert!(fits_also(also(name), typed).is_some_and(|f| f >= 500), "{name} {typed}");
+        }
+        assert!(also("whatsapp").is_empty());
+        for (typed, is) in [("https://example.com", "https://example.com"), ("example.com/A?b=1", "https://example.com/A?b=1"), ("www.dune.coffee", "https://www.dune.coffee"), ("HTTP://x.y", "HTTP://x.y")] {
+            assert_eq!(address(typed).as_deref(), Some(is));
+        }
+        for typed in ["notepad.exe", "report.pdf", "3.14", "a b.com", ".com", "https://", "com", "1.5*2", "https://a\" b"] {
+            assert_eq!(address(typed), None, "{typed}");
+        }
+        assert_eq!(place("c:"), Some(("c:\\".into(), true)));
+        assert!(place("C:/Windows/").is_some_and(|p| p == ("C:\\Windows".into(), true)));
+        assert!(place("%windir%\\notepad.exe").is_some_and(|p| !p.1));
+        assert!(place("C:\\no such place").is_none() && place("notepad").is_none() && place("").is_none() && place("50%").is_none());
+        for id in ACTIONS {
+            assert!(crate::items::COMMANDS.iter().any(|c| c.id == id), "{id}");
+        }
+    }
+
+    #[test]
     fn names_are_found_by_their_sound() {
         for (arabic, latin) in [("واتساب", "whatsapp"), ("كروم", "chrome"), ("فوتوشوب", "photoshop"), ("اكسل", "excel"), ("وورد", "word"), ("تيليجرام", "telegram"), ("ديسكورد", "discord"), ("سبوتيفاي", "spotify"), ("ويندوز", "windows"), ("جوجل", "google")] {
             assert!(sound(latin).starts_with(&sound(arabic)), "{arabic} {} / {latin} {}", sound(arabic), sound(latin));
@@ -2580,11 +3097,35 @@ mod tests {
         assert_eq!(fits("whatsapp", "واتس"), Some(200));
         assert_eq!(fits("whatsapp", "whatsap"), Some(500));
         assert_eq!(fits("zoom", "زوم"), Some(200));
+        assert_eq!(fits("visual studio code", "visual code"), Some(310));
+        assert_eq!(fits("visual studio code", "visual paint"), None);
         assert_eq!(fits("get started", "سطح"), None);
         assert_eq!(fits("inno setup compiler", "سطح"), None);
         assert_eq!(fits("whatsapp", "whtasapp"), None.or(fits("whatsapp", "whtasapp")));
         assert!(near("watsapp", "whatsapp"));
         assert!(!near("notepad", "whatsapp"));
         assert_eq!(other_keys("صاشفسشحح"), "whatsapp");
+    }
+}
+
+/// Opens the folder a file lies in, with the file chosen in it. Kept does it when it stands in for File Explorer.
+pub fn show_in_folder(what: &str) {
+    match kept_stands_in() {
+        Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
+        None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
+    }
+}
+
+#[cfg(test)]
+mod sums {
+    #[test]
+    fn what_people_write() {
+        for (typed, is) in [("200 + 15%", "230"), ("200 - 15% ", "170"), ("18% of 240", "43.2"), ("200 * 15%", "30"), ("2+3=", "5"), ("10 + 5% of 200", "20"), ("(100+10%)*2", "220"), ("٢٠٠ + ١٠%", "220"), ("1,200 / 4", "300")] {
+            assert_eq!(super::sum(typed).as_deref(), Some(is), "{typed}");
+        }
+        for typed in ["w = whatsapp", "c++", "2026", "a-b", "="] {
+            assert_eq!(super::sum(typed), None, "{typed}");
+        }
+        assert_eq!((super::timer("timer 1:30"), super::timer("timer 10 min"), super::timer("focus 25")), (Some(90), Some(600), Some(1500)));
     }
 }

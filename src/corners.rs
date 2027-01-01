@@ -162,6 +162,7 @@ fn watch() {
 /// Does it. On the thread that handles the messages.
 pub fn act(does: usize) {
     match does {
+        6 | 7 if crate::base::harmless() => {}
         1 => crate::tile::desktop(),
         2 => crate::switch::stay(),
         6 => unsafe { _ = windows::Win32::System::Shutdown::LockWorkStation() },

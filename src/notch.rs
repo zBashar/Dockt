@@ -24,7 +24,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 pub const CLASS: PCWSTR = w!("DocktNotch");
-const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Something the bar knows changed. With 1: the settings or the look did.
 const WM_CHANGED: u32 = WM_APP + 100;
 const WM_AIR: u32 = WM_APP + 101;
@@ -96,6 +95,7 @@ const TIMER: usize = 11;
 /// The pages of the sheet that lie over the days.
 const DAY: usize = 10;
 const NOTES: usize = 11;
+const TASKS: usize = 12;
 /// The board is never wider than this, however wide the screen is.
 const MOST: f32 = 1440.;
 /// The room under the board for the parts that are not on it, while it is being arranged.
@@ -438,7 +438,7 @@ impl Notch {
                 _ = self.canvas.set_fonts(&theme);
             }
             let screen = on.right - on.left;
-            self.most = (screen as f32 / scale - 64.).clamp(MIDDLE, MOST).floor();
+            self.most = (screen as f32 / scale - 64.).between(MIDDLE, MOST).floor();
             if self.pulled.is_none() {
                 self.board = Board::read(&self.settings.board);
             }
@@ -1012,7 +1012,7 @@ impl Notch {
     /// Works the way out from where all stands now, and hands it over.
     fn play(&mut self, now: u64) {
         const EVERY: u64 = 8;
-        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells);
+        let was = (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted, self.near_at);
         let mut film = vec![self.moment()];
         for n in 1..160 {
             let moves = self.glide(now + n * EVERY, false);
@@ -1021,7 +1021,7 @@ impl Notch {
                 break;
             }
         }
-        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells) = was;
+        (self.open, self.full, self.swell, self.song, self.side, self.tune, self.loud, self.tells, self.come, self.noted, self.near_at) = was;
         if !self.canvas.stage_play(&film, EVERY as f32) {
             self.staged = None;
             self.redraw();
@@ -1175,7 +1175,7 @@ impl Notch {
             self.over = false;
         } else {
             // What lies over the strip, like the settings, has the mouse for itself.
-            let free = self.barred.is_none() && !crate::menu::up() && uncovered();
+            let free = self.barred.is_none() && !crate::menu::up() && crate::panel::shown().is_none() && uncovered();
             // On the song's own board the sound is set by hand: the large one does not come over it.
             let on_song = free && self.tunes && within(shape, GRACE);
             let on_small = free && self.come.at > 0.5 && self.heads.is_none() && !self.tunes && within(shape, if self.open.at > 0.05 { 0. } else { 4. });
@@ -1362,7 +1362,7 @@ impl Notch {
     /// A key on the open board. The arrows go to the nearest thing on that side, Tab to the next one, Enter presses.
     /// On the sound and the brightness, left and right change them.
     fn key(&mut self, key: VIRTUAL_KEY) {
-        if self.paged > 0. {
+        if self.paged > 0. || crate::base::repeats() && matches!(key, VK_RETURN | VK_SPACE) {
             return;
         }
         self.ringed = true;
@@ -1445,10 +1445,11 @@ impl Notch {
         let Some(from) = self.zones.iter().find(|z| z.1 == hit).map(|z| self.canvas_flip(z.0)) else { return };
         let b = self.board();
         // As wide as the column the control stands in. A day and the notifications leave the clock above them free.
-        let under = matches!(page, DAY | NOTES);
+        let under = matches!(page, DAY | NOTES | TASKS);
         let owner = match hit {
             Hit::Day(_) => CALENDAR,
             Hit::Note | Hit::Notes => NOTE,
+            Hit::Card(part) => part,
             Hit::Length | Hit::Newquick => TIMER,
             _ if self.place_of(SWITCHES).is_none() => TIMER,
             _ => SWITCHES,
@@ -1458,7 +1459,7 @@ impl Notch {
         let own = if large { self.zones.iter().find(|z| z.1 == hit).map(|z| z.0) } else { self.place_of(owner) };
         let Some(own) = own else { return };
         let half = (own.w() / 2. + 18.).max(if large { 200. } else if under { 160. } else { 0. }).min(b.w() / 2. - 14.);
-        let middle = ((own.l + own.r) / 2.).clamp(b.l + 14. + half, b.r - 14. - half);
+        let middle = ((own.l + own.r) / 2.).between(b.l + 14. + half, b.r - 14. - half);
         // The large clock stays free: a page steps to its side, or goes under it where there is no room for that.
         let (time, _) = self.small();
         let (m, clock) = (self.middle(), self.canvas.figures_wide(&time) * self.tall() / 2. + 16.);
@@ -1524,6 +1525,11 @@ impl Notch {
                     }
                     None => self.page(if i == 0 { 4 } else { 3 }, hit),
                 }
+            }
+            // Only Windows ends its own: its page for it opens.
+            Hit::Tile(2) if !crate::toast::is_quiet() && crate::notes::calmed() => {
+                self.done();
+                _ = open("ms-settings:notifications", "");
             }
             Hit::Tile(2) => crate::toast::quiet(!crate::toast::is_quiet()),
             Hit::Tile(3) => crate::bar::awake(!self.given.awake),
@@ -1593,7 +1599,7 @@ impl Notch {
                 }
                 "keyboard" => crate::system::next_keyboard(),
                 "address" => crate::find::copy(&self.given.now.address.map(|n| n.to_string()).join(".")),
-                "todo" => self.page(crate::sheet::LARGE + 1, hit),
+                "todo" => self.page(TASKS, hit),
                 "hijri" | "year" | "world" => self.page(crate::sheet::LARGE + 1, hit),
                 "prayer" | "sun" => self.page(crate::sheet::LARGE + 5, hit),
                 "network" | "ping" | "uptime" | "battery" => self.page(crate::sheet::LARGE + 3, hit),
@@ -1618,6 +1624,8 @@ impl Notch {
                     note.answer(note.by, note.launch.clone(), None);
                     crate::notes::remove(note.id);
                 }
+                // With nothing new the card shows what there is to do, and that is where it leads.
+                None if !(crate::notes::allowed() && !crate::notes::recent().is_empty()) && !crate::lists::open_things().is_empty() => self.page(TASKS, hit),
                 None => self.page(NOTES, hit),
             },
             Hit::Notes => self.page(NOTES, hit),
@@ -1680,7 +1688,10 @@ impl Notch {
             let part = crate::board::number(name)?;
             let (_, _, says, _) = crate::bar::said(std::slice::from_ref(name)).into_iter().next()?;
             let says = if name == "weather" { says.split("  ").next().unwrap_or_default().to_string() } else { crate::words::said(&says).to_string() };
-            Some((part, PARTS[part].sign, says))
+            // The weather's own sign is what the sky is now, and at night no sun.
+            let w = &self.given.weather;
+            let sign = if name != "weather" || w.town.is_empty() { PARTS[part].sign } else if w.code == 0 && w.night() { 0xE708 } else { crate::weather::sky(w.code).1 };
+            Some((part, sign, says))
         }).collect();
         if near != self.near {
             self.near = near;
@@ -1769,6 +1780,22 @@ impl Notch {
         crate::desk::under(0, over);
     }
 
+    /// A day of the month in full, for a screen reader: "Thursday 31 December, today, 2 entries".
+    fn day_said(&self, day: u32) -> String {
+        use windows::Win32::System::SystemInformation::GetLocalTime;
+        let now = unsafe { GetLocalTime() };
+        let when = windows::Win32::Foundation::SYSTEMTIME { wYear: now.wYear, wMonth: now.wMonth, wDay: day as u16, ..Default::default() };
+        let mut says = crate::bar::day_long(&when);
+        if day == now.wDay as u32 {
+            says += &format!("{}{}", crate::words::comma(), crate::words::said("today"));
+        }
+        let entries = crate::lists::days_of(&format!("{}-{:02}-", now.wYear, now.wMonth)).iter().filter(|d| **d == day).count();
+        if entries > 0 {
+            says += &format!("{}{}", crate::words::comma(), crate::words::count("{} entries", entries as u64));
+        }
+        says
+    }
+
     /// What is here for a screen reader.
     fn spoken(&self, shape: Rect) {
         if crate::speak::asked() {
@@ -1781,14 +1808,23 @@ impl Notch {
                     Hit::Next => "Next",
                     Hit::Sound => "Volume",
                     Hit::Mute => "Mute",
+                    // A screen without a brightness to set has the way to the night light in this place.
+                    Hit::Light if self.bright.is_none() => {
+                        p.name = format!("{}, {}", crate::words::said("Night light"), crate::words::said(if crate::system::warm_known() == Some(true) { "On" } else { "Off" }));
+                        return;
+                    }
                     Hit::Light => "Brightness",
+                    Hit::Day(day) => {
+                        p.name = self.day_said(day);
+                        return;
+                    }
                     Hit::Foot(n) => ["Search", "Settings", "Power", "Background apps"][n.min(3)],
                     Hit::Gone(_) => "Remove",
                     // Several of them stand here: each says what it is the rest of.
                     Hit::Arrow(i) => {
                         let of = match i {
                             6 => crate::words::said("Volume").into_owned(),
-                            7 => crate::words::said("Brightness").into_owned(),
+                            7 => crate::words::said(if self.bright.is_none() { "Night light" } else { "Brightness" }).into_owned(),
                             _ => self.zones.iter().find(|z| z.1 == Hit::Tile(i)).map(|z| self.canvas.words_on(z.0)).unwrap_or_default(),
                         };
                         p.name = format!("{}, {}", of.split(", ").next().unwrap_or_default(), crate::words::said("More"));
@@ -1797,7 +1833,7 @@ impl Notch {
                     _ => return,
                 };
                 p.name = name.into();
-                if matches!(hit, Hit::Sound | Hit::Light) {
+                if hit == Hit::Sound && self.given.now.volume.is_some() || hit == Hit::Light {
                     p.kind = crate::speak::Kind::Slider;
                     p.says = if hit == Hit::Light { self.bright } else { self.given.now.volume.map(|v| v as u32) }.map_or(String::new(), |v| format!("{v}%"));
                 }
@@ -2501,8 +2537,7 @@ impl Notch {
             let hello = match hour {
                 5..12 => "Good morning",
                 12..18 => "Good afternoon",
-                18..22 => "Good evening",
-                _ => "Good night",
+                _ => "Good evening",
             };
             self.canvas.large(&crate::words::said(hello), rect(r.l, r.t + 6., r.r, r.t + 38.), 24., true, look.text, Align::Left);
             return self.canvas.text(&crate::bar::next_today(), rect(r.l, r.t + 42., r.r, r.t + 62.), Font::Small, look.dim);
@@ -2534,7 +2569,8 @@ impl Notch {
     fn switches(&mut self, r: Rect) {
         let look = self.look;
         let on = |on: bool| crate::words::said(if on { "On" } else { "Off" }).to_string();
-        let quiet = crate::toast::is_quiet();
+        // Windows' own Do Not Disturb holds the cards back just as well, so the tile never says "Off" then.
+        let (quiet, calm) = (crate::toast::is_quiet(), crate::notes::calmed());
         let wired = self.air.0.is_none();
         let net = if wired { crate::words::said(if self.given.now.online { "Ethernet" } else { "Not connected" }).to_string() } else if self.air.2.is_empty() { on(self.air.0 == Some(true)) } else { self.air.2.clone() };
         let layout = if self.settings.tiling { crate::words::said(&crate::tile::name_of(self.settings.layout, &crate::tile::own_layouts())).to_string() } else { on(false) };
@@ -2544,7 +2580,7 @@ impl Notch {
         let tiles: [(u16, &str, String, bool); 6] = [
             (if wired { 0xE839 } else { 0xE701 }, if wired { "Network" } else { "Wi-Fi" }, net, self.air.0 == Some(true) || wired && self.given.now.online),
             (0xE702, "Bluetooth", on(self.air.1 == Some(true)), self.air.1 == Some(true)),
-            (if quiet { 0xE7ED } else { 0xEA8F }, "Focus", on(quiet), quiet),
+            (if quiet || calm { 0xE7ED } else { 0xEA8F }, "Focus", if !quiet && calm { crate::words::said("On in Windows").to_string() } else { on(quiet) }, quiet || calm),
             (0xE708, "Awake", on(self.given.awake), self.given.awake),
             if night { (0xF08C, "Night light", warm.map_or_else(|| crate::words::said("Not available here").to_string(), on), warm == Some(true)) } else { (0xE916, "Timer", self.given.timer.map_or_else(|| crate::timer::spoken(crate::timer::whole()), |_| self.beside()), self.given.timer.is_some()) },
             (0xF0E2, "Tiling", layout, self.settings.tiling),
@@ -2628,7 +2664,7 @@ impl Notch {
             let says = format!("{part}%");
             let w = self.canvas.measure(&says, Font::Strong);
             self.canvas.text_in(&says, rect(end - w - 2., y, end, y + 36.), Font::Strong, look.text, Align::Right, false);
-            self.canvas.icon(if self.given.now.charging { 0xE85A } else { 0xE850 } + (part / 10).min(9) as u16, rect(end - w - 32., y, end - w - 6., y + 36.), 17., look.text);
+            self.canvas.icon(crate::bar::cell(part as u32, self.given.now.charging), rect(end - w - 32., y, end - w - 6., y + 36.), 17., look.text);
             end -= w + 44.;
         }
         let from = r.l + 4. * step + 8.;
@@ -2670,14 +2706,15 @@ impl Notch {
         let first = crate::panel::day_number(y, month, 1);
         let next = if month == 12 { crate::panel::day_number(y + 1, 1, 1) } else { crate::panel::day_number(y, month + 1, 1) };
         let today = crate::panel::day_number(y, month, now.wDay as i64);
-        // The week begins with Sunday; the names are those of this week's days.
+        // The week begins as Windows is set; the names are those of this week's days.
+        let begins = crate::system::week_begins();
         let each = r.w() / 7.;
         let head = r.t + 2.;
-        let lead = (now.wDayOfWeek as i64 + first - today).rem_euclid(7);
+        let lead = (now.wDayOfWeek as i64 + first - today - begins).rem_euclid(7);
         for i in 0..7 {
-            let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + i);
+            let (yy, mm, dd) = crate::panel::day_of(today - now.wDayOfWeek as i64 + begins + i);
             // In Arabic the names are too long for a column: one letter each, as calendars there have it.
-            let name = if crate::words::arabic() { ["ح", "ن", "ث", "ر", "خ", "ج", "س"][i as usize].to_string() } else { crate::panel::week_letter(yy, mm, dd) };
+            let name = if crate::words::arabic() { ["ح", "ن", "ث", "ر", "خ", "ج", "س"][((begins + i) % 7) as usize].to_string() } else { crate::panel::week_letter(yy, mm, dd) };
             self.canvas.text_in(&name, rect(r.l + i as f32 * each, head, r.l + (i + 1) as f32 * each, head + 18.), Font::Small, look.dim, Align::Center, false);
         }
         // A point under the days for which something is written down.
@@ -2719,7 +2756,7 @@ impl Notch {
                 (0xEA8F, title, n.body.lines().next().unwrap_or_default().to_string(), if notes.len() > 1 { format!("+{}", notes.len() - 1) } else { crate::notes::ago(n.when) })
             }
             None if !todo.is_empty() => (0xE73A, crate::words::said("To do").to_string(), todo[0].clone(), if todo.len() > 1 { format!("+{}", todo.len() - 1) } else { String::new() }),
-            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("No new notifications").to_string(), String::new()),
+            None => (0xE73E, crate::words::said("No notifications").to_string(), crate::words::said("Nothing new").to_string(), String::new()),
         };
         let spot = rect(card.l + 14., card.t + 14., card.l + 54., card.b - 14.);
         self.canvas.fill(spot, alpha(look.text, 0.1), if self.square { 0. } else { 12. });
@@ -2747,7 +2784,7 @@ impl Notch {
             self.closer(sign, 0.);
             self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
             self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
-            let day = if w.offline { format!(", {}", crate::bar::weather_read(&w)) } else { w.days.first().map_or(String::new(), |d| format!(", {:.0}° / {:.0}°", d.0, d.1)) };
+            let day = if w.offline { format!("{}{}", crate::words::comma(), crate::bar::weather_read(&w)) } else { w.coming().next().map_or(String::new(), |(d, _)| format!("{}{:.0}° / {:.0}°", crate::words::comma(), d.0, d.1)) };
             self.canvas.text(&format!("{}{day}", crate::words::said(&w.town)), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
         }
     }
@@ -2783,11 +2820,13 @@ impl Notch {
         self.canvas.text_in(&crate::usage::spoken(self.given.screen), rect(r.l, y, r.r, y + 18.), Font::Strong, look.text, Align::Right, false);
         let hours = if demo() { [0, 0, 0, 0, 0, 0, 0, 5, 30, 54, 48, 57, 24, 12, 42, 54, 60, 51, 30, 18, 36, 27, 12, 0] } else { crate::usage::hours() };
         let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize;
-        let each = r.w() / 18.;
-        for (i, h) in hours[6..].iter().enumerate() {
+        // The day begins at six here, and at midnight for who was at the screen in the night.
+        let from = if hour < 6 || hours[..6].iter().any(|h| *h > 0) { 0 } else { 6 };
+        let each = r.w() / (24 - from) as f32;
+        for (i, h) in hours[from..].iter().enumerate() {
             let (x, part) = (r.l + i as f32 * each, *h as f32 / 60.);
             let tall = (part * 36.).max(3.);
-            let ink = if i + 6 == hour { look.accent } else { alpha(look.text, if *h == 0 { 0.13 } else { 0.35 + 0.5 * part }) };
+            let ink = if i + from == hour { look.accent } else { alpha(look.text, if *h == 0 { 0.13 } else { 0.35 + 0.5 * part }) };
             self.canvas.fill(rect(x + 1., r.b - tall, x + each - 1.4, r.b), ink, if self.square { 0. } else { 2.2 });
         }
     }
@@ -2808,8 +2847,7 @@ impl Notch {
     }
 
     fn weather_sign(&self, at: Dot, code: u32) {
-        let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
-        weather_sign(&self.canvas, at, code, !(6..18).contains(&hour));
+        weather_sign(&self.canvas, at, code, self.given.weather.night());
     }
 
     // ------------------------------------------------------------ the PC as living parts
@@ -3125,14 +3163,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                 // First the part is let down: the mouse given back means to a part that it is lost.
                 let down = with(|n| {
                     n.pressed_at = None;
-                    n.let_down()
+                    (n.let_down(), n.held.take())
                 });
                 _ = ReleaseCapture();
                 with(|n| {
-                    let held = n.held.take();
-                    if down == Some(true) {
-                        return;
-                    }
+                    let Some((false, held)) = down else { return };
                     if let Some(hit) = held.filter(|h| n.hot == Some(*h)) {
                         n.press(hit);
                     }
@@ -3151,7 +3186,17 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     crate::bar::notch_menu();
                 }
             }
-            WM_CAPTURECHANGED => _ = with(|n| if n.pulled.take().is_some() { n.wake() }),
+            WM_CAPTURECHANGED => {
+                with(|n| {
+                    if n.pulled.take().is_some() {
+                        n.wake();
+                    }
+                    // A slider lets go too, else it would follow a mouse that holds nothing.
+                    if matches!(n.held, Some(Hit::Sound | Hit::Light)) {
+                        n.held = None;
+                    }
+                });
+            }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             _ => return crate::speak::other(hwnd, message, w, l),
         }
@@ -3408,6 +3453,8 @@ pub fn lend() -> Option<Lent> {
         n.come = Way::rest(1.);
         n.canvas.slide(&[0.], 1.);
         n.shut();
+        // The search draws the shape from here on, and brings its own shadow.
+        crate::shade::lies(n.hwnd, Vec::new(), Default::default(), 0);
         Some(Lent { shape: n.on_screen(shape), round, open, hangs: if n.visits.is_some() { !n.settings.second } else { fit::hides() }, apart: false })
     })
     .flatten()
@@ -3457,7 +3504,7 @@ pub fn called(what: usize) -> bool {
             return true;
         }
         if n.wants && (what == 0 || n.paged > 0.) {
-            n.shut();
+            n.done();
             n.wake();
             return true;
         }
@@ -3480,14 +3527,14 @@ pub fn listen() -> bool {
 pub fn escape() {
     with(|n| {
         if n.wants {
-            if n.arranges { n.press(Hit::Done) } else { n.shut() }
+            if n.arranges { n.press(Hit::Done) } else { n.done() }
         }
     });
 }
 
 /// The sky in colour: a sun, clouds, rain, snow or lightning.
 pub fn weather_sign(c: &Canvas, at: Dot, code: u32, night: bool) {
-    let clouded = code >= 2;
+    let clouded = code >= 1;
     let sun = if clouded { dot(at.x - 8., at.y - 6.) } else { at };
     if code <= 2 {
         if night {
@@ -3684,6 +3731,11 @@ pub fn spout() -> Option<RECT> {
 /// The board is open, with the sound and the brightness on it.
 pub fn opened() -> bool {
     with(|n| n.settings.notched() && !n.hides && n.wants) == Some(true)
+}
+
+/// Where the open board lies on the screen.
+pub fn open_on() -> Option<RECT> {
+    with(|n| (n.settings.notched() && !n.hides && n.wants).then(|| n.on_screen(n.board()))).flatten()
 }
 
 /// The shape comes back from Start, small.

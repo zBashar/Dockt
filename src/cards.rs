@@ -125,6 +125,8 @@ pub struct Card {
     stepped: u64,
     /// A line that is pulled to another place: its number, and where the mouse has it.
     pulled: Option<(usize, f32, f32)>,
+    /// A task or an entry that was begun and left: it waits in its field.
+    draft: Option<(Typing, String)>,
     /// The caret of the note went elsewhere: it is brought into sight.
     follow: bool,
     apps: Vec<crate::procs::App>,
@@ -141,11 +143,11 @@ pub struct Card {
 static APPS: Mutex<(u64, Vec<crate::procs::App>, bool)> = Mutex::new((0, Vec::new(), false));
 
 fn kept(name: &str) -> String {
-    std::fs::read_to_string(join(&folder(), name)).unwrap_or_default()
+    crate::base::words_in(join(&folder(), name)).unwrap_or_default()
 }
 
 fn keep(name: &str, what: &str) {
-    _ = std::fs::write(join(&folder(), name), what);
+    _ = crate::base::keep(join(&folder(), name), what);
 }
 
 /// This program plays now: "Open player" opens it again when nothing plays any more.
@@ -179,6 +181,8 @@ struct Pen<'a> {
     look: &'a Look,
     /// How large the words are to be: 1 is usual.
     words: f32,
+    /// How high the small words must be here at least, in the card's own points, so that they are 11 on the screen.
+    least: f32,
     hot: Option<Hit>,
     zones: Vec<(Rect, Hit)>,
 }
@@ -221,6 +225,10 @@ impl Pen<'_> {
     }
 
     fn small(&self, text: &str, r: Rect, color: Color, align: Align) {
+        // On a small card the words stay large enough to be read.
+        if self.least > 14. {
+            return self.big(text, r, self.least / self.words, false, color, align);
+        }
         self.c.text_in(text, r, Font::Body, color, align, false);
     }
 
@@ -252,7 +260,7 @@ impl Pen<'_> {
     fn chip(&mut self, r: Rect, says: &str, on: bool, hit: Hit) {
         let round = self.round(10.);
         self.c.fill(r, if on { self.look.accent } else { alpha(self.look.text, if self.over(hit) { 0.16 } else { 0.08 }) }, round);
-        self.c.text_in(says, r.inset(3., 0.), if on { Font::Strong } else { Font::Body }, if on { self.look.on_accent } else { self.look.text }, Align::Center, false);
+        self.big(says, r.inset(4., 0.), 14f32.max(self.least / self.words), on, if on { self.look.on_accent } else { self.look.text }, Align::Center);
         self.zone(r, hit);
     }
 
@@ -280,7 +288,8 @@ impl Card {
             month: 0,
             day: 0,
             typed: if KINDS[kind].0 == "notes" { kept("note.txt").replace("\r\n", "\n") } else { String::new() },
-            line: Field::default(),
+            line: Field::of(KINDS[kind].0 == "notes"),
+            draft: None,
             typing: if KINDS[kind].0 == "notes" { Typing::Note } else { Typing::Nothing },
             scroll: 0.,
             most: 0.,
@@ -344,7 +353,7 @@ impl Card {
     pub fn paint(&mut self, c: &Canvas, look: &Look, w: f32, h: f32, text: f32, corner: f32, keys: bool) -> bool {
         let whole = rect(0., 0., w, h);
         let inner = whole.inset(PAD, PAD);
-        let mut p = Pen { c, look, words: text, hot: self.hot, zones: Vec::new() };
+        let mut p = Pen { c, look, words: text, least: 11. / c.size_now().max(0.3), hot: self.hot, zones: Vec::new() };
         let turning = rules::ease(ticks().saturating_sub(self.turned) as f32 / TURN);
         let begun = c.faint(turning);
         let mut moves = turning < 1.;
@@ -431,7 +440,7 @@ impl Card {
         if side > 0. {
             p.big(rest, rect(inner.r - side, inner.t, inner.r, inner.t + 28.), 18., true, p.look.dim, Align::Right);
         }
-        let date = format!("{}, {} {}", words::said(DAYS[now.wDayOfWeek.min(6) as usize]), now.wDay, words::said(MONTHS[now.wMonth.clamp(1, 12) as usize - 1]));
+        let date = format!("{}{} {} {}", words::said(DAYS[now.wDayOfWeek.min(6) as usize]), words::comma(), now.wDay, words::said(MONTHS[now.wMonth.clamp(1, 12) as usize - 1]));
         p.big(&date, rect(inner.l + 2., inner.b - 32., inner.r - 44., inner.b), 18., false, p.look.dim, Align::Left);
         p.sign(rect(inner.r - 24., inner.b - 32., inner.r + 8., inner.b), 0xE916, 16., (What::Timer, 0));
         p.zone(whole, (What::Face, 1));
@@ -475,7 +484,8 @@ impl Card {
         let (year, month) = self.shown_month();
         let first = crate::panel::day_number(year, month, 1);
         let next = if month == 12 { crate::panel::day_number(year + 1, 1, 1) } else { crate::panel::day_number(year, month + 1, 1) };
-        let (days, today, lead) = ((next - first) as usize, today(), week_day(first));
+        let begins = crate::system::week_begins() as usize;
+        let (days, today, lead) = ((next - first) as usize, today(), (week_day(first) + 7 - begins) % 7);
         let says = format!("{} {year}", words::said(MONTHS[month as usize - 1]));
         // The name of the month brings back this one.
         let name = rect(inner.l, inner.t - 2., inner.r - 72., inner.t + 28.);
@@ -484,8 +494,8 @@ impl Card {
         p.sign(rect(inner.r - 64., inner.t - 2., inner.r - 34., inner.t + 28.), 0xE76B, 12., (What::Months, 0));
         p.sign(rect(inner.r - 28., inner.t - 2., inner.r + 2., inner.t + 28.), 0xE76C, 12., (What::Months, 1));
         let (cell, top) = (inner.w() / 7., inner.t + 38.);
-        for (n, letter) in SHORT.iter().enumerate() {
-            p.small(letter, rect(inner.l + n as f32 * cell, top, inner.l + (n + 1) as f32 * cell, top + 24.), p.look.dim, Align::Center);
+        for n in 0..7 {
+            p.small(SHORT[(n + begins) % 7], rect(inner.l + n as f32 * cell, top, inner.l + (n + 1) as f32 * cell, top + 24.), p.look.dim, Align::Center);
         }
         let taken = lists::days_of(&format!("{year}-{month:02}-"));
         let each = ((inner.b - top - 28.) / ((lead + days) as f32 / 7.).ceil()).min(44.);
@@ -565,7 +575,10 @@ impl Card {
             let typed = self.typed.clone();
             self.line.draw(p.c, &typed, hint, room, font, p.look);
         } else {
-            p.c.text(hint, room, font, p.look.dim);
+            match &self.draft {
+                Some((_, begun)) => p.c.text(begun, room, font, p.look.text),
+                None => p.c.text(hint, room, font, p.look.dim),
+            }
         }
         p.c.pop();
     }
@@ -591,10 +604,12 @@ impl Card {
                 let hours = self.page == 1;
                 let few: Vec<(String, f32, Option<f32>, u32, f32)> = if hours {
                     // Every third hour, so that a card reaches over most of a day.
-                    w.hours.iter().step_by(3).take(5).enumerate().map(|(n, h)| (if n == 0 { "Now".into() } else { crate::bar::time_said(h.0 * 60).replace(":00", "") }, h.1, None, h.2, h.3)).collect()
+                    // What was read some hours ago begins with the hour it is now, and "now" is what the first page says.
+                    let gone = w.gone();
+                    w.hours.iter().skip(gone).step_by(3).take(5).enumerate().map(|(n, h)| if n == 0 && gone == 0 { ("Now".into(), w.degrees, None, w.code, h.3) } else { (crate::bar::time_said(h.0 * 60).replace(":00", ""), h.1, None, h.2, h.3) }).collect()
                 } else {
                     let day = today();
-                    w.days.iter().enumerate().take(5).map(|(n, d)| (if n == 0 { "Today".to_string() } else { words::said(DAYS[week_day(day + n as i64)]).chars().take(if words::arabic() { 12 } else { 3 }).collect() }, d.0, Some(d.1), d.2, w.rains.get(n).copied().unwrap_or(0.))).collect()
+                    w.coming().take(5).enumerate().map(|(n, (d, rain))| (if n == 0 { "Today".to_string() } else { words::said(DAYS[week_day(day + n as i64)]).chars().take(if words::arabic() { 12 } else { 3 }).collect() }, d.0, Some(d.1), d.2, rain)).collect()
                 };
                 let room = rect(inner.l - 4., inner.t, inner.r - 8., inner.b);
                 let each = room.w() / few.len().max(1) as f32;
@@ -669,8 +684,10 @@ impl Card {
             p.big("Nothing playing", rect(x, art.t + 4., r, art.t + 40.), 17., true, p.look.text, Align::Left);
             return p.button(rect(x, art.b - 40., r, art.b), "Open player", false, (What::Player, 0));
         };
-        if self.picture.as_ref().is_none_or(|c| c.0 != song.title) {
-            self.picture = crate::bar::cover().and_then(|b| p.c.bitmap(&b)).map(|b| (song.title.clone(), b));
+        // By the cover itself, not by the song: the name comes first, and until its cover is here the old one still is.
+        let turn = crate::bar::cover_now().to_string();
+        if self.picture.as_ref().is_none_or(|c| c.0 != turn) {
+            self.picture = crate::bar::cover().and_then(|b| p.c.bitmap(&b)).map(|b| (turn, b));
         }
         match &self.picture {
             Some((_, cover)) => p.c.picture(cover, art, round, if p.over((What::Player, 0)) { 0.88 } else { 1. }),
@@ -788,12 +805,17 @@ impl Card {
             p.zone(clear, (What::Clear, 0));
         }
         let field = self.entry(p, inner, keys, Typing::Task, "Add a task");
-        let room = rect(inner.l - 8., inner.t + 38., inner.r + 8., field.t - 8.);
+        let mut room = rect(inner.l - 8., inner.t + 38., inner.r + 8., field.t - 8.);
+        // With more of them than there is room for, whole rows are seen, and a thin line at the side says that more follow.
+        let more = things.len() as f32 * ROW > room.h() + 1.;
+        if more {
+            room.b = room.t + (room.h() / ROW).floor().max(1.) * ROW;
+        }
         if things.is_empty() {
             p.small("Nothing to do", rect(inner.l, room.t, inner.r, room.t + ROW), p.look.dim, Align::Left);
         }
         self.most = (things.len() as f32 * ROW - room.h()).max(0.);
-        self.scroll = self.scroll.clamp(0., self.most);
+        self.scroll = self.scroll.between(0., self.most);
         let passed = ticks().saturating_sub(self.stepped).min(40) as f32;
         self.stepped = ticks();
         // The one that is pulled takes the place it is over; the others make way.
@@ -824,11 +846,16 @@ impl Card {
             }
         }
         if let Some((n, y)) = held {
-            let y = y.clamp(room.t, room.b - ROW);
+            let y = y.between(room.t, room.b - ROW);
             self.rows.insert(things[n].words.clone(), (y - room.t + self.scroll, 0.));
             self.task(p, room, &things[n], y, keys, true);
         }
         p.c.pop();
+        if more {
+            let long = (room.h() * room.h() / (things.len() as f32 * ROW)).max(18.);
+            let y = room.t + (room.h() - long) * (self.scroll / self.most.max(1.)).clamp(0., 1.);
+            p.c.fill(rect(room.r + 3., y, room.r + 6., y + long), alpha(p.look.text, 0.35), p.round(1.5));
+        }
         moves
     }
 
@@ -1013,9 +1040,9 @@ impl Card {
             && std::mem::take(&mut self.follow)
         {
             let (_, y, high) = t.place(self.line.caret(&self.typed));
-            self.scroll = self.scroll.clamp((y + high + 4. - inner.h()).max(0.), y.max(0.));
+            self.scroll = self.scroll.between((y + high + 4. - inner.h()).max(0.), y.max(0.));
         }
-        self.scroll = self.scroll.clamp(0., self.most);
+        self.scroll = self.scroll.between(0., self.most);
         if let Some(t) = &text {
             let (from, to) = self.line.span(&self.typed);
             let top = inner.t - self.scroll;
@@ -1024,7 +1051,9 @@ impl Card {
                     p.c.fill(p.c.flip(rect(inner.l + r.l, top + r.t, inner.l + r.r, top + r.b)), alpha(p.look.accent, 0.38), 3.);
                 }
             }
-            p.c.draw(&t.layout, dot(inner.l, top), p.look.text);
+            for part in t.parts.iter().filter(|o| top + o.top < inner.b && top + o.top + o.high > inner.t) {
+                p.c.draw(&part.layout, dot(inner.l, top + part.top), p.look.text);
+            }
             if keys {
                 let (x, y, high) = t.place(self.line.caret(&self.typed));
                 p.c.fill(p.c.flip(rect(inner.l + x, top + y + 1., inner.l + x + 1.5, top + y + high - 1.)), p.look.accent, 0.);
@@ -1165,15 +1194,20 @@ impl Card {
         if self.typing != what {
             self.leave();
         }
+        let with = if with.is_empty() && self.draft.as_ref().is_some_and(|d| d.0 == what) { self.draft.take().map_or(with, |d| d.1) } else { with };
         (self.typing, self.typed) = (what, with);
         self.line.end();
         Wish::Keys
     }
 
-    /// The keyboard went elsewhere: what was typed as other words for a task counts, the rest is let go.
+    /// The keyboard went elsewhere: what was typed as other words for a task counts, a task or an entry that was
+    /// only begun waits in its field, and the rest is let go.
     pub fn leave(&mut self) {
         if let Typing::Reword(line) = self.typing {
             lists::reword(line, &self.typed);
+        }
+        if matches!(self.typing, Typing::Task | Typing::Entry) {
+            self.draft = Some((self.typing, std::mem::take(&mut self.typed))).filter(|d| !d.1.trim().is_empty());
         }
         if self.typing != Typing::Note {
             self.typing = Typing::Nothing;
@@ -1227,14 +1261,16 @@ impl Card {
     }
 
     /// The wheel over the card. True: it was meant for it.
-    pub fn wheel(&mut self, by: f32) -> bool {
+    /// `by`: how far, for what glides; `clicks`: the whole ones, for what goes step by step.
+    pub fn wheel(&mut self, by: f32, clicks: i32) -> bool {
         match self.name() {
             "timer" if !timer::rang() => {
                 let unit = self.hot.filter(|h| matches!(h.0, What::Length | What::More | What::Less) && timer::end().is_none()).map_or(60, |h| h.1 as u64);
-                timer::step(unit, by > 0.);
+                (0..clicks.abs()).for_each(|_| timer::step(unit, clicks > 0));
             }
-            "calendar" if self.day == 0 => (self.month, self.turned) = (self.month - by.signum() as i32, ticks()),
-            _ if self.most > 0. => self.scroll = (self.scroll - by * ROW * 1.5).clamp(0., self.most),
+            "calendar" if self.day == 0 && clicks == 0 => {}
+            "calendar" if self.day == 0 => (self.month, self.turned) = (self.month - clicks, ticks()),
+            _ if self.most > 0. => self.scroll = (self.scroll - by * ROW * 1.5).between(0., self.most),
             _ => return false,
         }
         true
@@ -1242,7 +1278,21 @@ impl Card {
 
     pub fn press(&mut self, c: &Canvas, hit: Hit, x: f32, y: f32) -> Wish {
         use crate::media::Key;
-        let (what, n) = hit;
+        let (what, mut n) = hit;
+        // Other words for a task are kept as something else is pressed. None at all take it away, and every line after it
+        // moves up: what was pressed is still meant.
+        if let Typing::Reword(line) = self.typing
+            && self.typed.trim().is_empty()
+            && matches!(what, What::Off | What::Ring | What::Words)
+            && !(what == What::Words && n == line)
+        {
+            self.leave();
+            if n == line {
+                return Wish::Nothing;
+            }
+            n -= (n > line) as usize;
+        }
+        let hit = (what, n);
         if !matches!(what, What::Add | What::Words | What::Length | What::Newquick | What::Note) {
             self.leave();
         }
@@ -1402,6 +1452,8 @@ impl Card {
                 self.typing = Typing::Nothing;
                 self.typed.clear();
             }
+            // Several lines are several tasks.
+            (Typing::Task, VK_V) if self.typed.is_empty() && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 && lists::add_pasted() => self.scroll = f32::MAX,
             (what, VK_RETURN) => {
                 let typed = self.typed.trim().to_string();
                 match what {
@@ -1473,60 +1525,95 @@ impl Card {
 /// How wide every card is, in its own points.
 pub const WIDE: f32 = 336.;
 
-/// A text over several lines as it is laid out: where each letter stands. Places are counted in letters.
+/// A text over several lines as it is laid out: where each letter stands. Places are counted in letters. Every line that
+/// was ended by hand is laid out by itself, because each reads from the side its own words begin at.
 struct Lines {
+    parts: Vec<Piece>,
+    tall: f32,
+}
+
+struct Piece {
     layout: windows::Win32::Graphics::DirectWrite::IDWriteTextLayout,
+    /// Its first letter in the whole text.
+    from: usize,
     /// For each letter where it begins in Windows' own count, and the end.
     begins: Vec<u32>,
-    tall: f32,
+    top: f32,
+    high: f32,
 }
 
 impl Lines {
     fn new(c: &Canvas, text: &str, wide: f32) -> Option<Lines> {
         use windows::Win32::Graphics::DirectWrite::*;
-        let layout = c.layout(text, Font::Body, wide, 40_000.)?;
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let right = text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'));
-        unsafe {
-            _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            _ = layout.SetReadingDirection(if right { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT });
-            _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
-            layout.GetMetrics(&mut m).ok()?;
+        let (mut parts, mut from, mut top) = (Vec::new(), 0, 0.);
+        // A line without words goes on as the one before it.
+        let mut right = text.chars().find(|c| c.is_alphabetic()).map_or(crate::words::arabic(), arabic);
+        for line in text.split('\n') {
+            right = line.chars().find(|c| c.is_alphabetic()).map_or(right, arabic);
+            let layout = c.layout(line, Font::Body, wide, 40_000.)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            unsafe {
+                _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                _ = layout.SetReadingDirection(if right { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT });
+                _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+                layout.GetMetrics(&mut m).ok()?;
+            }
+            let mut begins = vec![0];
+            for c in line.chars() {
+                begins.push(begins[begins.len() - 1] + c.len_utf16() as u32);
+            }
+            let letters = begins.len();
+            parts.push(Piece { layout, from, begins, top, high: m.height });
+            (from, top) = (from + letters, top + m.height);
         }
-        let mut begins = vec![0];
-        for c in text.chars() {
-            begins.push(begins[begins.len() - 1] + c.len_utf16() as u32);
-        }
-        Some(Lines { layout, begins, tall: m.height })
+        Some(Lines { parts, tall: top })
     }
 
     /// Where the caret stands before this letter: across, down, and how high the line is.
     fn place(&self, letter: usize) -> (f32, f32, f32) {
+        let Some(p) = self.parts.iter().rev().find(|p| p.from <= letter) else { return (0., 0., 20.) };
         let mut m = Default::default();
         let (mut x, mut y) = (0., 0.);
-        unsafe { _ = self.layout.HitTestTextPosition(self.begins[letter.min(self.begins.len() - 1)], false, &mut x, &mut y, &mut m) };
-        (x, y, m.height)
+        unsafe { _ = p.layout.HitTestTextPosition(p.begins[(letter - p.from).min(p.begins.len() - 1)], false, &mut x, &mut y, &mut m) };
+        (x, p.top + y, m.height)
     }
 
     fn at(&self, x: f32, y: f32) -> usize {
+        let y = y.max(0.);
+        let Some(p) = self.parts.iter().find(|p| y < p.top + p.high).or(self.parts.last()) else { return 0 };
         let (mut trailing, mut inside, mut m) = (Default::default(), Default::default(), Default::default());
-        unsafe { _ = self.layout.HitTestPoint(x, y.max(0.), &mut trailing, &mut inside, &mut m) };
+        unsafe { _ = p.layout.HitTestPoint(x, y - p.top, &mut trailing, &mut inside, &mut m) };
         let unit = m.textPosition + if trailing.as_bool() { m.length } else { 0 };
-        self.begins.iter().position(|b| *b >= unit).unwrap_or(self.begins.len() - 1)
+        p.from + p.begins.iter().position(|b| *b >= unit).unwrap_or(p.begins.len() - 1)
     }
 
     /// What lies behind the letters from one to another.
     fn boxes(&self, from: usize, to: usize) -> Vec<Rect> {
-        let mut found = vec![Default::default(); 256];
-        let mut count = 0;
-        let (a, b) = (self.begins[from], self.begins[to]);
-        unsafe {
-            if self.layout.HitTestTextRange(a, b - a, 0., 0., Some(&mut found), &mut count).is_err() {
-                return Vec::new();
+        let mut all = Vec::new();
+        for p in &self.parts {
+            let end = p.from + p.begins.len() - 1;
+            let (a, b) = (from.max(p.from), to.min(end));
+            if a < b {
+                let mut found = vec![Default::default(); 256];
+                let mut count = 0;
+                let (a, b) = (p.begins[a - p.from], p.begins[b - p.from]);
+                if unsafe { p.layout.HitTestTextRange(a, b - a, 0., p.top, Some(&mut found), &mut count) }.is_ok() {
+                    let found: &[windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS] = &found[..count as usize];
+                    all.extend(found.iter().map(|m| rect(m.left, m.top, m.left + m.width.max(4.), m.top + m.height)));
+                }
+            }
+            // The end of a line that is taken along, seen above all where the line is empty.
+            if from <= end && to > end && p.begins.len() == 1 {
+                let (x, y, high) = self.place(end);
+                let x = x.min(WIDE - 2. * PAD - 5.);
+                all.push(rect(x, y, x + 5., y + high));
             }
         }
-        let boxes: &[windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS] = &found[..count as usize];
-        boxes.iter().map(|m| rect(m.left, m.top, m.left + m.width.max(4.), m.top + m.height)).collect()
+        all
     }
+}
+
+fn arabic(c: char) -> bool {
+    matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}')
 }

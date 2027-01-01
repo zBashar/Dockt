@@ -8,8 +8,8 @@ use crate::base::*;
 use std::io::{Read, Write};
 
 /// The files that go along, and the folders with pictures of one's own.
-const FILES: [&str; 28] = [
-    "settings.txt", "ways.txt", "pins.txt", "menu.txt", "folders.txt", "order.txt", "plain.txt", "drawn.txt", "sign.img", "own.txt", "layouts.txt", "cursors.txt", "shortcuts.txt", "panel-order.txt", "desk.txt", "desk-look.txt",
+const FILES: [&str; 30] = [
+    "settings.txt", "ways.txt", "pins.txt", "menu.txt", "folders.txt", "order.txt", "plain.txt", "drawn.txt", "sign.img", "own.txt", "layouts.txt", "lines.txt", "cursors.txt", "shortcuts.txt", "panel-order.txt", "desk.txt", "desk-look.txt", "desk-screens.txt",
     "note.txt", "world.txt", "photo.txt", "player.txt", "timer.txt", "todo.txt", "days.txt", "alarms.txt", "docks.txt", "dock-2.txt", "dock-3.txt", "dock-4.txt",
 ];
 const FOLDERS: [&str; 2] = ["icons", "own-cursors"];
@@ -137,7 +137,7 @@ fn all_of(home: &str) -> Vec<Entry> {
         inside.sort();
         names.extend(inside);
     }
-    let mut out: Vec<Entry> = names.into_iter().filter_map(|name| Some(Entry { bytes: std::fs::read(join(home, &name.replace('/', "\\"))).ok().filter(|b| b.len() <= LARGEST)?, name })).collect();
+    let mut out: Vec<Entry> = names.into_iter().filter_map(|name| Some(Entry { bytes: crate::base::bytes_in(join(home, &name.replace('/', "\\"))).ok().filter(|b| b.len() <= LARGEST)?, name })).collect();
     if let Some(bytes) = crate::kit::own_file().and_then(|f| std::fs::read(f).ok()).filter(|b| !b.is_empty()) {
         out.push(Entry { name: STYLES.into(), bytes });
     }
@@ -194,7 +194,7 @@ pub fn bring(from: &str) -> bool {
     if std::fs::metadata(from).map_or(true, |m| m.len() as usize > MOST) {
         return false;
     }
-    let Ok(bytes) = std::fs::read(from) else { return false };
+    let Ok(bytes) = crate::base::bytes_in(from) else { return false };
     unpack(&bytes).is_some() && save_first() && std::fs::write(later(), bytes).is_ok()
 }
 
@@ -206,11 +206,11 @@ pub fn reset(which: Reset) -> bool {
 /// Before anything is read: does what was asked for.
 pub fn begin() {
     let home = crate::settings::folder();
-    if let Ok(which) = std::fs::read_to_string(reset_later()) {
+    if let Ok(which) = crate::base::words_in(reset_later()) {
         _ = std::fs::remove_file(reset_later());
         clear(&home, match which.trim() { "Settings" => Reset::Settings, "Dock" => Reset::Dock, "All" => Reset::All, _ => return });
     }
-    if let Ok(zip) = std::fs::read(later()) {
+    if let Ok(zip) = crate::base::bytes_in(later()) {
         _ = std::fs::remove_file(later());
         if let Some(all) = unpack(&zip) {
             put(&home, &all);
@@ -248,14 +248,16 @@ fn clear(home: &str, which: Reset) {
     let gone = |names: &[&str]| names.iter().for_each(|f| _ = std::fs::remove_file(join(home, f)));
     let settings = join(home, "settings.txt");
     let lines = |keep: fn(&str) -> bool| {
-        let text = std::fs::read_to_string(&settings).unwrap_or_default();
+        let text = crate::base::words_in(&settings).unwrap_or_default();
         _ = std::fs::write(&settings, text.lines().filter(|l| keep(l)).map(|l| format!("{l}\r\n")).collect::<String>());
     };
+    // What it was at the last start is not what is wanted back when little or nothing is left in the settings.
+    gone(&["settings-before.txt"]);
     match which {
         // The language is no matter of taste: who set it could not read the settings without it.
         Reset::Settings => {
             lines(|l| l.starts_with("language=") || l.starts_with("replace=") || l.starts_with("dock="));
-            gone(&["ways.txt", "shortcuts.txt", "panel-order.txt"]);
+            gone(&["ways.txt", "shortcuts.txt", "panel-order.txt", "lines.txt"]);
         }
         Reset::Dock => {
             lines(|l| !l.starts_with("dock_") && !l.starts_with("pack=") && !l.starts_with("fit="));
@@ -313,7 +315,7 @@ mod tests {
     fn brought_back_and_reset() {
         let home = join(&std::env::temp_dir().to_string_lossy(), &format!("dockt-backup-{}", std::process::id()));
         _ = std::fs::create_dir_all(join(&home, "icons"));
-        let there = |f: &str| std::fs::read_to_string(join(&home, f)).ok();
+        let there = |f: &str| crate::base::words_in(join(&home, f)).ok();
         for (f, t) in [("settings.txt", "language=ar\r\ndock_size=60\r\nlook=mac\r\n"), ("pins.txt", "a"), ("ways.txt", "w"), ("usage.txt", "mine"), ("icons\\1.img", "p")] {
             _ = std::fs::write(join(&home, f), t);
         }

@@ -39,6 +39,8 @@ pub struct About {
     /// The sign of the program the song comes from, and the site it plays on in a browser.
     pub source: Option<Picture>,
     pub site: String,
+    /// Only the shelf, as it opens under the notch.
+    pub shelf: bool,
 }
 
 /// What a press asks of the bar, as the first number of `bar::WM_PANEL`.
@@ -113,6 +115,8 @@ struct Panel {
     bitmap: Option<ID2D1Bitmap>,
     zones: Vec<(Rect, usize)>,
     hot: Option<usize>,
+    /// What the mouse went down on. Let go on something else, nothing was meant.
+    down: Option<usize>,
     todo: Vec<lists::Thing>,
     /// The line for a new task in the to-do card: what is typed, its field, where it lies.
     typed: String,
@@ -203,6 +207,9 @@ impl Panel {
     /// 5 shelf, 6 notifications.
     fn parts(&self) -> Vec<(usize, f32)> {
         let list = |n: usize, most: usize| 2. * crate::rules::CARD_PAD + 20. + n.min(most) as f32 * LINE;
+        if self.about.shelf {
+            return vec![(5, list(self.shelf.len().max(1), LINES))];
+        }
         let mut parts = vec![(0, HEAD)];
         if self.open > 0 {
             let p = 2. * crate::rules::CARD_PAD + 34.;
@@ -268,6 +275,9 @@ impl Panel {
         self.canvas.text(&more, rect(card.l + p, card.t + p - 4., card.r - p, card.t + p + 16.), Font::Small, look.dim);
         let mut y = card.t + p + 20.;
         let round = if self.square { 0. } else { crate::rules::ROW };
+        if lines.is_empty() {
+            self.canvas.text("The shelf is empty", rect(card.l + p, y, card.r - p, y + LINE - 2.), Font::Body, look.text);
+        }
         for (i, line) in lines.iter().take(most).enumerate() {
             let row = rect(card.l + p - 6., y, card.r - p + 6., y + LINE - 2.);
             let (main, side) = if shelf { (OPEN + i, OFF + i) } else { let id = DONE + self.todo.get(i).map_or(0, |t| t.line); (id, id) };
@@ -314,22 +324,22 @@ impl Panel {
         crate::lyrics::line(crate::media::place())
     }
 
-    /// The greeting for this time of day, the month, and the week around today, beginning on Sunday.
+    /// The greeting for this time of day, the month, and the week around today.
     fn today(&mut self) {
         let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         self.hello = match now.wHour {
             5..12 => "Good morning",
             12..18 => "Good afternoon",
-            18..22 => "Good evening",
-            _ => "Good night",
+            _ => "Good evening",
         };
         self.month = written(&now, w!("MMMM yyyy"));
-        let first = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - now.wDayOfWeek as i64;
+        let first = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64) - (now.wDayOfWeek as i64 - crate::system::week_begins()).rem_euclid(7);
+        let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
         self.week = (0..7)
             .map(|i| {
                 let (y, m, d) = day_of(first + i);
                 let when = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, ..Default::default() };
-                (written(&when, w!("ddd")), d as u16, i == now.wDayOfWeek as i64)
+                (written(&when, w!("ddd")), d as u16, first + i == today)
             })
             .collect();
     }
@@ -355,11 +365,12 @@ impl Panel {
         self.badge = None;
         self.square = theme.square();
         _ = self.canvas.set_fonts(&theme);
+        self.canvas.settle(8, 8);
         unsafe {
             let scale = self.canvas.scale();
             let (w, h) = ((WIDTH * scale) as i32, (self.height() * scale) as i32);
             let [l, t, r, b] = self.about.pill;
-            let x = ((l + r - w) / 2).clamp(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
+            let x = ((l + r - w) / 2).between(0, (GetSystemMetrics(SM_CXSCREEN) - w).max(0));
             // It lies under the pill (or above it, at the bottom of the screen) and comes out of it: the pill itself
             // stays in sight on the bar.
             let gap = (crate::rules::GAP * scale) as i32;
@@ -647,14 +658,14 @@ impl Panel {
         let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
         let start = day_number(year, month, 1);
         let next = day_number(if month == 12 { year + 1 } else { year }, if month == 12 { 1 } else { month + 1 }, 1);
-        let lead = (now.wDayOfWeek as i64 + start - today).rem_euclid(7);
+        let lead = (now.wDayOfWeek as i64 + start - today - crate::system::week_begins()).rem_euclid(7);
         (lead + next - start + 6) / 7
     }
 
     /// A card that opens when pressed: it lights up a little under the mouse, in its own shape.
     fn lit(&mut self, card: Rect, id: usize, look: &Look) {
         self.card(card, look);
-        if self.hot == Some(id) && !self.square {
+        if self.hot == Some(id) {
             self.canvas.fill(card, look.hover, if self.square { 0. } else { crate::rules::CARD });
         }
         self.zones.push((card, id));
@@ -715,6 +726,7 @@ impl Panel {
             self.canvas.text(&crate::bar::sky_waits(), low, Font::Body, look.faint);
         } else {
             let (says, sign) = crate::weather::sky(weather.code);
+            let sign = if weather.code == 0 && weather.night() { 0xE708 } else { sign };
             let degrees = format!("{:.0}°", weather.degrees);
             let w = self.canvas.measure(&degrees, Font::Strong);
             self.canvas.text(&degrees, rect(low.l, low.t, low.l + w + 2., low.b), Font::Strong, look.text);
@@ -792,10 +804,10 @@ impl Panel {
                 let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
                 let start = day_number(year, month, 1);
                 // The day of the week of the first: counted from today's.
-                let lead = (now.wDayOfWeek as i64 + start - today).rem_euclid(7);
+                let lead = (now.wDayOfWeek as i64 + start - today - crate::system::week_begins()).rem_euclid(7);
                 let each = (r - l) / 7.;
                 for i in 0..7i64 {
-                    let (yy, mm, dd) = day_of(today - now.wDayOfWeek as i64 + i);
+                    let (yy, mm, dd) = day_of(today - now.wDayOfWeek as i64 + crate::system::week_begins() + i);
                     let when = SYSTEMTIME { wYear: yy as u16, wMonth: mm as u16, wDay: dd as u16, ..Default::default() };
                     self.canvas.text_in(&written(&when, w!("ddd")), rect(l + i as f32 * each, y, l + (i + 1) as f32 * each, y + 20.), Font::Small, look.faint, Align::Center, false);
                 }
@@ -806,7 +818,8 @@ impl Panel {
                     let (_, mm, dd) = day_of(n);
                     let c = rect(l + (cell % 7) as f32 * each, y + (cell / 7) as f32 * 30., l + (cell % 7 + 1) as f32 * each, y + (cell / 7 + 1) as f32 * 30.);
                     if n == today {
-                        self.canvas.circle(dot((c.l + c.r) / 2., (c.t + c.b) / 2.), 13., look.accent);
+                        let mid = dot((c.l + c.r) / 2., (c.t + c.b) / 2.);
+                        if self.square { self.canvas.fill(rect(mid.x - 13., mid.y - 13., mid.x + 13., mid.y + 13.), look.accent, 0.) } else { self.canvas.circle(mid, 13., look.accent) }
                     }
                     let ink = if n == today { look.on_accent } else if mm == month { look.text } else { look.faint };
                     self.canvas.text_in(&dd.to_string(), c, if n == today { Font::Strong } else { Font::Body }, ink, Align::Center, false);
@@ -850,6 +863,7 @@ impl Panel {
                     self.canvas.text("Reading the weather...", rect(l, y, r, y + 30.), Font::Body, second);
                 } else {
                     let (says, sign) = crate::weather::sky(weather.code);
+            let sign = if weather.code == 0 && weather.night() { 0xE708 } else { sign };
                     self.canvas.icon(sign, rect(l, y, l + 44., y + 44.), 28., look.text);
                     self.canvas.text(&format!("{:.0}°", weather.degrees), rect(l + 52., y, l + 130., y + 44.), Font::Title, look.text);
                     self.canvas.text_in(says, rect(l + 130., y, r, y + 22.), Font::Strong, look.text, Align::Right, false);
@@ -867,12 +881,12 @@ impl Panel {
                     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
                     let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
                     let each = (r - l) / 5.;
-                    for (i, (most, least, kind)) in weather.days.iter().take(5).enumerate() {
+                    for (i, (most, least, kind)) in weather.coming().map(|d| d.0).take(5).enumerate() {
                         let (yy, mm, dd) = day_of(today + i as i64);
                         let when = SYSTEMTIME { wYear: yy as u16, wMonth: mm as u16, wDay: dd as u16, ..Default::default() };
                         let c = rect(l + i as f32 * each, y, l + (i + 1) as f32 * each, y + 64.);
                         self.canvas.text_in(&written(&when, w!("ddd")), rect(c.l, c.t, c.r, c.t + 18.), Font::Small, look.faint, Align::Center, false);
-                        self.canvas.icon(crate::weather::sky(*kind).1, rect(c.l, c.t + 18., c.r, c.t + 42.), 15., look.text);
+                        self.canvas.icon(crate::weather::sky(kind).1, rect(c.l, c.t + 18., c.r, c.t + 42.), 15., look.text);
                         self.canvas.text_in(&format!("{most:.0}°  {least:.0}°"), rect(c.l, c.t + 42., c.r, c.b), Font::Small, second, Align::Center, false);
                     }
                 }
@@ -1049,18 +1063,27 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if hot != p.hot {
                         p.hot = hot;
                         _ = InvalidateRect(Some(hwnd), None, false);
+                        leaves(hwnd);
+                    }
+                });
+            }
+            WM_MOUSELEAVE => {
+                with(|p| {
+                    if p.hot.take().is_some() {
+                        _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 });
             }
             WM_LBUTTONDOWN => {
                 with(|p| {
+                    p.down = p.at(l);
                     let on = p.at(l).and_then(|id| p.zones.iter().find(|z| z.1 == id)).map(|z| z.0);
                     p.canvas.touch(l, on, crate::rules::CARD);
                 });
             }
             WM_LBUTTONUP => {
                 with(|p| p.canvas.let_go());
-                if let Some(Some(mut id)) = with(|p| p.at(l)) {
+                if let Some(Some(mut id)) = with(|p| { let down = p.down.take(); p.at(l).filter(|id| down == Some(*id)) }) {
                     if (CARD..CARD + 100).contains(&id) {
                         with(|p| p.own(id));
                         return LRESULT(0);
@@ -1149,7 +1172,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
+        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new(), shelf: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, down: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

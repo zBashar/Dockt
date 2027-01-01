@@ -23,7 +23,7 @@ pub fn day(back: i64) -> String {
 }
 
 fn read() -> Vec<(String, String, u32)> {
-    std::fs::read_to_string(file()).unwrap_or_default().lines().filter_map(|l| {
+    crate::base::words_in(file()).unwrap_or_default().lines().filter_map(|l| {
         let mut parts = l.split('\t');
         Some((parts.next()?.to_string(), parts.next()?.to_string(), parts.next()?.trim().parse().ok()?))
     }).collect()
@@ -31,8 +31,19 @@ fn read() -> Vec<(String, String, u32)> {
 
 /// The minutes at the screen in each hour of today, in `hours.txt`: the day, then 24 numbers.
 pub fn hours() -> [u32; 24] {
+    // The open board asks at every picture: once in a few seconds is enough for the disk.
+    static LAST: std::sync::Mutex<(u64, [u32; 24])> = std::sync::Mutex::new((0, [0; 24]));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = crate::base::ticks();
+    if last.0 == 0 || now.saturating_sub(last.0) > 3000 {
+        *last = (now.max(1), hours_read());
+    }
+    last.1
+}
+
+fn hours_read() -> [u32; 24] {
     let mut out = [0; 24];
-    let text = std::fs::read_to_string(join(&crate::settings::folder(), "hours.txt")).unwrap_or_default();
+    let text = crate::base::words_in(join(&crate::settings::folder(), "hours.txt")).unwrap_or_default();
     let mut words = text.split_whitespace();
     if words.next() == Some(day(0).as_str()) {
         for (slot, word) in out.iter_mut().zip(words) {
@@ -44,10 +55,10 @@ pub fn hours() -> [u32; 24] {
 
 /// One more minute for the program in front.
 pub fn note() {
-    let mut hours = hours();
+    let mut hours = hours_read();
     let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize % 24;
     hours[hour] = (hours[hour] + 1).min(60);
-    _ = std::fs::write(join(&crate::settings::folder(), "hours.txt"), format!("{} {}", day(0), hours.map(|h| h.to_string()).join(" ")));
+    _ = crate::base::keep(join(&crate::settings::folder(), "hours.txt"), format!("{} {}", day(0), hours.map(|h| h.to_string()).join(" ")));
     let path = crate::tasks::program_of(unsafe { GetForegroundWindow() });
     if path.is_empty() {
         return;
@@ -61,7 +72,7 @@ pub fn note() {
         None => all.push((today, path, 1)),
     }
     let out: String = all.iter().map(|l| format!("{}\t{}\t{}\r\n", l.0, l.1, l.2)).collect();
-    _ = std::fs::write(file(), out);
+    _ = crate::base::keep(file(), out);
 }
 
 /// The name a program is shown under: its file's name without the ending, with a capital.

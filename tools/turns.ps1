@@ -74,7 +74,10 @@ foreach ($way in "", "1") {
   if (-not $way) {
     foreach ($n in 1..3) { $was = (Get-ItemProperty $themes).AppsUseLightTheme; PressIn "Darken"; Start-Sleep 1; $now = (Get-ItemProperty $themes).AppsUseLightTheme; Look | Out-Null; Say "turns-dark$n"; Check ("$was" -ne "$now") "dark mode: Windows had light '$was' and has '$now'" }
     Escape; Start-Sleep 1
-    foreach ($s in @(2, "quiet"), @(3, "awake"), @(5, "tiling")) { foreach ($n in 1..2) { $was = Is $s[1]; Press "Tile($($s[0]))"; if ($s[0] -eq 5) { Start-Sleep 1 }; $now = Is $s[1]; Check ("$was" -ne "$now") "$($s[1]) went from $was to $now"
+    foreach ($s in @(2, "quiet"), @(3, "awake"), @(5, "tiling")) { foreach ($n in 1..2) { $was = Is $s[1]; Press "Tile($($s[0]))"; if ($s[0] -eq 5) { Start-Sleep 1 }; $now = Is $s[1]
+      # With Windows' own Do Not Disturb on, the tile leads to Windows' page, the only place where that ends.
+      if ($s[0] -eq 2 -and "$was" -eq "$now") { Start-Sleep 3; $own = Get-Process SystemSettings -ErrorAction SilentlyContinue; Check ([bool]$own) "Windows holds the notifications back itself: its page opened"; $own | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1; continue }
+      Check ("$was" -ne "$now") "$($s[1]) went from $was to $now"
       if ($s[0] -eq 3) { $asks = (powercfg /requests | Out-String) -match "Dockt"; Check ($asks -eq ($now -eq "1")) "awake is $now and Windows knows of it: $asks" } } }
   }
   End

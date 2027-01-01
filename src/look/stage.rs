@@ -187,6 +187,8 @@ impl Canvas {
 
     /// Ends the drawing `begin` began without showing any of it: what was drawn are layers.
     pub fn unseen(&self) -> bool {
+        // What the shadow lies under is on its way now: it comes again with the first picture that is drawn in full.
+        crate::shade::lies(self.window, Vec::new(), Default::default(), 0);
         self.arriving.set((1., 0.));
         self.begun.set(None);
         if self.veiled.replace(false) {

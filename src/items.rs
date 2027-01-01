@@ -60,7 +60,7 @@ static ALL: Mutex<Option<Vec<Own>>> = Mutex::new(None);
 
 fn all<R>(f: impl FnOnce(&mut Vec<Own>) -> R) -> R {
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
-    f(all.get_or_insert_with(|| read(&std::fs::read_to_string(file()).unwrap_or_default())))
+    f(all.get_or_insert_with(|| read(&crate::base::words_in(file()).unwrap_or_default())))
 }
 
 /// What was changed about this thing. None: nothing.
@@ -81,7 +81,7 @@ pub fn change(path: &str, with: impl FnOnce(&mut Own)) {
         }
         write(a)
     });
-    _ = std::fs::write(file(), text);
+    _ = crate::base::keep(file(), text);
 }
 
 /// The apps that are not to be on the dock.
@@ -347,6 +347,7 @@ pub fn start(path: &str) -> bool {
 pub fn launch(path: &str, words: &str, admin: bool) -> bool {
     use windows::Win32::UI::Shell::{SEE_MASK_ASYNCOK, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::core::PCWSTR;
+    let place = place_of(path);
     let (file, words, verb) = (h(path), h(words), h("runas"));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -354,6 +355,7 @@ pub fn launch(path: &str, words: &str, admin: bool) -> bool {
         lpVerb: if admin { PCWSTR(verb.as_ptr()) } else { PCWSTR::null() },
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: if words.is_empty() { PCWSTR::null() } else { PCWSTR(words.as_ptr()) },
+        lpDirectory: place.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
         nShow: 1,
         ..Default::default()
     };

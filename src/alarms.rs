@@ -36,17 +36,19 @@ fn write(all: &[Alarm]) -> String {
     all.iter().map(|a| format!("{}\t{}\t{}\t{}\t{}\r\n", a.on as u8, a.at, a.days, clean(&a.words), clean(&a.opens))).collect()
 }
 
+/// For how many minutes an alarm is still of use.
+const LATE: i64 = 10;
+
 /// Which of them ring between two looks at the clock. `from` and `to` are minutes since some Sunday at midnight, and
 /// `from` itself was already dealt with. A PC that slept through one rings it on waking, unless that is long ago: an
-/// alarm for seven in the morning is of no use at noon.
+/// alarm for every morning at seven is of no use at noon. One that rings only once is told all the same: it would
+/// otherwise stay silent today and ring tomorrow.
 fn ringing(all: &[Alarm], from: i64, to: i64) -> Vec<usize> {
-    const LATE: i64 = 10;
-    let from = from.max(to - LATE);
     let mut out = Vec::new();
-    for minute in from + 1..=to {
+    for minute in from.max(to - 1440) + 1..=to {
         let (day, at) = (minute.div_euclid(1440).rem_euclid(7), minute.rem_euclid(1440) as u32);
         for (n, a) in all.iter().enumerate() {
-            if a.on && a.at == at && (a.days == 0 || a.days >> day & 1 == 1) && !out.contains(&n) {
+            if a.on && a.at == at && (a.days == 0 || minute > to - LATE && a.days >> day & 1 == 1) && !out.contains(&n) {
                 out.push(n);
             }
         }
@@ -84,7 +86,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    f(s.get_or_insert_with(|| State { all: read(&std::fs::read_to_string(file()).unwrap_or_default()), seen: now() }))
+    f(s.get_or_insert_with(|| State { all: read(&crate::base::words_in(file()).unwrap_or_default()), seen: now() }))
 }
 
 pub fn list() -> Vec<Alarm> {
@@ -96,7 +98,7 @@ pub fn change<R>(f: impl FnOnce(&mut Vec<Alarm>) -> R) -> R {
     state(|s| {
         let out = f(&mut s.all);
         s.all.truncate(MOST);
-        _ = std::fs::write(file(), write(&s.all));
+        _ = crate::base::keep(file(), write(&s.all));
         out
     })
 }
@@ -111,11 +113,15 @@ pub fn due() -> Vec<Alarm> {
             return Vec::new();
         }
         let which = ringing(&s.all, from, now);
-        let out: Vec<Alarm> = which.iter().map(|&n| s.all[n].clone()).collect();
+        let out: Vec<Alarm> = which.iter().map(|&n| s.all[n].clone()).map(|a| {
+            // Told long after its time, it opens nothing any more.
+            let late = (now - a.at as i64).rem_euclid(1440) > LATE;
+            Alarm { opens: if late { String::new() } else { a.opens }, ..a }
+        }).collect();
         let once: Vec<usize> = which.into_iter().filter(|&n| s.all[n].days == 0).collect();
         if !once.is_empty() {
             once.into_iter().for_each(|n| s.all[n].on = false);
-            _ = std::fs::write(file(), write(&s.all));
+            _ = crate::base::keep(file(), write(&s.all));
         }
         out
     })
@@ -149,9 +155,10 @@ mod tests {
 
     #[test]
     fn after_sleep_only_what_is_still_of_use() {
-        let all = [a(420, 0)];
+        let all = [a(420, 0x7F)];
         assert_eq!(ringing(&all, 60, 425), [0]);
         assert!(ringing(&all, 60, 720).is_empty());
+        assert_eq!(ringing(&[a(420, 0)], 60, 720), [0], "the one that rings once is told");
         // Over midnight, from Saturday into Sunday.
         assert_eq!(ringing(&[a(1, 1)], 7 * 1440 - 1, 7 * 1440 + 2), [0]);
     }

@@ -5,7 +5,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{MSG, PostMessageW, SW_SHOWNORMAL, WM_KEYDOWN, WM_SYSKEYDOWN};
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 /// A window that another thread may send messages to.
@@ -88,6 +88,41 @@ pub fn filmed() -> bool {
     *FILMED.get_or_init(|| std::env::var("DOCKT_FILM").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
 }
 
+/// How far the wheel was turned, in its clicks: a touchpad sends many small parts of one.
+pub fn rolled(w: WPARAM) -> f32 {
+    (w.0 >> 16) as i16 as f32 / 120.
+}
+
+thread_local!(static REPEATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+/// Told of every message before it is handed out: whether it is a key that is still held and comes once more.
+pub fn hear_key(m: &MSG) {
+    if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        REPEATS.set(m.lParam.0 >> 30 & 1 == 1);
+    }
+}
+
+/// The key that is being heard is held, not pressed anew: what does something once does it once.
+pub fn repeats() -> bool {
+    REPEATS.get()
+}
+
+/// The whole clicks the wheel was turned, for what goes step by step. The small parts of a touchpad are added up until
+/// they make one; a rest, or the other way, begins anew.
+pub fn clicks(w: WPARAM) -> i32 {
+    static REST: std::sync::Mutex<(i32, u64)> = std::sync::Mutex::new((0, 0));
+    let Ok(mut rest) = REST.lock() else { return 0 };
+    let (by, now) = ((w.0 >> 16) as i16 as i32, ticks());
+    rest.0 = added(if now.saturating_sub(rest.1) > 400 { 0 } else { rest.0 }, by);
+    rest.1 = now;
+    let whole = rest.0 / 120;
+    rest.0 %= 120;
+    whole
+}
+
+fn added(rest: i32, by: i32) -> i32 {
+    if rest.signum() * by.signum() < 0 { by } else { rest + by }
+}
+
 pub fn ticks() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     // For looking at what moves, a test can let time pass more slowly (DOCKT_SLOW=6: six times slower).
@@ -113,6 +148,12 @@ pub fn pressed() -> bool {
 pub fn demo() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("DOCKT_DEMO").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
+}
+
+/// For the test that presses everything: the PC is not locked, darkened or shut down under it.
+pub fn harmless() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DOCKT_HARMLESS").is_ok() && std::env::var("DOCKT_FOLDER").is_ok())
 }
 
 /// A made-up cover for the test pictures: a sunset over dunes, drawn here.
@@ -154,6 +195,42 @@ pub struct Picture {
 
 pub fn join(folder: &str, name: &str) -> String {
     if folder.ends_with('\\') { format!("{folder}{name}") } else { format!("{folder}\\{name}") }
+}
+
+/// Reads a file of our own. One that is there but cannot be opened this very moment (a virus scanner or a backup has its
+/// hands on it) is tried again: taken for missing, what is in it would be written over.
+pub fn words_in(file: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    bytes_in(file).map(|b| String::from_utf8(b).unwrap_or_else(|b| String::from_utf8_lossy(b.as_bytes()).into_owned()))
+}
+
+pub fn bytes_in(file: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+    patient(|| std::fs::read(file.as_ref()))
+}
+
+/// Up to a tenth of a second, and only where another program holds the file.
+fn patient<R>(what: impl Fn() -> std::io::Result<R>) -> std::io::Result<R> {
+    for _ in 0..7 {
+        match what() {
+            // 5: not allowed, 32: in use by another, 33: a part of it is locked.
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => std::thread::sleep(std::time::Duration::from_millis(15)),
+            other => return other,
+        }
+    }
+    what()
+}
+
+/// Writes a file beside its place and then puts it there: whoever reads it never finds half of it, and on a full disk the
+/// old one stays.
+pub fn keep(file: impl AsRef<std::path::Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let file = file.as_ref();
+    let mut beside = file.as_os_str().to_owned();
+    beside.push(format!(".{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let done = std::fs::write(&beside, text.as_ref()).and_then(|_| patient(|| std::fs::rename(&beside, file)));
+    if done.is_err() {
+        _ = std::fs::remove_file(&beside);
+    }
+    done
 }
 
 /// The last part of a path.
@@ -219,13 +296,54 @@ pub fn open(file: &str, arguments: &str) -> bool {
     run(file, arguments)
 }
 
+/// The folder a program is started in: its own, as the File Explorer does it. Some look for their files where they are
+/// started, and Dockt itself often stands in a folder of Windows.
+pub fn place_of(file: &str) -> Option<windows::core::HSTRING> {
+    // A folder in the network may be away, and asking for it would take long.
+    let own = std::path::Path::new(file);
+    let place = (!file.starts_with("\\\\") && own.is_absolute() && own.is_file()).then(|| own.parent().map(|p| p.to_string_lossy().into_owned())).flatten();
+    // A terminal and the like begin where the person has their things.
+    place.or_else(|| std::env::var("USERPROFILE").ok()).map(|p| h(&p))
+}
+
+/// Something new was installed, or a variable was changed: what is started from here on gets the variables of now, as
+/// from the taskbar of Windows. Without this it would get those of the moment Dockt was started.
+pub fn variables_anew() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
+    use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock, SetEnvironmentVariableW};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token).is_err() {
+            return;
+        }
+        let mut block = std::ptr::null_mut();
+        if CreateEnvironmentBlock(&mut block, Some(token), false).is_ok() && !block.is_null() {
+            let mut at = block as *const u16;
+            while *at != 0 {
+                let line = PCWSTR(at).to_string().unwrap_or_default();
+                at = at.add(PCWSTR(at).len() + 1);
+                // The first letter may be a "=": such lines are Windows' own.
+                if let Some((name, value)) = line.split_once('=').filter(|l| !l.0.is_empty()) {
+                    _ = SetEnvironmentVariableW(PCWSTR(h(name).as_ptr()), PCWSTR(h(value).as_ptr()));
+                }
+            }
+            _ = DestroyEnvironmentBlock(block);
+        }
+        _ = CloseHandle(token);
+    }
+}
+
 fn run(file: &str, arguments: &str) -> bool {
+    let place = place_of(file);
     let (file, arguments) = (h(file), h(arguments));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_ASYNCOK | SEE_MASK_FLAG_LOG_USAGE | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: if arguments.is_empty() { PCWSTR::null() } else { PCWSTR(arguments.as_ptr()) },
+        lpDirectory: place.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -265,8 +383,26 @@ pub fn come_here(window: HWND) -> Screen {
         if now.left < a.left || now.left >= a.right || now.top < a.top || now.top >= a.bottom {
             _ = SetWindowPos(window, None, a.left + 8, a.top + 8, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        settle(window, a.left + 8, a.top + 8);
     }
     screen
+}
+
+/// The window has the letters and lines of the screen this place is on. (Hidden ones miss it when that screen's scale is
+/// changed, or when they were last on another one.)
+pub fn settle(window: HWND, x: i32, y: i32) {
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::*};
+    let (mut dpi, mut other, mut now) = (96, 96, RECT::default());
+    unsafe {
+        if GetDpiForMonitor(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi, &mut other).is_err() || GetDpiForWindow(window) == dpi {
+            return;
+        }
+        _ = GetWindowRect(window, &mut now);
+        // To the same place would be no movement at all.
+        let x = x + ((now.left, now.top) == (x, y)) as i32;
+        _ = SetWindowPos(window, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 
 // ---------------------------------------------------------------- the registry, only the person's own part
@@ -347,5 +483,42 @@ pub fn await_desktop() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Holds a value between two others like `clamp`, but never stops the program when the two have crossed, which happens
+/// where something has less room than it needs, or by the last digit of a sum. Then the upper one counts.
+pub trait Between {
+    fn between(self, least: Self, most: Self) -> Self;
+}
+
+impl Between for f32 {
+    fn between(self, least: f32, most: f32) -> f32 {
+        self.max(least).min(most)
+    }
+}
+
+impl Between for i32 {
+    fn between(self, least: i32, most: i32) -> i32 {
+        self.max(least).min(most)
+    }
+}
+
+/// The mouse has left the window. Only told to one that asked for it with `leaves`, once for each time it was asked.
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Asks Windows to tell this window when the mouse leaves it, so that nothing on it stays lit then.
+pub fn leaves(window: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+    let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+    unsafe { _ = TrackMouseEvent(&mut track) };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn small_parts_of_the_wheel_make_a_click() {
+        assert_eq!((0..10).fold(0, |rest, _| super::added(rest, 12)), 120);
+        assert_eq!(super::added(90, -30), -30);
     }
 }

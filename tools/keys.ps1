@@ -11,6 +11,8 @@ public static class K {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  public static bool Answers(IntPtr h, uint wait) { IntPtr r; return SendMessageTimeoutW(h, 0, IntPtr.Zero, IntPtr.Zero, 0, wait, out r) != IntPtr.Zero; }
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   public static string Name() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); try { return System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch { return "nothing"; } }
 }
@@ -69,6 +71,9 @@ Away
 # Kept's very first window takes a fresh machine a while: that is Kept's own start, so it is waited for before anything is judged.
 With 0x45; $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt 90 -and @(Others) -notcontains "Kept") { Start-Sleep 1 }; "Kept's first window after $([int]$w.Elapsed.TotalSeconds) s"
 Get-Process Kept -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3
+# The same for the first picture of the search: this machine has no graphics card, and drawing it with everything just installed
+# has taken it up to fifteen seconds. Keys pressed meanwhile are not lost, but they come too late to be judged one by one.
+With 0x53; $w = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 2; $there = [K]::Answers([K]::FindWindowW("DocktFind", [NullString]::Value), 60000); "the search first answers after $([int]$w.Elapsed.TotalMilliseconds) ms: $there"; Away
 foreach ($round in 1..$Rounds) {
   "round $round"
   With 0x45; foreach ($n in 1..5) { Start-Sleep 3; if ($n -gt 1 -or $round -gt 1) { if (@(Others) -contains "Kept") { break } } } # its first window takes a slow machine a while
@@ -99,5 +104,6 @@ foreach ($round in 1..$Rounds) {
 }
 Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 3
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$script:bad FAILED"
 exit $script:bad

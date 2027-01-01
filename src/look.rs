@@ -992,6 +992,22 @@ fn shared_device(factory: &ID2D1Factory1) -> Result<(ID3D11Device, ID2D1Device)>
     }
 }
 
+/// The graphics card was taken away (its driver was renewed or hung, or the PC slept) and with it every picture that stood
+/// still: all windows let go of what they kept and paint themselves anew. `all`: also when nothing seems to be wrong.
+pub fn revive(all: bool) {
+    if !all && DEVICE.with(|d| d.borrow().as_ref().is_none_or(|d| unsafe { d.0.GetDeviceRemovedReason() }.is_ok())) {
+        return;
+    }
+    DEVICE.with(|d| *d.borrow_mut() = None);
+    KNOWN.with(|k| {
+        let Ok(mut k) = k.try_borrow_mut() else { return };
+        for (window, _, empty) in k.iter_mut() {
+            _ = empty();
+            unsafe { _ = InvalidateRect(Some(HWND(*window as _)), None, false) };
+        }
+    });
+}
+
 /// Now and then: a window that has been hidden for a while gives back everything it keeps for drawing. It is made anew
 /// when the window is next shown, within its first picture.
 pub fn rest() {
@@ -1307,6 +1323,8 @@ impl Canvas {
         *self.brush.borrow_mut() = None;
         self.asides.borrow_mut().clear();
         *self.wall.borrow_mut() = None;
+        // It belongs to the card that is gone: kept, every later picture would fail because of it.
+        *self.behind.borrow_mut() = None;
         self.panes.borrow_mut().clear();
         self.moons.borrow_mut().clear();
         *self.grain.borrow_mut() = None;
@@ -1318,6 +1336,18 @@ impl Canvas {
     /// Draws all smaller or larger by this much from the next `resize` on: 1 is as the screen says.
     pub fn fit(&self, by: f32) {
         self.fit.set(by.clamp(0.25, 3.));
+    }
+
+    /// How much smaller or larger than usual all is drawn.
+    pub fn size_now(&self) -> f32 {
+        self.fit.get()
+    }
+
+    /// A window nobody sees learns that its screen shows things larger or smaller only when it is moved: what is measured
+    /// before that would be cut off or lost in too much room. Its place comes right after this.
+    pub fn settle(&self, x: i32, y: i32) {
+        crate::base::settle(self.window, x, y);
+        self.resize();
     }
 
     pub fn resize(&self) {
@@ -1664,7 +1694,10 @@ impl Canvas {
                 b.clone()
             }
             None => {
-                let b = unsafe { t.CreateSolidColorBrush(&color, None) }.expect("a brush");
+                // A card that has just been taken away gives none. One from elsewhere makes this picture fail, and the next is
+                // painted with a new card.
+                let elsewhere = || unsafe { self.factory.CreateDCRenderTarget(&Default::default()).and_then(|t| t.CreateSolidColorBrush(&color, None)) };
+                let b = unsafe { t.CreateSolidColorBrush(&color, None) }.or_else(|_| elsewhere()).expect("a brush");
                 *slot = Some(b.clone());
                 b
             }
@@ -1766,6 +1799,15 @@ impl Canvas {
     /// the foot, 2 about the middle.
     pub fn carry(&self, born: u64, gone: u64, edge: usize, long: f32) {
         if !self.carried_here() {
+            // Motion was just switched off: the compositor may still hold the last way out, and nothing would be seen.
+            if self.carried.take().is_some() && let Surface::Composed(c) = &*self.surface.borrow() {
+                unsafe {
+                    _ = c.sized.SetScaleX2(1.);
+                    _ = c.sized.SetScaleY2(1.);
+                    _ = c.clear.SetOpacity2(1.);
+                    _ = c._keep.0.Commit();
+                }
+            }
             let much = if gone > 0 { crate::rules::left(ticks() - gone) } else { crate::rules::ease((ticks() - born) as f32 / long) };
             return if edge == 2 { self.grow_mid(much) } else { self.grow_from(much, edge == 0) };
         }
@@ -2088,7 +2130,7 @@ impl Canvas {
         self.behind_at.set(Some((at.left, at.top)));
         *self.coming.borrow_mut() = None;
         let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
-        if let Some(taken) = take(at, self.scale(), self.own_rows.get(), self.drops.get(), self.far(), kept, &[]) {
+        if let Some(taken) = take(at, self.scale(), self.own_reach(at), self.drops.get(), self.far(), kept, &[]) {
             self.put(taken);
         }
         let took = began.elapsed().as_micros() as u64;
@@ -2097,10 +2139,27 @@ impl Canvas {
         *s = (s.0 + 1, s.1 + took, s.2.max(took));
     }
 
+    /// How many rows at the top of that part show this window itself and the shadow beneath it, which must not be seen
+    /// through its glass either.
+    fn own_reach(&self, at: RECT) -> usize {
+        let (own, soft) = (self.own_rows.get(), self.soft());
+        if own == 0 || !self.shaded.get() || soft.a <= 0. {
+            return own;
+        }
+        (own + (soft.y + soft.blur).ceil().max(0.) as usize).min((at.bottom - at.top).max(0) as usize / 2).max(own)
+    }
+
+    /// The shadow under this window. The room under a bar at the edge of the screen is small: neither far down nor wider
+    /// than a finger.
+    fn soft(&self) -> crate::shade::Soft {
+        let (k, s) = (self.scale(), self.style_now.get().shadow);
+        crate::shade::Soft { y: s.y.min(8.) * k, blur: s.blur.clamp(10., 30.) * k, a: s.a }
+    }
+
     /// The same beside the drawing, so that nothing that moves stands still for it. The panes that will be needed first
     /// (their place, how round) are made there too. `awaits` tells when it is there.
     pub fn snap_soon(&self, at: RECT, first: &[(Rect, f32)], dark: bool) {
-        let (scale, own, drops, far) = (self.scale(), self.own_rows.get(), self.drops.get(), self.far());
+        let (scale, own, drops, far) = (self.scale(), self.own_reach(at), self.drops.get(), self.far());
         let first: Vec<Made> = if drops { first.iter().map(|(r, round)| self.keyed(*r, *round, dark, (at.left, at.top), 0).0).collect() } else { Vec::new() };
         let (give, get) = std::sync::mpsc::channel();
         *self.coming.borrow_mut() = Some((get, ticks()));
@@ -2568,9 +2627,7 @@ impl Canvas {
         let name = String::from_utf16_lossy(&name[..n]);
         // The settings show styles in small, widgets lie on the desktop itself, and a page within the notch is part of it.
         let none = !self.shaded.get() || matches!(name.as_str(), "DocktEdit" | "DocktDesk" | "DocktWalls" | "DocktHandle" | "DocktGlide") || name == "DocktSheet" && crate::sheet::within();
-        let (k, s) = (self.scale(), self.style_now.get().shadow);
-        // The room under a bar at the edge of the screen is small: neither far down nor wider than a finger.
-        let soft = crate::shade::Soft { y: s.y.min(8.) * k, blur: s.blur.clamp(10., 30.) * k, a: s.a };
+        let (k, soft) = (self.scale(), self.soft());
         let shapes = if none { Vec::new() } else { lying.into_iter().map(|(r, round)| [r.l * k, r.t * k, r.r * k, r.b * k, round * k]).collect() };
         crate::shade::lies(self.window, shapes, soft, wait);
     }

@@ -30,6 +30,15 @@ pub fn does(what: &str, folder: &str, paths: &[String]) -> bool {
         // Its questions are to be seen in front.
         _ = AllowSetForegroundWindow(process);
         let text: Vec<u16> = format!("{what}\n{folder}\n{}", paths.join("\n")).encode_utf16().collect();
+        // The very same once more within a moment is the same wish heard twice: it is being done already.
+        static LAST: std::sync::Mutex<(u64, Vec<u16>)> = std::sync::Mutex::new((0, Vec::new()));
+        let now = crate::base::ticks();
+        if let Ok(last) = LAST.lock()
+            && last.1 == text
+            && now.saturating_sub(last.0) < 1500
+        {
+            return true;
+        }
         let about = COPYDATASTRUCT { dwData: 2, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
         let mut answer = 0usize;
         // Its window can be there before the answer.
@@ -39,6 +48,9 @@ pub fn does(what: &str, folder: &str, paths: &[String]) -> bool {
         let took = if sent.0 == 0 { GetLastError() == ERROR_TIMEOUT && !IsHungAppWindow(home).as_bool() } else { answer == 2 };
         if took {
             TOOK.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut last) = LAST.lock() {
+                *last = (now, text);
+            }
         }
         took
     }

@@ -33,7 +33,7 @@ function Click { [L]::mouse_event(2, 0, 0, 0, $none); Start-Sleep -Milliseconds 
 function Zone($name, $what) { (State) -match "^zone $name $([regex]::Escape($what)) " | Select-Object -First 1 }
 # Presses what a card shows under this name. A thing that shows only under the mouse is looked for again once it is there.
 function Press($name, $what) { $z = Zone $name $what; if (-not $z) { Check $false "${name}: there is no $what"; return }; $p = $z -split " "; To ([int]$p[4]) ([int]$p[5]); Click }
-function Write-Keys($t) { [Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 300 }
+function Write-Keys($t) { try { [Windows.Forms.SendKeys]::SendWait($t) } catch { "keys ${t}: $($_.Exception.InnerException)" }; Start-Sleep -Milliseconds 300 }
 function File($name) { Get-Content "$env:DOCKT_FOLDER\$name" -Raw -Encoding utf8 -ErrorAction SilentlyContinue }
 function Clear-Way { foreach ($i in 1..2) { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 900 } }
 # No two nearer than the gap, neighbours exactly at it.
@@ -99,6 +99,10 @@ Press "stopwatch" "Start 1"; Start-Sleep -Milliseconds 700; Press "stopwatch" "L
 Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-hours" 1140 400 420 220; Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-days" 1140 400 420 220; Press "weather" "Face 0"; Press "weather" "City 0"; Write-Keys "Jed"; Say "weather-city" 1140 400 420 220; Write-Keys "{ESC}"; Press "weather" "Town 1"; Start-Sleep 1; Check ((File "settings.txt") -match "town=(?!Riyadh)") "the town is changed on the card: $(((File 'settings.txt') -split "`r`n") -match '^town=')"
 Press "pc" "Page 1"; Start-Sleep 3; Say "pc" 1140 600 420 220; Check ((State) -match "^zone pc App 0 ") "the PC says what uses it most"; Press "pc" "Back 0"
 Press "notes" "Note 0"; Write-Keys "^{END}{ENTER}Ask about lids."; Check ((File "note.txt") -match "after.`r`nAsk about lids") "a note is written: $((File 'note.txt') -replace "`r`n", ' / ')"; Say "notes" 800 40 420 420
+Write-Keys "^ax"; Check ((File "note.txt").Trim() -eq "x") "all of it written over by one letter: $((File 'note.txt'))"
+Write-Keys "^z"; Check ((File "note.txt") -match "after.`r`nAsk about lids") "Ctrl+Z brings the note back: $((File 'note.txt') -replace "`r`n", ' / ')"
+Write-Keys "^y"; Check ((File "note.txt").Trim() -eq "x") "Ctrl+Y goes forward again"; Write-Keys "^z"
+Set-Clipboard "Ideas`r`n$([char]0x0641)$([char]0x0643)$([char]0x0631)$([char]0x0629) $([char]0x062C)$([char]0x062F)$([char]0x064A)$([char]0x062F)$([char]0x0629)`r`nThird"; [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 400; "on the clipboard: $((Get-Clipboard) -join ' / ')"; Write-Keys "^a"; Write-Keys "^v"; if ((File "note.txt") -notmatch "Third") { Start-Sleep 1; Write-Keys "^a"; Write-Keys "^v" }; Check (@((File "note.txt").Trim() -split "`r`n").Count -eq 3 -and (File "note.txt") -match "Third") "what is pasted keeps its lines"; Say "notes-mixed" 800 40 420 420
 Press "world" "Face 0"; Press "world" "Zone 9"; Check ((File "world.txt") -match "Tokyo") "a town is chosen for the clocks"; Say "cities" 800 400 420 220; Press "world" "Back 0"
 Say "answered"; End
 }
@@ -166,4 +170,5 @@ foreach ($style in "Windows", "Liquid Glass", "Kashkool", "Arabic") {
 }
 }
 
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

@@ -14,7 +14,12 @@ pub fn read(list: &str) -> Vec<String> {
     if let Some(k) = kept.iter().find(|k| k.0 == list && ticks().saturating_sub(k.1) < 1000) {
         return k.2.clone();
     }
-    let bytes = std::fs::read(join(&folder(), list)).unwrap_or_default();
+    let bytes = match crate::base::bytes_in(join(&folder(), list)) {
+        Ok(bytes) => bytes,
+        // Another program holds it: what was read last still stands.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound && let Some(k) = kept.iter().find(|k| k.0 == list) => return k.2.clone(),
+        Err(_) => Vec::new(),
+    };
     let lines: Vec<String> = String::from_utf8_lossy(&bytes).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     kept.retain(|k| k.0 != list);
     kept.push((list.into(), ticks(), lines.clone()));
@@ -22,7 +27,7 @@ pub fn read(list: &str) -> Vec<String> {
 }
 
 fn write(list: &str, lines: &[String]) {
-    _ = std::fs::write(join(&folder(), list), lines.join("\r\n"));
+    _ = crate::base::keep(join(&folder(), list), lines.join("\r\n"));
     KEPT.lock().unwrap().retain(|k| k.0 != list);
 }
 
@@ -38,6 +43,17 @@ pub fn add(list: &str, line: &str) {
         lines.push(line);
         write(list, &lines);
     }
+}
+
+/// Several lines on the clipboard become as many tasks. False: it is only one, or nothing.
+pub fn add_pasted() -> bool {
+    let text = crate::field::pasted_lines();
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).take(100).collect();
+    if lines.len() < 2 {
+        return false;
+    }
+    lines.iter().for_each(|l| add(TODO, l));
+    true
 }
 
 pub fn remove(list: &str, index: usize) {
@@ -108,7 +124,9 @@ pub fn reword(line: usize, words: &str) {
     let words = words.trim().replace(['\r', '\n'], " ");
     let mut lines = read(TODO);
     let Some(l) = lines.get(line) else { return };
-    if words.is_empty() {
+    // The same thing stands there already: it is not there twice.
+    let twice = lines.iter().enumerate().any(|(n, l)| n != line && l.strip_prefix(DONE).unwrap_or(l) == words);
+    if words.is_empty() || twice {
         lines.remove(line);
     } else {
         lines[line] = if l.starts_with(DONE) { format!("{DONE}{words}") } else { words };
@@ -151,24 +169,51 @@ pub fn off_day(line: usize) {
     remove(DAYS, line);
 }
 
+/// Which half of the day a word after the hour means, in English and in Arabic with or without its small marks: what the
+/// hour of twelve becomes. None: the word is not about the time.
+fn half_of(word: &str, hour: u32) -> Option<u32> {
+    let word = crate::words::letters(word).to_lowercase();
+    let (early, late) = (hour % 12, hour % 12 + 12);
+    Some(match word.trim_end_matches('.') {
+        "am" | "a.m" | "ص" | "صباحا" | "الصباح" | "صباح" | "الصبح" | "فجرا" | "الفجر" => early,
+        "pm" | "p.m" | "م" | "مساء" | "مساءا" | "المساء" | "عصرا" | "العصر" => late,
+        // Noon is 12, and 11 comes before it.
+        "ظهرا" | "الظهر" => if hour == 11 { early } else { late },
+        // After midnight the night goes on.
+        "ليلا" | "الليل" => if hour == 12 || hour < 5 { early } else { late },
+        _ => return None,
+    })
+}
+
 /// A time at the start of what was written, in minutes, and the words after it: "14:30 Call", "9 am Call", "9:15pm",
-/// "2:30 م".
+/// "2:30 م", "٧:١٥ مساءً", "at 5 dinner", "الساعة 5 العشاء".
 pub fn time_of(words: &str) -> Option<(u32, &str)> {
     let words = words.trim();
-    let end = words.find(|c: char| !c.is_ascii_digit()).unwrap_or(words.len());
-    let mut hour: u32 = words.get(..end)?.parse().ok()?;
+    // Said to be a time: then the hour alone is enough.
+    let (words, told) = ["at ", "الساعة ", "الساعه "].iter().find_map(|w| words.get(..w.len()).filter(|s| s.to_lowercase() == *w).map(|s| (words[s.len()..].trim_start(), true))).unwrap_or((words, false));
+    let number = |text: &str| {
+        let end = text.find(|c: char| !matches!(c, '0'..='9' | '٠'..='٩' | '۰'..='۹')).unwrap_or(text.len());
+        (crate::words::figures(&text[..end]), end)
+    };
+    let (figures, end) = number(words);
+    let mut hour: u32 = figures.parse().ok()?;
     let (mut rest, mut minute, mut sure) = (&words[end..], 0, false);
     if let Some(after) = rest.strip_prefix(':') {
-        minute = after.get(..2)?.parse().ok()?;
-        (rest, sure) = (&after[2..], true);
-    }
-    let low = rest.trim_start().to_lowercase();
-    for (half, more) in [("am", 0), ("pm", 12), ("ص", 0), ("م", 12)] {
-        if low.starts_with(half) && !low[2..].starts_with(|c: char| c.is_alphanumeric()) && (1..=12).contains(&hour) {
-            (hour, sure) = (hour % 12 + more, true);
-            rest = &rest.trim_start()[2..];
-            break;
+        let (figures, end) = number(after);
+        if figures.len() != 2 {
+            return None;
         }
+        (minute, rest, sure) = (figures.parse().ok()?, &after[end..], true);
+    }
+    let next = rest.trim_start();
+    let end = next.find(char::is_whitespace).unwrap_or(next.len());
+    if (1..=12).contains(&hour)
+        && let Some(is) = half_of(&next[..end], hour)
+    {
+        (hour, rest, sure) = (is, &next[end..], true);
+    } else if told && !sure {
+        // "at 5" is in the afternoon: nobody means the one before the morning.
+        (hour, sure) = (if (1..7).contains(&hour) { hour + 12 } else { hour }, true);
     }
     (sure && hour < 24 && minute < 60 && !rest.starts_with(|c: char| c.is_alphanumeric())).then(|| (hour * 60 + minute, rest.trim()))
 }
@@ -179,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_time_at_the_start_is_read() {
-        for (words, is) in [("14:30 Call", Some((870, "Call"))), ("9 am Call", Some((540, "Call"))), ("9:15pm", Some((1275, ""))), ("12 am x", Some((0, "x"))), ("12pm", Some((720, ""))), ("3 eggs", None), ("5 amber lamps", None), ("25:00 no", None), ("Call at 9", None), ("9:5", None), ("7:30 مكالمة", Some((450, "مكالمة"))), ("2:30 م اتصال", Some((870, "اتصال"))), ("2:30 PM Call", Some((870, "Call"))), ("", None)] {
+        for (words, is) in [("14:30 Call", Some((870, "Call"))), ("9 am Call", Some((540, "Call"))), ("9:15pm", Some((1275, ""))), ("12 am x", Some((0, "x"))), ("12pm", Some((720, ""))), ("3 eggs", None), ("5 amber lamps", None), ("25:00 no", None), ("Call at 9", None), ("9:5", None), ("7:30 مكالمة", Some((450, "مكالمة"))), ("2:30 م اتصال", Some((870, "اتصال"))), ("2:30 PM Call", Some((870, "Call"))), ("7:15 مساءً موعد", Some((1155, "موعد"))), ("٧:١٥ مساء موعد", Some((1155, "موعد"))), ("٩ ص تذوّق", Some((540, "تذوّق"))), ("١٤:٤٥ مراجعة", Some((885, "مراجعة"))), ("8 صباحًا قهوة", Some((480, "قهوة"))), ("١٢ ظهرًا غداء", Some((720, "غداء"))), ("1 ليلا نوم", Some((60, "نوم"))), ("11 ليلًا", Some((1380, ""))), ("الساعة 5 العشاء", Some((1020, "العشاء"))), ("الساعة ٥:٣٠ مساءً لقاء", Some((1050, "لقاء"))), ("at 5 dinner", Some((1020, "dinner"))), ("At 9 call", Some((540, "call"))), ("at home", None), ("3 p.m. tea", Some((900, "tea"))), ("٣ بيضات", None), ("", None)] {
             assert_eq!(time_of(words), is, "{words}");
         }
     }

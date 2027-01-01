@@ -80,7 +80,7 @@ fn write(o: &Own) -> String {
 
 fn with<R>(f: impl FnOnce(&mut Vec<Own>) -> R) -> R {
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
-    f(all.get_or_insert_with(|| (0..MOST).map(|n| if n == 0 { Own::default() } else { read(&std::fs::read_to_string(file(n)).unwrap_or_default()) }).collect()))
+    f(all.get_or_insert_with(|| (0..MOST).map(|n| if n == 0 { Own::default() } else { read(&crate::base::words_in(file(n)).unwrap_or_default()) }).collect()))
 }
 
 /// The dock with this number; the first one (0) keeps its things in the settings.
@@ -94,7 +94,7 @@ pub fn change(n: usize, how: impl FnOnce(&mut Own)) {
         let before = o.clone();
         how(o);
         if *o != before {
-            _ = std::fs::write(file(n), write(o));
+            _ = crate::base::keep(file(n), write(o));
         }
     });
 }

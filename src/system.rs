@@ -70,7 +70,7 @@ fn address() -> [u8; 4] {
     found().unwrap_or_default()
 }
 
-fn bin() -> u64 {
+pub fn bin() -> u64 {
     let mut info = windows::Win32::UI::Shell::SHQUERYRBINFO { cbSize: size_of::<windows::Win32::UI::Shell::SHQUERYRBINFO>() as u32, ..Default::default() };
     unsafe { _ = windows::Win32::UI::Shell::SHQueryRecycleBinW(None, &mut info) }
     info.i64NumItems.max(0) as u64
@@ -293,9 +293,47 @@ pub fn set_power_mode(mode: usize) -> bool {
     }
 }
 
-/// How bright the main screen is, 0 to 100, asked from the screen itself over its cable. None: it does not say.
-/// Slow (a part of a second): never on the thread that draws.
+/// Whether the main screen is the one built into a laptop.
+fn built_in() -> bool {
+    use windows::Win32::Devices::Display::*;
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let mut about = MONITORINFOEXW::default();
+        about.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut about.monitorInfo).as_bool() {
+            return false;
+        }
+        let (mut paths, mut modes) = (0u32, 0u32);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes).is_err() {
+            return false;
+        }
+        let (mut path, mut mode) = (vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize]);
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None).is_err() {
+            return false;
+        }
+        path.iter().take(paths as usize).filter(|p| matches!(p.targetInfo.outputTechnology.0, i32::MIN | 6 | 11 | 13)).any(|p| {
+            let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+            DisplayConfigGetDeviceInfo(&mut name.header) == 0 && name.viewGdiDeviceName == about.szDevice
+        })
+    }
+}
+
+/// How bright the main screen is, 0 to 100; with `set` it is set first. The screen of a laptop is asked through Windows,
+/// any other one itself over its cable. None: it does not say. Slow (a part of a second): never on the thread that draws.
 pub fn brightness(set: Option<u32>) -> Option<u32> {
+    if built_in()
+        && let Some(now) = own_brightness(set)
+    {
+        if set.is_some() {
+            crate::pop::lit(now);
+        }
+        return Some(now);
+    }
+    by_cable(set)
+}
+
+fn by_cable(set: Option<u32>) -> Option<u32> {
     if crate::base::demo() {
         return Some(set.unwrap_or(70));
     }
@@ -330,7 +368,7 @@ pub fn brightness(set: Option<u32>) -> Option<u32> {
                     now = to;
                 }
             }
-            out = Some((now - least) * 100 / (most - least));
+            out = Some((now.saturating_sub(least) * 100 / (most - least)).min(100));
         }
         free(n, all.as_mut_ptr());
         out
@@ -520,6 +558,28 @@ fn ramps_lie() -> bool {
         let before = u16::from_le_bytes([was[1400], was[1401]]) as f32;
         ramp(screen, None).is_some_and(|now| (now[700] as f32) < before * 0.9)
     })
+}
+
+/// Puts the PC to sleep. Asked for directly: by way of rundll32 it would hibernate wherever that is switched on. Newer
+/// laptops know no such sleep and refuse: they sleep by themselves as soon as their screen is off.
+pub fn sleep() {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::Security::*;
+    use windows::Win32::System::Threading::*;
+    std::thread::spawn(|| unsafe {
+        let mut own = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut own).is_ok() {
+            let mut may = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+            may.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut may.Privileges[0].Luid).is_ok() {
+                _ = AdjustTokenPrivileges(own, false, Some(&may), 0, None, None);
+            }
+            _ = CloseHandle(own);
+        }
+        if windows::Win32::System::Power::SetSuspendState(0, 0, 0) == 0 {
+            crate::corners::act(7);
+        }
+    });
 }
 
 /// The night light as the person switches it: it is remembered, so it is there again after a new start.
@@ -1017,6 +1077,23 @@ pub fn keyboard() -> u16 {
         0 => unsafe { GetKeyboardLayout(0).0 as usize as u16 },
         last => last,
     }
+}
+
+/// The letter this key writes in the language the keyboard writes now, in small. None: it writes no letter.
+pub fn letter(key: u32) -> Option<char> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyExW};
+    let said = unsafe { MapVirtualKeyExW(key, MAPVK_VK_TO_CHAR, Some(writing().1)) };
+    // The highest bit says that it only waits for the next key.
+    char::from_u32(said & 0x7FFF_FFFF).filter(|c| said >> 31 == 0 && c.is_alphabetic()).and_then(|c| c.to_lowercase().next())
+}
+
+/// The day a week begins with, as Windows is set: 0 is Sunday, 1 Monday, 6 Saturday.
+pub fn week_begins() -> i64 {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
+    let mut says = [0u16; 4];
+    // Windows counts from Monday.
+    let n = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut says)) };
+    if n > 0 && (0x30..0x37).contains(&says[0]) { (says[0] as i64 - 0x30 + 1) % 7 } else { 0 }
 }
 
 /// Its short name, as people know it from the keys: EN, FR, and for Arabic its own letter.

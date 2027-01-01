@@ -75,7 +75,7 @@ pub(super) struct Ways {
     /// The further dock that is worked on.
     dock: usize,
     /// What was pressed once and is done when it is pressed again.
-    sure: Option<Tap>,
+    pub(super) sure: Option<Tap>,
     said: Option<&'static str>,
 }
 
@@ -128,6 +128,7 @@ impl Edit {
             self.canvas.text(if typed.is_empty() { hint } else { &typed }, room, Font::Body, if typed.is_empty() { look.faint } else { look.text });
         }
         self.zones.push((field, Hit::Other(n)));
+        self.walk.about.push((Hit::Other(n), crate::speak::Kind::Line, words.into(), String::new(), on));
     }
 
     /// Everything about these groups of ways, one under the other.
@@ -566,7 +567,7 @@ impl Edit {
             }
             Tap::Alarm(n) => self.wake(n),
             Tap::Ring(n) => {
-                alarms::change(|all| all[n].on = !all[n].on);
+                alarms::change(|all| if let Some(a) = all.get_mut(n) { a.on = !a.on });
             }
             Tap::Another => {
                 let n = alarms::change(|all| {
@@ -676,6 +677,13 @@ impl Edit {
 
     /// Something was typed into a line of these pages: kept with every letter.
     pub(super) fn typed_way(&mut self) {
+        // A style's name has room for 40 letters: the rest would be gone when it is kept.
+        const STYLE_NAME: usize = 4;
+        if self.focus == STYLE_NAME + 1
+            && let Some((at, _)) = self.other[STYLE_NAME].char_indices().nth(40)
+        {
+            self.other[STYLE_NAME].truncate(at);
+        }
         let Some(n) = self.focus.checked_sub(1).filter(|n| matches!(*n, NAME | WORDS | SAYS)) else { return };
         let typed = self.other[n].clone();
         match n {

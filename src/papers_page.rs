@@ -20,6 +20,9 @@ pub enum Tap {
     Live,
 }
 
+/// What is told when the person's own wallpaper could not come back.
+pub const GONE: usize = 9;
+
 #[derive(Default)]
 pub struct Papers {
     all: Vec<Wall>,
@@ -30,6 +33,8 @@ pub struct Papers {
     on: Option<usize>,
     busy: Option<usize>,
     back: bool,
+    /// The person's own could not come back.
+    pub gone: bool,
     /// Looked at since the page was turned to.
     seen: u64,
 }
@@ -51,6 +56,7 @@ impl Edit {
         if self.papers.seen != self.turned.max(self.born) {
             self.papers.seen = self.turned.max(self.born);
             self.papers.all = crate::walls::own_ones();
+            self.papers.gone = false;
             self.papers_look();
         }
         let wide = (RIGHT - LEFT - APART * (ACROSS - 1) as f32) / ACROSS as f32;
@@ -69,7 +75,7 @@ impl Edit {
         let styles = crate::scenes::SCENES.len() * 2;
         let round = if self.square { 0. } else { rules::CARD };
         let mut y = HEAD;
-        self.label("By Dockt, drawn for your screen", y);
+        self.label(if self.papers.gone { "Couldn't restore your wallpaper, its file is gone" } else { "By Dockt, drawn for your screen" }, y);
         if self.papers.back {
             let w = self.canvas.measure("Restore my wallpaper", Font::Small) + 24.;
             self.chip(RIGHT - w, y - 4., "Restore my wallpaper", Hit::Papers(Tap::Back), false, false);
@@ -142,7 +148,7 @@ impl Edit {
                 crate::walls::put_own(n, move |ok| window.tell(WM_PAPERED, if ok { 2 } else { 0 }));
             }
             Tap::Put(_) => {}
-            Tap::Back => crate::walls::go_back(move |_| window.tell(WM_PAPERED, 0)),
+            Tap::Back => crate::walls::go_back(move |ok| window.tell(WM_PAPERED, if ok { 0 } else { GONE })),
             Tap::Search if self.other[3].trim().is_empty() => {
                 self.focus = 4;
                 self.other_line[3].end();

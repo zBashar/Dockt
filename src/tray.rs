@@ -159,6 +159,21 @@ pub fn seen_of(ids: &[u32]) -> Vec<(isize, RECT)> {
     }).collect()
 }
 
+/// Whether the program of this unseen window has a menu or a small panel of its own over everything.
+pub fn hangs(window: HWND) -> bool {
+    // What is ours always has the dock up there, and Windows' own shell its taskbar.
+    let shell = unsafe { pid(GetShellWindow()) };
+    if [std::process::id(), shell].contains(&pid(window)) {
+        return false;
+    }
+    windows_of(&[pid(window)]).into_iter().any(|w| unsafe {
+        let window = HWND(w as _);
+        let (mut r, style) = (RECT::default(), GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
+        _ = GetWindowRect(window, &mut r);
+        IsWindowVisible(window).as_bool() && style & WS_EX_TOPMOST.0 != 0 && style & WS_EX_TRANSPARENT.0 == 0 && r.right - r.left > 40 && r.bottom - r.top > 20 && !crate::tasks::on_taskbar(window)
+    })
+}
+
 fn tell(sign: &Sign, what: u32, at: POINT) {
     // The new manner says where the mouse is, and which sign it was beside the message.
     let (w, l) = if sign.manner >= 4 { ((at.x as u32 & 0xFFFF | (at.y as u32) << 16) as usize, (what & 0xFFFF | sign.id << 16) as isize) } else { (sign.id as usize, what as isize) };
@@ -244,6 +259,10 @@ fn go(ids: &[u32], path: &str, right: bool) {
             }
             press_on(&sign, right, false, at);
             until(900, || { came = new(); came.is_some() });
+            // A menu stays by the mouse, where its program put it.
+            if right && came.is_some() || came.is_some_and(|c| c.0 != 0 && crate::tasks::class_of(HWND(c.0 as _)) == "#32768") {
+                came = Some((0, RECT::default()));
+            }
             if came.is_none() && !right {
                 // Some open only after two presses.
                 press_on(&sign, false, true, at);
