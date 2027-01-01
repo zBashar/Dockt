@@ -1395,9 +1395,17 @@ impl Find {
             }
             let typed = crate::words::letters(&typed).into_owned();
             let words: Vec<&str> = typed.split_whitespace().collect();
-            let mut files: Vec<&(String, String)> = self.files.iter().filter(|f| words.iter().all(|w| f.0.contains(w))).take(400).collect();
-            files.sort_by_key(|f| (std::cmp::Reverse(habit(&f.1)), !f.0.starts_with(&typed), f.0.len()));
-            for (name, path) in files.into_iter().take(6) {
+            let raw = self.typed.trim().to_lowercase();
+            // Of very many the best six, not the best of the first ones.
+            let usual: std::collections::HashMap<&str, i32> = self.habits.keys().filter(|k| k.0.starts_with(&raw)).map(|k| (k.1.as_str(), habit(&k.1))).collect();
+            let rank = |f: &&(String, String)| (std::cmp::Reverse(usual.get(f.1.as_str()).copied().unwrap_or(0)), !f.0.starts_with(&typed), f.0.len());
+            let mut files: Vec<&(String, String)> = self.files.iter().filter(|f| words.iter().all(|w| f.0.contains(w))).collect();
+            if files.len() > 6 {
+                files.select_nth_unstable_by_key(5, rank);
+                files.truncate(6);
+            }
+            files.sort_by_key(rank);
+            for (name, path) in files {
                 scored.push((if name.starts_with(&typed) { 230 } else { 180 } + habit(path), Found { name: leaf(path).into(), kind: parent(path).into(), icon: path.clone(), sign: 0, act: Do::Open(path.clone()) }));
             }
             // ---- the whole PC: what the near folders did not hold. Fewer points, so that near things come first.
@@ -1418,8 +1426,10 @@ impl Find {
                     scored.push((9000, Found { name: crate::words::with("{} now opens {}", &[&word, &p.name]), kind: "Your shortcut".into(), icon: format!("shell:AppsFolder\\{}", p.id), sign: 0, act: Do::Shortcut(word, p.id.clone()) }));
                 }
             }
-            if typed.chars().count() >= 3 && ["wallpapers", "backgrounds", "خلفيات", "خلفية"].iter().any(|w| w.starts_with(typed.as_str())) {
-                scored.push((8000, Found { name: "Wallpapers".into(), kind: "Wallpapers by category".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
+            let walls = ["wallpapers", "backgrounds", "wallpaper", "background", "خلفيات", "خلفية"];
+            if typed.chars().count() >= 3 && walls.iter().any(|w| w.starts_with(typed.as_str())) {
+                // The word in full is meant; its beginning is also that of other programs, which come first.
+                scored.push((if walls.contains(&typed.as_str()) { 8000 } else { 410 }, Found { name: "Wallpapers".into(), kind: "Wallpapers by category".into(), icon: String::new(), sign: 0xE91B, act: Do::Walls }));
             }
             if ["forget habits", "forget my habits", "انس عاداتي"].contains(&typed.as_str()) {
                 scored.push((9000, Found { name: "Clear search history".into(), kind: "Stored on this PC only".into(), icon: String::new(), sign: 0xE74D, act: Do::Forget }));
