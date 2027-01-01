@@ -139,7 +139,10 @@ pub fn made(note: Note) {
 
 /// A notification came. False: this program does not show it, Windows does.
 pub fn show(note: Note) -> bool {
-    if is_quiet() {
+    // What rings, a call or an alarm, comes through.
+    if is_quiet() && !note.rings {
+        // Windows' own card for it stays away too.
+        crate::away::shown(note.long);
         return true;
     }
     if crate::notes::undisturbed() {
@@ -149,7 +152,7 @@ pub fn show(note: Note) -> bool {
         crate::away::leave();
         return false;
     }
-    crate::away::shown();
+    crate::away::shown(note.long);
     with(|t| t.come(note));
     true
 }
@@ -843,6 +846,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 
 /// Makes the hidden window. On the thread that handles the messages.
 pub fn start() {
+    // For the tests: as if Focus had been pressed.
+    if std::env::var("DOCKT_FOCUS").is_ok() {
+        quiet(true);
+    }
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let class = WNDCLASSW { lpfnWndProc: Some(handle), hInstance: instance.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };

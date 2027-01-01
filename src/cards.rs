@@ -125,6 +125,8 @@ pub struct Card {
     stepped: u64,
     /// A line that is pulled to another place: its number, and where the mouse has it.
     pulled: Option<(usize, f32, f32)>,
+    /// A task or an entry that was begun and left: it waits in its field.
+    draft: Option<(Typing, String)>,
     /// The caret of the note went elsewhere: it is brought into sight.
     follow: bool,
     apps: Vec<crate::procs::App>,
@@ -286,7 +288,8 @@ impl Card {
             month: 0,
             day: 0,
             typed: if KINDS[kind].0 == "notes" { kept("note.txt").replace("\r\n", "\n") } else { String::new() },
-            line: Field::default(),
+            line: Field::of(KINDS[kind].0 == "notes"),
+            draft: None,
             typing: if KINDS[kind].0 == "notes" { Typing::Note } else { Typing::Nothing },
             scroll: 0.,
             most: 0.,
@@ -572,7 +575,10 @@ impl Card {
             let typed = self.typed.clone();
             self.line.draw(p.c, &typed, hint, room, font, p.look);
         } else {
-            p.c.text(hint, room, font, p.look.dim);
+            match &self.draft {
+                Some((_, begun)) => p.c.text(begun, room, font, p.look.text),
+                None => p.c.text(hint, room, font, p.look.dim),
+            }
         }
         p.c.pop();
     }
@@ -1045,7 +1051,9 @@ impl Card {
                     p.c.fill(p.c.flip(rect(inner.l + r.l, top + r.t, inner.l + r.r, top + r.b)), alpha(p.look.accent, 0.38), 3.);
                 }
             }
-            p.c.draw(&t.layout, dot(inner.l, top), p.look.text);
+            for part in t.parts.iter().filter(|o| top + o.top < inner.b && top + o.top + o.high > inner.t) {
+                p.c.draw(&part.layout, dot(inner.l, top + part.top), p.look.text);
+            }
             if keys {
                 let (x, y, high) = t.place(self.line.caret(&self.typed));
                 p.c.fill(p.c.flip(rect(inner.l + x, top + y + 1., inner.l + x + 1.5, top + y + high - 1.)), p.look.accent, 0.);
@@ -1186,15 +1194,20 @@ impl Card {
         if self.typing != what {
             self.leave();
         }
+        let with = if with.is_empty() && self.draft.as_ref().is_some_and(|d| d.0 == what) { self.draft.take().map_or(with, |d| d.1) } else { with };
         (self.typing, self.typed) = (what, with);
         self.line.end();
         Wish::Keys
     }
 
-    /// The keyboard went elsewhere: what was typed as other words for a task counts, the rest is let go.
+    /// The keyboard went elsewhere: what was typed as other words for a task counts, a task or an entry that was
+    /// only begun waits in its field, and the rest is let go.
     pub fn leave(&mut self) {
         if let Typing::Reword(line) = self.typing {
             lists::reword(line, &self.typed);
+        }
+        if matches!(self.typing, Typing::Task | Typing::Entry) {
+            self.draft = Some((self.typing, std::mem::take(&mut self.typed))).filter(|d| !d.1.trim().is_empty());
         }
         if self.typing != Typing::Note {
             self.typing = Typing::Nothing;
@@ -1439,6 +1452,8 @@ impl Card {
                 self.typing = Typing::Nothing;
                 self.typed.clear();
             }
+            // Several lines are several tasks.
+            (Typing::Task, VK_V) if self.typed.is_empty() && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 && lists::add_pasted() => self.scroll = f32::MAX,
             (what, VK_RETURN) => {
                 let typed = self.typed.trim().to_string();
                 match what {
@@ -1510,60 +1525,95 @@ impl Card {
 /// How wide every card is, in its own points.
 pub const WIDE: f32 = 336.;
 
-/// A text over several lines as it is laid out: where each letter stands. Places are counted in letters.
+/// A text over several lines as it is laid out: where each letter stands. Places are counted in letters. Every line that
+/// was ended by hand is laid out by itself, because each reads from the side its own words begin at.
 struct Lines {
+    parts: Vec<Piece>,
+    tall: f32,
+}
+
+struct Piece {
     layout: windows::Win32::Graphics::DirectWrite::IDWriteTextLayout,
+    /// Its first letter in the whole text.
+    from: usize,
     /// For each letter where it begins in Windows' own count, and the end.
     begins: Vec<u32>,
-    tall: f32,
+    top: f32,
+    high: f32,
 }
 
 impl Lines {
     fn new(c: &Canvas, text: &str, wide: f32) -> Option<Lines> {
         use windows::Win32::Graphics::DirectWrite::*;
-        let layout = c.layout(text, Font::Body, wide, 40_000.)?;
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let right = text.chars().find(|c| c.is_alphabetic()).map_or(crate::words::arabic(), |c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}'));
-        unsafe {
-            _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            _ = layout.SetReadingDirection(if right { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT });
-            _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
-            layout.GetMetrics(&mut m).ok()?;
+        let (mut parts, mut from, mut top) = (Vec::new(), 0, 0.);
+        // A line without words goes on as the one before it.
+        let mut right = text.chars().find(|c| c.is_alphabetic()).map_or(crate::words::arabic(), arabic);
+        for line in text.split('\n') {
+            right = line.chars().find(|c| c.is_alphabetic()).map_or(right, arabic);
+            let layout = c.layout(line, Font::Body, wide, 40_000.)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            unsafe {
+                _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                _ = layout.SetReadingDirection(if right { DWRITE_READING_DIRECTION_RIGHT_TO_LEFT } else { DWRITE_READING_DIRECTION_LEFT_TO_RIGHT });
+                _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+                layout.GetMetrics(&mut m).ok()?;
+            }
+            let mut begins = vec![0];
+            for c in line.chars() {
+                begins.push(begins[begins.len() - 1] + c.len_utf16() as u32);
+            }
+            let letters = begins.len();
+            parts.push(Piece { layout, from, begins, top, high: m.height });
+            (from, top) = (from + letters, top + m.height);
         }
-        let mut begins = vec![0];
-        for c in text.chars() {
-            begins.push(begins[begins.len() - 1] + c.len_utf16() as u32);
-        }
-        Some(Lines { layout, begins, tall: m.height })
+        Some(Lines { parts, tall: top })
     }
 
     /// Where the caret stands before this letter: across, down, and how high the line is.
     fn place(&self, letter: usize) -> (f32, f32, f32) {
+        let Some(p) = self.parts.iter().rev().find(|p| p.from <= letter) else { return (0., 0., 20.) };
         let mut m = Default::default();
         let (mut x, mut y) = (0., 0.);
-        unsafe { _ = self.layout.HitTestTextPosition(self.begins[letter.min(self.begins.len() - 1)], false, &mut x, &mut y, &mut m) };
-        (x, y, m.height)
+        unsafe { _ = p.layout.HitTestTextPosition(p.begins[(letter - p.from).min(p.begins.len() - 1)], false, &mut x, &mut y, &mut m) };
+        (x, p.top + y, m.height)
     }
 
     fn at(&self, x: f32, y: f32) -> usize {
+        let y = y.max(0.);
+        let Some(p) = self.parts.iter().find(|p| y < p.top + p.high).or(self.parts.last()) else { return 0 };
         let (mut trailing, mut inside, mut m) = (Default::default(), Default::default(), Default::default());
-        unsafe { _ = self.layout.HitTestPoint(x, y.max(0.), &mut trailing, &mut inside, &mut m) };
+        unsafe { _ = p.layout.HitTestPoint(x, y - p.top, &mut trailing, &mut inside, &mut m) };
         let unit = m.textPosition + if trailing.as_bool() { m.length } else { 0 };
-        self.begins.iter().position(|b| *b >= unit).unwrap_or(self.begins.len() - 1)
+        p.from + p.begins.iter().position(|b| *b >= unit).unwrap_or(p.begins.len() - 1)
     }
 
     /// What lies behind the letters from one to another.
     fn boxes(&self, from: usize, to: usize) -> Vec<Rect> {
-        let mut found = vec![Default::default(); 256];
-        let mut count = 0;
-        let (a, b) = (self.begins[from], self.begins[to]);
-        unsafe {
-            if self.layout.HitTestTextRange(a, b - a, 0., 0., Some(&mut found), &mut count).is_err() {
-                return Vec::new();
+        let mut all = Vec::new();
+        for p in &self.parts {
+            let end = p.from + p.begins.len() - 1;
+            let (a, b) = (from.max(p.from), to.min(end));
+            if a < b {
+                let mut found = vec![Default::default(); 256];
+                let mut count = 0;
+                let (a, b) = (p.begins[a - p.from], p.begins[b - p.from]);
+                if unsafe { p.layout.HitTestTextRange(a, b - a, 0., p.top, Some(&mut found), &mut count) }.is_ok() {
+                    let found: &[windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS] = &found[..count as usize];
+                    all.extend(found.iter().map(|m| rect(m.left, m.top, m.left + m.width.max(4.), m.top + m.height)));
+                }
+            }
+            // The end of a line that is taken along, seen above all where the line is empty.
+            if from <= end && to > end && p.begins.len() == 1 {
+                let (x, y, high) = self.place(end);
+                let x = x.min(WIDE - 2. * PAD - 5.);
+                all.push(rect(x, y, x + 5., y + high));
             }
         }
-        let boxes: &[windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS] = &found[..count as usize];
-        boxes.iter().map(|m| rect(m.left, m.top, m.left + m.width.max(4.), m.top + m.height)).collect()
+        all
     }
+}
+
+fn arabic(c: char) -> bool {
+    matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}')
 }

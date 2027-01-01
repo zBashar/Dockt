@@ -45,6 +45,17 @@ pub fn add(list: &str, line: &str) {
     }
 }
 
+/// Several lines on the clipboard become as many tasks. False: it is only one, or nothing.
+pub fn add_pasted() -> bool {
+    let text = crate::field::pasted_lines();
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).take(100).collect();
+    if lines.len() < 2 {
+        return false;
+    }
+    lines.iter().for_each(|l| add(TODO, l));
+    true
+}
+
 pub fn remove(list: &str, index: usize) {
     let mut lines = read(list);
     if index < lines.len() {

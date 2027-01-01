@@ -27,7 +27,30 @@ pub struct Field {
     left: f32,
     moved: f32,
     font: Option<Font>,
+    /// A text of several lines: what is pasted keeps its own.
+    several: bool,
+    /// What the text was before each change, with the caret, and what was taken back again. Only good while the text is
+    /// still the one that was written here last.
+    past: Vec<Was>,
+    ahead: Vec<Was>,
+    last: String,
+    /// What the last change was, and when: letters typed in one go are one step.
+    step: (Step, u64),
 }
+
+type Was = (String, usize, usize);
+
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Step {
+    #[default]
+    Whole,
+    Letter,
+    Gone,
+}
+
+/// So many steps are kept, and never more than so much text in all.
+const STEPS: usize = 200;
+const KEPT: usize = 2_000_000;
 
 /// What a key did to the line.
 #[derive(PartialEq)]
@@ -54,6 +77,15 @@ pub fn clipboard() -> bool {
 
 /// The text on the clipboard, on one line.
 pub fn pasted() -> String {
+    on_clipboard(4096).chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+}
+
+/// The same with the lines it has.
+pub fn pasted_lines() -> String {
+    on_clipboard(200_000).replace("\r\n", "\n").chars().map(|c| match c { '\r' | '\u{2028}' | '\u{2029}' => '\n', '\t' => ' ', c => c }).filter(|c| *c == '\n' || !c.is_control()).collect()
+}
+
+fn on_clipboard(most: usize) -> String {
     unsafe {
         if !clipboard() {
             return String::new();
@@ -64,7 +96,7 @@ pub fn pasted() -> String {
             let from = GlobalLock(memory) as *const u16;
             if !from.is_null() {
                 let mut len = 0;
-                while *from.add(len) != 0 && len < 4096 {
+                while *from.add(len) != 0 && len < most {
                     len += 1;
                 }
                 text = String::from_utf16_lossy(std::slice::from_raw_parts(from, len));
@@ -72,11 +104,16 @@ pub fn pasted() -> String {
             }
         }
         _ = CloseClipboard();
-        text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+        text
     }
 }
 
 impl Field {
+    /// `several`: a text of several lines.
+    pub fn of(several: bool) -> Field {
+        Field { several, ..Default::default() }
+    }
+
     fn ends(&self, text: &str) -> (usize, usize) {
         let len = text.chars().count();
         let (a, b) = (self.caret.min(len), self.anchor.min(len));
@@ -120,9 +157,52 @@ impl Field {
     /// Puts this in place of what is selected, or at the caret.
     pub fn put(&mut self, text: &mut String, what: &str) {
         let (from, to) = self.ends(text);
+        if from == to && what.is_empty() {
+            return;
+        }
+        let one = what.chars().count() == 1 && !what.chars().all(char::is_whitespace);
+        self.keep(text, if from == to && one { Step::Letter } else if what.is_empty() && to - from == 1 { Step::Gone } else { Step::Whole });
         text.replace_range(Self::byte(text, from)..Self::byte(text, to), what);
         self.caret = from + what.chars().count();
         self.anchor = self.caret;
+        self.last.clone_from(text);
+    }
+
+    /// Notes what the text is before it changes.
+    fn keep(&mut self, text: &str, step: Step) {
+        let now = crate::base::ticks();
+        if self.last != text {
+            self.past.clear();
+        }
+        self.ahead.clear();
+        if step == Step::Whole || self.past.is_empty() || self.step.0 != step || now.saturating_sub(self.step.1) > 1500 {
+            self.past.push((text.to_string(), self.caret, self.anchor));
+            while self.past.len() > STEPS || self.past.len() > 1 && self.past.iter().map(|p| p.0.len()).sum::<usize>() > KEPT {
+                self.past.remove(0);
+            }
+        }
+        self.step = (step, now);
+    }
+
+    /// One step back, or forward again. False: there is none.
+    fn step_back(&mut self, text: &mut String, forward: bool) -> bool {
+        if self.last != *text {
+            return false;
+        }
+        let was = (text.clone(), self.caret, self.anchor);
+        let Some(to) = (if forward { self.ahead.pop() } else { self.past.pop() }) else { return false };
+        if forward { self.past.push(was) } else { self.ahead.push(was) }
+        (*text, self.caret, self.anchor) = to;
+        self.last.clone_from(text);
+        self.step = (Step::Whole, 0);
+        true
+    }
+
+    /// Nothing of what was written stays: for a password.
+    pub fn forget(&mut self) {
+        self.past.clear();
+        self.ahead.clear();
+        self.last.clear();
     }
 
     /// A letter was typed. False: it was not a letter.
@@ -147,11 +227,11 @@ impl Field {
         let letters: Vec<char> = text.chars().collect();
         let mut at = at.min(letters.len());
         if forward {
-            while at < letters.len() && letters[at] == ' ' { at += 1 }
-            while at < letters.len() && letters[at] != ' ' { at += 1 }
+            while at < letters.len() && letters[at].is_whitespace() { at += 1 }
+            while at < letters.len() && !letters[at].is_whitespace() { at += 1 }
         } else {
-            while at > 0 && letters[at - 1] == ' ' { at -= 1 }
-            while at > 0 && letters[at - 1] != ' ' { at -= 1 }
+            while at > 0 && letters[at - 1].is_whitespace() { at -= 1 }
+            while at > 0 && !letters[at - 1].is_whitespace() { at -= 1 }
         }
         at
     }
@@ -171,10 +251,14 @@ impl Field {
             }
             Did::Moved
         };
+        // The line the caret is in, of a text with several.
+        let begins = text.chars().take(caret).collect::<Vec<_>>().iter().rposition(|c| *c == '\n').map_or(0, |n| n + 1);
+        let ends = begins + text.chars().skip(begins).take_while(|c| *c != '\n').count();
+        let first = text.chars().skip(begins).take(ends - begins).find(|c| c.is_alphabetic()).or_else(|| text.chars().take(begins).collect::<Vec<_>>().into_iter().rfind(|c| c.is_alphabetic()));
         // A line that begins in Arabic runs to the left: there the arrow to the left goes on in it.
         let arabic = |c: &char| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FEFC}');
         let key = match key {
-            VK_LEFT | VK_RIGHT if text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| arabic(&c)) => if key == VK_LEFT { VK_RIGHT } else { VK_LEFT },
+            VK_LEFT | VK_RIGHT if first.is_some_and(|c| arabic(&c)) => if key == VK_LEFT { VK_RIGHT } else { VK_LEFT },
             other => other,
         };
         match key {
@@ -182,8 +266,8 @@ impl Field {
             VK_RIGHT if !shift && from != to => go(self, to),
             VK_LEFT => go(self, if ctrl { Self::word(text, caret, false) } else { caret.saturating_sub(1) }),
             VK_RIGHT => go(self, if ctrl { Self::word(text, caret, true) } else { (caret + 1).min(len) }),
-            VK_HOME => go(self, 0),
-            VK_END => go(self, len),
+            VK_HOME => go(self, if ctrl { 0 } else { begins }),
+            VK_END => go(self, if ctrl { len } else { ends }),
             VK_A if ctrl => {
                 self.all();
                 Did::Moved
@@ -200,13 +284,15 @@ impl Field {
                 Did::Moved
             }
             VK_V if ctrl => {
-                let what = pasted();
+                let what = if self.several { pasted_lines() } else { pasted() };
                 if what.is_empty() {
                     return Did::Nothing;
                 }
                 self.put(text, &what);
                 Did::Changed
             }
+            // Ctrl+Shift+Z goes forward too, as Ctrl+Y does.
+            VK_Z | VK_Y if ctrl => if self.step_back(text, key == VK_Y || shift) { Did::Changed } else { Did::Nothing },
             VK_BACK | VK_DELETE if len == 0 => Did::Nothing,
             VK_BACK | VK_DELETE if from != to => {
                 self.put(text, "");
@@ -307,5 +393,33 @@ impl Field {
             canvas.fill(canvas.flip(rect(at, middle - 9., at + 1.5, middle + 9.)), look.accent, 0.);
         }
         canvas.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_typed_can_be_taken_back() {
+        let (mut f, mut t) = (Field::default(), String::from("a note"));
+        f.end();
+        for c in " ab".chars() {
+            f.letter(&mut t, c as u32);
+        }
+        f.all();
+        f.letter(&mut t, 'x' as u32);
+        assert_eq!(t, "x");
+        assert!(f.step_back(&mut t, false) && t == "a note ab");
+        assert!(f.step_back(&mut t, false) && t == "a note ");
+        assert!(f.step_back(&mut t, false) && t == "a note");
+        assert!(!f.step_back(&mut t, false));
+        assert!(f.step_back(&mut t, true) && f.step_back(&mut t, true) && t == "a note ab");
+        f.end();
+        f.letter(&mut t, 'c' as u32);
+        assert!(!f.step_back(&mut t, true), "a new letter ends the way forward");
+        // Set from outside: what was before belongs to another text.
+        t = "other".into();
+        assert!(!f.step_back(&mut t, false) && t == "other");
     }
 }

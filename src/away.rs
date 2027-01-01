@@ -16,6 +16,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const OUT: i32 = -20000;
 /// When this program last showed a notification itself, and until when Windows shows its own.
 static SHOWN: AtomicU64 = AtomicU64::new(0);
+/// Windows shows its notes one after the other, each for some seconds: when several come at once the last is due long after
+/// ours was seen. Until then about it is busy with those that were shown here.
+static BUSY: AtomicU64 = AtomicU64::new(0);
 static LEFT: AtomicU64 = AtomicU64::new(0);
 /// How often in a row one of Windows came and nothing of ours did. After two, this program no longer trusts what it reads
 /// and leaves them all alone until it has shown one again.
@@ -27,15 +30,22 @@ static BAR: Mutex<Option<isize>> = Mutex::new(None);
 /// The window of another program that had the keyboard last.
 static FRONT: AtomicIsize = AtomicIsize::new(0);
 
-/// This program shows the notification that comes now.
-pub fn shown() {
-    SHOWN.store(ticks(), Ordering::Relaxed);
+/// This program shows the notification that comes now. `long`: Windows would leave it there longer.
+pub fn shown(long: bool) {
+    let now = ticks();
+    SHOWN.store(now, Ordering::Relaxed);
+    // So long each one stands, as it is set in Windows, and the time to come and to go.
+    let mut stands = 5u32;
+    unsafe { _ = SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, Some(&mut stands as *mut _ as *mut _), Default::default()) };
+    let each = if long { stands.max(25) } else { stands }.min(60) as u64 * 1000 + 3000;
+    BUSY.store((BUSY.load(Ordering::Relaxed).max(now) + each).min(now + 180_000), Ordering::Relaxed);
     MISSED.store(0, Ordering::Relaxed);
 }
 
 /// Windows shows the one that comes now: it can do with it what this program cannot.
 pub fn leave() {
-    LEFT.store(ticks() + 8000, Ordering::Relaxed);
+    // Its turn may come only after those that were shown here. Better one of them twice than this one not at all.
+    LEFT.store(BUSY.load(Ordering::Relaxed).max(ticks()) + 8000, Ordering::Relaxed);
     back();
 }
 
@@ -226,7 +236,7 @@ pub fn start() {
                 // Nothing of ours came for it: Windows' own is shown after all.
                 let waits = MOVED.lock().ok().and_then(|m| *m);
                 if let Some((_, _, since)) = waits.filter(|w| ticks() - w.2 > 900) {
-                    if SHOWN.load(Ordering::Relaxed) + 2500 < since {
+                    if (SHOWN.load(Ordering::Relaxed) + 2500).max(BUSY.load(Ordering::Relaxed)) < since {
                         LEFT.store(ticks() + 6000, Ordering::Relaxed);
                         MISSED.fetch_add(1, Ordering::Relaxed);
                         back();

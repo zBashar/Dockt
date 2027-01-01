@@ -3557,6 +3557,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if s.sub == 4 && s.asks() && w.0 >= 32 {
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.letter(&mut secret, w.0 as u32);
+                        s.field.forget();
                         s.secret = secret;
                         s.redraw();
                     }
@@ -3568,6 +3569,10 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     let typing = s.sub == 4 && s.asks();
                     if s.kind == 0 && matches!(s.sub, 10 | 12) && key != VK_ESCAPE {
                         if key == VK_RETURN {
+                            return s.press(Hit::Put);
+                        }
+                        // Several lines are several tasks.
+                        if s.sub == 12 && key == VK_V && GetKeyState(VK_CONTROL.0 as i32) < 0 && s.entry.is_empty() && crate::lists::add_pasted() {
                             return s.press(Hit::Put);
                         }
                         let mut entry = std::mem::take(&mut s.entry);
@@ -3615,6 +3620,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         // Everything but copying: a password does not leave its field.
                         let mut secret = std::mem::take(&mut s.secret);
                         s.field.key(&mut secret, key);
+                        s.field.forget();
                         s.secret = secret;
                         s.redraw();
                     } else if s.kind == 0 && matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {

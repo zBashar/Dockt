@@ -99,6 +99,10 @@ Press "stopwatch" "Start 1"; Start-Sleep -Milliseconds 700; Press "stopwatch" "L
 Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-hours" 1140 400 420 220; Press "weather" "Face 0"; Start-Sleep -Milliseconds 300; Say "weather-days" 1140 400 420 220; Press "weather" "Face 0"; Press "weather" "City 0"; Write-Keys "Jed"; Say "weather-city" 1140 400 420 220; Write-Keys "{ESC}"; Press "weather" "Town 1"; Start-Sleep 1; Check ((File "settings.txt") -match "town=(?!Riyadh)") "the town is changed on the card: $(((File 'settings.txt') -split "`r`n") -match '^town=')"
 Press "pc" "Page 1"; Start-Sleep 3; Say "pc" 1140 600 420 220; Check ((State) -match "^zone pc App 0 ") "the PC says what uses it most"; Press "pc" "Back 0"
 Press "notes" "Note 0"; Write-Keys "^{END}{ENTER}Ask about lids."; Check ((File "note.txt") -match "after.`r`nAsk about lids") "a note is written: $((File 'note.txt') -replace "`r`n", ' / ')"; Say "notes" 800 40 420 420
+Write-Keys "^ax"; Check ((File "note.txt").Trim() -eq "x") "all of it written over by one letter: $((File 'note.txt'))"
+Write-Keys "^z"; Check ((File "note.txt") -match "after.`r`nAsk about lids") "Ctrl+Z brings the note back: $((File 'note.txt') -replace "`r`n", ' / ')"
+Write-Keys "^y"; Check ((File "note.txt").Trim() -eq "x") "Ctrl+Y goes forward again"; Write-Keys "^z"
+Set-Clipboard "Ideas`r`n$([char]0x0641)$([char]0x0643)$([char]0x0631)$([char]0x0629) $([char]0x062C)$([char]0x062F)$([char]0x064A)$([char]0x062F)$([char]0x0629)`r`nThird"; Write-Keys "^a^v"; Check (@((File "note.txt").Trim() -split "`r`n").Count -eq 3) "what is pasted keeps its lines"; Say "notes-mixed" 800 40 420 420
 Press "world" "Face 0"; Press "world" "Zone 9"; Check ((File "world.txt") -match "Tokyo") "a town is chosen for the clocks"; Say "cities" 800 400 420 220; Press "world" "Back 0"
 Say "answered"; End
 }
