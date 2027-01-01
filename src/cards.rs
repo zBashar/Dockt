@@ -609,7 +609,7 @@ impl Card {
                     w.hours.iter().skip(gone).step_by(3).take(5).enumerate().map(|(n, h)| if n == 0 && gone == 0 { ("Now".into(), w.degrees, None, w.code, h.3) } else { (crate::bar::time_said(h.0 * 60).replace(":00", ""), h.1, None, h.2, h.3) }).collect()
                 } else {
                     let day = today();
-                    w.days.iter().enumerate().take(5).map(|(n, d)| (if n == 0 { "Today".to_string() } else { words::said(DAYS[week_day(day + n as i64)]).chars().take(if words::arabic() { 12 } else { 3 }).collect() }, d.0, Some(d.1), d.2, w.rains.get(n).copied().unwrap_or(0.))).collect()
+                    w.coming().take(5).enumerate().map(|(n, (d, rain))| (if n == 0 { "Today".to_string() } else { words::said(DAYS[week_day(day + n as i64)]).chars().take(if words::arabic() { 12 } else { 3 }).collect() }, d.0, Some(d.1), d.2, rain)).collect()
                 };
                 let room = rect(inner.l - 4., inner.t, inner.r - 8., inner.b);
                 let each = room.w() / few.len().max(1) as f32;

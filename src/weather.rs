@@ -66,6 +66,17 @@ impl Weather {
         (since(unix()).saturating_sub(since(self.at)) as usize).min(self.hours.len().saturating_sub(1))
     }
 
+    /// How many of its days are over there since it was read: yesterday's answer begins with yesterday.
+    pub fn days_gone(&self) -> usize {
+        let day = |at: u64| at.saturating_add_signed(self.ahead.unwrap_or(0) as i64) / 86400;
+        day(unix()).saturating_sub(day(self.at)) as usize
+    }
+
+    /// The days from today on, each with how likely it rains.
+    pub fn coming(&self) -> impl Iterator<Item = ((f32, f32, u32), f32)> + '_ {
+        self.days.iter().enumerate().skip(self.days_gone()).map(|(n, d)| (*d, self.rains.get(n).copied().unwrap_or(0.)))
+    }
+
     fn written(&self) -> String {
         let mut out = format!("town\t{}\nat\t{}\nnow\t{}\t{}\t{}\t{}\t{}\nsun\t{}\t{}\n", self.town, self.at, self.degrees, self.code, self.humidity, self.wind, self.feels, self.sunrise, self.sunset);
         for (i, d) in self.days.iter().enumerate() {
@@ -264,6 +275,14 @@ pub fn watch(window: Win, message: u32, towns: Receiver<String>) {
 fn what_was_read_last_is_read_back() {
     let w = Weather { town: "Kuwait City".into(), degrees: 21.5, code: 61, sunrise: "06:39".into(), sunset: "17:00".into(), days: vec![(22., 11., 3), (20., 9.5, 61)], rains: vec![0., 70.], feels: 20., hours: vec![(23, 14., 0, 5.), (0, 13., 2, 0.)], humidity: 40., wind: 12., ahead: Some(-18000), at: unix() - 60, ..Default::default() };
     assert_eq!(Weather::from(&w.written()), Some(w));
+}
+
+#[test]
+fn yesterdays_answer_begins_with_today() {
+    let w = |ago: u64| Weather { at: unix() - ago, ahead: Some(0), days: vec![(1., 0., 0), (2., 0., 0), (3., 0., 0)], rains: vec![10., 20.], ..Default::default() };
+    assert_eq!(w(0).coming().next(), Some(((1., 0., 0), 10.)));
+    assert_eq!(w(86400).coming().collect::<Vec<_>>(), [((2., 0., 0), 20.), ((3., 0., 0), 0.)]);
+    assert_eq!(w(5 * 86400).coming().count(), 0);
 }
 
 #[test]

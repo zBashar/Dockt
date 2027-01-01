@@ -1099,6 +1099,7 @@ impl Walls {
             for i in 0..self.small.len() {
                 self.small[i] = self.kept[i].as_ref().and_then(|p| self.canvas.bitmap(p)).map(|b| (b, 0));
             }
+            self.stills.clear();
         }
         let look = self.look;
         if self.tiny {
@@ -1573,7 +1574,11 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         s.redraw();
                     }
                     VK_ESCAPE => s.hide(),
-                    VK_RETURN if !s.typed.trim().is_empty() => s.ask(s.typed.trim().to_string()),
+                    VK_RETURN if !s.typed.trim().is_empty() => {
+                        // Also from the page of those that move: what was looked for is what is shown.
+                        s.moving = false;
+                        s.ask(s.typed.trim().to_string());
+                    }
                     key => {
                         if s.line.key(&mut s.typed, key) != crate::field::Did::Nothing {
                             s.redraw();

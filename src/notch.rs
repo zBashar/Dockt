@@ -2784,7 +2784,7 @@ impl Notch {
             self.closer(sign, 0.);
             self.canvas.large(&format!("{:.0}°", w.degrees), rect(r.l + 58., r.t, r.r + 10., r.t + 44.), 32., true, look.text, Align::Left);
             self.canvas.text(says, rect(r.l, r.t + 52., r.r, r.t + 72.), Font::Strong, look.text);
-            let day = if w.offline { format!("{}{}", crate::words::comma(), crate::bar::weather_read(&w)) } else { w.days.first().map_or(String::new(), |d| format!("{}{:.0}° / {:.0}°", crate::words::comma(), d.0, d.1)) };
+            let day = if w.offline { format!("{}{}", crate::words::comma(), crate::bar::weather_read(&w)) } else { w.coming().next().map_or(String::new(), |(d, _)| format!("{}{:.0}° / {:.0}°", crate::words::comma(), d.0, d.1)) };
             self.canvas.text(&format!("{}{day}", crate::words::said(&w.town)), rect(r.l, r.t + 71., r.r + 8., r.t + 90.), Font::Small, look.dim);
         }
     }

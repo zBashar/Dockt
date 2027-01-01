@@ -118,7 +118,8 @@ impl Edit {
         let round = if self.square { 0. } else { rules::CARD };
         if self.canvas.lost.replace(false) {
             self.shown.lost();
-            self.wheel = None;
+            self.papers.lost();
+            (self.wheel, self.offers) = (None, None);
         }
         (self.shown.drawn, self.shown.wanting) = (0, false);
         // What is under the mouse begins to play from its start.

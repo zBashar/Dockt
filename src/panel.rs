@@ -881,12 +881,12 @@ impl Panel {
                     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
                     let today = day_number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
                     let each = (r - l) / 5.;
-                    for (i, (most, least, kind)) in weather.days.iter().take(5).enumerate() {
+                    for (i, (most, least, kind)) in weather.coming().map(|d| d.0).take(5).enumerate() {
                         let (yy, mm, dd) = day_of(today + i as i64);
                         let when = SYSTEMTIME { wYear: yy as u16, wMonth: mm as u16, wDay: dd as u16, ..Default::default() };
                         let c = rect(l + i as f32 * each, y, l + (i + 1) as f32 * each, y + 64.);
                         self.canvas.text_in(&written(&when, w!("ddd")), rect(c.l, c.t, c.r, c.t + 18.), Font::Small, look.faint, Align::Center, false);
-                        self.canvas.icon(crate::weather::sky(*kind).1, rect(c.l, c.t + 18., c.r, c.t + 42.), 15., look.text);
+                        self.canvas.icon(crate::weather::sky(kind).1, rect(c.l, c.t + 18., c.r, c.t + 42.), 15., look.text);
                         self.canvas.text_in(&format!("{most:.0}°  {least:.0}°"), rect(c.l, c.t + 42., c.r, c.b), Font::Small, second, Align::Center, false);
                     }
                 }

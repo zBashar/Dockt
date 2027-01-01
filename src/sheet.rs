@@ -1486,9 +1486,6 @@ impl Sheet {
             return;
         }
         let now = unsafe { GetLocalTime() };
-        // It may have been read yesterday: the days and the hours are counted from then.
-        let (age, passed) = (crate::weather::unix().saturating_sub(w.at) as i64, now.wHour as i64 * 3600 + now.wMinute as i64 * 60);
-        let days_ago = if age <= passed { 0 } else { 1 + (age - passed) / 86400 };
         let clock = |at: &str| at.split_once(':').and_then(|(h, m)| Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?));
         let (rise, set) = (clock(&w.sunrise).unwrap_or(360), clock(&w.sunset).unwrap_or(1080));
         let dark = |minutes: u32| minutes < rise || minutes >= set;
@@ -1507,7 +1504,7 @@ impl Sheet {
         let x = card.l + 192.;
         self.canvas.text(crate::weather::sky(w.code).0, rect(x, card.t + 14., card.r - 8., card.t + 34.), Font::Strong, look.text);
         self.canvas.text(&crate::words::said(&w.town), rect(x, card.t + 34., card.r - 8., card.t + 52.), Font::Small, second);
-        if let Some(d) = w.days.first() {
+        if let Some((d, _)) = w.coming().next() {
             self.canvas.text(&format!("{:.0}° / {:.0}°", d.0, d.1), rect(x, card.t + 52., card.r - 8., card.t + 70.), Font::Small, second);
         }
         let read = crate::words::with(if w.offline { "Offline, last updated {}" } else { "Updated {}" }, &[&crate::bar::weather_read(&w)]);
@@ -1539,7 +1536,7 @@ impl Sheet {
         let card = rect(l, y, r, y + 96.);
         self.canvas.fill(card, look.plate(), corner);
         let each = (card.w() - 24.) / 3.;
-        let rain = w.hours.first().map(|h| h.3).unwrap_or(0.).max(w.rains.first().copied().unwrap_or(0.));
+        let rain = w.hours.get(over).map_or(0., |h| h.3).max(w.coming().next().map_or(0., |d| d.1));
         let facts = [
             ("Feels like", format!("{:.0}°", w.feels)),
             ("Wind", crate::words::with("{} km/h", &[&format!("{:.0}", w.wind)])),
@@ -1562,7 +1559,7 @@ impl Sheet {
         let names = if crate::words::arabic() { w!("ar-EG") } else { PCWSTR::null() };
         let today = crate::usage::number(now.wYear as i64, now.wMonth as i64, now.wDay as i64);
         // Every day's line goes from its coldest to its warmest, all on one scale.
-        let coming: Vec<(i64, (f32, f32, u32), f32)> = w.days.iter().enumerate().map(|(n, d)| (n as i64 - days_ago, *d, w.rains.get(n).copied().unwrap_or(0.))).filter(|d| d.0 >= 0).take(WEATHER_DAYS).collect();
+        let coming: Vec<(i64, (f32, f32, u32), f32)> = w.coming().take(WEATHER_DAYS).enumerate().map(|(n, (d, rain))| (n as i64, d, rain)).collect();
         let (low, high) = coming.iter().fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1.1), m.1.max(d.1.0)));
         for (n, (day, (most, least, code), rain)) in coming.iter().enumerate() {
             let row = rect(card.l + 12., card.t + 6. + n as f32 * 28., card.r - 12., card.t + 34. + n as f32 * 28.);
