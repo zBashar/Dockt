@@ -410,7 +410,11 @@ pub fn programs() -> Vec<Program> {
             // Windows tells where a shortcut leads, and often names the program by its file.
             const LEADS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
             let leads = item.cast::<IShellItem2>().and_then(|i| i.GetString(&LEADS)).map_or(String::new(), owned);
-            let file = stem(&leads).or_else(|| stem(&id)).unwrap_or_default();
+            // A shortcut that starts something with words of its own (a folder in the file explorer, a prompt with its
+            // settings) is not the program of that name.
+            const WORDS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x436F2667_14E2_4FEB_B30A_146C53B5B674), pid: 100 };
+            let with_words = item.cast::<IShellItem2>().and_then(|i| i.GetString(&WORDS)).map_or(String::new(), owned);
+            let file = if id.eq_ignore_ascii_case(EXPLORER_ID) { "explorer".into() } else if !with_words.trim().is_empty() { String::new() } else { stem(&leads).or_else(|| stem(&id)).unwrap_or_default() };
             found.push(Program { name, id, lower, also, file });
         }
     }
@@ -1327,7 +1331,7 @@ impl Find {
                 let path = format!("shell:AppsFolder\\{}", p.id);
                 let own = self.shortcuts.get(&typed).is_some_and(|id| *id == p.id);
                 let learnt = habit(&path);
-                let explorer = if kept && p.lower == "kept" { FILE_EXPLORER.iter().filter_map(|w| fit(w)).filter(|f| *f >= 400).max() } else { None };
+                let explorer = if kept && p.lower == "kept" { FILE_EXPLORER.iter().filter_map(|w| fit(w)).filter(|f| *f >= 400).max().max(fits_file("explorer", &typed)) } else { None };
                 let Some(fit) = named(p).filter(|f| !written || *f > SOUNDS).max(explorer).or(if own || learnt > 0 { Some(0) } else { None }) else { continue };
                 programs.push((fit + self.uses.get(&p.id).copied().unwrap_or(0).min(40) as i32 * 3 + learnt + if own { 5000 } else { 0 }, i));
             }

@@ -48,7 +48,7 @@ $i = 0; foreach ($n in "eight", "seven", "six", "five", "four", "three", "two", 
 "in1", "in2", "in3", "in4", "in5" | ForEach-Object { Set-Content "$box\$_.txt" $_; (Get-Item "$box\$_.txt").LastWriteTime = (Get-Date).AddDays(-30) }
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Liquid Glass`r`ndark=1`r`ndock=1`r`n")
 # A small program on the dock that writes down what it is opened with.
-Add-Type -OutputAssembly "$PWD\Taker.exe" -OutputType WindowsApplication -TypeDefinition 'class T { static void Main(string[] a) { System.IO.File.WriteAllLines(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "taken.txt"), a); } }'
+Set-Content "$PWD\Taker.cs" 'class T { static void Main(string[] a) { System.IO.File.WriteAllLines(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "taken.txt"), a); } }'; & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$PWD\Taker.exe" "$PWD\Taker.cs" 
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "$("$PWD\Taker.exe".ToLower())`tTaker`t$PWD\Taker.exe`r`n")
 if ($Kept) {
   # The real Kept from its public page: it does the copying and moving, and has to say so.
@@ -111,8 +111,8 @@ Check (Is "visible 1") "resting on the folder's sign opens it"; $t = Spot (Names
 Give "in5.txt"; To $ox $oy; Down; Up; Start-Sleep 1; Sign; Give "in5.txt"; To $ox $oy; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; Start-Sleep -Milliseconds 200; Up; Start-Sleep 2; Check (Test-Path "$down\in5.txt") "let go on the sign itself it goes into the folder"
 # ---- onto a program it is opened with it, at the edge of its sign it is pinned, and on the notch it goes on the shelf
 function App { (Ask "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item \d+ \d+ Task.* Taker" }) -split " " }
-Set-Content "$box\a menu.txt" "menu"; Set-Content "$box\pinned.txt" "pin"; Set-Content "$box\shelved.txt" "shelf"; $app = App; "the program: $app"
-Give "a menu.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $app[1] $app[2] 20; Start-Sleep -Milliseconds 300; To ([int]$app[1] + 1) $app[2]; Start-Sleep -Milliseconds 300; Picture "drag-onto-app"; Up; Start-Sleep 3
+To $ox $oy; Start-Sleep 1; Set-Content "$box\a menu.txt" "menu"; Set-Content "$box\pinned.txt" "pin"; Set-Content "$box\shelved.txt" "shelf"; $app = App; "the program: $app"
+Give "a menu.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $app[1] $app[2] 20; Start-Sleep -Milliseconds 600; $app = App; To ([int]$app[1] + 1) $app[2]; Start-Sleep -Milliseconds 300; Picture "drag-onto-app"; Up; Start-Sleep 3
 $got = Get-Content "$PWD\taken.txt" -ErrorAction SilentlyContinue; Check ("$got" -eq "$box\a menu.txt") "a file let go on a program is opened with it: $got"
 Check (-not ((Get-Content "$env:DOCKT_FOLDER\pins.txt") -match "a menu")) "and it is not pinned beside it"
 $m = [int]($screen.Width / 2); Give "shelved.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $m 12 20; Start-Sleep -Milliseconds 300; To ($m + 1) 12; Start-Sleep -Milliseconds 300; Picture "drag-onto-notch"; Up; Start-Sleep 2; Picture "drag-shelf"

@@ -1025,7 +1025,13 @@ impl Dock {
                         let dip = if pressed < 260 { size * 0.06 * (pressed as f32 / 260. * std::f32::consts::PI).sin() } else { 0. };
                         self.show_sign(&icon, &bitmap, spot.inset(dip, dip), bright);
                     }
-                    None => self.canvas.fill(spot.inset(size * 0.12, size * 0.12), look.line, size * 0.2),
+                    None => {
+                        self.canvas.fill(spot.inset(size * 0.12, size * 0.12), look.line, size * 0.2);
+                        // Windows has no picture for it (the program is gone): never an empty tile.
+                        if self.pictures.get(&icon).is_some_and(|p| !p.key.is_empty()) {
+                            self.canvas.icon(0xECAA, spot, size * 0.42, look.text);
+                        }
+                    }
                 },
             }
     }
