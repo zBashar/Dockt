@@ -3564,6 +3564,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     }
                 });
             }
+            WM_KEYDOWN if w.0 as u16 == VK_RETURN.0 && crate::base::repeats() => {}
             WM_KEYDOWN => {
                 let key = VIRTUAL_KEY(w.0 as u16);
                 with(|s| {

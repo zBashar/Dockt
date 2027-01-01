@@ -294,6 +294,10 @@ impl Edit {
         if down(VK_CONTROL) || down(VK_MENU) {
             return false;
         }
+        if crate::base::repeats() && matches!(key, VK_SPACE | VK_RETURN) && (self.walk.on.is_some() || self.tiles.corner.is_some()) {
+            self.walk.eaten = key == VK_SPACE;
+            return true;
+        }
         if let Some(corner) = self.tiles.corner {
             if key == VK_TAB {
                 (self.tiles.corner, self.tiles.picks, self.focus) = (None, false, 0);

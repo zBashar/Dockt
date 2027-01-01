@@ -788,6 +788,9 @@ struct Find {
     /// Where a press does what, before anything is typed.
     zones: Vec<(Rect, Hit)>,
     hot: Option<Hit>,
+    /// The arrows or Tab went there, not the mouse, which stands at the point beside it since then.
+    keyed: bool,
+    over: Dot,
     /// Since when the mouse rests on it: a moment later a hint says what the other button does.
     rested: u64,
     /// All programs are shown, from this row on.
@@ -1001,7 +1004,7 @@ impl Find {
 
     /// Over the app the mouse rests on: what the other mouse button does with it.
     fn hint(&self, zones: &[(Rect, Hit)], whole: Rect) {
-        let Some(Hit::Grid(n)) = self.hot else { return };
+        let Some(Hit::Grid(n)) = self.hot.filter(|_| !self.keyed) else { return };
         let come = ticks().saturating_sub(self.rested).saturating_sub(HINT_AFTER) as f32 / HINT_COMES as f32;
         let (Some(what), Some(cell)) = (self.shown.get(n), zones.iter().find(|z| z.1 == Hit::Grid(n)).map(|z| z.0)) else { return };
         if come <= 0. || self.gone > 0 {
@@ -1070,6 +1073,63 @@ impl Find {
             4 => _ = open("shutdown.exe", "/l"),
             _ => _ = open("shutdown.exe", "/s /t 0"),
         }
+    }
+
+    /// The arrows and Tab go through what is there before anything is typed: from the line into the pinned programs, and
+    /// on from there to the nearest thing that way.
+    fn go(&mut self, key: VIRTUAL_KEY, back: bool) {
+        let all: Vec<(Rect, Hit)> = self.zones.iter().copied().filter(|z| !matches!(z.1, Hit::Turn(..))).collect();
+        let now = self.hot.filter(|_| self.keyed).and_then(|h| all.iter().position(|z| z.1 == h));
+        let grid = all.iter().position(|z| matches!(z.1, Hit::Grid(_)));
+        let key = match key {
+            VK_LEFT if crate::words::arabic() => VK_RIGHT,
+            VK_RIGHT if crate::words::arabic() => VK_LEFT,
+            key => key,
+        };
+        let to = match (key, now) {
+            _ if all.is_empty() => return,
+            (VK_TAB, Some(n)) => Some((n + if back { all.len() - 1 } else { 1 }) % all.len()),
+            (VK_TAB, None) if back => Some(all.len() - 1),
+            (VK_TAB, None) => Some(0),
+            (VK_DOWN, None) => grid.or(Some(0)),
+            (_, None) => return,
+            (_, Some(n)) => {
+                // All programs: the list goes along where there is more of it.
+                if let (true, Hit::Grid(g), VK_UP | VK_DOWN) = (self.every, all[n].1, key) {
+                    let next = if key == VK_DOWN { (g + COLUMNS).min(self.shown.len().saturating_sub(1)) } else { g.saturating_sub(COLUMNS) };
+                    let (row, rows) = (next / COLUMNS, all.iter().filter(|z| matches!(z.1, Hit::Grid(_))).count().div_ceil(COLUMNS).max(1));
+                    if next / COLUMNS != g / COLUMNS {
+                        self.first = self.first.min(row).max((row + 1).saturating_sub(rows));
+                        self.hot = Some(Hit::Grid(next));
+                        return self.redraw();
+                    }
+                }
+                let from = all[n].0;
+                let gap = |a0: f32, a1: f32, b0: f32, b1: f32| (b0 - a1).max(a0 - b1).max(0.);
+                let near = all.iter().enumerate().filter(|(m, _)| *m != n).filter_map(|(m, (r, _))| {
+                    let (along, aside) = match key {
+                        VK_LEFT => (from.l - r.r, gap(from.t, from.b, r.t, r.b)),
+                        VK_RIGHT => (r.l - from.r, gap(from.t, from.b, r.t, r.b)),
+                        VK_UP => (from.t - r.b, gap(from.l, from.r, r.l, r.r)),
+                        _ => (r.t - from.b, gap(from.l, from.r, r.l, r.r)),
+                    };
+                    // Straight on comes before aslant, and of several the one whose middle is nearest.
+                    let middle = match key {
+                        VK_LEFT | VK_RIGHT => (r.t + r.b - from.t - from.b).abs(),
+                        _ => (r.l + r.r - from.l - from.r).abs(),
+                    };
+                    (along > -4.).then_some((m, along.max(0.) + aside * 3. + middle * 0.05))
+                });
+                near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|n| n.0)
+            }
+        };
+        match to {
+            Some(n) => (self.hot, self.keyed) = (Some(all[n].1), true),
+            // Above the first of them the line has the keys again.
+            None if key == VK_UP => (self.hot, self.keyed) = (None, false),
+            None => {}
+        }
+        self.redraw();
     }
 
     /// A press on the menu before anything is typed.
@@ -1162,6 +1222,9 @@ impl Find {
     }
 
     fn search(&mut self) {
+        if !self.typed.is_empty() && std::mem::take(&mut self.keyed) {
+            self.hot = None;
+        }
         let typed = self.typed.trim().to_lowercase();
         let mut found = Vec::new();
         (self.armed, self.copied) = (false, false);
@@ -1399,7 +1462,7 @@ impl Find {
         self.typed.clear();
         self.field = Default::default();
         self.menu = crate::base::words_in(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-        (self.every, self.first, self.power, self.hot) = (false, 0, None, None);
+        (self.every, self.first, self.power, self.hot, self.keyed) = (false, 0, None, None, false);
         (self.born, self.gone) = (ticks(), 0);
         (self.tall, self.aim) = (0., 0.);
         self.pinned = tasks::pinned();
@@ -2125,6 +2188,9 @@ impl Find {
         if self.square && rest > 0. {
             self.canvas.stroke(r, look.line, 0., 1.);
         }
+        if hot && self.keyed {
+            self.canvas.stroke(r.inset(1., 1.), look.text, if self.square { 0. } else { round - 1. }.max(0.), 2.);
+        }
     }
 
     /// What the menu shows before anything is typed.
@@ -2369,6 +2435,7 @@ impl Find {
         };
         // The name and the picture open the settings of Windows; the gear opens Dockt's own.
         let who = rect(PAD, strip, (l + 44. + self.canvas.measure(&user, Font::Small)).min(x), strip + STRIP);
+        self.plate(who, Hit::Settings, round, 0.);
         zones.push((who, Hit::Settings));
         self.canvas.text(&says, rect(l + 36., strip, x, strip + STRIP), Font::Small, look.text);
         self.canvas.part(1., 0.);
@@ -2381,7 +2448,7 @@ impl Find {
         use crate::speak::{Kind, Part, parts, pixels};
         let from = self.notch.map_or(dot(0., 0.), |g| g.origin);
         let moved = |r: Rect| rect(r.l + from.x, r.t + from.y, r.r + from.x, r.b + from.y);
-        let mut all = vec![Part { kind: Kind::Line, name: crate::words::said("Search").into_owned(), says: self.typed.clone(), focus: self.typed.is_empty() || self.found.is_empty(), place: pixels(&self.canvas, moved(self.line)), ..Default::default() }];
+        let mut all = vec![Part { kind: Kind::Line, name: crate::words::said("Search").into_owned(), says: self.typed.clone(), focus: !self.keyed && (self.typed.is_empty() || self.found.is_empty()), place: pixels(&self.canvas, moved(self.line)), ..Default::default() }];
         if self.typed.is_empty() {
             all.extend(parts(&self.canvas, self.zones.iter().map(|z| (z.0, z.1)), |hit, p| {
                 match hit {
@@ -2391,7 +2458,7 @@ impl Find {
                     Hit::Turn(_, on) => p.name = if on { "Next" } else { "Previous" }.into(),
                     _ => {}
                 }
-                p.focus = false;
+                p.focus = self.keyed && self.hot == Some(hit);
             }));
         } else {
             for (n, (r, f)) in self.lines.iter().zip(&self.found).enumerate() {
@@ -2411,7 +2478,7 @@ impl Find {
         let mut out = format!("typed {}\r\nvisible {}\r\nprograms {}\r\nfiles {}\r\n", self.typed, self.visible() as u8, self.all.len(), self.files.len());
         out += &format!("home {} zones {} lately {} every {}\r\n", self.typed.is_empty() as u8, self.zones.len(), self.lately.len(), self.every as u8);
         let from = self.notch.map_or(dot(0., 0.), |g| g.origin);
-        out += &format!("origin {:.0} {:.0}\r\n", from.x, from.y);
+        out += &format!("origin {:.0} {:.0}\r\nkeyed {} {:?}\r\n", from.x, from.y, self.keyed as u8, self.hot);
         for (r, hit) in &self.zones {
             out += &format!("zone {:?} {:.0} {:.0}\r\n", hit, (r.l + r.r) / 2., (r.t + r.b) / 2.);
         }
@@ -2507,7 +2574,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             // The card that asks takes the keys while it is there: Enter does it, Escape leaves it.
             WM_KEYDOWN if with(|s| s.power.is_some()) == Some(true) => {
                 with(|s| match VIRTUAL_KEY(w.0 as u16) {
-                    VK_RETURN => {
+                    // Held a little long, the key that asked must not be the one that says yes.
+                    VK_RETURN if !crate::base::repeats() => {
                         if let Some(i) = s.power.take() {
                             s.power_off(i);
                         }
@@ -2522,6 +2590,13 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_KEYDOWN => {
                 with(|s| match VIRTUAL_KEY(w.0 as u16) {
                     VK_ESCAPE => s.hide(),
+                    VK_RETURN if crate::base::repeats() => {}
+                    VK_RETURN if s.typed.is_empty() && s.keyed => {
+                        if let Some(hit) = s.hot {
+                            s.press(hit);
+                        }
+                    }
+                    VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_TAB if s.typed.is_empty() => s.go(VIRTUAL_KEY(w.0 as u16), GetKeyState(VK_SHIFT.0 as i32) < 0),
                     VK_P if GetKeyState(VK_CONTROL.0 as i32) < 0 => {
                         if s.found.get(s.chosen).is_some_and(|f| ways(f, &s.menu).iter().any(|w| w.3 == Way::Pin)) {
                             s.way(s.chosen, Way::Pin);
@@ -2709,6 +2784,12 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         return s.hide();
                     }
                     let hit = s.zones.iter().find(|z| z.0.has(p)).map(|z| z.1);
+                    // The mouse that only stands there takes nothing from the keys.
+                    let still = (p.x - s.over.x).abs() + (p.y - s.over.y).abs() < 2.;
+                    if message == WM_MOUSEMOVE && s.keyed && still {
+                        return;
+                    }
+                    (s.over, s.keyed) = (p, false);
                     if message == WM_LBUTTONUP {
                         if let Some(hit) = hit {
                             s.press(hit);
@@ -2809,7 +2890,7 @@ pub fn start() {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new(), menu_on: None, went: None };
+        let find = Find { tiles: Settings::load().tiles, turned: (0, 0), hwnd, canvas, screen: Screen::default(), look: Look::read(&theme), square: false, typed: String::new(), all: Vec::new(), files: Vec::new(), uses: HashMap::new(), found: Vec::new(), chosen: 0, slid: 0., slid_at: 0, listed: 0, carded: String::new(), card_at: 0, split: 0., lines: Vec::new(), acts: Vec::new(), hot_way: None, esc: rect(0., 0., 0., 0.), armed: false, pictures: HashMap::new(), icons: HashMap::new(), copied: false, zones: Vec::new(), hot: None, keyed: false, over: Dot::default(), rested: 0, every: false, first: 0, lately: Vec::new(), pinned: Vec::new(), habits: HashMap::new(), shortcuts: HashMap::new(), born: 0, gone: 0, rest: (0, 0), top: false, cap: TALL, tall: 0., aim: 0., tall_at: 0, panel: rect(0., 0., 0., 0.), notch: None, staged: None, stale: Default::default(), power: None, ask: [Rect::default(); 2], field: Default::default(), line: Rect::default(), menu: Vec::new(), shown: Vec::new(), menu_on: None, went: None };
         THE.with(|s| *s.borrow_mut() = Some(find));
         // The list of programs takes a moment the first time, so it is read before anyone asks.
         let window = Win::of(hwnd);

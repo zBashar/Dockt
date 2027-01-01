@@ -1252,7 +1252,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     VK_C if ctrl && s.folder != BIN && !s.chosen.is_empty() => copy(&s.picked()),
                     VK_DELETE if !s.chosen.is_empty() => s.press(DELETE),
                     // Nothing in the bin opens, and a key never puts anything back.
-                    VK_RETURN if s.folder != BIN && !s.chosen.is_empty() => {
+                    VK_RETURN if !crate::base::repeats() && s.folder != BIN && !s.chosen.is_empty() => {
                         for path in s.picked() {
                             _ = open(&path, "");
                         }

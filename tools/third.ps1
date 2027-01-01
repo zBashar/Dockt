@@ -115,6 +115,16 @@ foreach ($typed in "autohide", "color", "alt tab", "gap", "prayer", "zoom") {
 }
 # The search of the PC: plain things have an answer, in both languages, and an exact name comes first.
 $find = Window "DocktFind"; [void][W]::PostMessageW($find, 0x801E, $none, $none); Start-Sleep 5
+# Before anything is typed the arrows and Tab go through what is there, each to the thing beside it.
+function Keyed { "$(@(State "DocktFind" 0x8022 "find.txt" | Where-Object { $_ -match "^keyed " })[0])" }
+$went = foreach ($k in 0x28, 0x27, 0x28, 0x26, 0x25, 0x26, 0x26, 0x26) { [void][W]::PostMessageW($find, 0x100, [IntPtr]$k, $none); Start-Sleep -Milliseconds 500; (Keyed) -replace "^keyed " }
+"the keys went: $($went -join ', ')"; Check ($went[0] -match "^1 Some\(Grid\(0\)\)" -and $went[1] -match "Grid\(1\)" -and $went[3] -match "Grid\(1\)" -and $went[4] -match "Grid\(0\)" -and $went[7] -match "^0 None") "the arrows go through the pinned apps and back to the line"
+foreach ($k in 0x28, 0x27) { [void][W]::PostMessageW($find, 0x100, [IntPtr]$k, $none) }; Start-Sleep 1; Picture "third-find-keys"; foreach ($k in 1..3) { [void][W]::PostMessageW($find, 0x100, [IntPtr]0x26, $none); Start-Sleep -Milliseconds 300 }
+# Enter held a little long asks, but does not say yes to what it asked.
+foreach ($c in "shut down".ToCharArray()) { [void][W]::PostMessageW($find, 0x102, [IntPtr][int]$c, $none) }; Start-Sleep 2
+[void][W]::PostMessageW($find, 0x100, [IntPtr]13, $none); foreach ($n in 1..5) { [void][W]::PostMessageW($find, 0x100, [IntPtr]13, [IntPtr]0x40000000) }; Start-Sleep 2
+$asks = @(State "DocktFind" 0x8022 "find.txt" | Where-Object { $_ -match "^(ask|visible|typed|found) " })[0..3] -join "; "; Check ([W]::IsWindowVisible($find)) "Enter held on Shut down shuts nothing down: $asks"; Picture "third-find-held"
+if ("$asks" -match "ask ") { Esc }; if (-not [W]::IsWindowVisible($find)) { [void][W]::PostMessageW($find, 0x801E, $none, $none); Start-Sleep 3 }; foreach ($c in 1..9) { [void][W]::PostMessageW($find, 0x100, [IntPtr]8, $none) }; Start-Sleep 1
 foreach ($ask in @("recycle bin", "Recycle Bin"), @("dark mode", "Dark mode"), @("https://example.com", "https://example.com"), @("C:\Windows", "C:\Windows"), @("sleep", "Sleep"), @("0627 0644 0645 0641 0643 0631 0629", "Notepad"), @("0627 0639 062F 0627 062F 0627 062A", "Settings"), @("show desktop", "Show desktop")) {
   $typed = if ($ask[0] -match "^06") { -join ($ask[0] -split " " | ForEach-Object { [char][Convert]::ToInt32($_, 16) }) } else { $ask[0] }
   foreach ($c in $typed.ToCharArray()) { [void][W]::PostMessageW($find, 0x102, [IntPtr][int]$c, $none) }; Start-Sleep 2

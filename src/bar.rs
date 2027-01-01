@@ -3607,6 +3607,7 @@ pub fn run() {
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             heard(&message);
             crate::stuck::heard(&message);
+            crate::base::hear_key(&message);
             _ = TranslateMessage(&message);
             let began = std::time::Instant::now();
             DispatchMessageW(&message);

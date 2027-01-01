@@ -5,7 +5,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{MSG, PostMessageW, SW_SHOWNORMAL, WM_KEYDOWN, WM_SYSKEYDOWN};
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 /// A window that another thread may send messages to.
@@ -91,6 +91,19 @@ pub fn filmed() -> bool {
 /// How far the wheel was turned, in its clicks: a touchpad sends many small parts of one.
 pub fn rolled(w: WPARAM) -> f32 {
     (w.0 >> 16) as i16 as f32 / 120.
+}
+
+thread_local!(static REPEATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+/// Told of every message before it is handed out: whether it is a key that is still held and comes once more.
+pub fn hear_key(m: &MSG) {
+    if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        REPEATS.set(m.lParam.0 >> 30 & 1 == 1);
+    }
+}
+
+/// The key that is being heard is held, not pressed anew: what does something once does it once.
+pub fn repeats() -> bool {
+    REPEATS.get()
 }
 
 /// The whole clicks the wheel was turned, for what goes step by step. The small parts of a touchpad are added up until

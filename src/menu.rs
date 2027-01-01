@@ -344,7 +344,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         VK_ESCAPE => m.hide(),
                         VK_DOWN => m.hot = real.get(at.map_or(0, |a| (a + 1) % real.len().max(1))).copied(),
                         VK_UP => m.hot = real.get(at.map_or(real.len().saturating_sub(1), |a| (a + real.len() - 1) % real.len().max(1))).copied(),
-                        VK_RETURN => {
+                        VK_RETURN if !crate::base::repeats() => {
                             if let Some(n) = m.hot {
                                 m.choose(n);
                             }

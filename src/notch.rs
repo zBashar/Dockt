@@ -1363,7 +1363,7 @@ impl Notch {
     /// A key on the open board. The arrows go to the nearest thing on that side, Tab to the next one, Enter presses.
     /// On the sound and the brightness, left and right change them.
     fn key(&mut self, key: VIRTUAL_KEY) {
-        if self.paged > 0. {
+        if self.paged > 0. || crate::base::repeats() && matches!(key, VK_RETURN | VK_SPACE) {
             return;
         }
         self.ringed = true;
