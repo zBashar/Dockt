@@ -322,12 +322,13 @@ fn engine_here(window: HWND, start: bool, stays: bool) {
         started_for_windows();
         DESK.store(0, Relaxed);
         _ = DestroyWindow(window);
+        // Whatever comes now, Windows' desktop or the next run of Dockt, finds every screen whole and keeps its own
+        // strips free. Windows' desktop leaves what it finds kept as it is.
+        if let Ok(mut strips) = STRIPS.lock() {
+            strips.clear();
+        }
+        whole_screens();
         if start {
-            // The bar and the dock ask Windows' taskbar for their strips anew once it is there.
-            if let Ok(mut strips) = STRIPS.lock() {
-                strips.clear();
-            }
-            whole_screens();
             explorer();
         }
     }
