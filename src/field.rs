@@ -236,6 +236,24 @@ impl Field {
         at
     }
 
+    /// The place one sign further back or on. A flag, a family or a hand with its colour is one sign, however many
+    /// letters it is made of.
+    fn sign(text: &str, at: usize, forward: bool) -> usize {
+        let all: Vec<char> = text.chars().collect();
+        let flag = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
+        let within = |n: usize| {
+            let (a, b) = (all[n - 1], all[n]);
+            matches!(b, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}')
+                || a == '\u{200D}' && b >= '\u{2000}'
+                || flag(a) && flag(b) && all[..n].iter().rev().take_while(|c| flag(**c)).count() % 2 == 1
+        };
+        let mut at = if forward { (at + 1).min(all.len()) } else { at.min(all.len()).saturating_sub(1) };
+        while at > 0 && at < all.len() && within(at) {
+            at = if forward { at + 1 } else { at - 1 };
+        }
+        at
+    }
+
     /// A key that is not a letter: the arrows, Home and End, Backspace and Delete, Ctrl with A, C, X, V.
     pub fn key(&mut self, text: &mut String, key: VIRTUAL_KEY) -> Did {
         let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
@@ -264,8 +282,8 @@ impl Field {
         match key {
             VK_LEFT if !shift && from != to => go(self, from),
             VK_RIGHT if !shift && from != to => go(self, to),
-            VK_LEFT => go(self, if ctrl { Self::word(text, caret, false) } else { caret.saturating_sub(1) }),
-            VK_RIGHT => go(self, if ctrl { Self::word(text, caret, true) } else { (caret + 1).min(len) }),
+            VK_LEFT => go(self, if ctrl { Self::word(text, caret, false) } else { Self::sign(text, caret, false) }),
+            VK_RIGHT => go(self, if ctrl { Self::word(text, caret, true) } else { Self::sign(text, caret, true) }),
             VK_HOME => go(self, if ctrl { 0 } else { begins }),
             VK_END => go(self, if ctrl { len } else { ends }),
             VK_A if ctrl => {
@@ -299,12 +317,12 @@ impl Field {
                 Did::Changed
             }
             VK_BACK => {
-                (self.anchor, self.caret) = (if ctrl { Self::word(text, caret, false) } else { caret.saturating_sub(1) }, caret);
+                (self.anchor, self.caret) = (if ctrl { Self::word(text, caret, false) } else { Self::sign(text, caret, false) }, caret);
                 self.put(text, "");
                 Did::Changed
             }
             VK_DELETE => {
-                (self.anchor, self.caret) = (caret, if ctrl { Self::word(text, caret, true) } else { (caret + 1).min(len) });
+                (self.anchor, self.caret) = (caret, if ctrl { Self::word(text, caret, true) } else { Self::sign(text, caret, true) });
                 self.put(text, "");
                 Did::Changed
             }
@@ -399,6 +417,23 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_sign_is_one_step() {
+        // A note of two flags, a family, a hand with its colour and a letter.
+        let t = "a🇸🇦🇦🇪👨‍👩‍👧👍🏽b";
+        let mut stops = vec![t.chars().count()];
+        while *stops.last().unwrap() > 0 {
+            stops.push(Field::sign(t, *stops.last().unwrap(), false));
+        }
+        assert_eq!(stops, [13, 12, 10, 5, 3, 1, 0]);
+        let mut on = vec![0];
+        while *on.last().unwrap() < 13 {
+            on.push(Field::sign(t, *on.last().unwrap(), true));
+        }
+        stops.reverse();
+        assert_eq!(on, stops);
+    }
 
     #[test]
     fn what_was_typed_can_be_taken_back() {

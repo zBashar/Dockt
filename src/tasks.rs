@@ -142,11 +142,42 @@ pub fn opens_files(task: &Task) -> bool {
     !matches!(file, "explorer.exe" | "kept.exe" | "dockt.exe") && !path.starts_with("cmd:") && (file.ends_with(".exe") || path.starts_with("shell:appsfolder\\"))
 }
 
+/// The file a shortcut leads to. Empty: it leads to no file, or cannot be read.
+pub fn leads(link: &str) -> String {
+    unsafe {
+        if let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            && let Ok(file) = shell.cast::<IPersistFile>()
+            && file.Load(&h(link), STGM_READ).is_ok()
+        {
+            let mut out = [0u16; 1024];
+            if shell.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
+                return text(&out);
+            }
+        }
+    }
+    String::new()
+}
+
+/// A path between quotes, as programs read their words: a backslash right before the last quote counts only when it
+/// stands there twice ("D:\").
+fn quoted(path: &str) -> String {
+    let ends = path.len() - path.trim_end_matches('\\').len();
+    format!("\"{path}{}\"", "\\".repeat(ends))
+}
+
+#[test]
+fn a_drive_stays_whole_between_quotes() {
+    assert_eq!(quoted("D:\\"), "\"D:\\\\\"");
+    assert_eq!(quoted("D:\\a b"), "\"D:\\a b\"");
+}
+
 /// Opens these files with the program, as letting them go on its sign means.
 pub fn open_with(task: &Task, files: Vec<String>) {
     let path = task.path.clone();
     std::thread::spawn(move || {
         unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        // A shortcut means the file it leads to, as on Windows' own taskbar.
+        let files: Vec<String> = files.into_iter().map(|f| Some(leads(&f)).filter(|t| f.to_lowercase().ends_with(".lnk") && !t.is_empty()).unwrap_or(f)).collect();
         let own = crate::items::of(&path);
         let now = if std::path::Path::new(&path).exists() { path.clone() } else { proper(path.clone()) };
         // One from the Store is handed the files by the name Windows knows it by: its file alone would start without
@@ -172,7 +203,7 @@ pub fn open_with(task: &Task, files: Vec<String>) {
             }
         }
         let (words, admin) = own.map_or((String::new(), false), |o| (o.words, o.admin));
-        let files: Vec<String> = files.iter().map(|f| format!("\"{f}\"")).collect();
+        let files: Vec<String> = files.iter().map(|f| quoted(f)).collect();
         let words = format!("{words} {}", files.join(" "));
         _ = crate::items::launch(&now, words.trim(), admin);
     });
@@ -412,18 +443,7 @@ fn pins_of_windows() -> Vec<Task> {
             found.push(Task { key: files.to_lowercase(), name, pin: files.clone(), path: files, windows: Vec::new() });
             continue;
         }
-        let mut target = String::new();
-        unsafe {
-            if let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
-                && let Ok(file) = link.cast::<IPersistFile>()
-                && file.Load(&h(&pin), STGM_READ).is_ok()
-            {
-                let mut out = [0u16; 1024];
-                if link.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
-                    target = text(&out);
-                }
-            }
-        }
+        let target = leads(&pin);
         let key = if target.is_empty() { pin.to_lowercase() } else { target.to_lowercase() };
         found.push(Task { key, name, path: pin.clone(), pin, windows: Vec::new() });
     }

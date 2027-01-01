@@ -250,6 +250,8 @@ struct Edit {
     /// The colours of every look, for the tiles.
     looks: Vec<style_page::Little>,
     zones: Vec<(Rect, Hit)>,
+    /// The mouse went down in the line that is typed in, and pulls a selection there.
+    line_held: bool,
     hot: Option<Hit>,
     /// The row that is being pulled.
     pulled: Option<usize>,
@@ -1484,10 +1486,11 @@ impl Edit {
         self.canvas.backdrop(card, round);
         self.canvas.fill(card, alpha(look.base, 0.25), round);
         if s.dock {
-            let size = s.dock_size as f32;
-            let gap = s.dock_gap as f32;
             let count = if s.dock_sign == "none" { 5. } else { 6. };
             // As it is set, a little smaller where it would not fit into the picture.
+            let (size, gap) = (s.dock_size as f32, s.dock_gap as f32);
+            let fits = ((card.w() - 54.) / (count * (size + gap))).min(68. / size).min(1.);
+            let (size, gap) = (size * fits, gap * fits);
             let w = count * (size + gap) + 14.;
             let shelf = rect((card.l + card.r - w) / 2., card.b - 14. - size - 12., (card.l + card.r + w) / 2., card.b - 14.);
             self.canvas.surface(shelf, if look.radius == 0. { 0. } else { (size + 12.) * 0.3 }, &look);
@@ -1971,6 +1974,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             }
             WM_MOUSEMOVE => {
                 with(|e| {
+                    if e.line_held {
+                        let x = e.spot(l).x;
+                        match e.focus {
+                            0 => e.line.pull(&e.canvas, &e.typed, x),
+                            n => e.other_line[n - 1].pull(&e.canvas, &e.other[n - 1], x),
+                        }
+                        return e.redraw();
+                    }
                     if e.turning.is_some() {
                         return e.turn_wheel(l);
                     }
@@ -2126,7 +2137,22 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                     if e.at(l) == Some(Hit::Find) {
                         let x = e.spot(l).x;
                         let typed = e.typed.clone();
+                        (e.focus, e.line_held) = (0, true);
                         e.line.press(&e.canvas, &typed, x);
+                        SetCapture(hwnd);
+                        return e.redraw();
+                    }
+                    if let Some(hit @ Hit::Other(n)) = e.at(l) {
+                        let x = e.spot(l).x;
+                        if e.focus != n + 1 {
+                            // Drawn once as a line that is typed in: then it knows where its letters stand.
+                            e.press(hit);
+                            e.paint();
+                        }
+                        let typed = e.other[n].clone();
+                        e.other_line[n].press(&e.canvas, &typed, x);
+                        e.line_held = true;
+                        SetCapture(hwnd);
                         return e.redraw();
                     }
                     if e.at(l) == Some(Hit::Point) {
@@ -2179,6 +2205,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_LBUTTONUP => {
                 with(|e| {
                     let down = e.down.take();
+                    if std::mem::take(&mut e.line_held) {
+                        _ = ReleaseCapture();
+                        e.line.held = false;
+                        e.other_line.iter_mut().for_each(|l| l.held = false);
+                        if let Some(Hit::Other(_)) = down {
+                            return;
+                        }
+                    }
                     if e.turning.take().is_some() {
                         _ = ReleaseCapture();
                         return if e.page == 0 { e.put_on() } else { e.apply() };
@@ -2203,7 +2237,6 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
                         _ = ReleaseCapture();
                         return e.redraw();
                     }
-                    e.line.held = false;
                     if let Some(hit) = e.at(l).filter(|h| down == Some(*h)) {
                         e.press(hit);
                     }
@@ -2212,7 +2245,8 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             // Something else took the mouse away while a knob was in the hand: it is let go where it is.
             WM_CAPTURECHANGED => {
                 with(|e| {
-                    e.line.held = false;
+                    (e.line.held, e.line_held) = (false, false);
+                    e.other_line.iter_mut().for_each(|l| l.held = false);
                     if e.turning.take().is_some() {
                         return if e.page == 0 { e.put_on() } else { e.apply() };
                     }
@@ -2288,7 +2322,7 @@ pub fn start() {
         let settings = Settings::load();
         let theme = settings.theme();
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, down: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, stored: 0, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false };
+        let edit = Edit { hwnd, canvas, look: Look::read(&theme), square: false, settings, looks: Vec::new(), zones: Vec::new(), hot: None, pulled: None, slide: None, slides: Vec::new(), walk: Default::default(), full: false, first: 0, wheel: None, turning: None, down: None, wheel_at: rect(0., 0., 0., 0.), light_at: rect(0., 0., 0., 0.), light: 1., born: 0, gone: 0, page: 0, turned: 0, scroll: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), led: None, slid: 0., slide_to: 0., deep: 0., slid_at: 0, slid_page: 0, led_at: std::cell::Cell::new(None), led_fresh: false, grouped: false, told: false, told_motion: false, shared: 0, shared_all: false, stored: 0, part: None, suit: Default::default(), pick: 0, mine: Vec::new(), tried: 0, focus: 0, other: Default::default(), other_line: Default::default(), tiles: Default::default(), ways: Default::default(), papers: Default::default(), cards: Default::default(), paper: 0, offers: None, shown: Default::default(), brought: None, tries: None, before: Vec::new(), clock: false, line_held: false };
         THE.with(|s| *s.borrow_mut() = Some(edit));
     }
 }

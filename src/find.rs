@@ -18,8 +18,6 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::*;
-use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
-use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -234,18 +232,7 @@ fn lately() -> Vec<(String, String)> {
     let mut links: Vec<_> = list.flatten().filter(|f| f.file_name().to_string_lossy().to_lowercase().ends_with(".lnk")).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path().to_string_lossy().into_owned()))).collect();
     links.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, link) in links.into_iter().take(40) {
-        let mut target = String::new();
-        unsafe {
-            if let Ok(shell) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
-                && let Ok(file) = shell.cast::<IPersistFile>()
-                && file.Load(&h(&link), STGM_READ).is_ok()
-            {
-                let mut out = [0u16; 1024];
-                if shell.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).is_ok() {
-                    target = text(&out);
-                }
-            }
-        }
+        let target = crate::tasks::leads(&link);
         if !target.is_empty() && std::fs::metadata(&target).is_ok_and(|m| m.is_file()) && !found.iter().any(|f: &(String, String)| f.1 == target) {
             found.push((leaf(&target).to_string(), target));
             if found.len() == 6 {

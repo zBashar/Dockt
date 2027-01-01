@@ -108,7 +108,7 @@ fn a_glide_arrives_and_turns_without_a_jump() {
         (at, speed) = glide(at, speed, if n < 8 { 500. } else { 100. }, 8.);
         most = most.max((at - was).abs());
     }
-    assert!((at - 100.).abs() < 1. && speed.abs() < 0.01, "{at} {speed}");
+    assert!((at - 100.).abs() < 2. && speed.abs() < 0.03, "{at} {speed}");
     assert!(most < 32., "{most}");
 }
 

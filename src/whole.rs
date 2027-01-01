@@ -158,7 +158,7 @@ mod tests {
         n.add("قائمة DUNE.txt", ROOT | 1);
         assert_eq!(n.find(&["logo", "png"], 9), vec![("logo final.png".to_string(), "C:\\Users\\me\\Projects\\DUNE\\Logo Final.png".to_string())]);
         assert_eq!(n.find(&["dune"], 9).len(), 2);
-        assert_eq!(n.find(&["قائمة"], 9)[0].1, "D:\\قائمة DUNE.txt");
+        assert_eq!(n.find(&[&crate::words::letters("قائمة")], 9)[0].1, "D:\\قائمة DUNE.txt");
         assert_eq!(n.find(&["dune"], 1).len(), 1);
         assert!(n.find(&["finals"], 9).is_empty());
     }

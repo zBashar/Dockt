@@ -2119,7 +2119,7 @@ impl Canvas {
         self.behind_at.set(Some((at.left, at.top)));
         *self.coming.borrow_mut() = None;
         let kept = if self.aside.get() == 2 { ASIDE.with(|k| k.borrow().as_ref().filter(|k| k.0 == at).map(|k| k.1.clone())) } else { None };
-        if let Some(taken) = take(at, self.scale(), self.own_rows.get(), self.drops.get(), self.far(), kept, &[]) {
+        if let Some(taken) = take(at, self.scale(), self.own_reach(at), self.drops.get(), self.far(), kept, &[]) {
             self.put(taken);
         }
         let took = began.elapsed().as_micros() as u64;
@@ -2128,10 +2128,27 @@ impl Canvas {
         *s = (s.0 + 1, s.1 + took, s.2.max(took));
     }
 
+    /// How many rows at the top of that part show this window itself and the shadow beneath it, which must not be seen
+    /// through its glass either.
+    fn own_reach(&self, at: RECT) -> usize {
+        let (own, soft) = (self.own_rows.get(), self.soft());
+        if own == 0 || !self.shaded.get() || soft.a <= 0. {
+            return own;
+        }
+        (own + (soft.y + soft.blur).ceil().max(0.) as usize).min((at.bottom - at.top).max(0) as usize / 2).max(own)
+    }
+
+    /// The shadow under this window. The room under a bar at the edge of the screen is small: neither far down nor wider
+    /// than a finger.
+    fn soft(&self) -> crate::shade::Soft {
+        let (k, s) = (self.scale(), self.style_now.get().shadow);
+        crate::shade::Soft { y: s.y.min(8.) * k, blur: s.blur.clamp(10., 30.) * k, a: s.a }
+    }
+
     /// The same beside the drawing, so that nothing that moves stands still for it. The panes that will be needed first
     /// (their place, how round) are made there too. `awaits` tells when it is there.
     pub fn snap_soon(&self, at: RECT, first: &[(Rect, f32)], dark: bool) {
-        let (scale, own, drops, far) = (self.scale(), self.own_rows.get(), self.drops.get(), self.far());
+        let (scale, own, drops, far) = (self.scale(), self.own_reach(at), self.drops.get(), self.far());
         let first: Vec<Made> = if drops { first.iter().map(|(r, round)| self.keyed(*r, *round, dark, (at.left, at.top), 0).0).collect() } else { Vec::new() };
         let (give, get) = std::sync::mpsc::channel();
         *self.coming.borrow_mut() = Some((get, ticks()));
@@ -2599,9 +2616,7 @@ impl Canvas {
         let name = String::from_utf16_lossy(&name[..n]);
         // The settings show styles in small, widgets lie on the desktop itself, and a page within the notch is part of it.
         let none = !self.shaded.get() || matches!(name.as_str(), "DocktEdit" | "DocktDesk" | "DocktWalls" | "DocktHandle" | "DocktGlide") || name == "DocktSheet" && crate::sheet::within();
-        let (k, s) = (self.scale(), self.style_now.get().shadow);
-        // The room under a bar at the edge of the screen is small: neither far down nor wider than a finger.
-        let soft = crate::shade::Soft { y: s.y.min(8.) * k, blur: s.blur.clamp(10., 30.) * k, a: s.a };
+        let (k, soft) = (self.scale(), self.soft());
         let shapes = if none { Vec::new() } else { lying.into_iter().map(|(r, round)| [r.l * k, r.t * k, r.r * k, r.b * k, round * k]).collect() };
         crate::shade::lies(self.window, shapes, soft, wait);
     }
