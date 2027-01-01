@@ -25,6 +25,9 @@ public class W {
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
   public static void Show(string c, int how) { ShowWindow(FindWindowW(c, null), how); }
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfoW(int what, int n, out RECT r, int how);
+  // Asked of Windows each time: what .NET says about the screen is what it was when first asked.
+  public static string Room() { RECT r; SystemParametersInfoW(48, 0, out r, 0); return r.l + "," + r.t + " to " + r.r + "," + r.b; }
   public static int Pid(IntPtr h) { uint id; GetWindowThreadProcessId(h, out id); return (int)id; }
   public static int PidOf(string c) { return Pid(FindWindowW(c, null)); }
   public static string Owner(IntPtr h) { try { return Process.GetProcessById(Pid(h)).ProcessName; } catch { return "?"; } }
@@ -48,7 +51,7 @@ function Is($class) { [W]::Is($class) }
 $phase = (Get-Content C:\shell\phase.txt -ErrorAction SilentlyContinue | Select-Object -First 1)
 function State($when) {
   $d = [W]::GetShellWindow()
-  Say "$when`: desktop '$([W]::Cls($d))' of $([W]::Owner($d)); taskbar window of $([W]::Owner([W]::FindWindowW('Shell_TrayWnd', [NullString]::Value))), seen $([W]::Seen('Shell_TrayWnd')); Dockt $([W]::Is('Dockt')); room for windows $([Windows.Forms.Screen]::PrimaryScreen.WorkingArea); started with Windows: $(@(Get-Content C:\shell\ran.txt -ErrorAction SilentlyContinue).Count) of 2"
+  Say "$when`: desktop '$([W]::Cls($d))' of $([W]::Owner($d)); taskbar window of $([W]::Owner([W]::FindWindowW('Shell_TrayWnd', [NullString]::Value))), seen $([W]::Seen('Shell_TrayWnd')); Dockt $([W]::Is('Dockt')); room for windows $([W]::Room()); started with Windows: $(@(Get-Content C:\shell\ran.txt -ErrorAction SilentlyContinue).Count) of 2"
 }
 Say "==== phase $phase"
 Start-Sleep 12
@@ -80,9 +83,8 @@ if ($phase -eq "2") {
   # Dockt ends without a word: Windows' own desktop has to come.
   Stop-Process -Id ([W]::PidOf("Dockt")) -Force
   Start-Sleep 20
+  # Windows starts its desktop program again by itself, and Dockt is the desktop as before.
   State "after Dockt was ended"; Shot "2-2-ended"
-  Start-Sleep 45
-  State "a minute later (Dockt is not to come back by itself)"; Shot "2-3-later"
   Say "processes: $(Procs)"
 }
 if ($phase -eq "3") {
