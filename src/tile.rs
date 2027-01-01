@@ -2035,7 +2035,7 @@ impl Tiles {
             return;
         }
         // What tiles still have to do is done first.
-        self.finish();
+        self.finish(0);
         let screens: Vec<(isize, u32, Four)> = screens();
         let rects: Vec<Four> = screens.iter().map(|s| s.2).collect();
         let order = crate::glide::ordinary(&rects);
@@ -2244,7 +2244,8 @@ impl Tiles {
     }
 
     /// What is on its way arrives now.
-    fn finish(&mut self) {
+    /// `pressed`: on the picture of this window.
+    fn finish(&mut self, pressed: isize) {
         if self.all.iter().any(|t| t.moving) {
             for t in &mut self.all {
                 if let Some(aim) = t.aim.filter(|_| t.moving) {
@@ -2254,9 +2255,16 @@ impl Tiles {
             self.step();
         }
         self.owe();
-        // Pictures of programs that have not drawn themselves lie over those alone: they are in nobody's way.
-        if self.stage.up() && self.gone.is_none() && !self.stage.narrow {
-            self.stage.down();
+        if self.stage.up() && self.gone.is_none() {
+            // Pictures of programs that have not drawn themselves lie over those alone: they are in nobody's way.
+            if self.all.iter().any(|t| t.blank && t.window != pressed && self.stage.printed(t.window)) {
+                if !self.stage.narrow {
+                    self.narrow();
+                    self.landed = ticks();
+                }
+            } else {
+                self.stage.down();
+            }
             self.all.iter().for_each(|t| plain(t.window, t.tiled && t.here && !t.float));
             self.count("cut short");
         }
@@ -2564,7 +2572,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         }
                         match event {
                             EVENT_SYSTEM_MOVESIZESTART => {
-                                tiles.finish();
+                                tiles.finish(0);
                                 if let Some(t) = tiles.all.iter_mut().find(|t| t.window == window && t.here) {
                                     t.moving = false;
                                     let place = t.tiled.then_some((t.screen, window));
@@ -2589,8 +2597,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                         if tiles.gone.is_some() {
                             tiles.desktop(Some(m.wParam.0 as isize));
                         } else {
-                            tiles.stage.narrow = false;
-                            tiles.finish();
+                            tiles.finish(m.wParam.0 as isize);
                         }
                     }
                     WM_WAKE => {}
