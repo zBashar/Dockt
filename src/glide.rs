@@ -492,6 +492,10 @@ pub struct Stage {
     /// Still pictures of programs that had not drawn themselves when the stage went, and until when they are good: a new
     /// one would show an empty window.
     kept: Vec<(isize, Raw, u64)>,
+    /// Only still pictures are left of it, each right over its own window: everything else can be used already.
+    pub narrow: bool,
+    /// The programs that draw late: only of them a picture is kept.
+    pub slow: Vec<isize>,
 }
 
 /// How long one is waited for at the most, and how long a picture of it is kept.
@@ -751,6 +755,7 @@ impl Stage {
     /// Pictures that were kept for a next movement are let go once there was none.
     pub fn forget(&mut self) {
         self.kept.retain(|k| ticks() < k.2);
+        self.slow.retain(|w| unsafe { IsWindow(Some(hwnd(*w))) }.as_bool());
     }
 
     pub fn printed(&self, window: isize) -> bool {
@@ -800,12 +805,63 @@ impl Stage {
         let dots = if size.cx > 0 && outer > 200. && eye > 100. { size.cx as f32 / if whole { outer } else { eye } } else { 1. };
         let dots = if (dots - 1.).abs() < 0.03 { 1. } else { dots };
         self.hosts.push(Host { own, thumbs: [thumb, 0, 0, 0], window, at, there: 1., zoom: true, within: None, edge, dots, whole, drawn: None, still: 0, into: [0.; 2], print: None, raw: None });
+        // It has not drawn itself since the last movement: its picture from before goes on at once.
+        if let Some(n) = self.kept.iter().position(|k| k.0 == window && ticks() < k.2) {
+            let raw = self.kept.remove(n).1;
+            if let Some(h) = self.hosts.last_mut() {
+                h.take(raw);
+            }
+        }
         self.hosts.last_mut()
+    }
+
+    /// All of it goes but the still pictures of these windows.
+    pub fn only(&mut self, windows: &[isize]) {
+        self.narrow = true;
+        self.over = false;
+        self.beside();
+        unsafe { _ = DwmFlush() };
+        let mut i = 0;
+        while i < self.hosts.len() {
+            if windows.contains(&self.hosts[i].window) {
+                i += 1;
+            } else {
+                unsafe { _ = ShowWindow(hwnd(self.hosts[i].own), SW_HIDE) };
+                self.remove(i);
+            }
+        }
+        self.uncover();
+        self.beside();
+    }
+
+    /// Each still picture lies right over its own window, wherever that is among the others. False: a window is gone or
+    /// was put away.
+    pub fn beside(&mut self) -> bool {
+        let mut well = true;
+        for h in self.hosts.iter_mut().filter(|h| h.print.is_some()) {
+            unsafe {
+                let (own, real) = (hwnd(h.own), hwnd(h.window));
+                if !IsWindow(Some(real)).as_bool() || IsIconic(real).as_bool() {
+                    well = false;
+                    continue;
+                }
+                h.at = seen(h.window).0;
+                h.show();
+                let top = |w: HWND| GetWindowLongPtrW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+                match GetWindow(real, GW_HWNDPREV) {
+                    Ok(before) if before == own && !top(own) => {}
+                    Ok(before) if !before.is_invalid() && before != own && !top(before) => _ = SetWindowPos(own, Some(before), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER),
+                    _ => _ = SetWindowPos(own, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER),
+                }
+            }
+        }
+        well
     }
 
     /// Covers these screens with the desktop and every window on them, just as they are. Called again it takes in what
     /// is new and puts all in the right order. False: a window has no picture, so nothing is covered.
     pub fn cover(&mut self, screens: &[isize]) -> bool {
+        self.narrow = false;
         let rects: Vec<Four> = screens.iter().map(|s| monitor(*s).0).collect();
         let order = ordinary(&rects);
         if order.iter().any(|w| shy(*w)) {
@@ -983,12 +1039,13 @@ impl Stage {
         }
         for n in 0..self.hosts.len() {
             let window = self.hosts[n].window;
-            if !self.done(window) && let Some(raw) = self.hosts[n].raw.take() {
+            if self.slow.contains(&window) && !self.done(window) && let Some(raw) = self.hosts[n].raw.take() {
                 self.kept.retain(|k| k.0 != window);
                 self.kept.push((window, raw, ticks() + KEPT));
             }
         }
         self.watch = None;
+        self.narrow = false;
         while !self.hosts.is_empty() {
             self.remove(self.hosts.len() - 1);
         }
