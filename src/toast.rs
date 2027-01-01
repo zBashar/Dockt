@@ -140,7 +140,7 @@ pub fn made(note: Note) {
 /// A notification came. False: this program does not show it, Windows does.
 pub fn show(note: Note) -> bool {
     // What rings, a call or an alarm, comes through.
-    if is_quiet() && !note.rings {
+    if is_quiet() && !note.calls {
         // Windows' own card for it stays away too.
         crate::away::shown(note.long);
         return true;

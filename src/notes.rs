@@ -172,6 +172,8 @@ pub struct Note {
     pub long: bool,
     /// An alarm, a call or a reminder: these stay with Windows, which alone can ring and remind again.
     pub rings: bool,
+    /// It is one of those itself, not only something else that Windows has to show.
+    pub calls: bool,
     /// Its program asked for no show, only for a place in the list.
     pub quiet: bool,
 }
@@ -229,6 +231,18 @@ pub fn code(text: &str) -> String {
     String::new()
 }
 
+/// An address with its letters as they are: in one, a name in Arabic or with a space is written in signs like %D8.
+fn plain(address: &str) -> String {
+    let (bytes, mut out, mut i) = (address.as_bytes(), Vec::new(), 0);
+    while i < bytes.len() {
+        match (bytes[i] == b'%').then(|| address.get(i + 1..i + 3)).flatten().filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(b) => (out.push(b), i += 3).1,
+            None => (out.push(bytes[i]), i += 1).1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| address.into())
+}
+
 /// What a notification says, from the words its program wrote it in. None: nothing to show.
 fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
     use resvg::usvg::roxmltree::*;
@@ -249,7 +263,8 @@ fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
         _ => By::Program,
     };
     let scenario = toast.attribute("scenario").unwrap_or_default().to_lowercase();
-    let mut rings = matches!(scenario.as_str(), "alarm" | "reminder" | "incomingcall");
+    let calls = matches!(scenario.as_str(), "alarm" | "reminder" | "incomingcall");
+    let mut rings = calls;
     let binding = toast.descendants().find(|n| n.has_tag_name("binding"))?;
     let lines: Vec<String> = binding.descendants().filter(|n| n.has_tag_name("text") && n.attribute("placement") != Some("attribution")).map(|n| filled(n.text().unwrap_or_default())).filter(|t| !t.is_empty()).collect();
     let picture = binding.descendants().find(|n| n.has_tag_name("image") && n.attribute("placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")));
@@ -261,7 +276,7 @@ fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
     if let Some(p) = picture {
         note.round = p.attribute("hint-crop") == Some("circle");
         let from = p.attribute("src").unwrap_or_default();
-        note.picture = from.strip_prefix("file:///").unwrap_or(from).replace('/', "\\").replace("%20", " ");
+        note.picture = plain(from.strip_prefix("file:///").unwrap_or(from)).replace('/', "\\");
         if !note.picture.get(1..3).is_some_and(|d| d == ":\\") {
             note.picture.clear();
         }
@@ -289,7 +304,7 @@ fn read(xml: &str, data: &[(String, String)]) -> Option<Note> {
             }
         }
     }
-    note.rings = rings;
+    (note.rings, note.calls) = (rings, calls);
     Some(note)
 }
 
@@ -618,6 +633,7 @@ mod tests {
 
     #[test]
     fn only_a_code_is_one() {
+        assert_eq!((plain("C:/a%20b/%D8%B3/100%.png"), plain("C:/%zz")), ("C:/a b/س/100%.png".into(), "C:/%zz".to_string()));
         for (text, is) in [("Your code is 482913", "482913"), ("G-482913 is your verification code.", "482913"), ("Your code: 482 913.", "482913"), ("Use 482-913 as your PIN", "482913"), ("رمز التحقق ٤٨٢٩", "4829"), ("Shopping: order 48291 is on its way", ""), ("Call 555 123 4567 for a code", "4567"), ("Barcode 48291", "")] {
             assert_eq!(code(text), is, "{text}");
         }
