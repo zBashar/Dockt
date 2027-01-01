@@ -748,6 +748,10 @@ pub fn find_front(lost: &mut u64) {
         if locked() {
             return;
         }
+        // Many programs draw the menu of their sign by the clock themselves: it closes as soon as another window is used.
+        if now - *lost < 30_000 && !front.is_invalid() && crate::tray::hangs(front) {
+            return;
+        }
         *lost = now;
         let there = |w: &isize| {
             let w = HWND(*w as _);
