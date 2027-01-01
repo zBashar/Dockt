@@ -3292,7 +3292,7 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
 fn open_part(what: &str) {
     match what {
         "--settings" => crate::edit::open(),
-        "--search" if !crate::find::shown() => crate::find::toggle(),
+        "--search" if !crate::find::stays() => crate::find::toggle(),
         _ => {}
     }
 }

@@ -351,7 +351,8 @@ unsafe extern "system" fn watch(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         // own doing, and the key was still pressed alone.
                         // While something is carried by the mouse the search would only be in the way.
                         if (same_front() || crate::tile::turned()) && !crate::base::pressed() {
-                            if !crate::find::shown() {
+                            // One that is just leaving comes back, and the letters are for it.
+                            if !crate::find::stays() {
                                 HOLD.store(ticks() + 900, Ordering::SeqCst);
                             }
                             tell(WM_ALONE, 0);

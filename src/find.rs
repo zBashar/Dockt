@@ -1541,6 +1541,7 @@ impl Find {
         self.menu = crate::base::words_in(join(&folder(), "menu.txt")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
         (self.every, self.first, self.power, self.hot, self.keyed) = (false, 0, None, None, false);
         (self.born, self.gone) = (ticks(), 0);
+        LEAVES.store(false, std::sync::atomic::Ordering::SeqCst);
         (self.tall, self.aim) = (0., 0.);
         self.pinned = tasks::pinned();
         let still_here = self.notch.filter(|_| unsafe { IsWindowVisible(self.hwnd).as_bool() });
@@ -1616,6 +1617,7 @@ impl Find {
     fn hide(&mut self) {
         if self.gone == 0 && unsafe { IsWindowVisible(self.hwnd).as_bool() } {
             self.gone = ticks();
+            LEAVES.store(true, std::sync::atomic::Ordering::SeqCst);
             crate::desk::under(1, None);
             crate::notch::returns();
             crate::pace::begin("Start closes", 500);
@@ -3027,6 +3029,14 @@ pub fn close() {
 /// Whether it stands there now. Asked from any thread.
 pub fn shown() -> bool {
     unsafe { FindWindowW(CLASS, None).is_ok_and(|w| IsWindowVisible(w).as_bool()) }
+}
+
+/// It is on its way out: still seen, but what is typed is no longer for it.
+static LEAVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether it stands there and stays. Asked from any thread.
+pub fn stays() -> bool {
+    !LEAVES.load(std::sync::atomic::Ordering::SeqCst) && shown()
 }
 
 pub fn toggle() {
