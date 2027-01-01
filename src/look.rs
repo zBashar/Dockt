@@ -1323,6 +1323,8 @@ impl Canvas {
         *self.brush.borrow_mut() = None;
         self.asides.borrow_mut().clear();
         *self.wall.borrow_mut() = None;
+        // It belongs to the card that is gone: kept, every later picture would fail because of it.
+        *self.behind.borrow_mut() = None;
         self.panes.borrow_mut().clear();
         self.moons.borrow_mut().clear();
         *self.grain.borrow_mut() = None;
@@ -1797,6 +1799,15 @@ impl Canvas {
     /// the foot, 2 about the middle.
     pub fn carry(&self, born: u64, gone: u64, edge: usize, long: f32) {
         if !self.carried_here() {
+            // Motion was just switched off: the compositor may still hold the last way out, and nothing would be seen.
+            if self.carried.take().is_some() && let Surface::Composed(c) = &*self.surface.borrow() {
+                unsafe {
+                    _ = c.sized.SetScaleX2(1.);
+                    _ = c.sized.SetScaleY2(1.);
+                    _ = c.clear.SetOpacity2(1.);
+                    _ = c._keep.0.Commit();
+                }
+            }
             let much = if gone > 0 { crate::rules::left(ticks() - gone) } else { crate::rules::ease((ticks() - born) as f32 / long) };
             return if edge == 2 { self.grow_mid(much) } else { self.grow_from(much, edge == 0) };
         }

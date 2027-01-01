@@ -633,7 +633,7 @@ pub fn beside(all: &[(usize, Four)], from: Four, way: usize) -> Option<usize> {
         .map(|b| b.0)
 }
 
-/// How far a window has come on its way, both from 0 to 1. Taken from the video Bashar chose, picture by picture:
+/// How far a window has come on its way, both from 0 to 1. Measured from a film of it, picture by picture:
 /// it gets going softly, is fastest before the middle and has a long soft end, without going too far.
 pub fn way(part: f32) -> f32 {
     let part = part.clamp(0., 1.);

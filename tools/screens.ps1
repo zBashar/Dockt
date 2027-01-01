@@ -1,4 +1,4 @@
-# Two screens, the second as wide as Bashar's (5120x1440): this machine gets one that is not there, from a free driver.
+# Two screens, the second very wide (5120x1440): this machine gets one that is not there, from a free driver.
 # Every window has to open on the screen where it was asked for, each screen tiles by itself, and nothing slides across.
 param([string]$Exe = ".\Dockt.exe")
 $ErrorActionPreference = "Continue"
