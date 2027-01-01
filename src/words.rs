@@ -1209,6 +1209,7 @@ const ARABIC: &[(&str, &str)] = &[
     ("copied", "تم النسخ"),
     ("Search apps, files and settings", "البحث في التطبيقات والملفات والإعدادات"),
     ("App", "تطبيق"),
+    ("Windows command", "أمر من Windows"),
     ("Settings", "الإعدادات"),
     ("Copied", "تم النسخ"),
     ("From Open-Meteo", "من Open-Meteo"),

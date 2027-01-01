@@ -339,7 +339,7 @@ impl Dock {
 
     /// How high a sign is lifted and how bright it is, while its app starts or calls.
     pub(super) fn stir(&self, item: &Item) -> (f32, f32) {
-        let hop = |since: u64| (((ticks() - since) as f32 / 620. * std::f32::consts::PI).sin().abs()) * self.base() * 0.42;
+        let hop = |since: u64| (((ticks() - since) as f32 / HOP as f32 * std::f32::consts::PI).sin().abs()) * self.base() * 0.42;
         let pulse = |since: u64| 0.72 + 0.28 * ((ticks() - since) as f32 / 900. * std::f32::consts::TAU).cos();
         if item.hop > 0 {
             return if ways::get(ways::START) == 1 { (0., pulse(item.hop)) } else { (hop(item.hop), 1.) };

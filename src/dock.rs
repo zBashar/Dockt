@@ -213,6 +213,10 @@ fn order_file() -> String {
     join(&crate::settings::folder(), "order.txt")
 }
 
+/// How long one hop of a sign takes, and after how many it stops by itself.
+const HOP: u64 = 620;
+const HOPS: u64 = 8;
+
 struct Dock {
     /// Which dock it is: the first one is 0, the others have their things in `docks`.
     n: usize,
@@ -668,7 +672,8 @@ impl Dock {
                 && i.hop > 0
                 && !self.tasks[n].windows.is_empty()
             {
-                i.hop = 0;
+                // The last of its hops, at the same height as it is now.
+                i.hop = ticks().saturating_sub((HOPS - 1) * HOP + (ticks() - i.hop) % HOP).max(1);
             }
         }
         self.items = items;
@@ -776,7 +781,7 @@ impl Dock {
             }
             moving |= i.hop > 0;
             // A program that never opened a window stops hopping after a while.
-            if i.hop > 0 && ticks() - i.hop > 5_000 {
+            if i.hop > 0 && ticks() - i.hop >= HOPS * HOP {
                 i.hop = 0;
             }
         }
@@ -1616,6 +1621,12 @@ unsafe fn handled(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 with(|d| {
                     if d.haul.as_ref().is_some_and(|h| h.held) && !d.let_go() {
                         d.haul = None;
+                    }
+                    // Taken out of the hand, by the lock screen or another window: the sign stays where it is by now.
+                    if d.held.is_some() {
+                        d.settle();
+                        (d.held, d.pulled) = (None, false);
+                        d.animate();
                     }
                 });
             }

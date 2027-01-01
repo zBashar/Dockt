@@ -110,9 +110,9 @@ const ACTIONS: [&str; 11] = ["desktop", "windows", "tiling", "shot", "play", "ne
 /// round. All names on a line mean the same program.
 const NAMES: [&[&str]; 30] = [
     &["notepad", "المفكرة"],
-    &["calculator", "الحاسبة", "آلة حاسبة", "الآلة الحاسبة"],
+    &["calculator", "calc", "الحاسبة", "آلة حاسبة", "الآلة الحاسبة"],
     &["settings", "الإعدادات", "الضبط"],
-    &["paint", "الرسام"],
+    &["paint", "mspaint", "الرسام"],
     &["photos", "الصور", "صور microsoft", "microsoft photos"],
     &["camera", "الكاميرا"],
     &["clock", "الساعة", "المنبه", "المنبهات", "alarms & clock"],
@@ -120,12 +120,12 @@ const NAMES: [&[&str]; 30] = [
     &["mail", "البريد"],
     &["weather", "الطقس"],
     &["maps", "الخرائط"],
-    &["snipping tool", "أداة القص", "أداة القطع", "لقطة الشاشة"],
-    &["task manager", "إدارة المهام", "مدير المهام"],
+    &["snipping tool", "snippingtool", "أداة القص", "أداة القطع", "لقطة الشاشة"],
+    &["task manager", "taskmgr", "إدارة المهام", "مدير المهام"],
     &["control panel", "لوحة التحكم"],
     &["file explorer", "مستكشف الملفات"],
     &["command prompt", "موجه الأوامر", "cmd"],
-    &["terminal", "المحطة الطرفية", "windows terminal"],
+    &["terminal", "المحطة الطرفية", "windows terminal", "wt"],
     &["microsoft store", "المتجر", "متجر microsoft"],
     &["sound recorder", "مسجل الصوت", "voice recorder"],
     &["media player", "مشغل الوسائط"],
@@ -329,6 +329,63 @@ pub struct Program {
     pub lower: String,
     /// What else it is called.
     also: &'static [&'static str],
+    /// The name of its file, as many know it by heart: "charmap", "msconfig".
+    file: String,
+}
+
+/// The name of a program's file without its ending, when this is one.
+fn stem(path: &str) -> Option<String> {
+    let low = leaf(path).to_lowercase();
+    low.strip_suffix(".exe").filter(|n| n.len() > 1).map(String::from)
+}
+
+/// How well the name of a program's file fits: typed in full, or its beginning.
+fn fits_file(file: &str, typed: &str) -> Option<i32> {
+    if file.is_empty() || typed.chars().count() < 3 { None } else if file == typed { Some(500 + WHOLE - 10) } else { file.starts_with(typed).then_some(330) }
+}
+
+/// What Windows+R would start by this name: a program, a console or a page of the control panel. And whether it opens a
+/// window of its own, not one of text that is gone at once.
+fn command(typed: &str) -> Option<(String, bool)> {
+    if typed.len() < 3 || !typed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) || typed.starts_with('.') || typed.contains("..") {
+        return None;
+    }
+    let windows = std::env::var("SystemRoot").ok()?;
+    let ends: &[&str] = if [".exe", ".msc", ".cpl"].iter().any(|e| typed.ends_with(e)) { &[""] } else { &[".exe", ".msc", ".cpl"] };
+    for end in ends {
+        for folder in [format!("{windows}\\System32"), windows.clone()] {
+            let path = format!("{folder}\\{typed}{end}");
+            if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+                let shows = !path.ends_with(".exe") || has_window(&path);
+                return Some((path, shows));
+            }
+        }
+    }
+    let name = format!("{}.exe", typed.strip_suffix(".exe").unwrap_or(typed));
+    let path = program_path(&name)?;
+    let shows = has_window(&path);
+    Some((path, shows))
+}
+
+/// Where a program that told Windows its short name lies.
+fn program_path(name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::*;
+    let key = h(&format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{name}"));
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+        let (mut out, mut size) = ([0u16; 1024], 2048u32);
+        let got = unsafe { RegGetValueW(root, &key, None, RRF_RT_REG_SZ, None, Some(out.as_mut_ptr() as *mut _), Some(&mut size)) };
+        let path = text(&out).trim_matches('"').to_string();
+        (got == ERROR_SUCCESS && std::path::Path::new(&path).is_file()).then_some(path)
+    })
+}
+
+/// Read from the head of its file: a program with windows, not one of the command line.
+fn has_window(path: &str) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 1024];
+    let Ok(got) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else { return false };
+    let at = u32::from_le_bytes([head[60], head[61], head[62], head[63]]) as usize;
+    got > at + 93 && head[at + 92] == 2
 }
 
 /// Kept stands in the place of File Explorer and is in the list, so it is what a search for the file explorer finds.
@@ -363,7 +420,11 @@ pub fn programs() -> Vec<Program> {
                 continue;
             }
             let also = also(&lower);
-            found.push(Program { name, id, lower, also });
+            // Windows tells where a shortcut leads, and often names the program by its file.
+            const LEADS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
+            let leads = item.cast::<IShellItem2>().and_then(|i| i.GetString(&LEADS)).map_or(String::new(), owned);
+            let file = stem(&leads).or_else(|| stem(&id)).unwrap_or_default();
+            found.push(Program { name, id, lower, also, file });
         }
     }
     found.sort_by(|a, b| a.lower.cmp(&b.lower));
@@ -1271,7 +1332,7 @@ impl Find {
             let place = typed.chars().count() >= 2 && PLACES.iter().any(|(name, ..)| [&*name.to_lowercase(), crate::words::in_arabic(name), crate::words::in_arabic(name).trim_start_matches("ال")].into_iter().any(|n| n.starts_with(&typed) || n.starts_with(&other)));
             let named = |p: &Program| {
                 let also = fits_also(p.also, &typed).or_else(|| if other != typed { fits_also(p.also, &other).map(|f| f - 20) } else { None });
-                fit(&p.lower).map(|f| f + if same(&p.lower, &typed) { WHOLE } else { 0 }).max(also)
+                fit(&p.lower).map(|f| f + if same(&p.lower, &typed) { WHOLE } else { 0 }).max(also).max(fits_file(&p.file, &typed))
             };
             let written = place || self.all.iter().any(|p| named(p).is_some_and(|f| f > SOUNDS));
             let kept = kept_there(&self.all);
@@ -1306,6 +1367,12 @@ impl Find {
                         scored.push((score.max(270) + habit(&path), Found { name: name.into(), kind: "Folder".into(), icon: String::new(), sign, act: Do::Open(path) }));
                     }
                 }
+            }
+            // What Windows+R starts by this name, unless an app has it. One of the command line is gone again at once, so
+            // it comes after everything else.
+            if let Some((path, shows)) = command(&typed).filter(|c| !self.all.iter().any(|p| stem(&c.0).is_some_and(|s| s == p.file))) {
+                let score = if typed.contains('.') { 700 } else if shows { 300 } else { 120 };
+                scored.push((score + habit(&path), Found { name: leaf(&path).into(), kind: "Windows command".into(), icon: path.clone(), sign: 0xE756, act: Do::Open(path) }));
             }
             // The bin, Dockt's own actions and the dark mode.
             if let Some(score) = fits_also(&["recycle bin", "trash", "سلة المحذوفات", "سلة المهملات"], &typed) {
