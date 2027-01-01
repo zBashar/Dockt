@@ -1,0 +1,42 @@
+# Dockt in place of Windows' whole desktop: a second person signs in for real with Dockt as their shell, and what is
+# there then is written down. Runs only when a commit's message asks for it with [shell].
+name: shell
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, '[shell]')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'src/**') }}
+          restore-keys: rust-
+      - run: sed -i '0,/^version/s/^version = .*/version = "0.1.0-test.99999"/' Cargo.toml
+      - run: ./build.sh && setup/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shell
+          path: |
+            build/Dockt-Setup.exe
+            tools/shell.ps1
+            tools/shell-probe.ps1
+  shell:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: shell
+      - shell: pwsh
+        run: ./tools/shell.ps1
