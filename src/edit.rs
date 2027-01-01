@@ -84,7 +84,7 @@ const SIGNS: [(&str, &str); 5] = [("windows", "Windows"), ("search", "Search"), 
 /// After this long everything has arrived and the window is at rest.
 const ARRIVED: u64 = 600;
 /// What the search above the sections finds: the words of a setting, and the section it is in.
-const FIND: [(&str, usize); 179] = [
+const FIND: [(&str, usize); 180] = [
     ("Wallpapers", 11), ("Live wallpapers", 11), ("Search wallpapers", 11), ("Desktop background", 11), ("Restore my wallpaper", 11),
     ("Tiling", 9), ("Layout", 9), ("New layout", 9), ("Padding", 9), ("Each edge", 9), ("When I drag a window", 9), ("Animation speed", 9), ("Proportions", 9), ("When a window closes", 9), ("New windows", 9), ("Main window app", 9), ("Never tile", 9), ("Keyboard shortcuts", 9), ("Screens", 9),
     ("Hot corners", 10), ("Win+D moves windows aside", 10), ("Modifier key", 10),
@@ -118,7 +118,7 @@ const FIND: [(&str, usize); 179] = [
     ("Add another dock", 17), ("Apps on this dock", 17), ("Show the background", 17),
 ];
 /// What else people call a setting.
-const ALSO: [(&str, &str); 44] = [
+const ALSO: [(&str, &str); 45] = [
     ("Colour", "color,accent,hue,لون"), ("Match album colour", "color"), ("Dark", "night,black,theme,mode,ليلي,اسود"), ("Light", "white,theme,mode,نهاري,ابيض"), ("Style", "theme,skin,appearance,look,ثيم,شكل,مظهر"),
     ("See-through", "transparent,transparency,opacity,glass,شفاف,شفافيه,زجاج"), ("Corner roundness", "radius,rounded corners,حواف,دائري"), ("Motion speed", "animation,duration,حركه,سرعه"), ("Animations", "motion,effects,حركه,تاثيرات"),
     ("Padding", "gap,margin,spacing,space,فراغ,هوامش,تباعد"), ("Space between icons", "gap,padding,spacing,فراغ"), ("Spacing", "gap,padding,فراغ"), ("Distance from the edge", "gap,margin,offset,هامش"), ("Distance from the top", "gap,margin,هامش"), ("Between windows", "gap,padding,فراغ"), ("Widget spacing", "gap,padding,فراغ"), ("Space between columns", "gap,padding,فراغ"),
