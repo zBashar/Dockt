@@ -111,14 +111,14 @@ impl Dock {
         unsafe {
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
             if !self.registered {
-                SHAppBarMessage(ABM_NEW, &mut data);
+                crate::shell::appbar(ABM_NEW, &mut data);
                 self.registered = true;
             }
             data.uEdge = edge;
             data.rc = cut(on);
-            SHAppBarMessage(ABM_QUERYPOS, &mut data);
+            crate::shell::appbar(ABM_QUERYPOS, &mut data);
             data.rc = cut(data.rc);
-            SHAppBarMessage(ABM_SETPOS, &mut data);
+            crate::shell::appbar(ABM_SETPOS, &mut data);
             self.room = data.rc;
         }
         self.off = match side {
@@ -133,7 +133,7 @@ impl Dock {
         self.room = RECT::default();
         if self.registered {
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+            unsafe { crate::shell::appbar(ABM_REMOVE, &mut data) };
             self.registered = false;
         }
     }

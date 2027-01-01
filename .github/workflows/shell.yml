@@ -33,7 +33,7 @@ jobs:
   shell:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v7
         with:

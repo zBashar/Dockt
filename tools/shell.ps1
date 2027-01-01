@@ -1,6 +1,6 @@
 # Dockt as the shell of Windows. A second person is made on this machine, Dockt is installed for them and put in the
 # place of Windows' desktop, and they sign in for real (over Remote Desktop to the machine itself).
-param([string]$Setup = "build\Dockt-Setup.exe", [string]$With = "")
+param([string]$Setup = "build\Dockt-Setup.exe", [string]$With = "--shell")
 $ErrorActionPreference = "Continue"
 $at = "C:\shell"; New-Item -ItemType Directory -Force $at | Out-Null
 icacls $at /grant "*S-1-5-32-545:(OI)(CI)F" | Out-Null
@@ -22,6 +22,9 @@ $p = Start-Process C:\shell\Dockt-Setup.exe "/quiet","/nostart","/default" -Pass
 $key = "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon"
 Set-ItemProperty $key Shell ('"C:\Program Files\Dockt\Dockt.exe" ' + (Get-Content C:\shell\with.txt -Raw)).Trim()
 "shell value: $((Get-ItemProperty $key).Shell)" | Add-Content C:\shell\first.log
+# Two things that start with Windows: one by the list in the registry, one by the Startup folder.
+Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" probe 'cmd.exe /c echo list>>C:\shell\ran.txt'
+Set-Content "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\probe.cmd" 'echo folder>>C:\shell\ran.txt'
 "done" | Set-Content C:\shell\first.txt
 '@
 function Shot($name) {
@@ -49,11 +52,17 @@ SignOut
 Unregister-ScheduledTask first -Confirm:$false
 $low = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive
 Register-ScheduledTask probe -Principal $low -Trigger $when -Settings $how -Action (New-ScheduledTaskAction -Execute powershell -Argument "-ExecutionPolicy Bypass -WindowStyle Hidden -File C:\shell\shell-probe.ps1") | Out-Null
-SignIn
-foreach ($t in 1..300) { if (Test-Path "$at\probe.txt") { break }; if ($t -in 10, 40) { Shot "outside-$t" }; Start-Sleep 1 }
+foreach ($phase in 1..3) {
+  Remove-Item "$at\probe.txt", "$at\ran.txt" -ErrorAction SilentlyContinue
+  Set-Content "$at\phase.txt" $phase
+  if ($phase -eq 3) { Set-Content "C:\Users\guest1\AppData\Local\Dockt\shell.txt" "9.0.0 2" }
+  SignIn
+  foreach ($t in 1..300) { if (Test-Path "$at\probe.txt") { break }; if ($t -eq 10) { Shot "outside-$phase" }; Start-Sleep 1 }
+  SignOut
+}
 "== what the probe saw"; Get-Content "$at\probe.log" -ErrorAction SilentlyContinue
 Get-Content "C:\Users\guest1\AppData\Local\Dockt\start.txt" -ErrorAction SilentlyContinue | ForEach-Object { "start: $_" }
 Get-Content "C:\Users\guest1\AppData\Local\Dockt\crash.txt" -ErrorAction SilentlyContinue | ForEach-Object { "crash: $_" }
+Get-ChildItem "C:\Users\guest1\AppData\Local\Dockt\shell*.txt" | ForEach-Object { "$($_.Name): $(Get-Content $_.FullName)" }
 Get-ChildItem "$at\*.jpg" | ForEach-Object { "SHOT $($_.BaseName) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) }
-SignOut
 exit 0

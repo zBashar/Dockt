@@ -212,9 +212,12 @@ pub fn wait_for(id: u32) {
     // A new run may have started in the meantime (an update restarts the program). Then the taskbar stays away.
     std::thread::sleep(std::time::Duration::from_millis(1500));
     if unsafe { FindWindowW(crate::bar::CLASS, None) }.is_err() && !running() {
+        // Dockt was the desktop, and no other is there: after a fault it is started once more (and counts that itself),
+        // after anything else Windows' own desktop comes. Never while Windows signs the person out.
+        let desktop = crate::shell::wanted() && !crate::shell::windows_own();
         // It stopped on a fault of its own after it had run for a while: nobody should have to start it again by hand.
-        if fault(code) && ticks() - began > 60_000 {
-            open(own_path(), "--run");
+        if fault(code) && (desktop || ticks() - began > 60_000) {
+            open(own_path(), if desktop { "--shell" } else { "--run" });
             for _ in 0..40 {
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 if running() {
@@ -224,5 +227,8 @@ pub fn wait_for(id: u32) {
         }
         crate::cursor::restore();
         restore();
+        if desktop {
+            crate::shell::windows_desktop();
+        }
     }
 }

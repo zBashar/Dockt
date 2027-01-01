@@ -63,6 +63,7 @@ pub mod settings;
 pub mod space;
 pub mod stack;
 pub mod sheet;
+pub mod shell;
 pub mod switch;
 pub mod system;
 pub mod taskbar;

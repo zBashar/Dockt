@@ -81,18 +81,18 @@ impl Strip {
             let a = self.area;
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
             if !self.registered {
-                SHAppBarMessage(ABM_NEW, &mut data);
+                crate::shell::appbar(ABM_NEW, &mut data);
                 self.registered = true;
             }
             data.uEdge = if top { ABE_TOP } else { ABE_BOTTOM };
             data.rc = if top { RECT { left: a.left, top: a.top, right: a.right, bottom: a.top + high } } else { RECT { left: a.left, top: a.bottom - high, right: a.right, bottom: a.bottom } };
-            SHAppBarMessage(ABM_QUERYPOS, &mut data);
+            crate::shell::appbar(ABM_QUERYPOS, &mut data);
             if top {
                 data.rc.bottom = data.rc.top + high;
             } else {
                 data.rc.top = data.rc.bottom - high;
             }
-            SHAppBarMessage(ABM_SETPOS, &mut data);
+            crate::shell::appbar(ABM_SETPOS, &mut data);
             let r = data.rc;
             _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
@@ -103,7 +103,7 @@ impl Strip {
     fn unplace(&mut self) {
         if self.registered {
             let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+            unsafe { crate::shell::appbar(ABM_REMOVE, &mut data) };
             self.registered = false;
         }
     }

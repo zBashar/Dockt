@@ -21,6 +21,13 @@ public class W {
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string title; public int infoFlags; public Guid guid; public IntPtr balloon; }
   [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(int what, ref NID n);
   public static bool Is(string c) { return FindWindowW(c, null) != IntPtr.Zero; }
+  public static bool Seen(string c) { var h = FindWindowW(c, null); return h != IntPtr.Zero && IsWindowVisible(h); }
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+  public static void Show(string c, int how) { ShowWindow(FindWindowW(c, null), how); }
+  public static int Pid(IntPtr h) { uint id; GetWindowThreadProcessId(h, out id); return (int)id; }
+  public static int PidOf(string c) { return Pid(FindWindowW(c, null)); }
+  public static string Owner(IntPtr h) { try { return Process.GetProcessById(Pid(h)).ProcessName; } catch { return "?"; } }
+  public static string Place(string c) { RECT r; GetWindowRect(FindWindowW(c, null), out r); return r.l + "," + r.t + " " + (r.r - r.l) + "x" + (r.b - r.t); }
   public static string Cls(IntPtr h) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); return s.ToString(); }
   public static string All(bool hidden) {
     var o = new StringBuilder();
@@ -37,34 +44,47 @@ function Shot($name) {
 }
 function Procs { $me = (Get-Process -Id $PID).SessionId; (Get-Process | Where-Object SessionId -eq $me | Sort-Object StartTime | ForEach-Object { $_.ProcessName }) -join " " }
 function Is($class) { [W]::Is($class) }
+$phase = (Get-Content C:\shell\phase.txt -ErrorAction SilentlyContinue | Select-Object -First 1)
+function State($when) {
+  $d = [W]::GetShellWindow()
+  Say "$when`: desktop '$([W]::Cls($d))' of $([W]::Owner($d)); taskbar window of $([W]::Owner([W]::FindWindowW('Shell_TrayWnd', [NullString]::Value))), seen $([W]::Seen('Shell_TrayWnd')); Dockt $([W]::Is('Dockt')); room for windows $([Windows.Forms.Screen]::PrimaryScreen.WorkingArea); started with Windows: $(@(Get-Content C:\shell\ran.txt -ErrorAction SilentlyContinue).Count) of 2"
+}
+Say "==== phase $phase"
 Start-Sleep 12
-Say "shell value: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon').Shell)"
-Say "shell window: $([W]::GetShellWindow()) class '$([W]::Cls([W]::GetShellWindow()))'"
-Say "Progman $(Is Progman), Shell_TrayWnd $(Is Shell_TrayWnd), Dockt $(Is Dockt), DocktNotch $(Is DocktNotch)"
+State "signed in"
 Say "processes: $(Procs)"
-Say "windows seen:"; Say ([W]::All($false))
-Shot "1-signed-in"
-Say "a sign by the clock can be put up: $([W]::Sign())"
-Start-Process notepad; Start-Sleep 4
-Say "notepad opens: $(Is Notepad)"
-Shot "2-notepad"
-Start-Process "ms-settings:"; Start-Sleep 15
-Say "after ms-settings: ApplicationFrameWindow $(Is ApplicationFrameWindow), processes: $(Procs)"
-Say ([W]::All($false)); Shot "3-settings"
-Start-Process explorer.exe; Start-Sleep 10
-Say "after explorer.exe: CabinetWClass $(Is CabinetWClass), Shell_TrayWnd $(Is Shell_TrayWnd), Progman $(Is Progman), shell window '$([W]::Cls([W]::GetShellWindow()))'"
-Say ([W]::All($false)); Shot "4-explorer"
-Start-Process "ms-settings:"; Start-Sleep 12
-Say "ms-settings with an explorer.exe there: ApplicationFrameWindow $(Is ApplicationFrameWindow)"
-Shot "5-settings-again"
-# The way back: the value is taken away and Windows' own desktop is started.
-Remove-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" Shell
-Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId | Stop-Process -Force
-Start-Sleep 2; Start-Process explorer.exe; Start-Sleep 15
-Say "the way back: Shell_TrayWnd $(Is Shell_TrayWnd), Progman $(Is Progman), shell window '$([W]::Cls([W]::GetShellWindow()))'"
-Say "processes: $(Procs)"
-Shot "6-way-back"
-Start-Process "ms-settings:"; Start-Sleep 12
-Say "ms-settings with Windows' desktop back: ApplicationFrameWindow $(Is ApplicationFrameWindow)"
-Shot "7-settings-back"
+Say ([W]::All($false)); Shot "$phase-1-signed-in"
+if ($phase -eq "1") {
+  Say "a sign by the clock can be put up: $([W]::Sign())"
+  Start-Process notepad; Start-Sleep 4
+  [W]::Show("Notepad", 3); Start-Sleep 2
+  Say "notepad at its largest: $([W]::Place('Notepad'))"; Shot "1-2-notepad-large"
+  [W]::Show("Notepad", 6); Start-Sleep 2
+  Say "notepad made small: $([W]::Place('Notepad'))"; Shot "1-3-notepad-small"
+  [W]::Show("Notepad", 9)
+  Start-Process explorer.exe; Start-Sleep 8
+  State "after explorer.exe (a folder is meant)"
+  Say "a folder window: $([W]::Is('CabinetWClass'))"; Shot "1-4-folder"
+  Start-Process "ms-settings:display"; Start-Sleep 30
+  State "after Settings"
+  Say "Settings in a frame: $([W]::Is('ApplicationFrameWindow'))"
+  Say ([W]::All($false)); Shot "1-5-settings"
+  Start-Sleep 20; State "a while later"; Shot "1-6-later"
+  Say "processes: $(Procs)"
+}
+if ($phase -eq "2") {
+  # Dockt ends without a word: Windows' own desktop has to come.
+  Stop-Process -Id ([W]::PidOf("Dockt")) -Force
+  Start-Sleep 20
+  State "after Dockt was ended"; Shot "2-2-ended"
+  Start-Sleep 45
+  State "a minute later (Dockt is not to come back by itself)"; Shot "2-3-later"
+  Say "processes: $(Procs)"
+}
+if ($phase -eq "3") {
+  # Dockt did not stay up twice before: Windows' own desktop is started in its place.
+  Start-Sleep 30
+  State "after two failed starts"; Shot "3-2-failed"
+  Say "processes: $(Procs)"
+}
 "done" | Set-Content C:\shell\probe.txt

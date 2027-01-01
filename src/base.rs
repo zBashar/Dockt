@@ -283,6 +283,10 @@ pub fn kept_stands_in() -> Option<String> {
 /// Opens a file, a program or an address the way a double click would. A folder and the Recycle Bin open in Kept
 /// while Kept stands in the place of File Explorer, and in File Explorer itself when it does not.
 pub fn open(file: &str, arguments: &str) -> bool {
+    // While Dockt stands in for Windows' desktop, a few things are seen to by Dockt itself.
+    if crate::shell::takes(file, arguments) {
+        return true;
+    }
     if arguments.is_empty()
         && let Some(kept) = kept_stands_in()
     {
@@ -335,7 +339,7 @@ pub fn variables_anew() {
     }
 }
 
-fn run(file: &str, arguments: &str) -> bool {
+pub fn run(file: &str, arguments: &str) -> bool {
     let place = place_of(file);
     let (file, arguments) = (h(file), h(arguments));
     let mut info = SHELLEXECUTEINFOW {
