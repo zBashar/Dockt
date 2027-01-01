@@ -484,6 +484,13 @@ fn near(a: Four, b: Four, by: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= by)
 }
 
+/// The same window in the same column, only higher or lower: while Dockt was not there the taskbar came back, and Windows
+/// pushed what would have lain beneath it aside.
+fn pushed(is: Four, to: Four, by: f32) -> bool {
+    let down = to[1] - is[1];
+    down.abs() <= by && near([is[0], is[1] + down, is[2], is[3] + down], to, 2.5)
+}
+
 impl Tile {
     /// Its contents come from another process than its window: they follow a new size a moment later.
     fn slow(&self) -> bool {
@@ -974,7 +981,7 @@ impl Tiles {
             let is: Vec<Four> = mine.iter().map(|&i| if self.all[i].full { self.all[i].before } else { self.all[i].at }).collect();
             let order = crate::layout::stands(&plan, &is)?;
             if order.iter().enumerate().all(|(n, o)| n == *o) {
-                let all = plan.len() == mine.len() && plan.iter().all(|(n, to)| self.all[mine[*n]].full || near(is[*n], *to, 2.5));
+                let all = plan.len() == mine.len() && plan.iter().all(|(n, to)| self.all[mine[*n]].full || near(is[*n], *to, 2.5) || pushed(is[*n], *to, 120. * scale_of(screen)));
                 return Some((mine, plan, all));
             }
             mine = order.into_iter().map(|o| mine[o]).collect();

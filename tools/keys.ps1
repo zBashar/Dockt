@@ -99,5 +99,6 @@ foreach ($round in 1..$Rounds) {
 }
 Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 3
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$script:bad FAILED"
 exit $script:bad

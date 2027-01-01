@@ -102,4 +102,5 @@ foreach ($round in 1..14) {
   if (-not (Ended "spoiled files, round $round")) { if ([M]::Answers()) { "ok      spoiled files, round $round" } else { "FAILED  spoiled files, round ${round}: it doesn't answer"; $fails++; Picture "spoiled-$round" } }
   Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Get-Process msedge, notepad, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
 }
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$fails failed"; if ($fails) { exit 1 }

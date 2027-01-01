@@ -172,4 +172,5 @@ Check ((Get-Content "$env:DOCKT_FOLDER\settings.txt" -Raw) -match "tile_used=1")
 Check (-not (Get-ChildItem $env:DOCKT_FOLDER -Filter *.tmp)) "nothing half written lies about"
 if (Test-Path "$env:DOCKT_FOLDER\crash.txt") { "FAILED  it stopped: $(Get-Content "$env:DOCKT_FOLDER\crash.txt")"; $fails++ }
 Get-Process Dockt -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$fails failed"; if ($fails) { exit 1 }

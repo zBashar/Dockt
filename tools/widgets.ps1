@@ -170,4 +170,5 @@ foreach ($style in "Windows", "Liquid Glass", "Kashkool", "Arabic") {
 }
 }
 
+Get-Content "$env:DOCKT_FOLDER\stuck.txt" -TotalCount 260 -ErrorAction SilentlyContinue | ForEach-Object { "STUCK $_" }
 "$fails failed"; exit $(if ($fails) { 1 } else { 0 })

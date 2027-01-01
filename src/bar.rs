@@ -3602,9 +3602,11 @@ pub fn run() {
         }
         crate::began::done("all");
         SetTimer(Some(hwnd), 1, 250, None);
+        crate::stuck::watch(hwnd);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             heard(&message);
+            crate::stuck::heard(&message);
             _ = TranslateMessage(&message);
             let began = std::time::Instant::now();
             DispatchMessageW(&message);

@@ -66,6 +66,7 @@ pub mod sheet;
 pub mod switch;
 pub mod system;
 pub mod taskbar;
+mod stuck;
 mod tray;
 pub mod tasks;
 pub mod tile;
