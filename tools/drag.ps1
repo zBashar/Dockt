@@ -47,6 +47,9 @@ $i = 0; foreach ($n in "eight", "seven", "six", "five", "four", "three", "two", 
 (Get-Item "$down\Sub").LastWriteTime = (Get-Date).AddMinutes(-90)
 "in1", "in2", "in3", "in4", "in5" | ForEach-Object { Set-Content "$box\$_.txt" $_; (Get-Item "$box\$_.txt").LastWriteTime = (Get-Date).AddDays(-30) }
 [IO.File]::WriteAllText("$env:DOCKT_FOLDER\settings.txt", "look=Liquid Glass`r`ndark=1`r`ndock=1`r`n")
+# A small program on the dock that writes down what it is opened with.
+Add-Type -OutputAssembly "$PWD\Taker.exe" -OutputType WindowsApplication -TypeDefinition 'class T { static void Main(string[] a) { System.IO.File.WriteAllLines(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "taken.txt"), a); } }'
+[IO.File]::WriteAllText("$env:DOCKT_FOLDER\pins.txt", "$("$PWD\Taker.exe".ToLower())`tTaker`t$PWD\Taker.exe`r`n")
 if ($Kept) {
   # The real Kept from its public page: it does the copying and moving, and has to say so.
   $p = Start-Process $Kept "/quiet" -PassThru; $p.WaitForExit(120000) | Out-Null; Start-Sleep 6; $k = "$env:ProgramFiles\Kept\Kept.exe"; if (-not (Test-Path $k)) { $k = (Get-ChildItem "$env:ProgramFiles", "$env:LOCALAPPDATA\Programs" -Recurse -Filter Kept.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
@@ -106,6 +109,16 @@ Check ((Test-Path "$down\in3.txt") -and (Test-Path "$box\in3.txt")) "with Ctrl i
 Sign; Give "in4.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; foreach ($n in 1..15) { To ([int]$folder[1] + $n % 2) $folder[2]; Start-Sleep -Milliseconds 100 }
 Check (Is "visible 1") "resting on the folder's sign opens it"; $t = Spot (Names)[2]; Go $folder[1] $folder[2] $t[0] $t[1]; Start-Sleep -Milliseconds 500; Picture "drag-sprung"; Up; Start-Sleep 2; Check (Test-Path "$down\in4.txt") "and it can be let go in it"
 Give "in5.txt"; To $ox $oy; Down; Up; Start-Sleep 1; Sign; Give "in5.txt"; To $ox $oy; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $folder[1] $folder[2] 20; Start-Sleep -Milliseconds 200; Up; Start-Sleep 2; Check (Test-Path "$down\in5.txt") "let go on the sign itself it goes into the folder"
+# ---- onto a program it is opened with it, at the edge of its sign it is pinned, and on the notch it goes on the shelf
+function App { (Ask "DocktDock" 0x8047 "dock.txt" | Where-Object { $_ -match "^item \d+ \d+ Task.* Taker" }) -split " " }
+Set-Content "$box\a menu.txt" "menu"; Set-Content "$box\pinned.txt" "pin"; Set-Content "$box\shelved.txt" "shelf"; $app = App; "the program: $app"
+Give "a menu.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $app[1] $app[2] 20; Start-Sleep -Milliseconds 300; To ([int]$app[1] + 1) $app[2]; Start-Sleep -Milliseconds 300; Picture "drag-onto-app"; Up; Start-Sleep 3
+$got = Get-Content "$PWD\taken.txt" -ErrorAction SilentlyContinue; Check ("$got" -eq "$box\a menu.txt") "a file let go on a program is opened with it: $got"
+Check (-not ((Get-Content "$env:DOCKT_FOLDER\pins.txt") -match "a menu")) "and it is not pinned beside it"
+$m = [int]($screen.Width / 2); Give "shelved.txt"; To $ox $oy; Start-Sleep -Milliseconds 200; Down; Start-Sleep -Milliseconds 300; Go $ox $oy $m 12 20; Start-Sleep -Milliseconds 300; To ($m + 1) 12; Start-Sleep -Milliseconds 300; Picture "drag-onto-notch"; Up; Start-Sleep 2; Picture "drag-shelf"
+Check ((Get-Content "$env:DOCKT_FOLDER\shelf.txt" -ErrorAction SilentlyContinue) -match "shelved") "a file let go on the notch lies on the shelf"
+$at = [L]::Where([L]::FindWindowW("DocktPanel", [NullString]::Value)); "the shelf: $at"; Check ([Math]::Abs(($at[0] + $at[2]) / 2 - $m) -lt 30 -and $at[3] -gt $at[1]) "and the shelf opens under the notch"
+To 400 400; Start-Sleep -Milliseconds 300; Down; Up; Start-Sleep 1
 # ---- let go on nothing, the panel that opened for it goes again; Escape leaves all as it was
 Open-It; $before = Names; $s = Spot $before[0]; $t = Spot $before[3]; To $s[0] $s[1]; Down; Go $s[0] $s[1] $t[0] $t[1]; Start-Sleep -Milliseconds 500; Key 0x1B; Key 0x1B $true; Start-Sleep -Milliseconds 300; Up; Start-Sleep 1
 Open-It; $now = Names; Check ("$now" -eq "$before") "Escape leaves the order as it was"

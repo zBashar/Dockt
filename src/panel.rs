@@ -39,6 +39,8 @@ pub struct About {
     /// The sign of the program the song comes from, and the site it plays on in a browser.
     pub source: Option<Picture>,
     pub site: String,
+    /// Only the shelf, as it opens under the notch.
+    pub shelf: bool,
 }
 
 /// What a press asks of the bar, as the first number of `bar::WM_PANEL`.
@@ -205,6 +207,9 @@ impl Panel {
     /// 5 shelf, 6 notifications.
     fn parts(&self) -> Vec<(usize, f32)> {
         let list = |n: usize, most: usize| 2. * crate::rules::CARD_PAD + 20. + n.min(most) as f32 * LINE;
+        if self.about.shelf {
+            return vec![(5, list(self.shelf.len().max(1), LINES))];
+        }
         let mut parts = vec![(0, HEAD)];
         if self.open > 0 {
             let p = 2. * crate::rules::CARD_PAD + 34.;
@@ -270,6 +275,9 @@ impl Panel {
         self.canvas.text(&more, rect(card.l + p, card.t + p - 4., card.r - p, card.t + p + 16.), Font::Small, look.dim);
         let mut y = card.t + p + 20.;
         let round = if self.square { 0. } else { crate::rules::ROW };
+        if lines.is_empty() {
+            self.canvas.text("The shelf is empty", rect(card.l + p, y, card.r - p, y + LINE - 2.), Font::Body, look.text);
+        }
         for (i, line) in lines.iter().take(most).enumerate() {
             let row = rect(card.l + p - 6., y, card.r - p + 6., y + LINE - 2.);
             let (main, side) = if shelf { (OPEN + i, OFF + i) } else { let id = DONE + self.todo.get(i).map_or(0, |t| t.line); (id, id) };
@@ -1155,7 +1163,7 @@ pub fn start() -> Win {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return Win(0) };
         let theme = Settings::load().theme_of(crate::settings::NOTCH);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return Win(0) };
-        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new() }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, down: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
+        let panel = Panel { off: (0., 0.), speed: 0., stepped: 0, fresh: 0, ghost: 0, typed: String::new(), line: Default::default(), line_at: rect(0., 0., 0., 0.), choosing: false, hwnd, canvas, look: Look::read(&theme), square: false, about: About { song: None, cover: None, timer: None, pill: [0; 4], top: false, source: None, site: String::new(), shelf: false }, cover: Picture::default(), bitmap: None, zones: Vec::new(), hot: None, down: None, todo: Vec::new(), shelf: Vec::new(), notes: 0, note: Default::default(), had_words: false, badge: None, born: 0, gone: 0, from: [0.; 4], tall: 0., tall_at: 0, hello: "", month: String::new(), week: Vec::new(), open: 0, turn: 0 };
         THE.with(|s| *s.borrow_mut() = Some(panel));
         Win::of(hwnd)
     }

@@ -1176,7 +1176,7 @@ impl Notch {
             self.over = false;
         } else {
             // What lies over the strip, like the settings, has the mouse for itself.
-            let free = self.barred.is_none() && !crate::menu::up() && uncovered();
+            let free = self.barred.is_none() && !crate::menu::up() && crate::panel::shown().is_none() && uncovered();
             // On the song's own board the sound is set by hand: the large one does not come over it.
             let on_song = free && self.tunes && within(shape, GRACE);
             let on_small = free && self.come.at > 0.5 && self.heads.is_none() && !self.tunes && within(shape, if self.open.at > 0.05 { 0. } else { 4. });

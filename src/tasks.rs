@@ -134,6 +134,50 @@ pub fn start(path: &str) -> bool {
     std::path::Path::new(&found).exists() && open(&found, "")
 }
 
+/// Whether files let go on its sign are opened with it: a program is, a document or a command on the dock is not, nor
+/// what shows folders.
+pub fn opens_files(task: &Task) -> bool {
+    let (path, key) = (task.path.to_lowercase(), task.key.to_lowercase());
+    let file = leaf(if path.ends_with(".lnk") { &key } else { &path });
+    !matches!(file, "explorer.exe" | "kept.exe" | "dockt.exe") && !path.starts_with("cmd:") && (file.ends_with(".exe") || path.starts_with("shell:appsfolder\\"))
+}
+
+/// Opens these files with the program, as letting them go on its sign means.
+pub fn open_with(task: &Task, files: Vec<String>) {
+    let path = task.path.clone();
+    std::thread::spawn(move || {
+        unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let own = crate::items::of(&path);
+        let now = if std::path::Path::new(&path).exists() { path.clone() } else { proper(path.clone()) };
+        // One from the Store is handed the files by the name Windows knows it by: its file alone would start without
+        // the rights that belong to it.
+        let store = if path.to_lowercase().starts_with("shell:") { Some(path.clone()) } else if package_of(&now).is_some() { store_name(&now) } else { None };
+        if let Some(id) = store.as_deref().and_then(|s| s.split_once('\\')).map(|s| s.1.to_string()) {
+            let given = unsafe {
+                files.iter().map(|f| SHCreateItemFromParsingName::<_, _, IShellItem>(&h(f), None)).collect::<Result<Vec<_>>>().and_then(|items| {
+                    let ids = items.iter().map(|i| SHGetIDListFromObject(i)).collect::<Result<Vec<_>>>()?;
+                    let all = SHCreateShellItemArrayFromIDLists(&ids.iter().map(|i| *i as *const _).collect::<Vec<_>>());
+                    ids.iter().for_each(|i| CoTaskMemFree(Some(*i as *const _)));
+                    let by: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+                    by.ActivateForFile(&h(&id), &all?, w!("open")).map(|_| ())
+                })
+            };
+            if given.is_ok() {
+                return;
+            }
+            // Not one of the Store after all, or it takes no files: the way of the taskbar is tried, and last it just opens.
+            if path.to_lowercase().starts_with("shell:") || package_of(&now).is_some() {
+                _ = start(&path);
+                return;
+            }
+        }
+        let (words, admin) = own.map_or((String::new(), false), |o| (o.words, o.admin));
+        let files: Vec<String> = files.iter().map(|f| format!("\"{f}\"")).collect();
+        let words = format!("{words} {}", files.join(" "));
+        _ = crate::items::launch(&now, words.trim(), admin);
+    });
+}
+
 /// Starts a program from its sign. One that runs already, but without a window, does not always open one when it is
 /// started again: then its sign by the clock is pressed, as a hand would.
 pub fn launch(task: &Task) {
@@ -422,7 +466,8 @@ pub fn list(before: &[Task]) -> Vec<Task> {
             }
             None => {
                 let path = if id.is_empty() { program.clone() } else { format!("shell:AppsFolder\\{id}") };
-                let name = if frame { title_of(window) } else { known_as(&program) };
+                // The title of such a window is often that of what is open in it, never the program's name for good.
+                let name = if id.is_empty() { known_as(&program) } else { Some(known_as(&path)).filter(|n| !n.contains('!') && !n.is_empty()).unwrap_or_else(|| title_of(window)) };
                 tasks.push(Task { key, name, path, pin: String::new(), windows: vec![raw] });
             }
         }

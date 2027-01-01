@@ -1914,36 +1914,48 @@ pub fn give_way(below: bool, aside: bool) {
     });
 }
 
+/// Where files over the dock would go.
+enum Falls {
+    /// Into a folder, or the bin.
+    Into(String),
+    /// They are opened with this program.
+    With(Task),
+    /// Onto the dock, as signs of their own.
+    Beside,
+    Nowhere,
+}
+
+impl Dock {
+    /// On a sign they are for what it stands for; between two, and on a separator, they are pinned. The signs touch
+    /// each other for the mouse, so the outer parts of an app's place count as what lies between two.
+    fn falls(&self, at: POINT) -> Falls {
+        let (x, n) = self.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
+        let Some(item) = n.and_then(|n| self.items.get(n)) else { return Falls::Beside };
+        match item.what {
+            What::Folder(_) | What::Downloads => Falls::Into(item.icon.clone()),
+            What::Bin => Falls::Into(crate::stack::BIN.into()),
+            What::Task(t) => {
+                let edge = self.zones.iter().find(|z| Some(z.1) == n).is_some_and(|z| (x - z.0.l).min(z.0.r - x) < self.gap() / 2. + z.0.w() * 0.1);
+                match self.tasks.get(t) {
+                    _ if edge => Falls::Beside,
+                    Some(task) if tasks::opens_files(task) => Falls::With(task.clone()),
+                    _ => Falls::Nowhere,
+                }
+            }
+            _ => Falls::Beside,
+        }
+    }
+}
+
 /// Something bigger opens over the screen (switching windows, the menu): the small pictures above the dock go.
 /// What is let go on the dock stays on it: a folder as a stack, anything else as a sign to open it. On a folder of
 /// the dock or on the bin, it goes in there.
 fn dropped(paths: Vec<String>, at: POINT) {
-    let onto = with(|d| {
-        let (_, n) = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16));
-        match n.and_then(|n| d.items.get(n)) {
-            Some(Item { what: What::Folder(_) | What::Downloads, icon, .. }) => Some(icon.clone()),
-            Some(Item { what: What::Bin, .. }) => Some(crate::stack::BIN.to_string()),
-            _ => None,
-        }
-    })
-    .flatten();
-    if let Some(folder) = onto {
-        crate::stack::take_in(&folder, &paths);
-        return;
-    }
-    // A picture let go on an app becomes the icon of that app.
-    if let [picture] = &paths[..]
-        && crate::items::is_picture(picture)
-        && let Some(app) = with(|d| {
-            let n = d.at(LPARAM((at.x as isize & 0xFFFF) | (at.y as isize) << 16)).1?;
-            matches!(d.items[n].what, What::Task(_)).then(|| d.items[n].icon.clone())
-        })
-        .flatten()
-        && crate::items::wear(&app, picture)
-    {
-        anew(&app);
-        crate::bar::apps_anew();
-        return;
+    match with(|d| d.falls(at)) {
+        Some(Falls::Into(folder)) => return crate::stack::take_in(&folder, &paths),
+        Some(Falls::With(task)) => return tasks::open_with(&task, paths),
+        Some(Falls::Nowhere) | None => return,
+        Some(Falls::Beside) => {}
     }
     with(|d| {
         for path in paths {
@@ -1989,9 +2001,11 @@ fn hung(at: POINT, _: bool) -> crate::drops::Onto {
             d.redraw();
         }
         (d.mouse, d.lens) = (Some(x), Some(x));
-        let Some(item) = n.and_then(|n| d.items.get(n)) else { return Onto::Own(4) };
+        let pinned = || Onto::Said(crate::words::said("Pin to the dock").into(), String::new());
+        let falls = d.falls(at);
+        let Some(item) = n.and_then(|n| d.items.get(n)) else { return pinned() };
         let rested = d.over.is_some_and(|o| !o.2 && ticks() - o.1 > 450);
-        let folder = item.icon.clone();
+        let (folder, name) = (item.icon.clone(), item.name.clone());
         match item.what {
             What::Folder(_) | What::Downloads | What::Bin => {
                 if rested && let Some(n) = n {
@@ -2010,9 +2024,13 @@ fn hung(at: POINT, _: bool) -> crate::drops::Onto {
                         tasks::show(*window);
                     }
                 }
-                Onto::Nothing
+                match falls {
+                    Falls::With(_) => Onto::Said(crate::words::said("Open with {}").replace("{}", "%1"), name),
+                    Falls::Beside => pinned(),
+                    _ => Onto::Nothing,
+                }
             }
-            _ => Onto::Own(4),
+            _ => pinned(),
         }
     })
     .unwrap_or(Onto::Nothing)

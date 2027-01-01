@@ -18,6 +18,8 @@ pub enum Onto {
     Nothing,
     /// The window takes them itself; the number is the sign Windows shows meanwhile: 1 copy, 2 move, 4 link.
     Own(u32),
+    /// The same as a link, and these words stand beside the pointer. `%1` in them is the second one.
+    Said(String, String),
     /// A folder, or the Recycle Bin.
     Folder(String),
 }
@@ -42,6 +44,39 @@ struct Now {
     way: u32,
     /// Carried with the right button: Windows asks then what is to be done.
     right: bool,
+    /// The words of ours that stand beside the pointer now.
+    says: Option<(String, String)>,
+}
+
+/// Puts words of ours beside the pointer in the place of Windows' own ("Copy", "Link"), or takes them away again.
+fn say(data: &IDataObject, words: Option<&(String, String)>) {
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows::Win32::System::Memory::*;
+    unsafe {
+        let size = size_of::<DROPDESCRIPTION>();
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size) else { return };
+        let to = GlobalLock(memory) as *mut u8;
+        if to.is_null() {
+            _ = GlobalFree(Some(memory));
+            return;
+        }
+        // Its kind, then two lines of 260 letters each.
+        let kind: i32 = if words.is_some() { DROPIMAGE_LINK.0 } else { DROPIMAGE_INVALID.0 };
+        std::ptr::write_unaligned(to as *mut i32, kind);
+        if let Some((message, insert)) = words {
+            for (n, line) in [message, insert].into_iter().enumerate() {
+                let line: Vec<u16> = line.encode_utf16().take(259).collect();
+                std::ptr::copy_nonoverlapping(line.as_ptr() as *const u8, to.add(4 + n * 520), line.len() * 2);
+            }
+        }
+        _ = GlobalUnlock(memory);
+        let about = FORMATETC { cfFormat: RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: memory }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
+        // Who carries them may not take words of others: then the memory stays ours.
+        if data.SetData(&about, &medium, true).is_err() {
+            _ = GlobalFree(Some(memory));
+        }
+    }
 }
 
 /// Belongs to the one thread of the window: Windows calls the target of a drag only there, where it was registered.
@@ -126,6 +161,15 @@ impl Target {
             return;
         }
         let onto = (self.ways.over)(self.inside(at), keys.0 & 8 != 0);
+        let says = if let Onto::Said(message, insert) = &onto { Some((message.clone(), insert.clone())) } else { None };
+        if self.now.borrow().says != says {
+            let data = self.now.borrow().data.clone();
+            self.now.borrow_mut().says = says.clone();
+            if let Some(data) = data {
+                say(&data, says.as_ref());
+            }
+        }
+        let onto = if let Onto::Said(..) = onto { Onto::Own(4) } else { onto };
         unsafe {
             let allowed = *effect;
             match onto {
@@ -155,7 +199,7 @@ impl Target {
                     // Only what the one who carries allows.
                     *effect = DROPEFFECT(if allowed.0 & way != 0 { way } else { allowed.0 & 1 });
                 }
-                Onto::Nothing => {
+                Onto::Nothing | Onto::Said(..) => {
                     self.let_go();
                     *effect = DROPEFFECT_NONE;
                 }
@@ -166,7 +210,7 @@ impl Target {
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None, way: 0, right: keys.0 & 2 != 0 };
+        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None, way: 0, right: keys.0 & 2 != 0, says: None };
         self.ask(keys, at, effect);
         if let (Some(picture), Some(data)) = (self.picture.as_ref(), data.as_ref()) {
             let p = POINT { x: at.x, y: at.y };
@@ -189,7 +233,10 @@ impl IDropTarget_Impl for Target_Impl {
             unsafe { _ = picture.DragLeave() };
         }
         self.let_go();
-        *self.now.borrow_mut() = Now::default();
+        let Now { data, says, .. } = std::mem::take(&mut *self.now.borrow_mut());
+        if let (Some(data), Some(_)) = (data, says) {
+            say(&data, None);
+        }
         (self.ways.leave)();
         Ok(())
     }

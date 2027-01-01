@@ -292,6 +292,28 @@ pub fn look_full() {
     }
 }
 
+/// Files hang over the bar, or over the strip with the notch on it: only the notch itself takes them there.
+fn over_shelf(at: POINT) -> crate::drops::Onto {
+    let on = with(|b| !b.settings.notched() || {
+        let mut p = at;
+        unsafe { _ = ClientToScreen(b.hwnd, &mut p) };
+        crate::notch::home().is_some_and(|r| p.x >= r.left - 40 && p.x < r.right + 40)
+    });
+    if on == Some(true) { crate::drops::Onto::Said(crate::words::said("Put on the shelf").into(), String::new()) } else { crate::drops::Onto::Nothing }
+}
+
+/// Files let go there are put on the shelf, and it opens: only where they are is noted, nothing is moved.
+fn shelve(paths: Vec<String>) {
+    paths.iter().for_each(|p| lists::add(lists::SHELF, p));
+    crate::notch::close();
+    with(|b| {
+        b.wants();
+        b.panel_show();
+        b.held = true;
+        b.redraw();
+    });
+}
+
 /// The menu of Dockt, for the notch.
 pub fn notch_menu() {
     // Never both: the board closes for the menu.
@@ -2191,6 +2213,9 @@ impl Bar {
         let mut awake = line(218, 0xE708, "Keep awake");
         awake.on = self.awake;
         lines.push(awake);
+        if notch && !lists::read(lists::SHELF).is_empty() {
+            lines.push(line(296, 0xE8B7, "Shelf"));
+        }
         lines.push(line(217, 0xE9D9, "Task Manager"));
         lines.push(crate::menu::stay(216, 0xE895, "Check for updates"));
         lines.push(rule());
@@ -2285,6 +2310,11 @@ impl Bar {
                 let name = MORE[id - 260].0;
                 let on = !self.settings.has(name);
                 self.settings.turn(name, on);
+            }
+            296 => {
+                self.wants();
+                self.panel_show();
+                self.held = true;
             }
             297 => crate::notch::arrange(),
             RESTART => _ = open(own_path(), ""),
@@ -2394,11 +2424,14 @@ impl Bar {
         let mut r = RECT::default();
         unsafe { _ = GetWindowRect(self.hwnd, &mut r) }
         let s = self.canvas.scale();
-        let pill = [r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32];
+        // The notch has pages for everything else: under it only the shelf opens.
+        let shelf = self.settings.notched();
+        let notch = crate::notch::home().filter(|_| shelf).map(|r| [r.left, r.top, r.right, r.bottom]);
+        let pill = notch.unwrap_or([r.left + (self.pill.l * s) as i32, r.top + (self.pill.t * s) as i32, r.left + (self.pill.r * s) as i32, r.top + (self.pill.b * s) as i32]);
         let cover = (!self.panel_cover).then(|| self.cover.clone());
         self.panel_cover = true;
         let source = self.pictures.get(&self.sign_of_source()).filter(|p| !p.pixels.is_empty() && self.shows_player()).cloned();
-        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: crate::timer::end(), pill, top: self.settings.top, source, site: self.site.clone() });
+        crate::panel::show(self.panel, crate::panel::About { song: self.song.clone(), cover, timer: crate::timer::end(), pill, top: self.settings.top || shelf, source, site: self.site.clone(), shelf });
         if !self.panel_open {
             // The press that opens it never counts as a press elsewhere.
             self.rested = ticks();
@@ -3162,18 +3195,14 @@ unsafe extern "system" fn handle(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM)
             WM_DROPFILES => {
                 // Files let go on the bar are put on the shelf: only where they are is noted, nothing is moved.
                 let drop = HDROP(w.0 as *mut _);
+                let mut paths = Vec::new();
                 for i in 0..DragQueryFileW(drop, u32::MAX, None) {
                     let mut path = [0u16; 1024];
                     DragQueryFileW(drop, i, Some(&mut path));
-                    lists::add(lists::SHELF, &text(&path));
+                    paths.push(text(&path));
                 }
                 DragFinish(drop);
-                with(|b| {
-                    b.wants();
-                    b.panel_show();
-                    b.held = true;
-                    b.redraw();
-                });
+                shelve(paths);
             }
             WM_REVIVE => crate::look::revive(true),
             WM_SET_TIMER => {
@@ -3464,6 +3493,7 @@ pub fn run() {
         };
         bar.wants();
         DragAcceptFiles(hwnd, true);
+        crate::drops::listen(hwnd, crate::drops::Ways { over: |at, _| over_shelf(at), leave: || {}, drop: |paths, _| shelve(paths), into: |_| {} });
         _ = bar.pairs.send(bar.settings.rate.clone());
         // The glass is made ready before anything shows, so that the first picture does not wait for it.
         _ = crate::glass::wall();
