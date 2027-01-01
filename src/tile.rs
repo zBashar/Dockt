@@ -2356,6 +2356,12 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, event: u32, window: HWND, obje
     }
 }
 
+/// Whether the mouse or the keys are moving this window, or one of its edges, now.
+fn carried(window: isize) -> bool {
+    let mut about = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(window), None), &mut about) }.is_ok() && about.flags.contains(GUI_INMOVESIZE)
+}
+
 fn lines_file() -> String {
     crate::base::join(&crate::settings::folder(), "lines.txt")
 }
@@ -2386,6 +2392,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
         let mut keys: Vec<(u32, u32)> = Vec::new();
         // When the windows are to be looked at again, and when they were last cared for.
         let (mut due, mut cared) = (0u64, 0u64);
+        let mut lone = 0;
         loop {
             if tiles.busy() {
                 let before = std::time::Instant::now();
@@ -2552,6 +2559,13 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
             tiles.keep_order();
             if ticks().saturating_sub(cared) > 500 {
                 cared = ticks();
+                // Windows did not say that it was let go, or the word was lost: without this the windows would wait for ever.
+                let hangs = tiles.held.as_ref().is_some_and(|h| !crate::base::pressed() && !carried(h.window));
+                lone = if hangs { lone + 1 } else { 0 };
+                if lone > 1 {
+                    lone = 0;
+                    tiles.drop();
+                }
                 if tiles.plan.on && tiles.held.is_none() && tiles.gone.is_none() {
                     if tiles.look() {
                         tiles.lay(false);

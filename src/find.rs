@@ -471,13 +471,29 @@ impl Sum<'_> {
             }
         }
     }
+    /// "200 + 15%" means 15 percent of the 200, as on every calculator: so much of what stands before, if that is all.
+    fn share(&mut self) -> Option<f64> {
+        let before = self.rest;
+        self.space();
+        let end = self.rest.iter().position(|c| !c.is_ascii_digit() && *c != b'.').unwrap_or(self.rest.len());
+        let part: Option<f64> = std::str::from_utf8(&self.rest[..end]).ok().and_then(|n| n.parse().ok());
+        self.rest = &self.rest[end..];
+        if self.eat("%") {
+            self.space();
+            if matches!(self.rest.first(), None | Some(b'+' | b'-' | b')')) {
+                return part.map(|p| p / 100.);
+            }
+        }
+        self.rest = before;
+        None
+    }
     fn sum(&mut self) -> Option<f64> {
         let mut v = self.product()?;
         loop {
             if self.eat("+") {
-                v += self.product()?;
+                v += match self.share() { Some(part) => v * part, None => self.product()? };
             } else if self.eat("-") {
-                v -= self.product()?;
+                v -= match self.share() { Some(part) => v * part, None => self.product()? };
             } else {
                 return Some(v);
             }
@@ -492,6 +508,8 @@ pub fn sum(typed: &str) -> Option<String> {
         return None;
     }
     let plain = crate::words::figures(typed).to_lowercase().replace('×', "*").replace('÷', "/").replace(',', "");
+    // "= 2 + 3" and "2 + 3 =", as on a calculator.
+    let plain = plain.trim().trim_start_matches('=').trim_end_matches('=');
     let has_sign = plain.contains(['+', '*', '/', '^', '%']) || plain.contains(" x ") || plain.trim_start_matches('-').contains('-');
     if !has_sign || !plain.contains(|c: char| c.is_ascii_digit()) {
         return None;
@@ -510,6 +528,10 @@ pub fn sum(typed: &str) -> Option<String> {
 pub fn timer(typed: &str) -> Option<u64> {
     let lower = crate::words::figures(typed).trim().to_lowercase();
     let rest = ["timer", "focus", "مؤقت", "موقت"].iter().find_map(|w| lower.strip_prefix(w))?.trim();
+    // "timer 1:30", as on the timer itself.
+    if rest.contains(':') {
+        return crate::timer::read(rest).map(|long| long / 1000).filter(|s| (1..=86400).contains(s));
+    }
     let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
     let amount: f64 = rest[..end].parse().ok()?;
     let each = match rest[end..].trim() {
@@ -2881,5 +2903,19 @@ pub fn show_in_folder(what: &str) {
     match kept_stands_in() {
         Some(kept) => _ = open(&kept, &format!("\"{what}\"")),
         None => _ = open("explorer.exe", &format!("/select,\"{what}\"")),
+    }
+}
+
+#[cfg(test)]
+mod sums {
+    #[test]
+    fn what_people_write() {
+        for (typed, is) in [("200 + 15%", "230"), ("200 - 15% ", "170"), ("18% of 240", "43.2"), ("200 * 15%", "30"), ("2+3=", "5"), ("10 + 5% of 200", "20"), ("(100+10%)*2", "220"), ("٢٠٠ + ١٠%", "220"), ("1,200 / 4", "300")] {
+            assert_eq!(super::sum(typed).as_deref(), Some(is), "{typed}");
+        }
+        for typed in ["w = whatsapp", "c++", "2026", "a-b", "="] {
+            assert_eq!(super::sum(typed), None, "{typed}");
+        }
+        assert_eq!((super::timer("timer 1:30"), super::timer("timer 10 min"), super::timer("focus 25")), (Some(90), Some(600), Some(1500)));
     }
 }
