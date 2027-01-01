@@ -244,6 +244,10 @@ fn go(ids: &[u32], path: &str, right: bool) {
             }
             press_on(&sign, right, false, at);
             until(900, || { came = new(); came.is_some() });
+            // A menu stays by the mouse, where its program put it.
+            if right && came.is_some() || came.is_some_and(|c| c.0 != 0 && crate::tasks::class_of(HWND(c.0 as _)) == "#32768") {
+                came = Some((0, RECT::default()));
+            }
             if came.is_none() && !right {
                 // Some open only after two presses.
                 press_on(&sign, false, true, at);

@@ -677,6 +677,13 @@ impl Edit {
 
     /// Something was typed into a line of these pages: kept with every letter.
     pub(super) fn typed_way(&mut self) {
+        // A style's name has room for 40 letters: the rest would be gone when it is kept.
+        const STYLE_NAME: usize = 4;
+        if self.focus == STYLE_NAME + 1
+            && let Some((at, _)) = self.other[STYLE_NAME].char_indices().nth(40)
+        {
+            self.other[STYLE_NAME].truncate(at);
+        }
         let Some(n) = self.focus.checked_sub(1).filter(|n| matches!(*n, NAME | WORDS | SAYS)) else { return };
         let typed = self.other[n].clone();
         match n {

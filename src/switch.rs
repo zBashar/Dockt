@@ -73,7 +73,15 @@ pub fn note(line: String) {
 /// typed into the search as soon as it listens, so that no letter is lost or lands in the program before. Until when
 /// (0: nothing is held), and each key with its scan code and whether it went up. It is never written down anywhere.
 static HOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static HELD: std::sync::Mutex<Vec<(u16, u16, bool, bool)>> = std::sync::Mutex::new(Vec::new());
+static HELD: std::sync::Mutex<Held> = std::sync::Mutex::new(Held { keys: Vec::new(), down: Vec::new() });
+/// The held keys are being typed at this moment.
+static GIVES: AtomicBool = AtomicBool::new(false);
+
+struct Held {
+    keys: Vec<(u16, u16, bool, bool)>,
+    /// Held when they went down, and not up again yet.
+    down: Vec<u16>,
+}
 
 /// Holds a key back. False: it goes its way.
 fn hold(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
@@ -87,37 +95,57 @@ fn hold(k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         return false;
     }
     let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-    // A key that went down before belongs to the program that saw it go down.
-    if !down && !held.iter().any(|h| h.0 == k.vkCode as u16) {
+    // The last of them may have been typed in the meantime.
+    if HOLD.load(Ordering::SeqCst) == 0 {
         return false;
     }
-    held.push((k.vkCode as u16, k.scanCode as u16, k.flags.contains(LLKHF_EXTENDED), !down));
+    let key = k.vkCode as u16;
+    // A key that went down before belongs to the program that saw it go down.
+    if down {
+        if !held.down.contains(&key) {
+            held.down.push(key);
+        }
+    } else if let Some(at) = held.down.iter().position(|d| *d == key) {
+        held.down.remove(at);
+    } else {
+        return false;
+    }
+    held.keys.push((key, k.scanCode as u16, k.flags.contains(LLKHF_EXTENDED), !down));
     true
 }
 
-/// The keys held back are typed now, into whatever has the keyboard.
+/// The keys held back are typed now, into whatever has the keyboard. Windows takes them one by one, so a key pressed
+/// meanwhile would overtake the last of them: it is held like the others until none is left.
 pub fn hand_on() {
-    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
-    if HOLD.swap(0, Ordering::SeqCst) == 0 {
+    if HOLD.load(Ordering::SeqCst) == 0 || GIVES.swap(true, Ordering::SeqCst) {
         return;
     }
-    let keys: Vec<INPUT> = held
-        .drain(..)
-        .map(|(key, scan, far, up)| {
-            let mut flags = KEYBD_EVENT_FLAGS(0);
-            if up {
-                flags |= KEYEVENTF_KEYUP;
+    loop {
+        let keys: Vec<INPUT> = {
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            if held.keys.is_empty() {
+                HOLD.store(0, Ordering::SeqCst);
+                held.down.clear();
+                break;
             }
-            if far {
-                flags |= KEYEVENTF_EXTENDEDKEY;
-            }
-            INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), wScan: scan, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
-        })
-        .collect();
-    drop(held);
-    if !keys.is_empty() {
+            HOLD.store(ticks() + 900, Ordering::SeqCst);
+            held.keys
+                .drain(..)
+                .map(|(key, scan, far, up)| {
+                    let mut flags = KEYBD_EVENT_FLAGS(0);
+                    if up {
+                        flags |= KEYEVENTF_KEYUP;
+                    }
+                    if far {
+                        flags |= KEYEVENTF_EXTENDEDKEY;
+                    }
+                    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(key), wScan: scan, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
+                })
+                .collect()
+        };
         unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
     }
+    GIVES.store(false, Ordering::SeqCst);
 }
 
 /// Whether the cards of Alt+Tab are up.
@@ -470,7 +498,6 @@ struct Switch {
     pictures: HashMap<String, Picture>,
     icons: HashMap<String, ID2D1Bitmap>,
     zones: Vec<Rect>,
-    columns: usize,
     /// How wide a card is and how tall its picture: as big as the screen lets them be for the windows there are.
     shot: f32,
     /// The bar is at the top: the cards hang under it and grow out of it downwards.
@@ -606,7 +633,6 @@ impl Switch {
             rows.truncate(fit);
             // With more windows than there is room for the last ones used are here; the others are found by typing.
             self.shown.truncate(rows.iter().map(Vec::len).sum());
-            self.columns = rows.first().map(|r| r.len()).unwrap_or(1).max(1);
             self.shot = shot;
             let widest = rows.iter().map(|r| r.iter().sum::<f32>() + between * (r.len().max(1) - 1) as f32).fold(0., f32::max);
             let w = (2. * PAD + 2. * RING + widest).max(360.);
@@ -689,13 +715,26 @@ impl Switch {
         }
     }
 
+    /// To the row above or below, onto the picture that stands nearest; from the last row to the first one.
+    fn row(&mut self, by: f32) {
+        let Some(own) = self.zones.get(self.chosen).copied() else { return };
+        let mut tops: Vec<f32> = self.zones.iter().map(|z| z.t).collect();
+        tops.dedup();
+        let at = tops.iter().position(|t| *t == own.t).unwrap_or(0) as i32;
+        let top = tops[(at + by as i32).rem_euclid(tops.len() as i32) as usize];
+        let far = |z: &Rect| ((z.l + z.r) / 2. - (own.l + own.r) / 2.).abs();
+        if let Some(n) = (0..self.zones.len()).filter(|n| self.zones[*n].t == top).min_by(|a, b| far(&self.zones[*a]).total_cmp(&far(&self.zones[*b]))) {
+            self.chosen = n;
+            unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) }
+        }
+    }
+
     fn key(&mut self, key: u32) {
-        let columns = self.columns.max(1) as i32;
         match VIRTUAL_KEY(key as u16) {
             // In Arabic the cards begin at the right.
             VK_RIGHT | VK_LEFT => self.step(if (VIRTUAL_KEY(key as u16) == VK_RIGHT) != crate::words::arabic() { 1 } else { -1 }),
-            VK_DOWN => self.step(columns),
-            VK_UP => self.step(-columns),
+            VK_DOWN => self.row(1.),
+            VK_UP => self.row(-1.),
             VK_BACK => {
                 self.typed.pop();
                 self.latin.pop();
@@ -1039,7 +1078,7 @@ pub fn start(on: bool) {
         let Ok(hwnd) = CreateWindowExW(style, CLASS, &h(crate::NAME), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance.into()), None) else { return };
         let theme = Settings::load().theme_of(crate::settings::PANELS);
         let Ok(canvas) = Canvas::new(hwnd, &theme) else { return };
-        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), latin: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), columns: 1, shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None, down: None };
+        let switch = Switch { hwnd, area: RECT::default(), canvas, look: Look::read(&theme), square: false, all: Vec::new(), shown: Vec::new(), chosen: 0, glide: None, glide_at: 0, typed: String::new(), latin: String::new(), thumbs: Vec::new(), pictures: HashMap::new(), icons: HashMap::new(), zones: Vec::new(), shot: 200., top: false, born: 0, gone: 0, bright: Vec::new(), told: Vec::new(), bright_at: 0, hot: None, down: None };
         THE.with(|s| *s.borrow_mut() = Some(switch));
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
         set_on(on);

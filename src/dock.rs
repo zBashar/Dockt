@@ -1951,10 +1951,12 @@ impl Dock {
             What::Folder(_) | What::Downloads => Falls::Into(item.icon.clone()),
             What::Bin => Falls::Into(crate::stack::BIN.into()),
             What::Task(t) => {
-                let edge = self.zones.iter().find(|z| Some(z.1) == n).is_some_and(|z| (x - z.0.l).min(z.0.r - x) < self.gap() / 2. + z.0.w() * 0.1);
+                let edge = self.zones.iter().find(|z| Some(z.1) == n).is_some_and(|z| (x - z.0.l).min(z.0.r - x) < (self.gap() / 2.).max(4.));
                 match self.tasks.get(t) {
                     _ if edge => Falls::Beside,
                     Some(task) if tasks::opens_files(task) => Falls::With(task.clone()),
+                    // A file pinned here opens nothing: another one goes beside it.
+                    Some(task) if task.windows.is_empty() && std::path::Path::new(&task.path).is_file() && !task.path.to_lowercase().ends_with(".exe") => Falls::Beside,
                     _ => Falls::Nowhere,
                 }
             }

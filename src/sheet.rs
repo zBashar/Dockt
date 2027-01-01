@@ -2491,7 +2491,7 @@ impl Sheet {
                 let field = rect(l, y, r - 44., y + 36.);
                 self.canvas.fill(field, look.plate(), self.curve());
                 let entry = self.entry.clone();
-                self.field.draw(&self.canvas, &entry, &crate::words::with("{} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
+                self.field.draw(&self.canvas, &entry, &crate::words::with("For example: {} Call the studio", &[&crate::bar::time_said(870)]), field.inset(12., 0.), Font::Body, &look);
                 self.zones.push((field, Hit::Write));
                 let put = rect(r - 36., y, r, y + 36.);
                 self.plate(put, Some(Hit::Put), 18., !entry.trim().is_empty());

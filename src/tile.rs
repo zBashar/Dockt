@@ -682,6 +682,8 @@ struct Tiles {
     began: bool,
     /// The lines as they are in the file.
     kept: Moved,
+    /// The windows as they are in the other file.
+    stands: Vec<Stand>,
     stage: Stage,
     /// The one-window pictures of windows that go into their icon.
     air: Stage,
@@ -938,7 +940,7 @@ impl Tiles {
             let Some(layout) = self.rule(screen) else { continue };
             self.all.iter_mut().filter(|t| t.screen == screen).for_each(|t| t.large = t.full);
             let mine = self.on_screen(screen);
-            let mut stood = self.stood(screen, layout, mine.clone());
+            let mut stood = self.known(screen, layout, &mine).or_else(|| self.stood(screen, layout, mine.clone()));
             // One or two that lie over the others were put there by the person: without them all the rest is in its place.
             if !stood.as_ref().is_some_and(|s| s.2) && mine.len() <= 12 {
                 let own = mine.iter().copied().filter(|&i| !self.all[i].full).collect::<Vec<_>>();
@@ -956,7 +958,7 @@ impl Tiles {
             let Some((order, plan, _)) = stood else { continue };
             for (n, to) in plan {
                 let t = &mut self.all[order[n]];
-                if !t.full && near(t.at, to, 2.5) {
+                if !t.full && !t.float && near(t.at, to, 2.5) {
                     (t.aim, t.tiled) = (Some(to), true);
                 }
             }
@@ -970,6 +972,57 @@ impl Tiles {
             }
             self.all = taken.into_iter().flatten().collect();
         }
+    }
+
+    /// The windows as they were written down before Dockt ended, when they still lie about there (Windows moves them a
+    /// little as soon as Dockt's own room at the edge is free): their order, and which of them lay outside the layout.
+    fn known(&mut self, screen: isize, layout: usize, mine: &[usize]) -> Option<(Vec<usize>, Vec<(usize, Four)>, bool)> {
+        let far = 120. * scale_of(screen);
+        let of = |t: &Tile| self.stands.iter().position(|s| s.window == t.window && s.program == t.program);
+        let mut rest: Vec<(usize, usize)> = Vec::new();
+        let (mut off, mut moved) = (Vec::new(), 0);
+        for &i in mine {
+            let t = &self.all[i];
+            match of(t) {
+                Some(n) if self.stands[n].float => off.push(i),
+                Some(n) => {
+                    moved += (!t.full && !near(t.at, self.stands[n].at, 2.5) && !pushed(t.at, self.stands[n].at, far)) as usize;
+                    rest.push((n, i));
+                }
+                None => {
+                    moved += !t.full as usize;
+                    rest.push((usize::MAX, i));
+                }
+            }
+        }
+        if rest.is_empty() || moved * 3 > rest.len() {
+            return None;
+        }
+        let room = self.room(screen).0;
+        for (n, i) in &rest {
+            // How small it can be was learnt by trying.
+            if let Some(s) = self.stands.get(*n).filter(|s| s.least[0] > self.all[*i].least[0] + 0.5 || s.least[1] > self.all[*i].least[1] + 0.5) {
+                (self.all[*i].least, self.all[*i].learnt) = (s.least, Some(room));
+            }
+        }
+        off.into_iter().for_each(|i| self.all[i].float = true);
+        rest.sort();
+        let order: Vec<usize> = rest.into_iter().map(|r| r.1).collect();
+        let plan = self.plan_of(screen, layout, &order);
+        Some((order, plan, true))
+    }
+
+    /// Where every window stands, written down for the next start.
+    fn keep_stands(&mut self) {
+        if self.held.is_some() || self.pulls || !self.settled || self.gone.is_some() {
+            return;
+        }
+        let all: Vec<Stand> = self.all.iter().filter(|t| t.here && (t.tiled || t.large || t.float && !t.over)).map(|t| Stand { window: t.window, float: t.float, at: if t.float { [0.; 4] } else { t.aim.unwrap_or(t.at).map(f32::round) }, least: t.least.map(f32::round), program: t.program.clone() }).collect();
+        if all == self.stands {
+            return;
+        }
+        _ = crate::base::keep(stands_file(), all.iter().map(Stand::line).collect::<Vec<_>>().join("\r\n"));
+        self.stands = all;
     }
 
     /// The order in which these windows stand in the layout now, the places they would have in that order, and whether
@@ -2369,6 +2422,41 @@ fn carried(window: isize) -> bool {
     unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(window), None), &mut about) }.is_ok() && about.flags.contains(GUI_INMOVESIZE)
 }
 
+/// One window as it stood when Dockt ended.
+#[derive(Clone, Debug, PartialEq)]
+struct Stand {
+    window: isize,
+    float: bool,
+    at: Four,
+    least: [f32; 2],
+    program: String,
+}
+
+impl Stand {
+    fn line(&self) -> String {
+        let (a, l) = (self.at, self.least);
+        format!("{} {} {} {} {} {} {} {} {}", self.window, self.float as u8, a[0], a[1], a[2], a[3], l[0], l[1], self.program)
+    }
+
+    fn read(line: &str) -> Option<Stand> {
+        let p: Vec<&str> = line.splitn(9, ' ').collect();
+        let n = |i: usize| p.get(i)?.parse::<f32>().ok().filter(|n| n.is_finite());
+        Some(Stand { window: p[0].parse().ok()?, float: n(1)? != 0., at: [n(2)?, n(3)?, n(4)?, n(5)?], least: [n(6)?, n(7)?], program: p.get(8)?.to_string() })
+    }
+}
+
+#[test]
+fn a_window_that_stood_is_read_again() {
+    let s = Stand { window: 1234, float: false, at: [-8., 64., 900., 1000.], least: [320., 200.], program: "a program.exe".into() };
+    assert_eq!(Stand::read(&s.line()), Some(s));
+    assert_eq!(Stand::read("12 0 1 2"), None);
+    assert_eq!(Stand::read(""), None);
+}
+
+fn stands_file() -> String {
+    crate::base::join(&crate::settings::folder(), "stands.txt")
+}
+
 fn lines_file() -> String {
     crate::base::join(&crate::settings::folder(), "lines.txt")
 }
@@ -2395,6 +2483,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
         tiles.stage.prepare();
         tiles.moved = lines_read(&crate::base::words_in(lines_file()).unwrap_or_default());
         tiles.kept = tiles.moved.clone();
+        tiles.stands = crate::base::words_in(stands_file()).unwrap_or_default().lines().filter_map(Stand::read).collect();
         let mut hooks: Vec<HWINEVENTHOOK> = Vec::new();
         let mut keys: Vec<(u32, u32)> = Vec::new();
         // When the windows are to be looked at again, and when they were last cared for.
@@ -2581,6 +2670,7 @@ fn run(tell: std::sync::mpsc::Sender<()>) {
                 }
                 tiles.tell();
                 tiles.keep_lines();
+                tiles.keep_stands();
             } else if !tiles.busy() && !tiles.plan.on {
                 tiles.tell();
             }

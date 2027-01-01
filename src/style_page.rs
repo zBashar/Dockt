@@ -217,7 +217,7 @@ impl Edit {
                 return true;
             }
             Hit::Keep | Hit::Twin => {
-                let typed = self.other[NAME].trim().to_string();
+                let typed = self.other[NAME].trim().chars().take(40).collect::<String>().trim().to_string();
                 let named = |name: &str| self.mine.iter().any(|m| m.1.name == name);
                 let free = |name: &str| (2..).map(|n| format!("{name} {n}")).find(|n| !named(n)).unwrap_or_default();
                 let name = if hit == Hit::Twin {
@@ -403,8 +403,10 @@ impl Edit {
         }
         self.zones.push((field, Hit::Other(NAME)));
         let kept = self.mine.iter().find(|m| m.1.name == self.suit.name).map(|m| m.1.clone());
+        // Another style of theirs has this name already.
+        let other = typed.trim() != self.suit.name && self.mine.iter().any(|m| m.1.name == typed.trim());
         let same = kept.as_ref() == Some(&self.suit) && typed.trim() == self.suit.name;
-        let mut x = self.chip(field.r + 12., y + 1., if same && self.stored > 0 && ticks().saturating_sub(self.stored) < 2500 { "Saved" } else { "Save" }, Hit::Keep, false, same);
+        let mut x = self.chip(field.r + 12., y + 1., if same && self.stored > 0 && ticks().saturating_sub(self.stored) < 2500 { "Saved" } else if other { "Replace" } else { "Save" }, Hit::Keep, false, same);
         if kept.is_some() {
             x = self.chip(x, y + 1., "Duplicate", Hit::Twin, false, false);
             x = self.chip(x, y + 1., "Delete style", Hit::Forget, false, false);

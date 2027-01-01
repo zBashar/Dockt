@@ -46,10 +46,12 @@ struct Now {
     right: bool,
     /// The words of ours that stand beside the pointer now.
     says: Option<(String, String)>,
+    /// The sign that nothing can be let go here is shown.
+    no: bool,
 }
 
 /// Puts words of ours beside the pointer in the place of Windows' own ("Copy", "Link"), or takes them away again.
-fn say(data: &IDataObject, words: Option<&(String, String)>) {
+fn say(data: &IDataObject, words: Option<&(String, String)>, no: bool) {
     use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
     use windows::Win32::System::Memory::*;
     unsafe {
@@ -61,7 +63,7 @@ fn say(data: &IDataObject, words: Option<&(String, String)>) {
             return;
         }
         // Its kind, then two lines of 260 letters each.
-        let kind: i32 = if words.is_some() { DROPIMAGE_LINK.0 } else { DROPIMAGE_INVALID.0 };
+        let kind: i32 = if no { DROPIMAGE_NONE.0 } else if words.is_some() { DROPIMAGE_LINK.0 } else { DROPIMAGE_INVALID.0 };
         std::ptr::write_unaligned(to as *mut i32, kind);
         if let Some((message, insert)) = words {
             for (n, line) in [message, insert].into_iter().enumerate() {
@@ -162,11 +164,13 @@ impl Target {
         }
         let onto = (self.ways.over)(self.inside(at), keys.0 & 8 != 0);
         let says = if let Onto::Said(message, insert) = &onto { Some((message.clone(), insert.clone())) } else { None };
-        if self.now.borrow().says != says {
+        let no = matches!(onto, Onto::Nothing);
+        if self.now.borrow().says != says || self.now.borrow().no != no {
             let data = self.now.borrow().data.clone();
             self.now.borrow_mut().says = says.clone();
+            self.now.borrow_mut().no = no;
             if let Some(data) = data {
-                say(&data, says.as_ref());
+                say(&data, says.as_ref(), no);
             }
         }
         let onto = if let Onto::Said(..) = onto { Onto::Own(4) } else { onto };
@@ -210,7 +214,7 @@ impl Target {
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None, way: 0, right: keys.0 & 2 != 0, says: None };
+        *self.now.borrow_mut() = Now { data: data.cloned(), folder: None, way: 0, right: keys.0 & 2 != 0, says: None, no: false };
         self.ask(keys, at, effect);
         if let (Some(picture), Some(data)) = (self.picture.as_ref(), data.as_ref()) {
             let p = POINT { x: at.x, y: at.y };
@@ -233,9 +237,9 @@ impl IDropTarget_Impl for Target_Impl {
             unsafe { _ = picture.DragLeave() };
         }
         self.let_go();
-        let Now { data, says, .. } = std::mem::take(&mut *self.now.borrow_mut());
-        if let (Some(data), Some(_)) = (data, says) {
-            say(&data, None);
+        let Now { data, says, no, .. } = std::mem::take(&mut *self.now.borrow_mut());
+        if let Some(data) = data.filter(|_| says.is_some() || no) {
+            say(&data, None, false);
         }
         (self.ways.leave)();
         Ok(())
