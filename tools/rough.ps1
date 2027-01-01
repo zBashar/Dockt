@@ -38,7 +38,7 @@ public static class W {
     var s = new byte[24]; BitConverter.GetBytes(-4).CopyTo(s, 0); BitConverter.GetBytes(24).CopyTo(s, 4); Array.Copy(paths, 0, s, 8, 12); BitConverter.GetBytes(want).CopyTo(s, 20); int b = DisplayConfigSetDeviceInfo(s); return b == 0 ? "ok" : "get " + a + " set " + b + " (" + min + "," + cur + "," + max + ")";
   }
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int id); [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
-  public static bool End(int id, uint code) { return TerminateProcess(OpenProcess(1, false, id), code); }
+  public static string End(string id) { return TerminateProcess(OpenProcess(1, false, int.Parse(id)), 0xC0000409) ? "yes" : "no"; }
   public static string Ours() { var o = new List<string>(); EnumWindows((h, l) => { var c = new StringBuilder(99); GetClassNameW(h, c, 99); if (IsWindowVisible(h) && (c.ToString().StartsWith("Dockt") || c.ToString().Contains("TrayWnd"))) { R r; GetWindowRect(h, out r); o.Add(c + " " + r.l + "," + r.t + "," + r.r + "," + r.b); } return true; }, IntPtr.Zero); return string.Join("; ", o); }
 }
 "@
@@ -98,7 +98,7 @@ Get-Process dwm | Stop-Process -Force; Start-Sleep 12; "size $([W]::Size(1920, 1
 function Owner { [uint32]$p = 0; [void][W]::GetWindowThreadProcessId((Window "DocktNotch"), [ref]$p); $p }
 # The number of a process that ended can be given out again at once, so the moment it began counts too.
 function Since($p) { (Get-Process -Id $p -ErrorAction SilentlyContinue).StartTime.Ticks }
-$was = Owner; $then = Since $was; $ended = [W]::End([int]$was, [uint32]3221226505); Start-Sleep 14; $now = Owner; Check ($was -and $now -and ($now -ne $was -or (Since $now) -ne $then)) "it comes back after a fault of its own: $was, $now, ended $ended"; Places "after a fault"
+$was = Owner; $then = Since $was; $ended = [W]::End("$was"); Start-Sleep 14; $now = Owner; Check ($was -and $now -and ($now -ne $was -or (Since $now) -ne $then)) "it comes back after a fault of its own: $was, $now, ended $ended"; Places "after a fault"
 # It is ended from outside: the taskbar of Windows must come back by itself.
 Get-Process Dockt | Sort-Object WorkingSet64 -Descending | Select-Object -First 1 | Stop-Process -Force; Start-Sleep 8; $h = [W]::GetSystemMetrics(1); $t = Rect "Shell_TrayWnd"; "after it was killed: $([W]::Ours())"; Check ([W]::IsWindowVisible((Window "Shell_TrayWnd")) -and $t.t -lt $h - 20) "Windows' taskbar comes back after Dockt was ended from outside"; Picture "killed"
 Get-ChildItem $env:DOCKT_FOLDER -Recurse | Where-Object { $_.Name -match "crash|panic|error" } | ForEach-Object { "$($_.Name):"; Get-Content $_.FullName -TotalCount 30; $fails++ }
