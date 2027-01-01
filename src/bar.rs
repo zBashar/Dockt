@@ -1550,7 +1550,7 @@ impl Bar {
             parts.push((if now.muted || v == 0 { 0xE74F } else { 0xE767 }, v.to_string()));
         }
         if let Some(b) = now.battery.filter(|_| !self.settings.hides("battery")) {
-            parts.push((if now.charging { 0xE85A } else { 0xE850 } + (b / 10).min(9) as u16, format!("{b}%")));
+            parts.push((cell(b as u32, now.charging), format!("{b}%")));
         }
         parts
     }
@@ -3613,5 +3613,15 @@ pub fn run() {
         // Everything was given back as the window went. Now the run ends at once: something of Windows that is still
         // being waited for on another thread could hold it, and while it lasts the taskbar would not be brought back.
         _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+}
+
+/// The sign of a battery that is this full. The full ones stand apart from the others in Windows' typeface.
+pub fn cell(part: u32, charging: bool) -> u16 {
+    match (part, charging) {
+        (95.., true) => 0xEA93,
+        (95.., false) => 0xE83F,
+        (_, true) => 0xE85A + (part / 10) as u16,
+        (_, false) => 0xE850 + (part / 10) as u16,
     }
 }

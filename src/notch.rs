@@ -2665,7 +2665,7 @@ impl Notch {
             let says = format!("{part}%");
             let w = self.canvas.measure(&says, Font::Strong);
             self.canvas.text_in(&says, rect(end - w - 2., y, end, y + 36.), Font::Strong, look.text, Align::Right, false);
-            self.canvas.icon(if self.given.now.charging { 0xE85A } else { 0xE850 } + (part / 10).min(9) as u16, rect(end - w - 32., y, end - w - 6., y + 36.), 17., look.text);
+            self.canvas.icon(crate::bar::cell(part as u32, self.given.now.charging), rect(end - w - 32., y, end - w - 6., y + 36.), 17., look.text);
             end -= w + 44.;
         }
         let from = r.l + 4. * step + 8.;
@@ -2821,11 +2821,13 @@ impl Notch {
         self.canvas.text_in(&crate::usage::spoken(self.given.screen), rect(r.l, y, r.r, y + 18.), Font::Strong, look.text, Align::Right, false);
         let hours = if demo() { [0, 0, 0, 0, 0, 0, 0, 5, 30, 54, 48, 57, 24, 12, 42, 54, 60, 51, 30, 18, 36, 27, 12, 0] } else { crate::usage::hours() };
         let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize;
-        let each = r.w() / 18.;
-        for (i, h) in hours[6..].iter().enumerate() {
+        // The day begins at six here, and at midnight for who was at the screen in the night.
+        let from = if hour < 6 || hours[..6].iter().any(|h| *h > 0) { 0 } else { 6 };
+        let each = r.w() / (24 - from) as f32;
+        for (i, h) in hours[from..].iter().enumerate() {
             let (x, part) = (r.l + i as f32 * each, *h as f32 / 60.);
             let tall = (part * 36.).max(3.);
-            let ink = if i + 6 == hour { look.accent } else { alpha(look.text, if *h == 0 { 0.13 } else { 0.35 + 0.5 * part }) };
+            let ink = if i + from == hour { look.accent } else { alpha(look.text, if *h == 0 { 0.13 } else { 0.35 + 0.5 * part }) };
             self.canvas.fill(rect(x + 1., r.b - tall, x + each - 1.4, r.b), ink, if self.square { 0. } else { 2.2 });
         }
     }

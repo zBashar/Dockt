@@ -31,6 +31,17 @@ fn read() -> Vec<(String, String, u32)> {
 
 /// The minutes at the screen in each hour of today, in `hours.txt`: the day, then 24 numbers.
 pub fn hours() -> [u32; 24] {
+    // The open board asks at every picture: once in a few seconds is enough for the disk.
+    static LAST: std::sync::Mutex<(u64, [u32; 24])> = std::sync::Mutex::new((0, [0; 24]));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = crate::base::ticks();
+    if last.0 == 0 || now.saturating_sub(last.0) > 3000 {
+        *last = (now.max(1), hours_read());
+    }
+    last.1
+}
+
+fn hours_read() -> [u32; 24] {
     let mut out = [0; 24];
     let text = crate::base::words_in(join(&crate::settings::folder(), "hours.txt")).unwrap_or_default();
     let mut words = text.split_whitespace();
@@ -44,7 +55,7 @@ pub fn hours() -> [u32; 24] {
 
 /// One more minute for the program in front.
 pub fn note() {
-    let mut hours = hours();
+    let mut hours = hours_read();
     let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize % 24;
     hours[hour] = (hours[hour] + 1).min(60);
     _ = crate::base::keep(join(&crate::settings::folder(), "hours.txt"), format!("{} {}", day(0), hours.map(|h| h.to_string()).join(" ")));
